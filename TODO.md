@@ -3,6 +3,7 @@
 本项目采用零样本 REA 逆向，以目标软件的实现及运行行为为研究依据；可控样本如可获得，仅作为辅助证据。功能和转换结果由人工在 ArcMap、QGIS 中目视检查。
 
 分阶段提交、依赖及验收门槛见 [实施路线](docs/implementation-roadmap.md)。路线编号不表示功能已完成，以下勾选以实际证据和验收结果为准。
+本轮逐阶段结果、证据缺口和人工未验证项见 [验收状态](docs/verification-status.md)。
 
 - [x] 建立 35 步提交路线，明确原生证据、实现测试与人工验收的区别；核对基线 24 项测试及格式检查通过。
 
@@ -15,15 +16,22 @@
   - [ ] 由 MapDocument 类/接口 GUID 定位原生 Open/GetVersionInfo，追踪实际版本流读写；核对长度、编码、终止符、尾部及错误分支，验证与 `10.1` 候选的关系。
     - [x] 从 10.8 注册清单定位 PageLayout.dll，闭合类工厂、QI、最终虚表及 Open/GetVersionInfo；区分 Build Number 与 Version 流，见 `docs/mapdocument-native.md`。
     - [x] 定位 Version 局部读取及有符号 short 比较，记录未检查 HRESULT 的调用分支；尚未确认字符串编码、尾部或版本映射。
+    - [x] 追踪 10.8 Save/SaveAs、`Mx Document Version Info` 写入器和主文档 ObjectStream 保存调用；`/Version` 写入者、short 与尾部来源仍未知，见 `docs/mapdocument-native.md`。
     - [ ] 核对 AfCore 版本 IID 的实现者及完整 Version 读写规则。
+      - [x] 解码版本 IID 并闭合至 SystemCore ObjectStream 的内存属性虚表；属性来源和磁盘版本映射仍未知，见 `docs/object-context-native.md`。
 - [ ] 使用 REA 分析坐标系读取逻辑，验证 `/Maps` 中投影文本候选的长度和作用范围。
 - [ ] 读取 OLE 容器中的 `/Version`、`/Maps` 等数据流并识别 MXD 版本。
+  - [x] 实现显式 10.8 `/Version` 前缀的严格读取器，保留候选文本、有符号 short 位模式和尾部位置；不识别版本，写入规则和跨版本兼容性仍未知。
 - [ ] 使用 REA 分析对象的序列化和读取逻辑，确定对象边界、类型标识和引用关系；记录证据及适用版本。
   - [x] 核对 10.1 托管 IObjectStream 方法顺序，记录 LoadObject 和版本属性的 x86 槽位候选及跨版本限制，见 `docs/arcgis-runtime-analysis.md`。
   - [x] 在 Ghidra 12.1.4 中核对 10.8 接口 GUID、构造后的实际虚表及 IUnknown 转发；定位读流入口，见 `docs/arcgis-runtime-analysis.md`。
   - [x] 对照 10.8 原生读写分支，确认局部空头、类标识和键，提供显式版本的对象头读取器及合成边界测试；尚未接入 `/Maps`。
+  - [x] 实现显式 10.8 `/Maps` 数量和首对象头的前缀读取器，拒绝异常数量并保留未知尾部；不解析对象体，不应用于 10.1。
   - [ ] 追踪持久化接口、替换分支和错误分支，核对对象体边界、`/Maps` 起点及跨版本适用范围。
     - [x] 从 PageLayout.dll 实际文档读取链确认分流格式的 `/Maps:0x00` 数量及 `0x04` 首对象入口；记录 Mx Document 优先分支和跨流复用 ObjectStream，见 `docs/maps-analysis.md`。对象体、引用表生命周期和版本适用性仍未闭环。
+    - [x] 确认 SetStream 不重置引用表、对象体之前登记、析构释放、普通/VariantStream 分支的接口 GUID 及局部 HRESULT；缺失引用与新对象不能只靠键区分。完整对象体、替换、失败恢复及版本适用性仍未知。
+  - [x] 用 REA 确认 10.8 VariantStream 已知 VARTYPE 的固定宽度分支和字符串 `n * 2 + 2` 布局，见 `docs/variant-stream.md`；对象分支、对象体和引用表仍未闭环。
+  - [x] 实现显式 10.8 Variant 前缀读取器，覆盖固定宽度位模式、字符串边界、失败游标和显式对象分支错误；未接入 MXD 解析。
 - [ ] 解析长度前缀字符串、对象属性和对象引用，并验证 UTF-16LE、空字符串及非 ASCII 字符的处理。
   - [x] 用 REA 确认 10.8 AfCore String::Read/Write 的字节长度、终止零和不严格短读行为，区分原生行为与 Rust 安全子集；见 `docs/native-strings.md`。
   - [x] 实现显式 10.8 调用点的严格字符串读取器，覆盖空值、中文、代理对、非法编码、全部截断、资源限制和失败游标；未接入 MXD 字段解析。
@@ -69,6 +77,7 @@
 - [x] 覆盖通用 UTF-16LE 读取的中文、代理对、非法编码、显式字节长度及失败游标不变；覆盖受限子范围读取。此项不代表 MXD 字符串规则已经验证。
 
 - [x] 覆盖 OLE 数据流读取以及字节范围的边界和溢出检查。
+- [x] 覆盖 10.8 VariantStream 固定宽度、空/中文/代理对/嵌入 NUL 字符串、截断、限额、长度溢出、未知 VARTYPE 和对象分支；仅静态证据与合成测试，未做软件人工验证。
 - [x] 使用合成 OLE 容器端到端验证五个诊断命令、中文文件名、导出防覆盖、缺失流、非法参数、越界范围及截断容器。此项不验证 MXD 格式或转换结果。
 - [ ] 为二进制读取、对象引用、字符串解码和异常输入添加测试。
   - [x] 覆盖整数及浮点读取的全部截断长度、失败后重试、浮点特殊位模式和嵌套范围隔离；遍历全部 UTF-16 单码元及补充平面边界，核对非法代理项和非零偏移错误位置。
