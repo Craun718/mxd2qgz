@@ -14,13 +14,25 @@
 //! 已经验证；它们只刻画合成输入上的实现性质，格式结论仍以原生研究记录
 //! 为准。底层 `reader::Reader` 原语的同等性质已由 `tests/reader.rs` 与
 //! `src/reader.rs` 单元测试覆盖，此处仅在超大长度一节触及公共原语，不重复。
-//! 循环引用依赖尚未实现的对象体与引用表编码，待对象引用编码确定后覆盖
-//! （TODO「自动验证」节）；当前仅在注释中说明并在顺序读取测试中证明
-//! 现有读取器结构上不递归。
+//! 对象引用编码已由 10.1 原生研究闭合（键回引按已见键集合判定），循环
+//! 引用、重复标识与缺失引用的语义覆盖见 `src/object_refs.rs` 与
+//! `tests/object_refs.rs`；本清单把条目分类入口纳入统一的截断与游标共性。
 
-use mxd2qgz::map_object::read_map_prefix_10_1;
+use mxd2qgz::composite_graphics::read_composite_graphics_layer_prefix_10_1;
+use mxd2qgz::dataset_name::{read_feature_dataset_name_body_10_1, read_topology_name_body_10_1};
+use mxd2qgz::element_collection::read_element_collection_10_1;
+use mxd2qgz::envelope::read_envelope_10_1;
+use mxd2qgz::fdo_legacy::read_fdo_graphics_layer_legacy_prefix_10_1;
+use mxd2qgz::feature_layer::read_feature_layer_prefix_10_1;
+use mxd2qgz::group_layer::read_group_layer_prefix_10_1;
+use mxd2qgz::layer_list::read_layer_list_10_1;
+use mxd2qgz::map_object::{read_map_prefix_10_1, read_map_suffix_10_1};
+use mxd2qgz::map_surround::{
+    read_aoi_bookmark_10_1, read_feature_bookmark_10_1, read_legend_prefix_10_1,
+};
 use mxd2qgz::maps_stream::{read_root_prefix_10_1, read_root_prefix_10_8};
 use mxd2qgz::native_string::{read_string_10_1, read_string_10_8};
+use mxd2qgz::object_refs::{RefTable10_1, read_object_entry_10_1};
 use mxd2qgz::object_stream::{ObjectHeader, read_header_10_1, read_header_10_8};
 use mxd2qgz::reader::Reader;
 use mxd2qgz::spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID;
@@ -72,13 +84,29 @@ enum ReaderKind {
     MapsRoot10_8,
     MapsRoot10_1,
     MapPrefix10_1,
+    MapSuffix10_1,
+    LayerList10_1,
+    FeatureLayerPrefix10_1,
+    FdoGraphicsLayerPrefix10_1,
+    GroupLayerPrefix10_1,
+    CompositeGraphicsPrefix10_1,
+    Envelope10_1,
     ObjectHeader10_1,
     ObjectHeader10_8,
+    ObjectEntry10_1,
     VariantString10_8,
     VariantFixed10_8,
+    SimpleRendererBody10_1,
+    ElementCollectionBody10_1,
+    FeatureDatasetNameBody10_1,
+    TopologyNameBody10_1,
+    FdoLegacyPrefix10_1,
+    AoiBookmark10_1,
+    FeatureBookmark10_1,
+    LegendPrefix10_1,
 }
 
-fn all_kinds() -> [ReaderKind; 12] {
+fn all_kinds() -> [ReaderKind; 28] {
     [
         ReaderKind::NativeString10_1,
         ReaderKind::NativeString10_8,
@@ -88,10 +116,26 @@ fn all_kinds() -> [ReaderKind; 12] {
         ReaderKind::MapsRoot10_8,
         ReaderKind::MapsRoot10_1,
         ReaderKind::MapPrefix10_1,
+        ReaderKind::MapSuffix10_1,
+        ReaderKind::LayerList10_1,
+        ReaderKind::FeatureLayerPrefix10_1,
+        ReaderKind::FdoGraphicsLayerPrefix10_1,
+        ReaderKind::GroupLayerPrefix10_1,
+        ReaderKind::CompositeGraphicsPrefix10_1,
+        ReaderKind::Envelope10_1,
         ReaderKind::ObjectHeader10_1,
         ReaderKind::ObjectHeader10_8,
+        ReaderKind::ObjectEntry10_1,
         ReaderKind::VariantString10_8,
         ReaderKind::VariantFixed10_8,
+        ReaderKind::SimpleRendererBody10_1,
+        ReaderKind::ElementCollectionBody10_1,
+        ReaderKind::FeatureDatasetNameBody10_1,
+        ReaderKind::TopologyNameBody10_1,
+        ReaderKind::FdoLegacyPrefix10_1,
+        ReaderKind::AoiBookmark10_1,
+        ReaderKind::FeatureBookmark10_1,
+        ReaderKind::LegendPrefix10_1,
     ]
 }
 
@@ -139,9 +183,227 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
             bytes.extend(wkt);
             bytes
         }
+        ReaderKind::MapSuffix10_1 => {
+            // 版本 51 + 双名称 + 空间参考空标记 + 图层列表（计数 0 + 活动索引
+            // -1）+ 空标记基本图形层 + MapSurround 计数 0 + WKSEnvelope + 两个
+            // int32 + 空标记 IEnvelope + 书签计数 0：后缀在 AfterBookmarks
+            // 停止且无剩余字节。
+            let mut bytes = 51_u16.to_le_bytes().to_vec();
+            bytes.extend(encoded("框"));
+            bytes.extend(encoded(""));
+            bytes.extend([0_u8; 16]); // 空间参考：空标记
+            bytes.extend(0_i32.to_le_bytes()); // 图层列表计数 0
+            bytes.extend((-1_i32).to_le_bytes()); // 活动图层索引
+            bytes.extend([0_u8; 16]); // 基本图形层：空标记
+            bytes.extend(0_i32.to_le_bytes()); // MapSurround 计数
+            for value in [1.0_f64, 2.0, 3.0, 4.0] {
+                bytes.extend(value.to_le_bytes()); // WKSEnvelope
+            }
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend([0_u8; 16]); // IEnvelope：空标记
+            bytes.extend(0_i32.to_le_bytes()); // 书签计数
+            bytes
+        }
+        ReaderKind::LayerList10_1 => {
+            // 计数 1 + 标志 2 前缀 [A=20][B=0] + 新对象头（未知类，A 推定跳过
+            // 0 字节）+ 活动索引：无停止点，完整消费。
+            let mut bytes = 1_i32.to_le_bytes().to_vec();
+            bytes.extend(2_u16.to_le_bytes());
+            bytes.extend(20_u32.to_le_bytes());
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend([0xa5_u8; 16]);
+            bytes.extend(7_u32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes()); // 活动图层索引
+            bytes
+        }
+        ReaderKind::FeatureLayerPrefix10_1 => {
+            // 版本 34 + 双名称 + 可见性 0xFFFF + 两个未知 short + 空标记数据源
+            // + 空标记渲染器 + +0x144 原样 GUID：AfterDataSourceGuid 停止且无
+            // 剩余字节。
+            let mut bytes = 34_u16.to_le_bytes().to_vec();
+            bytes.extend(encoded("层"));
+            bytes.extend(encoded(""));
+            bytes.extend(0xFFFF_u16.to_le_bytes());
+            bytes.extend(0_u16.to_le_bytes());
+            bytes.extend(0_u16.to_le_bytes());
+            bytes.extend([0_u8; 16]); // 数据源：空标记
+            bytes.extend([0_u8; 16]); // 渲染器：空标记
+            bytes.extend([0x5A; 16]); // +0x144 GUID
+            bytes
+        }
+        ReaderKind::FdoGraphicsLayerPrefix10_1 => {
+            // 版本 11 + int32 + short + 关联 FeatureLayer（头 + 前缀体，其数据
+            // 源与渲染器均为空标记、含 GUID）：AssociatedLayerBodyStopped 停止
+            // 且无剩余字节。
+            let mut layer = 34_u16.to_le_bytes().to_vec();
+            layer.extend(encoded("注记"));
+            layer.extend(encoded(""));
+            layer.extend(0xFFFF_u16.to_le_bytes());
+            layer.extend(0_u16.to_le_bytes());
+            layer.extend(0_u16.to_le_bytes());
+            layer.extend([0_u8; 16]); // 数据源：空标记
+            layer.extend([0_u8; 16]); // 渲染器：空标记
+            layer.extend([0x5A; 16]); // GUID
+            let mut bytes = 11_u16.to_le_bytes().to_vec();
+            bytes.extend(3_i32.to_le_bytes());
+            bytes.extend(0xFFFF_u16.to_le_bytes());
+            bytes.extend(mxd2qgz::feature_layer::FEATURE_LAYER_CLASS_ID);
+            bytes.extend(32_u32.to_le_bytes());
+            bytes.extend(&layer);
+            bytes
+        }
+        ReaderKind::GroupLayerPrefix10_1 => {
+            // 版本 4：名称 + short ×3 + double ×2 + 子图层计数 0 + 可见性
+            // 0xFFFF + 空标记嵌套对象（版本 >2）+ >=4 的 double → 版本 <5 无
+            // ExtensionHelper，尾段停止点恰在样本末尾。
+            let mut bytes = 4_u16.to_le_bytes().to_vec();
+            bytes.extend(encoded("组"));
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(2_u16.to_le_bytes());
+            bytes.extend(3_u16.to_le_bytes());
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend(2.0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes()); // 子图层计数 0
+            bytes.extend(0xFFFF_u16.to_le_bytes()); // 可见性 VARIANT_TRUE
+            bytes.extend([0_u8; 16]); // 嵌套对象：空标记
+            bytes.extend(9.0_f64.to_le_bytes()); // >=4 的 double
+            bytes
+        }
+        ReaderKind::CompositeGraphicsPrefix10_1 => {
+            // 版本 6：元素组计数 0 + 名称 + short ×3 + double ×2 + int32 ×3 +
+            // 空标记嵌套对象 + 版本 >1 的 double+int32 + 子图层计数 0 → 尾段
+            // 停止点恰在样本末尾。
+            let mut bytes = 6_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes()); // 元素组计数 0
+            bytes.extend(encoded("G"));
+            bytes.extend(0xffff_u16.to_le_bytes());
+            bytes.extend(0xffff_u16.to_le_bytes());
+            bytes.extend(0_u16.to_le_bytes());
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(3_i32.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend([0_u8; 16]); // 嵌套对象：空标记
+            bytes.extend(0_f64.to_le_bytes()); // 版本 >1：double
+            bytes.extend(0_i32.to_le_bytes()); // 版本 >1：int32
+            bytes.extend(0_i32.to_le_bytes()); // 子图层计数 0
+            bytes
+        }
+        ReaderKind::Envelope10_1 => {
+            // 版本 3：4 double + int32 0（无 Z/M 追加段）+ 空标记空间参考。
+            let mut bytes = 3_u16.to_le_bytes().to_vec();
+            for value in [1.0_f64, 2.0, 3.0, 4.0] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend([0_u8; 16]); // 空间参考：空标记
+            bytes
+        }
         ReaderKind::ObjectHeader10_1 | ReaderKind::ObjectHeader10_8 => {
             let mut bytes = vec![0xa5_u8; 16];
             bytes.extend(7_u32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::ObjectEntry10_1 => {
+            let mut bytes = vec![0xa5_u8; 16];
+            bytes.extend(7_u32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::SimpleRendererBody10_1 => {
+            // 版本 1 最小体：三槽位空标记 + short + 双空串 + int32（版本 ≤2
+            // 无 RotationRenderer/SizeRenderer 尾段）。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([0_u8; 16]); // ISymbol 槽：空标记
+            bytes.extend([0_u8; 16]); // ILegendGroup 槽：空标记
+            bytes.extend([0_u8; 16]); // ILegendItem 槽：空标记
+            bytes.extend(0_i16.to_le_bytes());
+            bytes.extend(encoded(""));
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(encoded(""));
+            bytes
+        }
+        ReaderKind::ElementCollectionBody10_1 => {
+            // 版本 4 + 计数 0（样本 FDO 槽位键 86 的 6 字节形态）。
+            let mut bytes = 4_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::FeatureDatasetNameBody10_1 => {
+            // 版本 1 + 四空串 + 标志 0 + IWorkspaceName 槽的 WorkspaceName 新
+            // 对象（头 + 版本 1 体：三空串 + 空 IPropertySet + 标志 0 + int32）。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            for _ in 0..4 {
+                bytes.extend(encoded(""));
+            }
+            bytes.push(0); // 标志 0：无工厂 CLSID 段
+            bytes.extend(mxd2qgz::feature_layer::WORKSPACE_NAME_CLASS_ID);
+            bytes.extend(60_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes()); // WS 版本
+            for _ in 0..3 {
+                bytes.extend(encoded(""));
+            }
+            bytes.extend([0_u8; 16]); // IPropertySet：空标记
+            bytes.push(0); // 工厂标志 0
+            bytes.extend(0_i32.to_le_bytes()); // 尾随 int32
+            bytes
+        }
+        ReaderKind::TopologyNameBody10_1 => {
+            // 版本 1 + 两空串 + IDatasetName 槽空标记。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(encoded(""));
+            bytes.extend(encoded(""));
+            bytes.extend([0_u8; 16]);
+            bytes
+        }
+        ReaderKind::FdoLegacyPrefix10_1 => {
+            // 版本 0：旧加载器字段 1-11（版本 ≥2/≥3 的字段无门），四个接口槽
+            // 均空标记，收尾即旧体完整终结。
+            let mut bytes = 0_u16.to_le_bytes().to_vec();
+            bytes.extend(encoded("")); // String
+            bytes.extend(0_i16.to_le_bytes());
+            bytes.extend(0_i16.to_le_bytes());
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i16.to_le_bytes());
+            for _ in 0..4 {
+                bytes.extend([0_u8; 16]); // ILayer/ISR/IEC2/IName 槽：空标记
+            }
+            bytes
+        }
+        ReaderKind::AoiBookmark10_1 => {
+            // 版本 1 + 空 IEnvelope + 空名称。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([0_u8; 16]);
+            bytes.extend(encoded(""));
+            bytes
+        }
+        ReaderKind::FeatureBookmark10_1 => {
+            // 版本 1 + int32 + 空 IName + 名称。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend([0_u8; 16]);
+            bytes.extend(encoded(""));
+            bytes
+        }
+        ReaderKind::LegendPrefix10_1 => {
+            // Legend 版本 1 + 共同前缀版本 1（版本 short + 空名称 + 关联地图
+            // 空标记）：ILegendFormat 空标记 + 空标题 + 版本 1 旧遗留 double
+            // ×2 + short ×4 + ILegendItem 计数 0；版本 <3/4/5 的尾段无门。
+            let mut bytes = 1_u16.to_le_bytes().to_vec(); // Legend 版本
+            bytes.extend(1_u16.to_le_bytes()); // 共同前缀版本
+            bytes.extend(encoded("")); // 名称
+            bytes.extend([0_u8; 16]); // 关联地图：空标记
+            bytes.extend([0_u8; 16]); // ILegendFormat：空标记
+            bytes.extend(encoded("")); // 标题
+            bytes.extend(0_f64.to_le_bytes()); // 版本 1 旧遗留段
+            bytes.extend(0_f64.to_le_bytes());
+            for _ in 0..4 {
+                bytes.extend(0_u16.to_le_bytes()); // short ×3 + 集合接口 short
+            }
+            bytes.extend(0_i32.to_le_bytes()); // ILegendItem 计数 0
             bytes
         }
         ReaderKind::VariantString10_8 => value_bytes(8, &bstr_payload_bytes("地图")),
@@ -160,8 +422,77 @@ fn try_read(kind: ReaderKind, reader: &mut Reader<'_>) -> io::Result<()> {
         ReaderKind::MapsRoot10_8 => read_root_prefix_10_8(reader, 16).map(|_| ()),
         ReaderKind::MapsRoot10_1 => read_root_prefix_10_1(reader, 16).map(|_| ()),
         ReaderKind::MapPrefix10_1 => read_map_prefix_10_1(reader, 1024).map(|_| ()),
+        ReaderKind::MapSuffix10_1 => {
+            read_map_suffix_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
+        }
+        ReaderKind::LayerList10_1 => {
+            read_layer_list_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
+        }
+        ReaderKind::FeatureLayerPrefix10_1 => {
+            read_feature_layer_prefix_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
+        }
+        ReaderKind::FdoGraphicsLayerPrefix10_1 => {
+            mxd2qgz::fdo_graphics_layer::read_fdo_graphics_layer_prefix_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+            )
+            .map(|_| ())
+        }
+        ReaderKind::GroupLayerPrefix10_1 => {
+            read_group_layer_prefix_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
+        }
+        ReaderKind::CompositeGraphicsPrefix10_1 => {
+            read_composite_graphics_layer_prefix_10_1(reader, 1024, &mut RefTable10_1::new())
+                .map(|_| ())
+        }
+        ReaderKind::Envelope10_1 => {
+            read_envelope_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
+        }
         ReaderKind::ObjectHeader10_1 => read_header_10_1(reader).map(|_| ()),
         ReaderKind::ObjectHeader10_8 => read_header_10_8(reader).map(|_| ()),
+        // 条目分类在空表上进行：完整输入（新键）会被登记，截断前缀的失败
+        // 路径不得修改登记表（该性质由 object_refs 单元测试单独断言）。
+        ReaderKind::ObjectEntry10_1 => {
+            read_object_entry_10_1(reader, &mut RefTable10_1::new()).map(|_| ())
+        }
+        ReaderKind::SimpleRendererBody10_1 => {
+            mxd2qgz::feature_layer_tail::read_simple_renderer_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                35,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::ElementCollectionBody10_1 => {
+            mxd2qgz::element_collection::read_element_collection_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+            )
+            .map(|_| ())
+        }
+        ReaderKind::FeatureDatasetNameBody10_1 => {
+            read_feature_dataset_name_body_10_1(reader, 1024, &mut RefTable10_1::new(), 59)
+                .map(|_| ())
+        }
+        ReaderKind::TopologyNameBody10_1 => {
+            read_topology_name_body_10_1(reader, 1024, &mut RefTable10_1::new(), 60).map(|_| ())
+        }
+        ReaderKind::FdoLegacyPrefix10_1 => {
+            read_fdo_graphics_layer_legacy_prefix_10_1(reader, 1024, &mut RefTable10_1::new())
+                .map(|_| ())
+        }
+        ReaderKind::AoiBookmark10_1 => {
+            read_aoi_bookmark_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
+        }
+        ReaderKind::FeatureBookmark10_1 => {
+            read_feature_bookmark_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
+        }
+        ReaderKind::LegendPrefix10_1 => {
+            read_legend_prefix_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
+        }
         ReaderKind::VariantString10_8 | ReaderKind::VariantFixed10_8 => {
             read_value_10_8(reader, u32::MAX).map(|_| ())
         }
@@ -279,6 +610,52 @@ fn non_eof_failures_leave_the_cursor_local_and_repeatable() {
             value_bytes(13, &[1, 2, 3, 4]),
             ErrorKind::Unsupported,
             "Variant 对象分支",
+        ),
+        (
+            ReaderKind::LayerList10_1,
+            i32::MAX.to_le_bytes().to_vec(),
+            ErrorKind::InvalidData,
+            "图层列表计数超限",
+        ),
+        (
+            ReaderKind::LayerList10_1,
+            (-1_i32).to_le_bytes().to_vec(),
+            ErrorKind::InvalidData,
+            "图层列表负计数",
+        ),
+        (
+            ReaderKind::LayerList10_1,
+            [
+                1_i32.to_le_bytes().as_slice(),
+                4_u16.to_le_bytes().as_slice(),
+            ]
+            .concat(),
+            ErrorKind::InvalidData,
+            "图层列表非法标志",
+        ),
+        (
+            ReaderKind::FeatureLayerPrefix10_1,
+            35_u16.to_le_bytes().to_vec(),
+            ErrorKind::InvalidData,
+            "FeatureLayer 版本超限",
+        ),
+        (
+            ReaderKind::Envelope10_1,
+            4_u16.to_le_bytes().to_vec(),
+            ErrorKind::InvalidData,
+            "Envelope 版本超限",
+        ),
+        (
+            ReaderKind::GroupLayerPrefix10_1,
+            13_u16.to_le_bytes().to_vec(),
+            ErrorKind::InvalidData,
+            "GroupLayer 版本超限",
+        ),
+        (
+            ReaderKind::CompositeGraphicsPrefix10_1,
+            7_u16.to_le_bytes().to_vec(),
+            ErrorKind::InvalidData,
+            "CGL 版本超限",
         ),
     ];
     for (kind, bytes, expected, label) in cases {

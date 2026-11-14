@@ -85,7 +85,7 @@
 | 167c5ea3-af20-11d1-8817-080009ec732a | LegendClass | Layer.dll | 样本候选 269 次；ecfg | 候选的 |
 | a2baae2d-969b-11d2-ae77-080009ec732a | FieldInfo | Layer.dll | 样本候选 204 次；ecfg | 候选的 |
 | ce8f3972-e9be-11d1-a232-080009b6f22b | ElementCollection | Layer.dll | 样本候选 12 次；ecfg；Layer.dll 字节命中 | 确定的 |
-| 34b2ef83-f4ac-11d1-a245-080009b6f22b | FDOGraphicsLayer | AnnoLayer.dll | 样本候选 @0x27a 键 31；ecfg | 候选的 |
+| 34b2ef83-f4ac-11d1-a245-080009b6f22b | FDOGraphicsLayer | AnnoLayer.dll | 样本头 @0x27a 键 31；ecfg；AnnoLayer GetClassID `0x6b195e60` 写出（第六轮） | 确定的 |
 | 2a626700-1dd2-11b2-bf51-08002022f573 | ProjectedCoordinateSystem | Geometry.dll | 样本 CRS 对象头 @0x30 键 30；ecfg；MappingCore/PageLayout 字节命中 | 确定的 |
 | 198846d0-ca42-11d1-aa7c-00c04fa33a15 | FeatureClassName | GdbCore.dll | 样本 @0x2f6 键 33（FeatureLayer 体内嵌）；ecfg；GdbCore/GdbCoreLib/MxTools 字节命中 | 确定的 |
 | 5a350011-e371-11d1-aa82-00c04fa33a15 | WorkspaceName | GdbCore.dll | 样本 @0x370 键 34；ecfg | 确定的 |
@@ -303,7 +303,7 @@ FeatureLayer.dll `0x6f6b2100`（RTTI `.?AVCompositeGraphicsLayer@@` → COL `0x6
 
 `0x6f6e9940` 字段序（接头部段）：数据源段 = `FUN_6f6e94e0`（内含 `LoadObject(DAT_6f7aaf28={4BA33331-…} IDatasetName 候选)` 装入 FeatureClassName 至 `+0x290` 并对名称做 **`ConvertToFullPath` 相对路径展开**）→ `LoadObject(DAT_6f7a98cc={40A9E884-…} IName 候选)` 装入工作空间名称对象 → **原样 16 字节 GUID → +0x144** → `String::Read(+0x154)` → double +0x158、double +0x160 → short +0x168 → **int32 计数 + 循环 `LoadObject(DAT_6f7ac2a4={3036D35D-…})`** → `LoadObject(DAT_6f7aaf98={20CD40B0-…})` → String +0x1a8、String +0x184、long +0x188 → 后续为渲染器/标注/字段信息等大量版本分支（`featurelayer_load.c` 162 行以后，未逐项展开）。
 
-样本首 FeatureLayer（键 32）对位：FeatureClassName 体 `0x30a..0x370` = `02 00` + String（长度 32，`0x30e`，字节与图层名同文）+ 0x330..0x370 字段；WorkspaceName 体 `0x384..0x3d6` = `01 00`（版本 1）+ String「..\22.界址点」（长度 20，`0x386`，敏感路径公开前脱敏）+ int32 `2`（`0x39e`）+ String「Shapefile Data」（长度 30，`0x3a4`）+ 16 字节零；**+0x144 原样 GUID = `{6ADB9601-5CA0-11D1-AA81-00C04FA33A15}`（`0x3d6`）**——与 WorkspaceName CLSID `5A350011-…AA82` 同族（`aa81` 对 `aa82`），候选为数据源类型/工厂标识，语义未定性；其后 `15 00 00 00`（`0x3e6`）与 SimpleRenderer 键 35 @`0x3ed`（体首版本 3，内嵌 SimpleMarkerSymbol 键 36 @`0x403`）衔接。GdbCore 反编译 `0x709a9c90`（short≤3 + int32 + String + String + int32 + int32 + 版本分支 String ×2）与 709a9000（short≤2 + int32 长度 + 原样字节块 + `LoadObject(DAT_70ac9080)` + ver>1 String/int32）分别候选为 WorkspaceName/DatasetName 家族的 Load，但字段序与样本 WorkspaceName 体（ver=1 无首个 int32）不完全对位，归属开放。
+样本首 FeatureLayer（键 32）对位：FeatureClassName 体 `0x30a..0x370` = `02 00` + String（长度 32，`0x30e`，字节与图层名同文）+ 0x330..0x370 字段；WorkspaceName 体 `0x384..0x3d6` = `01 00`（版本 1）+ String「..\22.界址点」（长度 20，`0x386`，敏感路径公开前脱敏）+ int32 `2`（`0x39e`）+ String「Shapefile Data」（长度 30，`0x3a4`）+ 16 字节零；**+0x144 原样 GUID = `{6ADB9601-5CA0-11D1-AA81-00C04FA33A15}`（`0x3d6`）**——与 WorkspaceName CLSID `5A350011-…AA82` 同族（`aa81` 对 `aa82`），候选为数据源类型/工厂标识，语义未定性；其后 `15 00 00 00`（`0x3e6`）与 SimpleRenderer 键 35 @`0x3ed`（体首版本 3，内嵌 SimpleMarkerSymbol 键 36 @`0x403`）衔接。[第六轮更正：此 16 字节实为 WorkspaceName 体第 ⑦ 步读取的工作空间工厂 CLSID `{A06ADB96-…}`（ShapefileWorkspaceFactory），位于 `0x3d7..0x3e7`；「其后 7 字节」= 工厂 CLSID 末字节 + WS 尾随 int32 + FCN 版本 >1 选择子。真正的 +0x144 GUID 在渲染器槽位之后，见第六轮节。]GdbCore 反编译 `0x709a9c90`（short≤3 + int32 + String + String + int32 + int32 + 版本分支 String ×2）与 709a9000（short≤2 + int32 长度 + 原样字节块 + `LoadObject(DAT_70ac9080)` + ver>1 String/int32）分别候选为 WorkspaceName/DatasetName 家族的 Load，但字段序与样本 WorkspaceName 体（ver=1 无首个 int32）不完全对位，归属开放。[第六轮更正：两候选归属作废，FCN/WS 的 Load 已按 GetClassID 锚定重定位为 `0x709b5080`/`0x70a27950`，见第六轮节。]
 
 ## 证据与复现
 
@@ -327,3 +327,265 @@ FeatureLayer.dll `0x6f6b2100`（RTTI `.?AVCompositeGraphicsLayer@@` → COL `0x6
 12. （2026-11-14）Envelope 对象体布局为样本侧观察（25/25 一致），Geometry.dll 的 Envelope Load/Save 本体未反编译；第 4 段后的 int32 0 语义未定性。两个 Envelope 由 FeatureLayer::Load 的哪个 LoadObject 装入未闭合；FeatureLayer 头部段（反编译）与样本中段（渲染器/标注对象序列）的逐字节对位未完成。
 13. （2026-11-14 第四轮）`{FE3115E9-…}`/`{EE53528B-…}` 两循环（及集合 QI `{3036D35F-…}`）的实现类不在已扫描的 8 个 10.1 DLL 数据段中，元素类语义开放；两循环在样本中的流内定位与计数（疑似 0）未逐字节闭合。FeatureLayer 键 1619..2101 簇的归属（候选：键 1555 体内 `3036D35D` 计数循环，计数候选 50 @`0x187ce`）未闭合。
 14. （2026-11-14 第四轮）图层列表写侧标志 1（SaveObject 路径）的触发状态未逐分支定性；`FUN_79410040` 子图层枚举接口与 `FUN_7940fe80/79410140` 登记的槽位语义未逐项定性；FDOGraphicsLayer::Load 本体（AnnoLayer.dll）未反编译，其体内字段（`0b 00 / 03 00 00 00 / ff ff`）语义按字节观察。Map::Save 尾段（transformations 循环之后）未逐项展开。`+0x144` GUID `{6ADB9601-…}` 语义未定性。
+
+## MapSurround/书签循环接口身份、注记子图层簇修正与样本尾部（2026-11-14 第五轮）
+
+对应 TODO 开放的「`FE3115E9`/`EE53528B` 两循环与键 1619..2101 簇归属」及 /Maps 尾部值语义。
+证据分三路：① 10.1 类型库名称解析沿用「Version 流对象接口 GUID 语义考证」节的 wine
+`LoadTypeLibEx` dump（`/tmp/mxd-arcgis101-guiddocs/wine/dump*.txt`，全部 79 个 .olb，本轮未重新
+解析，仅检索既有输出）；② 完整类表 `esri.clsid.xml`（`/tmp/r3/ecfg/x/`，10608 条 progID）用于
+样本字节逐头归名；③ 本机 pyghidra（Ghidra 12.2 + JDK 25）对 ArcMap.exe 保存函数写点的局部
+反汇编（`/tmp/r5/arcmap_maps_region.txt`，项目 `/tmp/r5/ghproj_arcmap`，未入库）。样本
+`/tmp/r3-maps.bin`（SHA-256 `9852c0e2…8129b49`）偏移为 /Maps 流内偏移。全部为静态观察，
+未运行 ArcMap，未人工验证。类型库名称↔GUID 绑定为文件内静态数据（与上轮同置信度：确认），
+「接口在某字段中的语义角色」为反编译+字节互证，逐条标注。
+
+### 开放接口身份一次闭合（类型库 typekind=3，证据：确认（类型库）；字段角色：反编译+样本）
+
+| GUID | 类型库名称 | 在字段序中的角色（标注） |
+| --- | --- | --- |
+| `FE3115E9-ED6C-11D0-8683-0000F8751720` | **IMapSurround** | Map::Load 第 5 步循环请求 IID：地图装饰物（图例/比例尺/指北针等）集合；Save 侧 `+0x130/+0x12c` 数组（第四轮）即 MapSurround 列表 |
+| `EE53528B-41C9-11D1-880A-080009EC732A` | **ISpatialBookmark** | 第 9 步循环请求 IID：空间书签集合（`IMapBookmarks`=`EE53528F`） |
+| `3036D35F-EDE5-11D0-87FE-080009EC732A` | **IFeatureBookmark** | 第 9 步逐项 QI/入集（`FUN_7941c760`+`DAT_79488d18`）的目标接口 |
+| `3036D35D-EDE5-11D0-87FE-080009EC732A` | **IHyperlink** | FeatureLayer::Load 计数循环（第三轮 IID 表 `DAT_6f7ac2a4`） |
+| `1B077914-38C5-11D0-92D2-00805F7C28B0` | **IEnvelope**（非 IGeometry） | Map::Load 第 8 步与 FeatureLayer ver≥8/≥0xe 的 LoadObject；样本内对应 Envelope 类对象头 |
+| `FFC6B179-E3EC-11D3-A096-00C04F6BC626` | **IStandaloneTable** | 第 12 步 ≥0xb 计数循环（`DAT_79488300`）：独立表集合（`ITableCollection`=`7D931EAB`） |
+| `9273BB60-C611-11D2-BD08-0000F875BCCE` | **IGeoTransformation** | 第 13 步链 0xc/0xd/>0xd 循环（`DAT_79487e40`）：坐标转换对象 |
+| `1C352F3F-298E-11D3-9F4F-00C04F6BC619` | **IIlluminationProps** | 尾部 ver≥4 LoadObject（`DAT_79487e60`）；样本流内对象 coclass 为 `{1C352F40-298E-11D3-9F4F-00C04F6BC619}`（esri.clsid 名 IlluminationProps），键 2178 @`0x24fb2` |
+| `8C439003-14EC-11D2-A27E-080009B6F22B` | **IAnnotateMap** | ver 0x13..0x16 与 ≥0x13 LoadObject（`DAT_79488470`）：标注引擎对象 |
+| `4BA33331-D55F-11D1-8882-0000F877762D` | **IName** | ver<0xb 计数循环（`DAT_79482c08`）与 FeatureLayer 数据源段（`DAT_6f7aaf28`），修正第三轮「IDatasetName 候选」 |
+| `40A9E884-5533-11D0-98BE-00805F7CED21` | **IFeatureRenderer** | FeatureLayer 数据源段后 LoadObject（`DAT_6f7a98cc`），修正「IName 候选」 |
+| `40A9E885-5533-11D0-98BE-00805F7CED21` | **IFeatureLayer** | Map ≥0x22 分支（`DAT_79487fa0`） |
+| `E4240307-DD41-11D2-B868-00600802E603` | **IBorder** | 函数尾 LoadObject（`DAT_79487fc0`） |
+| `E4240309-DD41-11D2-B868-00600802E603` | **IBackground** | >0xf 分支（`DAT_79487fd0`） |
+| `20CD40B0-8F3D-11D0-8590-0800091A2A72` | **IColor** | FeatureLayer 计数循环后 LoadObject（`DAT_6f7aaf98`） |
+| `311C2EE2-DA65-11D2-8A54-000000000000` | **IRelationshipClassName** | FeatureLayer ver>6 计数循环（`DAT_6f7adc24`） |
+| `19F85377-1387-11D3-B89C-00600802E603` | **IDisplayFilter** | FeatureLayer ver≥2 |
+| `A62B9EC2-5C52-4B98-B116-5EA341D4AF6D` | **IDisplayExpressionProperties** | FeatureLayer ver≥0x19；样本内实现类 DisplayExpressionProperties（esri.clsid 名） |
+| `F6CBA4A3-BC48-47BC-9F15-2A561B9E6C71` | **ITimeReference** | FeatureLayer ver≥0x1d |
+| `BD724B95-018F-4367-9883-9560D92293A7` | **ITimeExtent** | FeatureLayer ver≥0x1e |
+| `E720618B-99A9-46D7-AA6B-507898E1EA90` | **IHotLinkExpressionProperties** | FeatureLayer ver==0x1f 与 >0x20 |
+| `34C20002-4D3C-11D0-92D8-00805F7C28B0` | **ILayer** | `DAT_79485a18`/CGL 子图层循环，候选转确认 |
+
+第 5 步＝MapSurround 集合循环、第 9 步＝空间书签集合循环（含 IFeatureBookmark 特化入集）
+由此闭合到接口层；**两循环元素的具体 coclass 由流内 16 字节类标识决定，样本未见非空实例**
+（样本定位仍开放，见下），元素类语义的最终定性需含书签/装饰物的样本。
+
+### 键 1619..2101 簇归属修正（证据：确定的；修正第四轮两处误读）
+
+- **「计数候选 50 @`0x187ce`」系误读**：该 4 字节是注记类名字符串 `"JZD1 注记 2"` 的 UTF-16
+  字符 `'2'`（`32 00`）+ 终止符（`00 00`），非循环计数。
+- 簇实为 **CGL-1553（`0x16fba`）子图层循环的注记类条目**，条目模式＝
+  `[String 注记类名][FeatureLayer 完整体]`：字符串形如 `"JZD1 注记 2"`…`"JZD1 注记 10"`
+  （String::Read 布局，cb=20/22 等可变），紧跟 FeatureLayer 对象头。观测 9 个 FeatureLayer 头：
+  键 1555（`0x1706e`，首条目，名 `"JZD1"`）、1619（`0x187d2`）、1676、1734、1792、1875、1953、
+  2024、2101（`0x23508`），键距 57–58；另有一个对键 1792 的 **FeatureLayer 回引头** @`0x1dcba`
+  （20 字节无体，位于某元素体内，属写侧「同对象复引」实例）。
+- 每单元体构成（逐头归名，esri.clsid.xml 全表）：FeatureClassName+WorkspaceName（数据源）、
+  SimpleRenderer+符号族（MultiLayerMarkerSymbol `7914E5FF`、CharacterMarkerSymbol `7914E600`、
+  SimpleFill/SimpleLine/SimpleMarker、RgbColor）、OLE StdFont、LegendGroup+LegendClass（内含对
+  既有符号键的回引）、FieldInfo 数组（含 NumericFormat 子对象）、
+  AnnotateLayerPropertiesCollection→LabelEngineLayerProperties→TextSymbol→BasicOverposterLayerProperties
+  →LineLabelPosition→LineLabelPlacementPriorities→PointPlacementPriorities→
+  AnnotationVBScriptEngine→Envelope→FeatureIDSet→EditTemplate（`{B9357037-34C7-…}`，
+  esri.clsid 名 EditTemplate，体内 SimpleMarkerSymbol/RgbColor）→Envelope（对 Map PCS 键 30 的
+  回引或内嵌 PCS）→UID→DisplayExpressionProperties（或 ElementCollection `{CE8F3972}`）→
+  ElementCollection 元素集合（TextElement+TextSymbol+SimpleTextPath 布局字节+Polyline 引线，
+  Polyline=`{30707210-…}`，与 Envelope `{30707212-…}` 相邻异类， Polyline 体含点坐标 double 对，
+  内含对 PCS 键 30 的回引）。
+- 簇后段（`0x24fb2` 起）：IlluminationProps（`{1C352F40}`，键 2178）→ NADCONTransformation
+  （键 2179 + 对 2179 的回引）→ BasicOverposterProperties（键 2180）→ RgbColor（2181）→
+  Envelope（2182，PCS 回引 30）→ Envelope（2183，PCS 回引 30）→ 纯标量区（`0x25396..0x25569`，
+  无任何对象头）→ 尾 4 字节。**这些对象与 Map::Load 后继步骤（第 5 步 MapSurround 计数、
+  WKSEnvelope、第 8 步 IEnvelope、第 9 步书签等）的逐字节对位仍未闭合**；候选包括 CGL 体尾
+  （`DAT_6f7aa48c`/`DAT_6f7aa4ec` 装载）与 Map::Load 第 8 步（Envelope-2182/2183 之一为
+  IEnvelope 候选）。样本仅 1 个数据框、无书签/装饰物，第 5/9 步计数（候选 0）未验证。
+
+### /Maps 尾部 4 字节（写侧指令级闭合）
+
+ArcMap.exe 保存函数 `0x4699cd..0x4699f1`：`LEA EDX,[EBP-0x14]; PUSH EDX; PUSH EAX(流对象);
+call [vtbl+0x54]` → `MOVSX ECX, word [EBP-0x14]` → `CMP ECX,-1` → `SETZ DL` →
+`AfStreamWrite(流, &flag, 4)`（int 变体重载 IAT `0x5411d0`）。SystemCore `+0x54`
+（`0x7ffd0550`）实际为 `EnsureCapacity(this, select_word, count)`：恒返 0、不写输出参数
+（汇编 `/tmp/r5/sc_work/asm_report.json`）；故 `MOVSX` 读到的 `-1` 来自栈残留（静态推断）。
+读侧消费已闭合：打开入口把 /Version 的 4 字节计数传 `+0x54(-1, v)` 作读表容量提示
+（`max(17, v/10)` 桶），/Maps 尾部 4 字节同构。样本 /Maps 尾 4 字节 @`0x25569` = `01 00 00 00`。
+详见 [对象体记录](arcmap-10.1-object-body.md#maps-尾部-4-字节指令级闭合对既有结论的精化)。
+
+### 本轮方法与身份补充
+
+- 本轮新提取 `Map.dll.6BF03936_8AC4_4632_8FB2_A6A34A19655A` 至
+  `temp/arcgis101-bin/mapdll/`：1242112 字节，SHA-256 `1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8`
+  （与第四轮记录一致），pefile 读 PE x86、ImageBase `0x793a0000`、VS_FIXEDFILEINFO
+  `10.1.0.3035`。本轮 Map.dll 本体未新增反编译（两循环接口身份来自类型库、循环代码沿用
+  `/tmp/r3/map_load_real.c` 既有产物）；后续 Map::Save 尾段展开可直接使用该文件。
+
+## 未解决事项（第五轮新增）
+
+1. 两循环在样本中的流内定位与计数：CGL 体尾、`0x25340` 后纯标量区（~467 字节）与
+   Map::Load 第 5–13 步的对位未闭合；第 10 步嵌套对象（ObjectStream `+0x44`）在样本尾部
+   未定位（未见 16 字节零头或类头）。
+2. 第 5 步（MapSurround）与第 9 步（书签）元素的 coclass 集合：需含书签/装饰物的 MXD 样本
+   或写方向取证；样本计数疑似 0 未验证。
+3. CGL-1553 子图层条目的尾字段（`short×3+double×2+int×2+LoadObject+double`，CGL::Load
+   `0x6f6b2100` 已有）与单元 FL 体结束边界的逐字节对位；子图层计数的准确值与流内位置
+   （`0x17052` 值 1 与 `0x17056` 值 10 二解，未裁决）。
+4. `0x24fb2` 起尾段对象（IlluminationProps/NADCON/BasicOverposter/Envelope×2）的宿主
+   （CGL 尾 vs Map::Load 步骤）未定性；`DAT_6f7aa48c`/`DAT_6f7aa4ec` 请求 IID 的类型库名称
+   未解码。
+5. TextSymbol 体内 4 处 `{SimpleTextPath 布局}`（键位恒 0，无键）的持久化机制（非 ObjectStream
+   键路径的内嵌对象候选）未展开。
+6. 全部结论为静态观察；ArcMap 10.1 与 QGIS 的人工打开与目视核对均未进行，不声称已验证。
+
+## FDOGraphicsLayer::Load 闭合、FCN/WorkspaceName 体闭合与 CGL 子图层计数裁决（2026-11-14 第六轮）
+
+对应 TODO 开放项「FDOGraphicsLayer 体（AnnoLayer.dll 未反编译）与 FeatureLayer 中段
+（含 WorkspaceName 定位）」及第五轮未解决事项 3（CGL 子图层计数二解）。证据分三路：
+① AnnoLayer.dll 反编译（本机 pyghidra，Ghidra 12.2 + JDK 25，项目 `/tmp/r3/ghproj_anno`）；
+② GdbCore.dll 反编译（同环境，项目 `/tmp/r3/ghproj_gdbcore`）；③ 样本字节对照（当前
+导出 `temp/r6-maps.bin`，152941 字节，SHA-256 `fc0149f1cdbd4abb893610c0b442382ea0cc4c191c434173113db26b01aeacfe`；
+与第四轮研究副本在 CGL 区域外有字符串差异，本轮全部偏移按当前导出核对）。全部为静态
+观察，未运行 ArcMap，未人工验证。
+
+### 文件身份（本轮新提取/复核）
+
+| 文件 | 来源 | SHA-256 | 版本 |
+| --- | --- | --- | --- |
+| AnnoLayer.dll | Setup1.cab 条目 `AnnoLayer.dll.6BF03936_…`（251392 字节） | `b487f3e0dc0e70dbc4b75f72eb6dcd8d5521eb422dbea6e3b2e201489a2d33a5` | pefile FileVersion 10.1.0.3035，ImageBase 0x6b180000 |
+| GdbCore.dll | Setup1.cab 条目 `GdbCore.dll.FA783766_…`（2836992 字节） | `ba5d8f5d2a729a414bc11735a90454aca04cfda980538c96d9d69301c39ca1c4` | pefile FileVersion 10.1.0.3035，ImageBase 0x708d0000 |
+
+### FDOGraphicsLayer::Load 定位与字段序（证据：确定的）
+
+定位链（修正 `/tmp/r3/anno_step2.py` 的 COL/虚表换算错误）：RTTI `.?AVFDOGraphicsLayer@@`
+（TD `0x6b1b56e0`）→ 36 个 COL → 35 个虚表；其中 COL `0x6b1adb30`（this-adjustor 0x54）
+的虚表 `0x6b1ab984`：槽 +0x0c = GetClassID `0x6b195e60`（写出 CLSID `{34B2EF83-…}`，与
+esri.clsid 声明及样本 `/Maps:0x27a` 头三方互证，类清单该行升级为「确定的」）、
+**+0x14 = Load `0x6b1955a0`**、+0x18 = Save `0x6b195b90`。全 DLL 仅有的两处 AfStreamRead
+调用（`0x6b19847c`/`0x6b198639`）都在探测函数 `0x6b198420` 内；Load 自身读流全部经
+IAT 槽 `0x6b1aa110`（short 变体）/`0x6b1aa118`（int32 变体）。
+
+Load `0x6b1955a0` 字段序（汇编核对，样本版本 11）：
+
+| # | 字段 | 版本门 | 证据/样本 |
+| --- | --- | --- | --- |
+| 1 | int16 版本 | 汇编 `CMP AX,0xb; JG`（**有符号**），>11 拒绝 | 样本 11 @`0x28e` |
+| 1a | 版本 <4 → 旧加载器 `FUN_6b197dc0`（未展开）；版本 ==4 → 探测 `FUN_6b198420`（读 16 字节 GUID 比对本类 CLSID/`DAT_6b1ac100`，经 IStream::Seek 复位，未展开），探测真 → 旧加载器 + String::Read，假 → 落入主分支 | | |
+| 2 | int32 → this+0xe8 | 主分支（5..=11） | 样本 3 @`0x290` |
+| 3 | int16 → this+0xe0；非 0 时对已装图层调 `FUN_6b196140` 接线（不读流） | | 样本 0xFFFF @`0x294` |
+| 4 | LoadObject(**ILayer** `{34C20002-…}`) → this+0xec：关联要素图层 | | 样本 FeatureLayer 键 32，头 @`0x296`，体 `0x2aa..0x1622` |
+| 5 | LoadObject(**IElementCollection2** `{B2BFC403-6B4C-4490-8878-EA62C4F49720}`) → this+0x11c | | 样本 ElementCollection 键 86，头 @`0x1608`，体 = `04 00`+计数 0（6 字节，Layer.dll 未反编译，体布局为样本观察） |
+| 6 | 委派加载：this+0xbc 接口虚表 +0x14 的 Load(stream)——**无对象头的内嵌子对象体** | | 样本 `0x1622..0x2cc7` 按 FeatureLayer 字段序逐字段吻合：short 34、名称「龙安镇人民政府工作底图用界址点注记」（长度 36）、第二名称「文件地理数据库要素类」（长度 22）、short ×3 `ff ff/00 00/00 00`、LoadObject → FgdbFeatureClassName 键 87 @`0x166c`——即注记图层内嵌的第二个 FeatureLayer 体；C++ 类身份未闭合（构造未展开） |
+| 7 | 版本 <6：写默认值（this+0x130←2、this+0x1b0←0）+ 两个整理调用后**提前返回** | | |
+| 8 | int32 → this+0x130 | ≥6 | 样本 1 @`0x2c01` |
+| 9 | int16 → this+0x1a8 | ≥6 | 样本 0xFFFF @`0x2c05` |
+| 9a | `FUN_6b195a80`：int32 计数 + 循环 [String::Read + int16 + double ×2] | 仅 6/7 | 样本 11 不走 |
+| 10 | int32 → this+0x1b0 | ≥6 | 样本 0 @`0x2c07` |
+| 11 | LoadObject(**IColor** `{20CD40B0-…}`)、LoadObject(IColor)、LoadObject(**ISymbolCollection** `{0E5D8C65-…}`) | ≥6 | 样本 RgbColor 154 @`0x2c0b`、RgbColor 155 @`0x2c3e`、SymbolCollection 156 @`0x2c71`（RgbColor 体 31 字节版本 1 + 3 double ≈52.9/74.8/60.2 + short，三实例同构） |
+| 11a | String（丢弃）+ int16（丢弃） | 仅 7..10 | |
+| 12 | int16 → this+0x13c | ≥8 | 样本 0 @`0x2cc7` |
+| 13 | int32 元素计数 + 每元素 new 0x88 记录、其虚表 +0x14 Load、入 this+0x188 集合 | ≥9 | 样本 0 @`0x2cc9`；元素类字段序未闭合（样本无实例）；`FUN_6b199320/6b199480/6b19f840` 均不读流（反编译核对） |
+| 14 | int16 → this+0x1bc | ≥10 | 样本 0 @`0x2ccd` |
+| 15 | LoadObject(**ILineSymbol** `{E6BDAA7D-…}`)、LoadObject(**IMarkerSymbol** `{E6BDAA7C-…}`) | ≥10 | 样本均为 16 零空标记 @`0x2ccf`/`0x2cdf` |
+| 16 | LoadObject(IColor) 终结 | ≥10 | 样本 RgbColor 157，头 @`0x2cef`，体 31 字节恰终结于条目边界 `0x2d22`——与图层列表条目 2 的标志位置逐字节互证 |
+
+尾部零区对位：`0x2cc7..0x2cef` 共 40 个零 = [int16@+0x13c][int32 计数 0][int16@+0x1bc]
+[ILineSymbol 空标记][IMarkerSymbol 空标记]；其前的 SymbolCollection 体尾随零与 `02`
+字节属其体内（按未知保留）。**FDO 体 = 关联 FeatureLayer 体 + ElementCollection +
+委派 FeatureLayer 体 + 上述尾段，两条 FeatureLayer 体是样本图层列表条目 1 无法有界
+跳过的根因**（渲染器/字段信息链未闭合前两者均不可穷尽）。
+
+### FeatureClassName / WorkspaceName 体闭合（GdbCore.dll，证据：确定的）
+
+- **FeatureClassName**（CLSID `{198846D0-…}`；10.1 的 C++ 实现类为 `FdbFeatureClassName`
+  （RTTI `.?AVFdbFeatureClassName@@`，GdbCore 内无经典类名 RTTI）：GetClassID
+  `0x709b3a40`（虚表 `0x70ad02dc`，adjustor 0x20）写出该 CLSID，**Load `0x709b5080`**
+  同虚表 +0x14。字段序：① int16 版本（汇编 `2 < (short)ver` 有符号，>2 拒绝；样本 2）
+  → ② String 名称（+0x1c）→ ③ String 第二名称（+0x20，样本空串——长度前缀 2 的 6 字节
+  模式）→ ④ String 类型描述（+0x24，「Shapefile 要素类」）→ ⑤ String 数据集名
+  （+0x28，「Shape」）→ ⑥ int32（+0x30，样本 1）→ ⑦ int32（+0x34，样本 1）→
+  ⑧ int16 选择子：==0 → LoadObject(**IWorkspaceName** `{FADD975C-E36F-11D1-AA81-…}`)；
+  !=0 → LoadObject(**IDatasetName** `{89E75917-C287-11D1-AA77-…}`)+this+0x3c 虚调用 →
+  ⑨ 版本 >1：int16 第二选择子：!=0 → LoadObject(**ITopologyName**
+  `{505B6FDD-9E6E-42F9-B705-53355B2F1DEF}`)。
+- **WorkspaceName**（CLSID `{5A350011-…}`）：GetClassID `0x70a27910`（虚表
+  `0x70ada890`，adjustor 0x18），**Load `0x70a27950`** 同虚表 +0x14。字段序：
+  ① int16 版本（`1 < ver` 拒绝；样本 1）→ ② String 路径（+0x20，样本 `..\22.界址点`，
+  敏感路径分享前脱敏）→ ③ String 第二路径（+0x24，样本空串）→ ④ String 类型描述
+  （+0x28，「Shapefile Data」）→ ⑤ LoadObject(**IPropertySet**
+  `{F0BA6ABC-8E9F-11D0-B4AB-0000F8037368}`；样本 16 零空标记) → ⑥ 1 字节标志
+  （样本 1）→ ⑦ 标志非 0：原样 16 字节工作空间工厂 CLSID，经 AfCreateInstance
+  （IID **IWorkspaceFactory** `{F173FC16-D63A-11D1-AA81-…}`）创建 → ⑧ int32（+0x38，
+  样本 0）。
+- 样本对位（`/Maps:0x30a..0x3ed`，逐字段吻合）：FCN 版本 2 @`0x30a`、名称 @`0x30c`、
+  空串 @`0x330`、类型描述 @`0x336`、数据集名 @`0x356`、int32 1 @`0x366`、int32 1
+  @`0x36a`、选择子 0 @`0x36e`、WorkspaceName 头 @`0x370`（体 `0x384..0x3eb`）、
+  版本 >1 选择子 0 @`0x3eb`——恰终结于 SimpleRenderer 对象头 @`0x3ed`
+  （FeatureLayer::Load 第 6 步渲染器槽位）。第三轮记录的 GdbCore 候选
+  `0x709a9c90`/`0x709a9000` 归属作废（本轮以 GetClassID 锚定重定位）。
+- **修正第四轮记录**：「+0x144 原样 GUID = {6ADB9601-…}（0x3d6）」系误读——该 16 字节
+  （`0x3d7..0x3e7`）是 WorkspaceName 体第 ⑦ 步的工作空间工厂 CLSID
+  `{A06ADB96-D95C-11D1-AA81-00C04FA33A15}`（= ShapefileWorkspaceFactory，esri.clsid
+  声明），其后的「15 00 00 00 00 00 00」= 工厂 CLSID 末字节 + WS 尾随 int32 + FCN
+  版本 >1 选择子。**真正的 +0x144 GUID 仍按反编译位于渲染器槽位之后**；TODO 另一开放
+  项（样本 11 层 +0x144 GUID 后固定 7 字节与 RTM 不可调和，疑 SP 保存）讨论的是那些
+  更深处的 +0x144 GUID，本轮既未证实也未证伪，仍开放。
+
+### CGL 子图层计数二解裁决与键簇对位（证据：确定的；裁决第五轮未解决事项 3）
+
+按 `0x17056`=10 读（当前样本逐字节复核）：
+
+- `0x17052` 的 1 是 CGL::Load 第 8 步「版本 >1 的 int32」（after_version1），**不是**
+  子图层计数；子图层计数位于 `0x17052` 之后 4 字节 `0x17056`=10。
+- 10 个条目 = [String 注记类名 + FeatureLayer 对象]，String 与对象头逐条对位：
+
+| 条目 | String（@前缀处） | 对象头 | 键 |
+| --- | --- | --- | --- |
+| 1 | `JZD1 注记`（16 字节声明） | `0x1706e` | 1555 |
+| 2 | `JZD1 注记 2` | `0x187d2` | 1619 |
+| 3 | `JZD1 注记 3` | `0x19b5a` | 1676 |
+| 4 | `JZD1 注记 4` | `0x1b05d` | 1734 |
+| 5 | `JZD1 注记 5` | `0x1c55c` | 1792 |
+| 6 | `JZD1 注记 6` | `0x1dcba` | **回引 1792**（20 字节无体） |
+| 7 | `JZD1 注记 7` | `0x1e449` | 1875 |
+| 8 | `JZD1 注记 8` | `0x200a3` | 1953 |
+| 9 | `JZD1 注记 9` | `0x21872` | 2024 |
+| 10 | `JZD1 注记 10`（22 字节声明） | `0x23508` | 2101 |
+
+即键 1619..2101 簇 = CGL-1553 的 10 个注记子图层条目（9 个新 FeatureLayer + 1 个对键
+1792 的回引），第五轮的归属结论经当前样本字节复核成立；`0x2b07` 的
+LabelEngineLayerProperties「键 0」型命中属体内嵌原始对象（同 SimpleTextPath 模式），
+非 ObjectStream 对象头。第四轮「计数候选 50 @0x187ce」已在第五轮更正，不再重复。
+
+### 实现接线（见 src/）
+
+- 新模块 `fdo_graphics_layer`：FDO 前缀读取器（版本门 5..=11 主分支；ILayer 槽分派
+  FeatureLayer 前缀；IElementCollection2 槽新对象即停止；委派体按 FeatureLayer 字段序
+  分派）。截断（UnexpectedEof）向上传播、内容性失败降级为停止返回。
+- `feature_layer` 扩展：FCN 完整体（四字符串、int32 ×2、选择子两分支、WS 链、版本 >1
+  选择子）、WS 体（三字符串、IPropertySet 槽、工厂标志与原样 CLSID、尾随 int32）、
+  渲染器槽位与 +0x144 GUID；SP 异常区按未知保留。
+- `group_layer` 子图层递归：≥11 ExtraSafe 条目先经类分派解析前缀再按 A 界跳过（记录
+  实际跳过的剩余），<11 普通条目解析成功时停在其前缀停止点、失败回退到对象头起点并
+  携带原因；深度限额 64（Rust 侧防栈溢出，非原生限制）。无组图层样本，分派行为无
+  字节佐证（仅 ExtraSafe `[A][B]` 布局有第四轮图层列表佐证）。
+- `layer_list` 类分派增加 FDOGraphicsLayer；`mxd_maps` 以关联要素图层构造条目 1 的
+  LayerNode（名称/可见性/数据源链，`connection`=要素类名、`path`=工作空间路径，语义
+  候选），委派注记图层进诊断。仓库样本 `parse` 的停止点由条目 1 对象头之后（体未解
+  析）推进到关联 FeatureLayer 体的渲染器槽位（`0x3ed`，SimpleRenderer 键 35）；越过条
+  目 1 仍需渲染器/字段信息/EditTemplate 等尾段链的逐类闭合（开放）。
+
+### 本轮未解决事项
+
+1. FDO Load 的版本 <4 旧加载器 `FUN_6b197dc0` 与版本 ==4 探测 `FUN_6b198420` 未展开
+   （读取器对版本 <5 停止并保留体）。
+2. 委派子对象（this+0xbc）的 C++ 类身份未闭合：其体按 FeatureLayer 字段序读取为样本
+   佐证（逐字段吻合），构造函数与 Save 侧委派未逐项展开。
+3. ElementCollection 体（Layer.dll）未反编译；样本观察为版本 short + int32 计数 + 循环。
+4. FDO Load 第 13 步元素循环的元素类（图形元素）字段序未闭合，样本计数 0 无实例。
+5. FCN/WS 体内各 String 与 int32 的业务语义未定性（类型描述/数据集名为按内容候选）；
+   IDatasetName/ITopologyName 槽的新对象体字段序未闭合（读取到对象头即停止）。
+6. 本轮修正未触及 TODO 另一开放项（样本 11 层 +0x144 GUID 后固定 7 字节的 SP 归因），
+   该项仍由专项研究负责。
+7. MapSurround/书签非空循环：样本计数仍为 0，本轮未开展元素类静态闭合（请求 IID 语义
+   已由第五轮闭合，coclass 体未动）。
+8. 全部结论为静态观察；未运行 ArcMap 10.1，未在 QGIS 中核对，不声称已验证。
