@@ -32,9 +32,12 @@
 //!    SimpleMarkerSymbol/RgbColor/LegendGroup/LegendClass 嵌套链）；其他
 //!    渲染器类 → 体未闭合，读取对象头后停止；
 //! 7. 渲染器槽位为空标记/回引/完整消费的 SimpleRenderer 体时：原样 16 字节
-//!    GUID → obj+0x144（非对象头）。其后字段（String、double ×2、short、
-//!    `{3036D35D}` 计数循环等）在样本中存在与 RTM 3035 反编译不可调和的差
-//!    异（开放项，见模块文档「未解决问题」），一律保留为剩余字节。
+//!    GUID → obj+0x144（非对象头），随后进入后继字段段（第八轮闭合，见
+//!    feature_layer_tail 模块 [`SuccessorStop10_1`]）：String → obj+0x154、
+//!    double ×2 → obj+0x158/+0x160、short → obj+0x168、IHyperlink
+//!    `{3036D35D}` 计数循环、IColor `{20CD40B0}` 槽、String ×2 →
+//!    obj+0x1a8/+0x184、int32 → obj+0x188、FieldInfo `{A2BAAE2C}` 计数循
+//!    环，在循环后的 ALPC 等未闭合槽位处停止。
 //!
 //! ## FeatureClassName 体（GdbCore.dll `0x709b5080`，2026-11-14 第六轮闭合）
 //!
@@ -62,28 +65,12 @@
 //! 对象头 @`0x370`、版本 >1 选择子 0 @`0x3eb`——恰终结于 SimpleRenderer
 //! 对象头 @`0x3ed`（FeatureLayer::Load 第 6 步的渲染器槽位）。
 //!
-//! ## WorkspaceName 体（GdbCore.dll `0x70a27950`，第六轮闭合）
+//! ## WorkspaceName 体
 //!
-//! 类身份：CLSID `{5A350011-…}` 由 GetClassID `0x70a27910` 写出（同虚表
-//! `0x70ada890`，this-adjustor 0x18）。字段序：
-//!
-//! 1. int16 版本（>1 拒绝；样本 1）；
-//! 2. String 路径 → obj+0x20（样本 `..\22.界址点`，敏感路径分享前脱敏）；
-//! 3. String 第二路径 → obj+0x24（样本空串）；
-//! 4. String 类型描述 → obj+0x28（样本「Shapefile Data」）；
-//! 5. LoadObject（请求 IID `{F0BA6ABC-8E9F-11D0-B4AB-0000F8037368}`=
-//!    IPropertySet）：样本为 16 字节零空标记；
-//! 6. 1 字节标志（样本 1）；
-//! 7. 标志非 0 时：原样 16 字节工作空间工厂 CLSID → 经
-//!    AfCreateInstance（IID `{F173FC16-D63A-11D1-AA81-00C04FA33A15}`=
-//!    IWorkspaceFactory）创建。样本 `{A06ADB96-D95C-11D1-AA81-…}`=
-//!    ShapefileWorkspaceFactory（esri.clsid 声明）——**修正第五轮前记录**：
-//!    该 16 字节（`/Maps:0x3d7`）不是 FeatureLayer 的 +0x144 GUID，+0x144
-//!    GUID 位于渲染器槽位之后；
-//! 8. int32 → obj+0x38（样本 0）。
-//!
-//! 样本对位（`/Maps:0x384..0x3eb`）逐字段吻合：版本 1、路径、空串、
-//! 「Shapefile Data」、空标记、标志 1、工厂 CLSID、int32 0。
+//! WorkspaceName（GdbCore.dll `0x70a27950`，第六轮闭合）的字段序、类身份与
+//! 样本对位见 [`crate::objects::workspace_name`] 模块文档（接线轮自本文件移
+//! 入 objects 层，消除 objects→layers 依赖倒置；下方 `pub use` 保留原名重导
+//! 出，外部调用与测试不受影响）。
 //!
 //! 调用约定：调用者先用 [`crate::storage::object_stream::read_header_10_1`] 读取对象
 //! 头并比对 [`FEATURE_LAYER_CLASS_ID`]，从对象头之后的位置调用
@@ -96,14 +83,14 @@
 //! 个 FeatureLayer——对象头 @`0x296` 类标识与本模块常量逐字节相同（键
 //! 32）；体 @`0x2aa` 起与上述字段序逐字段吻合，数据源链
 //! FCN(33)→WorkspaceName(34) 全部闭合到 `/Maps:0x3eb`，渲染器槽位
-//! SimpleRenderer(35) @`0x3ed` 为停止点。样本吻合为辅助观察。
+//! SimpleRenderer(35) @`0x3ed` 闭合到 `0x5b0`，后继字段段 `0x5b0..0xafe`
+//! 逐字节吻合（第八轮）。样本吻合为辅助观察。
 //!
 //! 未解决问题（详见证据文档「未解决事项」）：
-//! - FeatureLayer 的 +0x144 原样 16 字节 GUID 语义未定性；其后的字段在样
-//!   本 11 层中与 RTM 3035 反编译存在不可调和差异（TODO「FeatureLayer
-//!   Save 写侧新证据归因仍开放」：工作假设样本由某 10.1 服务包保存，
-//!   `/Version` 文本不区分 SP，未验证）——本读取器读到 +0x144 GUID 后停
-//!   止，其后字节全部保留，不得解释；
+//! - FeatureLayer 的 +0x144 原样 16 字节 GUID 语义未定性（样本恒 16 零，
+//!   非零形态未见过）；「样本与 RTM 3035 不可调和」的旧提法已由归因取证轮
+//!   撤销（系 WorkspaceName 体边界与渲染器槽位的双层误读），其后字段段已
+//!   闭合至 FieldInfo 计数循环；
 //! - FCN 体内 int32 ×2、WorkspaceName 体内 int32、各 String 的业务语义未
 //!   定性（类型描述/数据集名为按内容候选），原样保留；
 //! - IDatasetName / ITopologyName 槽的 FeatureDatasetName / TopologyName
@@ -117,13 +104,17 @@
 //!   表明回引头会重复被引对象的类标识，类标识原样保留、由调用者比对。
 
 use crate::layers::feature_layer_tail::{
-    SIMPLE_RENDERER_CLASS_ID, SimpleRendererPrefix10_1, SimpleRendererStop10_1,
-    read_simple_renderer_body_10_1,
+    SIMPLE_RENDERER_CLASS_ID, SimpleRendererPrefix10_1, SimpleRendererStop10_1, SuccessorStop10_1,
+    read_feature_layer_successor_10_1, read_simple_renderer_body_10_1,
 };
 use crate::objects::dataset_name::{
     FEATURE_DATASET_NAME_CLASS_ID, FeatureDatasetNameBody10_1, FeatureDatasetNameStop10_1,
     TOPOLOGY_NAME_CLASS_ID, TopologyNameBody10_1, TopologyNameStop10_1,
     read_feature_dataset_name_body_10_1, read_topology_name_body_10_1,
+};
+pub use crate::objects::workspace_name::{
+    PropertySetSlot10_1, WORKSPACE_NAME_CLASS_ID, WorkspaceNameEntry10_1, WorkspaceNamePrefix10_1,
+    WorkspaceNameStop10_1, read_workspace_name_body_10_1,
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
@@ -136,9 +127,6 @@ const MAX_ARCHITECTURE_VERSION: u16 = 34;
 /// FeatureClassName::Load 接受的最大版本：汇编 `2 < (short)ver` 有符号比
 /// 较，>2 拒绝；样本值 2。
 const MAX_FCN_VERSION: i16 = 2;
-
-/// WorkspaceName::Load 接受的最大版本：`1 < ver` 拒绝；样本值 1。
-const MAX_WS_VERSION: i16 = 1;
 
 /// FeatureLayer 类标识（CLSID）的 16 字节内存序（Data1-3 小端、Data4 原序）。
 ///
@@ -168,17 +156,6 @@ pub const FEATURE_CLASS_NAME_CLASS_ID: [u8; 16] = [
     0xd0, 0x46, 0x88, 0x19, 0x42, 0xca, 0xd1, 0x11, 0xaa, 0x7c, 0x00, 0xc0, 0x4f, 0xa3, 0x3a, 0x15,
 ];
 
-/// WorkspaceName 类标识（CLSID）的 16 字节内存序（Data1-3 小端、Data4 原序）。
-///
-/// GUID 字符串形式为 `{5A350011-E371-11D1-AA82-00C04FA33A15}`。证据：
-/// `esri.clsid.ecfg` 声明（模块 GdbCore.dll）；GdbCore.dll GetClassID
-/// `0x70a27910` 写出同一 CLSID（与 Load `0x70a27950` 同虚表，第六轮）；
-/// 参考样本 `/Maps:0x370`（FeatureClassName 体内嵌 WorkspaceName 对象头，
-/// 键 34）与本常量逐字节相同。
-pub const WORKSPACE_NAME_CLASS_ID: [u8; 16] = [
-    0x11, 0x00, 0x35, 0x5a, 0x71, 0xe3, 0xd1, 0x11, 0xaa, 0x82, 0x00, 0xc0, 0x4f, 0xa3, 0x3a, 0x15,
-];
-
 /// 可见性字段（obj+0x128）的 VARIANT_BOOL 解释辅助。
 ///
 /// VARIANT_BOOL 的规范取值只有 VARIANT_TRUE（0xFFFF）与 VARIANT_FALSE
@@ -192,59 +169,6 @@ pub enum Visibility10_1 {
     False,
     /// 规范取值之外的位模式，原样保留。
     NonCanonical(u16),
-}
-
-/// WorkspaceName 体读取的停止原因（体内在首个不可闭合处停止，非错误）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkspaceNameStop10_1 {
-    /// IPropertySet 槽位的新对象体（PropertySet 类字段序未闭合）：其后
-    /// 的标志、工厂 CLSID 与 int32 不可达。
-    PropertySetNewObject { class_id: [u8; 16], key: u32 },
-}
-
-/// WorkspaceName（GdbCore.dll `0x70a27950`）体的已确认字段。
-#[derive(Debug, Clone, PartialEq)]
-pub struct WorkspaceNamePrefix10_1 {
-    /// 对象头键（样本 34 @`/Maps:0x380`）。
-    ///
-    /// 解析成功时该键已按原生语义登记进调用者的登记表（登记先于对象体解
-    /// 析，见 [`crate::storage::object_refs`]）。
-    pub key: u32,
-    /// 体首 int16 版本（样本 1）；>1 原生拒绝。
-    pub version: u16,
-    /// 路径字符串（→ obj+0x20；样本 `..\22.界址点`，敏感路径分享前脱敏）。
-    pub path: String,
-    /// 第二路径字符串（→ obj+0x24；样本为空串）。
-    pub secondary_path: String,
-    /// 类型描述字符串（→ obj+0x28；样本「Shapefile Data」）。
-    pub type_description: String,
-    /// IPropertySet 槽位（请求 IID `{F0BA6ABC-…}`）分类；新对象 = 停止点。
-    pub property_set: ObjectEntry10_1,
-    /// 1 字节工厂标志（样本 1）。`None` = 在其之前已停止。
-    pub factory_flag: Option<u8>,
-    /// 标志非 0 时原样读取的 16 字节工作空间工厂 CLSID（样本
-    /// `{A06ADB96-…}`=ShapefileWorkspaceFactory，经 AfCreateInstance 以
-    /// IWorkspaceFactory `{F173FC16-…}` 创建）。`None` = 未到达或标志为 0。
-    pub factory_class_id: Option<[u8; 16]>,
-    /// 尾随 int32（→ obj+0x38；样本 0）。`None` = 在其之前已停止。
-    pub trailing_int32: Option<i32>,
-    /// 停止原因；`None` = 体已完整消费。
-    pub stop: Option<WorkspaceNameStop10_1>,
-}
-
-/// FeatureClassName 体内 IWorkspaceName 槽位的分类结果。
-#[derive(Debug, Clone, PartialEq)]
-pub enum WorkspaceNameEntry10_1 {
-    /// 16 字节全零类标识：空引用，无键、无对象体。
-    Null,
-    /// 键已见：回引条目，无对象体。
-    BackReference { class_id: [u8; 16], key: u32 },
-    /// 新 WorkspaceName 对象（类标识经 [`WORKSPACE_NAME_CLASS_ID`] 校验）：
-    /// 已解析体；体内在 IPropertySet 新对象处停止时 `stop` 携带原因。
-    NewObject(Box<WorkspaceNamePrefix10_1>),
-    /// 新对象但类标识不是 WorkspaceName（体未知、无外部长度）：停止点，
-    /// 游标回退到该对象头起点。
-    Unsupported { class_id: [u8; 16], key: u32 },
 }
 
 /// FeatureClassName 体内 IDatasetName 槽位（选择子 !=0，请求 IID
@@ -385,8 +309,9 @@ pub enum RendererSlot10_1 {
 }
 
 /// FeatureLayer 体读取的停止原因（本读取器为「已确认前缀」语义：始终在最
-/// 深可闭合点停止并返回成功）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 深可闭合点停止并返回成功）。接线轮起后继段停止透传携带标注环/体类型，
+/// 不再 `Copy`/`Eq`（仅 `Clone`/`PartialEq`）。
+#[derive(Debug, Clone, PartialEq)]
 pub enum FeatureLayerStop10_1 {
     /// 数据源 FeatureClassName 体内（含 WorkspaceName 体）的停止点。
     DataSource(FeatureClassNameStop10_1),
@@ -397,9 +322,11 @@ pub enum FeatureLayerStop10_1 {
     /// 渲染器槽的 SimpleRenderer 体自身的停止点（原因透传，见
     /// [`SimpleRendererStop10_1`]）：游标停在其停止点。
     RendererBody(SimpleRendererStop10_1),
-    /// +0x144 原样 16 字节 GUID 之后：其后字段在样本中与 RTM 3035 反编译
-    /// 不可调和（归因开放，见模块文档「未解决问题」），全部保留为剩余字节。
-    AfterDataSourceGuid,
+    /// 渲染器槽之后的后继字段段（+0x144 GUID 后的 String/double/short、
+    /// IHyperlink 循环、IColor 槽、String ×2/int32、FieldInfo 计数循环）的
+    /// 停止点（原因透传，见 feature_layer_tail 的 [`SuccessorStop10_1`]）：
+    /// 游标停在其停止点。
+    Successor(SuccessorStop10_1),
 }
 
 /// 10.1 FeatureLayer::Load（`0x6f6e9940`）已确认前缀的解析结果。
@@ -437,6 +364,9 @@ pub struct FeatureLayerPrefix10_1 {
     /// 渲染器槽位为空标记/回引/完整消费的 SimpleRenderer 体时读取的
     /// +0x144 原样 16 字节 GUID。`None` = 未到达。
     pub guid_after_renderer: Option<[u8; 16]>,
+    /// +0x144 GUID 之后的后继字段段（第八轮闭合至 FieldInfo 计数循环，见
+    /// feature_layer_tail 模块）。`None` = 因数据源/渲染器体内停止未到达。
+    pub successor: Option<crate::layers::feature_layer_tail::FeatureLayerSuccessor10_1>,
     /// 停止原因（恒有：本读取器始终在最深可闭合点停止）。
     pub stop: FeatureLayerStop10_1,
     /// 停止点之后剩余的字节数。
@@ -456,103 +386,6 @@ impl FeatureLayerPrefix10_1 {
             other => Visibility10_1::NonCanonical(other),
         }
     }
-}
-
-/// 从对象头之后的位置读取 10.1 WorkspaceName 对象体，失败时不推进游标、
-/// 不修改登记表。
-///
-/// 起点约定：调用者已用 [`crate::storage::object_stream::read_header_10_1`] 读取对
-/// 象头、比对 [`WORKSPACE_NAME_CLASS_ID`] 并取得键 `key`，从对象头之后的位
-/// 置传入 Reader。字段序与证据见模块文档。在 IPropertySet 新对象处停止是
-/// 成功返回（停止原因 [`WorkspaceNameStop10_1`]）；截断、版本超限、字符串
-/// 超限为错误。
-pub fn read_workspace_name_body_10_1(
-    reader: &mut Reader<'_>,
-    max_bytes: usize,
-    table: &mut RefTable10_1,
-    key: u32,
-) -> io::Result<WorkspaceNamePrefix10_1> {
-    let mut trial = reader.clone();
-    let entry_offset = trial.position();
-    let invalid = |reason: String| {
-        io::Error::new(
-            ErrorKind::InvalidData,
-            format!("WorkspaceName 对象体 offset 0x{entry_offset:x}: {reason}"),
-        )
-    };
-
-    // 1. 版本 short:原生 `1 < ver` 拒绝。汇编符号性未逐条复核,按有符号
-    //    解释;负值位模式一并拒绝(负值版本无业务意义,较原生更严)。
-    let version = trial.read_u16_le()?;
-    if (version as i16) > MAX_WS_VERSION || (version as i16) < 0 {
-        return Err(invalid(format!(
-            "架构版本 {version} 超出 WorkspaceName::Load 接受范围（>1 拒绝；负值位模式一并拒绝）"
-        )));
-    }
-
-    // 2-4. 三个字符串:路径、第二路径、类型描述,各受 max_bytes 限额约束。
-    let path = read_string_10_1(&mut trial, max_bytes)?;
-    let secondary_path = read_string_10_1(&mut trial, max_bytes)?;
-    let type_description = read_string_10_1(&mut trial, max_bytes)?;
-
-    // 5. IPropertySet 槽位(请求 IID {F0BA6ABC-…});新对象体未闭合 → 停止。
-    let slot_offset = trial.position();
-    let saved_table = table.clone();
-    let mut staged_table = table.clone();
-    let property_set = read_object_entry_10_1(&mut trial, &mut staged_table)?;
-    let (factory_flag, factory_class_id, trailing_int32, stop) = match property_set {
-        ObjectEntry10_1::NewObject { class_id, key } => {
-            let stop = WorkspaceNameStop10_1::PropertySetNewObject { class_id, key };
-            (None, None, None, Some(stop))
-        }
-        ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => {
-            // 6. 1 字节工厂标志。
-            let flag = trial.read_bytes(1)?[0];
-            // 7. 标志非 0:原样 16 字节工作空间工厂 CLSID(原生经
-            //    AfCreateInstance 创建,读取器不创建实例,原样保留)。
-            let factory_class_id = if flag != 0 {
-                Some(trial.read_bytes(16)?.try_into().expect("固定 16 字节"))
-            } else {
-                None
-            };
-            // 8. 尾随 int32。
-            let trailing = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-            (Some(flag), factory_class_id, Some(trailing), None)
-        }
-    };
-    if stop.is_some() {
-        // 在 IPropertySet 新对象处停止:该对象体未闭合、无法跳过,游标与登
-        // 记表回退到槽位起点(回退到对象头起点的停止不保留该键——与
-        // GroupLayer/CGL 读取器的回退语义一致)。
-        trial = reposition_to(reader, slot_offset);
-        staged_table = saved_table;
-    }
-
-    let result = WorkspaceNamePrefix10_1 {
-        key,
-        version,
-        path,
-        secondary_path,
-        type_description,
-        property_set,
-        factory_flag,
-        factory_class_id,
-        trailing_int32,
-        stop,
-    };
-    *table = staged_table;
-    *reader = trial;
-    Ok(result)
-}
-
-/// 把游标回退到入口窗口内的绝对偏移（Reader 无随机定位原语，用入口克隆
-/// 前向读取实现；目标必在已读范围内）。
-fn reposition_to<'a>(origin: &Reader<'a>, target: usize) -> Reader<'a> {
-    let mut positioned = origin.clone();
-    positioned
-        .read_bytes(target - origin.position())
-        .expect("回退目标在停止前的已读位置，必在窗口内");
-    positioned
 }
 
 /// 从对象头之后的位置读取 10.1 FeatureClassName 对象体，失败时不推进游
@@ -628,7 +461,7 @@ pub fn read_feature_class_name_body_10_1(
                 // 非 WorkspaceName 类的新对象:体未知且无外部长度,停止并回退
                 // 到槽位起点。
                 stop = Some(FeatureClassNameStop10_1::WorkspaceNameUnsupported { class_id, key });
-                trial = reposition_to(reader, slot_offset);
+                trial = reader.reposition_to(slot_offset);
                 staged_table = saved_table.clone();
                 FeatureClassNameNested10_1::WorkspaceName(WorkspaceNameEntry10_1::Unsupported {
                     class_id,
@@ -669,7 +502,7 @@ pub fn read_feature_class_name_body_10_1(
             ObjectEntry10_1::NewObject { class_id, key } => {
                 // 非 FeatureDatasetName 类：体未知且无外部长度，停止并回退。
                 stop = Some(FeatureClassNameStop10_1::DatasetNameNewObject { class_id, key });
-                trial = reposition_to(reader, slot_offset);
+                trial = reader.reposition_to(slot_offset);
                 staged_table = saved_table.clone();
                 DatasetNameEntry10_1::Unsupported { class_id, key }
             }
@@ -709,7 +542,7 @@ pub fn read_feature_class_name_body_10_1(
                 ObjectEntry10_1::NewObject { class_id, key } => {
                     // 非 TopologyName 类：体未知且无外部长度，停止并回退。
                     stop = Some(FeatureClassNameStop10_1::TopologyNameNewObject { class_id, key });
-                    trial = reposition_to(reader, topo_offset);
+                    trial = reader.reposition_to(topo_offset);
                     staged_table = pre_topology_table;
                     TopologyNameEntry10_1::Unsupported { class_id, key }
                 }
@@ -835,6 +668,7 @@ pub fn read_feature_layer_prefix_10_1(
     //    其闭合体；其他渲染器类在对象头处停止。
     let mut renderer = None;
     let mut guid_after_renderer = None;
+    let mut successor_result = None;
     let stop = match fcn_stop {
         Some(stop) => FeatureLayerStop10_1::DataSource(stop),
         None => {
@@ -865,7 +699,7 @@ pub fn read_feature_layer_prefix_10_1(
                     // 其他渲染器类：体未知且无外部长度，回退到槽位起点（不
                     // 保留该键），其后字段不可达。
                     staged_table = saved_table;
-                    trial = reposition_to(reader, slot_offset);
+                    trial = reader.reposition_to(slot_offset);
                     renderer_stop = Some(FeatureLayerStop10_1::RendererNewObject { class_id, key });
                     RendererSlot10_1::Unsupported { class_id, key }
                 }
@@ -874,11 +708,20 @@ pub fn read_feature_layer_prefix_10_1(
             match renderer_stop {
                 Some(stop) => stop,
                 None => {
-                    // 7. +0x144 原样 16 字节 GUID（非对象头）。其后字段与样本
-                    //    存在不可调和差异（开放项），读到 GUID 即停止。
+                    // 7. +0x144 原样 16 字节 GUID（非对象头），随后进入后继
+                    //    字段段（第八轮闭合至 FieldInfo 计数循环；其后 ALPC
+                    //    等槽位未闭合，读取器在后继段的停止点停止）。
                     guid_after_renderer =
                         Some(trial.read_bytes(16)?.try_into().expect("固定 16 字节"));
-                    FeatureLayerStop10_1::AfterDataSourceGuid
+                    let successor = read_feature_layer_successor_10_1(
+                        &mut trial,
+                        version,
+                        max_bytes,
+                        &mut staged_table,
+                    )?;
+                    let stop = FeatureLayerStop10_1::Successor(successor.stop.clone());
+                    successor_result = Some(successor);
+                    stop
                 }
             }
         }
@@ -894,6 +737,7 @@ pub fn read_feature_layer_prefix_10_1(
         data_source,
         renderer,
         guid_after_renderer,
+        successor: successor_result,
         stop,
         remaining_bytes: trial.remaining(),
     };

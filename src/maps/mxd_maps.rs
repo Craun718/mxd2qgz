@@ -294,6 +294,7 @@ fn parse_first_frame(
                 if let Some(note) = note {
                     diagnostics.push(format!("条目 {}：{note}", entry.index + 1));
                 }
+                feature_layer_successor_note(prefix, entry.index, diagnostics);
                 let source = feature_layer_source(prefix, entry.index, diagnostics);
                 Some(LayerNode::Layer(Layer {
                     name: prefix.name.clone(),
@@ -325,6 +326,7 @@ fn parse_first_frame(
                             prefix.short_field,
                             associated.stop
                         ));
+                        feature_layer_successor_note(associated, entry.index, diagnostics);
                         let source = feature_layer_source(associated, entry.index, diagnostics);
                         if let Some(delegated) = &prefix.delegated_layer {
                             diagnostics.push(format!(
@@ -640,6 +642,86 @@ fn variant_bool_to_model(raw: u16, what: &str) -> (bool, Option<String>) {
                  （COM 惯例，原生比较语义未取证）"
             )),
         ),
+    }
+}
+
+/// 追加 FeatureLayer 后继字段段（+0x144 GUID 之后，第八轮闭合至 FieldInfo
+/// 计数循环）的消费诊断；仅记录停止点与 FieldInfo 条目数，不解释语义。
+fn feature_layer_successor_note(
+    prefix: &crate::layers::feature_layer::FeatureLayerPrefix10_1,
+    entry_index: usize,
+    diagnostics: &mut Vec<String>,
+) {
+    let Some(successor) = &prefix.successor else {
+        return;
+    };
+    diagnostics.push(format!(
+        "条目 {}：渲染器槽后的后继字段段已消费至 {:?} 停止（FieldInfo 循环声明 {} 条、\
+         已消费 {} 条；IHyperlink 循环声明 {} 条、已消费 {} 条；+0x154 字符串 {:?} 不解释\
+         语义），其后字节保留未知",
+        entry_index + 1,
+        successor.stop,
+        successor.field_info_count,
+        successor.field_infos.len(),
+        successor.hyperlink_count,
+        successor.hyperlinks.len(),
+        successor.string_154,
+    ));
+    // 标注环（ALPC/LELP/TextSymbol 链）的已解析内容与停止点（接线轮起
+    // TextSymbol 体解析推进，停止点深入其体内；字段风格循既有诊断）。
+    annotate_chain_note(successor, entry_index, diagnostics);
+}
+
+/// 标注环诊断：ALPC 槽为已解析集合时逐条列出 LELP 表达式/类名与 TextSymbol
+/// 体形态；均为已确认字段，业务语义不解释。
+fn annotate_chain_note(
+    successor: &crate::layers::feature_layer_tail::FeatureLayerSuccessor10_1,
+    entry_index: usize,
+    diagnostics: &mut Vec<String>,
+) {
+    let Some(crate::layers::feature_layer_tail::AnnotatePropsSlot10_1::Collection(alpc)) =
+        &successor.annotate_props
+    else {
+        return;
+    };
+    for entry in &alpc.entries {
+        let crate::layers::annotate_props::AlpcEntrySlot10_1::LabelEngineProps(lelp) = &entry.slot
+        else {
+            continue;
+        };
+        let text_symbol_note = match &lelp.text_symbol {
+            crate::layers::annotate_props::LelpTextSymbolSlot10_1::TextSymbol(body) => format!(
+                "ITextSymbol 槽 TextSymbol 体（版本 {}）已解析{}",
+                body.version,
+                match &body.stop {
+                    Some(reason) => format!("，体内停止：{reason:?}"),
+                    None => "（体完整消费）".to_string(),
+                }
+            ),
+            crate::layers::annotate_props::LelpTextSymbolSlot10_1::Null => {
+                "ITextSymbol 槽为空标记".to_string()
+            }
+            crate::layers::annotate_props::LelpTextSymbolSlot10_1::BackReference {
+                key, ..
+            } => {
+                format!("ITextSymbol 槽为回引（键 {key}）")
+            }
+        };
+        diagnostics.push(format!(
+            "条目 {}：标注属性集合（键 {}）条目 LELP（键 {}，版本 {}）：表达式 {:?}、\
+             标注类名 {:?}；{}；条目键 {}",
+            entry_index + 1,
+            alpc.key,
+            lelp.key,
+            lelp.version,
+            lelp.expression,
+            lelp.name,
+            text_symbol_note,
+            match entry.entry_key {
+                Some(k) => format!("{k}"),
+                None => "未读（LELP 体内停止）".to_string(),
+            }
+        ));
     }
 }
 
@@ -1209,6 +1291,16 @@ mod tests {
         fl_body.extend(0_u16.to_le_bytes()); // 版本 >1 选择子 0
         fl_body.extend([0_u8; 16]); // 渲染器槽：空标记
         fl_body.extend([0x6A; 16]); // +0x144 GUID
+        fl_body.extend(encoded("")); // +0x154 空串（语义未定）
+        fl_body.extend(0_f64.to_le_bytes()); // +0x158
+        fl_body.extend(0_f64.to_le_bytes()); // +0x160
+        fl_body.extend(0_i16.to_le_bytes()); // +0x168
+        fl_body.extend(0_i32.to_le_bytes()); // IHyperlink 计数 0
+        fl_body.extend([0_u8; 16]); // IColor：空标记
+        fl_body.extend(encoded("")); // +0x1a8
+        fl_body.extend(encoded("")); // +0x184
+        fl_body.extend(0_i32.to_le_bytes()); // +0x188
+        fl_body.extend(0_i32.to_le_bytes()); // FieldInfo 计数 0
         fl_body.extend([0xaa, 0xaa]); // 体前缀之后的未解析剩余（A 界内）
 
         let mut suffix = 2_i32.to_le_bytes().to_vec(); // 图层列表计数

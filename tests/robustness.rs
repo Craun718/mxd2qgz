@@ -18,8 +18,14 @@
 //! 引用、重复标识与缺失引用的语义覆盖见 `src/object_refs.rs` 与
 //! `tests/object_refs.rs`；本清单把条目分类入口纳入统一的截断与游标共性。
 
+use mxd2qgz::layers::annotate_props::{
+    ANNOTATE_PROPS_COLLECTION_CLASS_ID, EDIT_TEMPLATE_MANAGER_CLASS_ID,
+    LABEL_ENGINE_PROPS_CLASS_ID, read_annotate_props_collection_body_10_1,
+    read_edit_template_manager_body_10_1, read_label_engine_props_body_10_1,
+};
 use mxd2qgz::layers::composite_graphics::read_composite_graphics_layer_prefix_10_1;
 use mxd2qgz::layers::fdo_legacy::read_fdo_graphics_layer_legacy_prefix_10_1;
+use mxd2qgz::layers::feature_id_set::{FEATURE_ID_SET_CLASS_ID, read_feature_id_set_body_10_1};
 use mxd2qgz::layers::feature_layer::read_feature_layer_prefix_10_1;
 use mxd2qgz::layers::group_layer::read_group_layer_prefix_10_1;
 use mxd2qgz::layers::layer_list::read_layer_list_10_1;
@@ -31,8 +37,33 @@ use mxd2qgz::maps::maps_stream::{read_root_prefix_10_1, read_root_prefix_10_8};
 use mxd2qgz::objects::dataset_name::{
     read_feature_dataset_name_body_10_1, read_topology_name_body_10_1,
 };
-use mxd2qgz::objects::element_collection::read_element_collection_10_1;
+use mxd2qgz::objects::display_color::{RGB_COLOR_CLASS_ID, read_rgb_color_body_10_1};
+use mxd2qgz::objects::display_symbol::{
+    ARROW_MARKER_SYMBOL_CLASS_ID, CARTOGRAPHIC_LINE_SYMBOL_CLASS_ID,
+    CHARACTER_MARKER_SYMBOL_CLASS_ID, DOT_DENSITY_FILL_SYMBOL_CLASS_ID,
+    GRADIENT_FILL_SYMBOL_CLASS_ID, HASH_LINE_SYMBOL_CLASS_ID, LINE_DECORATION_CLASS_ID,
+    LINE_FILL_SYMBOL_CLASS_ID, MARKER_FILL_SYMBOL_CLASS_ID, MARKER_LINE_SYMBOL_CLASS_ID,
+    MULTI_LAYER_FILL_SYMBOL_CLASS_ID, MULTI_LAYER_LINE_SYMBOL_CLASS_ID,
+    MULTI_LAYER_MARKER_SYMBOL_CLASS_ID, PICTURE_LINE_SYMBOL_CLASS_ID,
+    PICTURE_MARKER_SYMBOL_CLASS_ID, SIMPLE_LINE_DECORATION_ELEMENT_CLASS_ID,
+    SIMPLE_MARKER_SYMBOL_CLASS_ID, TEMPLATE_CLASS_ID, read_simple_marker_symbol_body_10_1,
+    read_symbol_slot_full_10_1,
+};
+use mxd2qgz::objects::element_body::{
+    LINE_ELEMENT_CLASS_ID, MARKER_ELEMENT_CLASS_ID, TEXT_ELEMENT_CLASS_ID, TEXT_SYMBOL_CLASS_ID,
+    read_element_body_of_class_10_1,
+};
 use mxd2qgz::objects::envelope::read_envelope_10_1;
+use mxd2qgz::objects::geometry::{
+    POLYLINE_CLASS_ID, read_geometry_body_of_class_10_1, read_polyline_body_10_1,
+};
+use mxd2qgz::objects::hyperlink::{HYPERLINK_CLASS_ID, read_hyperlink_body_10_1};
+use mxd2qgz::objects::number_format::{
+    FRACTION_FORMAT_CLASS_ID, NUMERIC_FORMAT_CLASS_ID, PERCENTAGE_FORMAT_CLASS_ID,
+    RATE_FORMAT_CLASS_ID, read_fraction_format_body_10_1, read_numeric_format_body_10_1,
+    read_percentage_format_body_10_1, read_rate_format_body_10_1,
+};
+use mxd2qgz::objects::property_set::read_property_set_10_1;
 use mxd2qgz::objects::spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID;
 use mxd2qgz::storage::object_refs::{RefTable10_1, read_object_entry_10_1};
 use mxd2qgz::storage::object_stream::{ObjectHeader, read_header_10_1, read_header_10_8};
@@ -108,9 +139,58 @@ enum ReaderKind {
     AoiBookmark10_1,
     FeatureBookmark10_1,
     LegendPrefix10_1,
+    CoreColorBody10_1,
+    CmykColorBody10_1,
+    ColorSlot10_1,
+    SimpleLineSymbolBody10_1,
+    SimpleFillSymbolBody10_1,
+    MarkerLineSymbolBody10_1,
+    CartographicLineSymbolBody10_1,
+    HashLineSymbolBody10_1,
+    DisplaySymbolSlot10_1,
+    FeatureLayerSuccessor10_1,
+    LegendClassFormatBody10_1,
+    HorizontalLegendItemBody10_1,
+    EditTemplateBody10_1,
+    PropertySetBody10_1,
+    TextElementBody10_1,
+    MarkerElementBody10_1,
+    LineElementBody10_1,
+    RgbColorBody10_1,
+    SimpleMarkerSymbolBody10_1,
+    TextSymbolBody10_1,
+    // —— 接线轮扩充（A：标注环/要素 ID 集；B：符号族第二轮 14 直读入口 +
+    //    全闭合槽分派；C：几何体与类分派；D：数值格式三变体 + NumericFormat
+    //    迁移路径 + Hyperlink 体）——
+    AnnotatePropsBody10_1,
+    LabelEnginePropsBody10_1,
+    EditTemplateManagerBody10_1,
+    FeatureIdSetBody10_1,
+    TemplateBody10_1,
+    LineDecorationBody10_1,
+    SimpleLineDecorationElementBody10_1,
+    MultiLayerLineSymbolBody10_1,
+    MultiLayerMarkerSymbolBody10_1,
+    MultiLayerFillSymbolBody10_1,
+    CharacterMarkerSymbolBody10_1,
+    PictureMarkerSymbolBody10_1,
+    PictureLineSymbolBody10_1,
+    ArrowMarkerSymbolBody10_1,
+    LineFillSymbolBody10_1,
+    MarkerFillSymbolBody10_1,
+    GradientFillSymbolBody10_1,
+    DotDensityFillSymbolBody10_1,
+    SymbolSlotFull10_1,
+    PolylineBody10_1,
+    GeometryBodyOfClass10_1,
+    NumericFormatBody10_1,
+    PercentageFormatBody10_1,
+    FractionFormatBody10_1,
+    RateFormatBody10_1,
+    HyperlinkBody10_1,
 }
 
-fn all_kinds() -> [ReaderKind; 28] {
+fn all_kinds() -> [ReaderKind; 74] {
     [
         ReaderKind::NativeString10_1,
         ReaderKind::NativeString10_8,
@@ -140,10 +220,93 @@ fn all_kinds() -> [ReaderKind; 28] {
         ReaderKind::AoiBookmark10_1,
         ReaderKind::FeatureBookmark10_1,
         ReaderKind::LegendPrefix10_1,
+        ReaderKind::CoreColorBody10_1,
+        ReaderKind::CmykColorBody10_1,
+        ReaderKind::ColorSlot10_1,
+        ReaderKind::SimpleLineSymbolBody10_1,
+        ReaderKind::SimpleFillSymbolBody10_1,
+        ReaderKind::MarkerLineSymbolBody10_1,
+        ReaderKind::CartographicLineSymbolBody10_1,
+        ReaderKind::HashLineSymbolBody10_1,
+        ReaderKind::DisplaySymbolSlot10_1,
+        ReaderKind::FeatureLayerSuccessor10_1,
+        ReaderKind::LegendClassFormatBody10_1,
+        ReaderKind::HorizontalLegendItemBody10_1,
+        ReaderKind::EditTemplateBody10_1,
+        ReaderKind::PropertySetBody10_1,
+        ReaderKind::TextElementBody10_1,
+        ReaderKind::MarkerElementBody10_1,
+        ReaderKind::LineElementBody10_1,
+        ReaderKind::RgbColorBody10_1,
+        ReaderKind::SimpleMarkerSymbolBody10_1,
+        ReaderKind::TextSymbolBody10_1,
+        // A 轮：标注环三体 + FeatureIDSet 体。
+        ReaderKind::AnnotatePropsBody10_1,
+        ReaderKind::LabelEnginePropsBody10_1,
+        ReaderKind::EditTemplateManagerBody10_1,
+        ReaderKind::FeatureIdSetBody10_1,
+        // B 轮：符号族第二轮 14 直读入口 + 全闭合槽分派。
+        ReaderKind::TemplateBody10_1,
+        ReaderKind::LineDecorationBody10_1,
+        ReaderKind::SimpleLineDecorationElementBody10_1,
+        ReaderKind::MultiLayerLineSymbolBody10_1,
+        ReaderKind::MultiLayerMarkerSymbolBody10_1,
+        ReaderKind::MultiLayerFillSymbolBody10_1,
+        ReaderKind::CharacterMarkerSymbolBody10_1,
+        ReaderKind::PictureMarkerSymbolBody10_1,
+        ReaderKind::PictureLineSymbolBody10_1,
+        ReaderKind::ArrowMarkerSymbolBody10_1,
+        ReaderKind::LineFillSymbolBody10_1,
+        ReaderKind::MarkerFillSymbolBody10_1,
+        ReaderKind::GradientFillSymbolBody10_1,
+        ReaderKind::DotDensityFillSymbolBody10_1,
+        ReaderKind::SymbolSlotFull10_1,
+        // C 轮：Polyline 体 + 几何类分派。
+        ReaderKind::PolylineBody10_1,
+        ReaderKind::GeometryBodyOfClass10_1,
+        // D 轮：数值格式三变体 + NumericFormat（objects 层迁移路径）+ Hyperlink 体。
+        ReaderKind::NumericFormatBody10_1,
+        ReaderKind::PercentageFormatBody10_1,
+        ReaderKind::FractionFormatBody10_1,
+        ReaderKind::RateFormatBody10_1,
+        ReaderKind::HyperlinkBody10_1,
     ]
 }
 
 /// 每个读取器一个确定合法的完整输入；完整输入必须被接受并完整消费。
+/// LELP 体（版本 7）的最小完整形态：全部标量段 + 四槽与容器槽空标记 +
+/// 版本门尾段，完整消费（零停止）。字节序与 `tests/feature_layer_tail.rs`
+/// 的 `lelp_body_v7(None)` 同构（标量取零值）。
+fn lelp_body_v7_sample() -> Vec<u8> {
+    let mut bytes = 7_u16.to_le_bytes().to_vec();
+    bytes.extend(encoded(""));
+    bytes.extend(0_i16.to_le_bytes()); // ③ short -0x74
+    // ④ 版本 ≤1 的 short：版本 7 不写。
+    bytes.extend(0_f64.to_le_bytes()); // ⑤ double -0x54
+    bytes.extend(0_i32.to_le_bytes()); // ⑥ int32 -0x60
+    bytes.extend(0_i16.to_le_bytes()); // ⑦ short -0x5c
+    bytes.extend(0_i16.to_le_bytes()); // ⑧ short -0x4c
+    bytes.extend(0_i16.to_le_bytes()); // ⑨ short -0x4a
+    bytes.extend(0_i32.to_le_bytes()); // ⑩ int32 -0x80
+    bytes.extend(0_f64.to_le_bytes()); // ⑪ double -0x34
+    bytes.extend(0_f64.to_le_bytes()); // ⑫ double -0x3c
+    bytes.extend(0_i16.to_le_bytes()); // ⑬ short -0x48
+    bytes.extend(encoded("")); // ⑭ 串 2
+    bytes.extend(encoded("")); // ⑮ 串 3
+    bytes.extend([0_u8; 16]); // ⑯ ITextSymbol 槽（空标记）
+    bytes.extend([0_u8; 16]); // ⑰ Overposter 槽
+    bytes.extend([0_u8; 16]); // ⑱ 表达式引擎槽
+    bytes.extend([0_u8; 16]); // ⑲ Envelope 槽
+    bytes.extend(0_f64.to_le_bytes()); // ⑳ double -0x24
+    bytes.extend(0_f64.to_le_bytes()); // ㉑ double -0x1c
+    bytes.extend(0_i32.to_le_bytes()); // ㉒ int32 -0x14
+    bytes.extend(0_i32.to_le_bytes()); // ㉓ int32 -0x2c
+    bytes.extend([0_u8; 16]); // ㉔ 容器槽（版本 >2）
+    bytes.extend(0_i16.to_le_bytes()); // ㉕ short -0x46（版本 ≥4）
+    bytes.extend(0_i32.to_le_bytes()); // ㉖ int32 -0x7c（版本 ≥5）
+    bytes
+}
+
 fn sample(kind: ReaderKind) -> Vec<u8> {
     match kind {
         ReaderKind::NativeString10_1 | ReaderKind::NativeString10_8 => encoded("地图😀"),
@@ -223,8 +386,9 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
         }
         ReaderKind::FeatureLayerPrefix10_1 => {
             // 版本 34 + 双名称 + 可见性 0xFFFF + 两个未知 short + 空标记数据源
-            // + 空标记渲染器 + +0x144 原样 GUID：AfterDataSourceGuid 停止且无
-            // 剩余字节。
+            // + 空标记渲染器 + +0x144 原样 GUID + 最小后继段（IHyperlink 计数
+            // 0 + IColor 空标记 + 空串 ×2 + int32 + FieldInfo 计数 0）：
+            // Successor(FieldInfoLoopCompleted) 停止且无剩余字节。
             let mut bytes = 34_u16.to_le_bytes().to_vec();
             bytes.extend(encoded("层"));
             bytes.extend(encoded(""));
@@ -234,6 +398,16 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
             bytes.extend([0_u8; 16]); // 数据源：空标记
             bytes.extend([0_u8; 16]); // 渲染器：空标记
             bytes.extend([0x5A; 16]); // +0x144 GUID
+            bytes.extend(encoded("")); // +0x154 空串（语义未定）
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_i16.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes()); // IHyperlink 计数 0
+            bytes.extend([0_u8; 16]); // IColor：空标记
+            bytes.extend(encoded(""));
+            bytes.extend(encoded(""));
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes()); // FieldInfo 计数 0
             bytes
         }
         ReaderKind::FdoGraphicsLayerPrefix10_1 => {
@@ -249,6 +423,16 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
             layer.extend([0_u8; 16]); // 数据源：空标记
             layer.extend([0_u8; 16]); // 渲染器：空标记
             layer.extend([0x5A; 16]); // GUID
+            layer.extend(encoded("")); // +0x154 空串（语义未定）
+            layer.extend(0_f64.to_le_bytes());
+            layer.extend(0_f64.to_le_bytes());
+            layer.extend(0_i16.to_le_bytes());
+            layer.extend(0_i32.to_le_bytes()); // IHyperlink 计数 0
+            layer.extend([0_u8; 16]); // IColor：空标记
+            layer.extend(encoded(""));
+            layer.extend(encoded(""));
+            layer.extend(0_i32.to_le_bytes());
+            layer.extend(0_i32.to_le_bytes()); // FieldInfo 计数 0
             let mut bytes = 11_u16.to_le_bytes().to_vec();
             bytes.extend(3_i32.to_le_bytes());
             bytes.extend(0xFFFF_u16.to_le_bytes());
@@ -410,8 +594,716 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
             bytes.extend(0_i32.to_le_bytes()); // ILegendItem 计数 0
             bytes
         }
+        ReaderKind::CoreColorBody10_1 => {
+            // 共享 Color 核心（版本 1/1，flag==0）：short ×2 + byte +
+            // double ×3 + byte ×2。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.push(0);
+            for value in [1.0_f64, 2.0, 3.0] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(0);
+            bytes.push(0xFF);
+            bytes
+        }
+        ReaderKind::CmykColorBody10_1 => {
+            // CmykColor 版本 4（无串分支）：short + byte ×2 + int32 + byte ×2。
+            let mut bytes = 4_u16.to_le_bytes().to_vec();
+            bytes.push(0);
+            bytes.push(0);
+            bytes.extend(0x1234_5678_u32.to_le_bytes());
+            bytes.push(0x21);
+            bytes.push(0x43);
+            bytes
+        }
+        ReaderKind::ColorSlot10_1 => {
+            // 颜色槽位：RgbColor 新对象（头 + 版本 1 体，flag==0）。
+            let mut bytes = RGB_COLOR_CLASS_ID.to_vec();
+            bytes.extend(37_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.push(0);
+            for value in [1.0_f64, 2.0, 3.0] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(0);
+            bytes.push(0xFF);
+            bytes
+        }
+        ReaderKind::SimpleLineSymbolBody10_1 => {
+            // SimpleLineSymbol 版本 1：空颜色槽 + double + int32 ×3。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([0_u8; 16]); // IColor：空标记
+            bytes.extend(2.0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::SimpleFillSymbolBody10_1 => {
+            // SimpleFillSymbol 版本 1：轮廓与填充色槽空标记 + int32 ×3。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([0_u8; 16]); // ISymbol：空标记
+            bytes.extend([0_u8; 16]); // IColor：空标记
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::MarkerLineSymbolBody10_1 => {
+            // MarkerLineSymbol 版本 2：byte + double + 三槽空标记 + int32 ×2
+            // + byte + double + 尾段 int32 ×2 + double。
+            let mut bytes = 2_u16.to_le_bytes().to_vec();
+            bytes.push(0);
+            bytes.extend(1.0_f64.to_le_bytes());
+            for _ in 0..3 {
+                bytes.extend([0_u8; 16]); // IMarkerSymbol/ITemplate/ILineDecoration：空标记
+            }
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.push(0);
+            bytes.extend(0.0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0.0_f64.to_le_bytes());
+            bytes
+        }
+        ReaderKind::CartographicLineSymbolBody10_1 => {
+            // CartographicLineSymbol 版本 1：int32 ×2 + double + byte +
+            // double + 颜色槽与两候选槽空标记 + int32 ×2 + byte + double ×2。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.push(0);
+            bytes.extend(2.0_f64.to_le_bytes());
+            for _ in 0..3 {
+                bytes.extend([0_u8; 16]); // IColor/ITemplate/ILineDecoration：空标记
+            }
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.push(0);
+            bytes.extend(0.0_f64.to_le_bytes());
+            bytes.extend(0.0_f64.to_le_bytes());
+            bytes
+        }
+        ReaderKind::HashLineSymbolBody10_1 => {
+            // HashLineSymbol 版本 1：double + int32 ×2 + double + byte +
+            // double + 四槽空标记 + int32 ×2 + byte + double ×2。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(2.0_f64.to_le_bytes());
+            bytes.push(0);
+            bytes.extend(3.0_f64.to_le_bytes());
+            for _ in 0..4 {
+                bytes.extend([0_u8; 16]); // ISymbol/IColor/ITemplate/ILineDecoration：空标记
+            }
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.push(0);
+            bytes.extend(0.0_f64.to_le_bytes());
+            bytes.extend(0.0_f64.to_le_bytes());
+            bytes
+        }
+        ReaderKind::DisplaySymbolSlot10_1 => {
+            // 符号槽位：SimpleMarkerSymbol 新对象（头 + 版本 1 最小体：双
+            // 颜色槽空标记 + 标量段）。
+            let mut bytes = SIMPLE_MARKER_SYMBOL_CLASS_ID.to_vec();
+            bytes.extend(36_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend([0_u8; 16]); // 主色：空标记
+            bytes.extend(6.0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(13_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            for value in [0.0_f64; 3] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(1);
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend([0_u8; 16]); // 轮廓色：空标记
+            bytes
+        }
+        ReaderKind::LegendClassFormatBody10_1 => {
+            // 版本 2 + 四个对象槽全空标记 + double ×2（版本 >1 段）。
+            let mut bytes = 2_u16.to_le_bytes().to_vec();
+            for _ in 0..4 {
+                bytes.extend([0_u8; 16]);
+            }
+            bytes.extend(1.5_f64.to_le_bytes());
+            bytes.extend((-2.5_f64).to_le_bytes());
+            bytes
+        }
+        ReaderKind::HorizontalLegendItemBody10_1 => {
+            // 条目版本 1 + int32 + 基类版本 3 + ILayer 空标记 + short ×4 +
+            // ITextSymbol 空标记 + int32 + short + ITextSymbol 空标记 +
+            // ILegendClassFormat 空标记 + short ×2 + ≥2 组（short、short、
+            // String、String、short）+ INumberFormat 空标记（对象槽全空标记，
+            // 与集中清单的空登记表相容）。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(0x0102_0304_u32.to_le_bytes());
+            bytes.extend(3_u16.to_le_bytes());
+            bytes.extend([0_u8; 16]); // ILayer
+            for value in [1_u16, 2, 3, 4] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.extend([0_u8; 16]); // ITextSymbol
+            bytes.extend(7_i32.to_le_bytes());
+            bytes.extend(8_u16.to_le_bytes());
+            bytes.extend([0_u8; 16]); // ITextSymbol
+            bytes.extend([0_u8; 16]); // ILegendClassFormat
+            bytes.extend(9_u16.to_le_bytes());
+            bytes.extend(10_u16.to_le_bytes());
+            bytes.extend(11_u16.to_le_bytes());
+            bytes.extend(12_u16.to_le_bytes());
+            bytes.extend(encoded(" ("));
+            bytes.extend(encoded(")"));
+            bytes.extend(13_u16.to_le_bytes());
+            bytes.extend([0_u8; 16]); // INumberFormat
+            bytes
+        }
+        ReaderKind::EditTemplateBody10_1 => {
+            // 版本 2 + 双名称 + 16 字节 GUID + 计数 1 的 [String 键][Variant
+            // BSTR 值] + 版本 ≥2 的第三 String。
+            let mut bytes = 2_u16.to_le_bytes().to_vec();
+            bytes.extend(encoded("模板"));
+            bytes.extend(encoded(""));
+            bytes.extend([0x5A; 16]);
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(encoded("字段"));
+            bytes.extend(8_u16.to_le_bytes());
+            bytes.extend(encoded("默认"));
+            bytes.extend(encoded("点"));
+            bytes
+        }
         ReaderKind::VariantString10_8 => value_bytes(8, &bstr_payload_bytes("地图")),
         ReaderKind::VariantFixed10_8 => value_bytes(5, &[0; 8]),
+        ReaderKind::FeatureLayerSuccessor10_1 => {
+            // 样本形态的最小后继段：标量段 + IHyperlink 计数 0 + IColor 空标
+            // 记 + 空串 ×2 + int32 + FieldInfo 计数 1（条目名 + FieldInfo 新
+            // 对象：版本 4 体含 NumericFormat 新对象嵌套）；循环完整消费。
+            let mut bytes = encoded("BSM"); // +0x154
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_i16.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes()); // IHyperlink 计数 0
+            bytes.extend([0_u8; 16]); // IColor：空标记
+            bytes.extend(encoded(""));
+            bytes.extend(encoded(""));
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes()); // FieldInfo 计数 1
+            bytes.extend(encoded("OBJECTID")); // 条目名（版本 34 > 5）
+            bytes.extend(mxd2qgz::layers::feature_layer_tail::FIELD_INFO_CLASS_ID);
+            bytes.extend(41_u32.to_le_bytes());
+            bytes.extend(4_u16.to_le_bytes()); // FI 版本
+            bytes.extend(0xFFFF_u16.to_le_bytes()); // -0x16
+            bytes.extend(0_u16.to_le_bytes()); // -0x14（版本 >1）
+            bytes.extend(encoded("OBJECTID")); // 别名
+            bytes.extend(mxd2qgz::layers::feature_layer_tail::NUMERIC_FORMAT_CLASS_ID);
+            bytes.extend(42_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes()); // NF 版本
+            for value in [0_i32, 0, 0, 12] {
+                bytes.extend(value.to_le_bytes()); // NF int32 ×4
+            }
+            for value in [0_i16; 3] {
+                bytes.extend(value.to_le_bytes()); // NF short ×3
+            }
+            bytes.extend((-1_i16).to_le_bytes()); // -0x18（版本 >2）
+            bytes.extend((-1_i32).to_le_bytes()); // -0x1c
+            bytes.extend(0_i16.to_le_bytes()); // -0x8（版本 >3）
+            bytes.extend(0_i16.to_le_bytes()); // -0x6
+            bytes
+        }
+        ReaderKind::PropertySetBody10_1 => {
+            // 样本实例 1 的体形态（键 1547 @/Maps 0x147f9）：版本 1 + 计数 1
+            // + 键 "DATABASE" + VT_BSTR 路径值。样本对位见研究文档。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(encoded("DATABASE"));
+            bytes.extend(value_bytes(8, &encoded("D:\\g")));
+            bytes
+        }
+        ReaderKind::TextElementBody10_1 => {
+            // 样本 TextElement 体形态（键 1613 @/Maps 0x18551）：版本 8 + EP
+            // 前缀（版本 6）+ 文本 + 布尔 + TextSymbol 新对象（版本 4，双
+            // RgbColor）+ ……到 ISymbol #2 空标记为止（后续槽位留空标记使读取
+            // 完整消费，见 element_body 测试的停止点形态）。
+            let mut bytes = 8_u16.to_le_bytes().to_vec();
+            bytes.extend(6_u16.to_le_bytes());
+            bytes.extend(encoded(""));
+            bytes.extend(encoded("文本"));
+            bytes.extend(value_bytes(0, &[]));
+            bytes.extend(0xffff_u16.to_le_bytes());
+            bytes.extend(5393_f64.to_le_bytes());
+            bytes.extend(6_i32.to_le_bytes());
+            bytes.extend(encoded("T35"));
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(TEXT_SYMBOL_CLASS_ID);
+            bytes.extend(1614_u32.to_le_bytes());
+            bytes.extend(4_u16.to_le_bytes());
+            bytes.extend(RGB_COLOR_CLASS_ID);
+            bytes.extend(1615_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.push(0);
+            for value in [1.0_f64; 3] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(0);
+            bytes.push(0);
+            bytes.extend((-1_i32).to_le_bytes());
+            bytes.extend(3_i32.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.push(0);
+            bytes.push(0);
+            for value in [0.0_f64; 3] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.extend(13_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(RGB_COLOR_CLASS_ID);
+            bytes.extend(1616_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.push(0);
+            for value in [0.0_f64; 3] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(0);
+            bytes.push(0);
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(100_f64.to_le_bytes());
+            bytes.extend(100_f64.to_le_bytes());
+            bytes.push(1);
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(90_f64.to_le_bytes());
+            bytes.push(1);
+            bytes.extend(TEXT_SYMBOL_CLASS_ID);
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            bytes.extend(encoded("T35"));
+            bytes.extend(8_f64.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(1.5_f64.to_le_bytes());
+            bytes.extend([0_u8; 16]); // ISymbol #2 空标记
+            bytes.extend([0_u8; 16]); // IFontDisp 空标记
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(TEXT_SYMBOL_CLASS_ID);
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend([0_u8; 16]); // IGeometry 空标记
+            bytes.extend((-1_i32).to_le_bytes());
+            bytes.extend((-1_i32).to_le_bytes());
+            bytes
+        }
+        ReaderKind::MarkerElementBody10_1 => {
+            // 版本 3：EP 前缀 + 符号/几何空标记 + int32 + 32 字节。
+            let mut bytes = 3_u16.to_le_bytes().to_vec();
+            bytes.extend(6_u16.to_le_bytes());
+            bytes.extend(encoded(""));
+            bytes.extend(encoded("文本"));
+            bytes.extend(value_bytes(0, &[]));
+            bytes.extend(0xffff_u16.to_le_bytes());
+            bytes.extend(5393_f64.to_le_bytes());
+            bytes.extend(6_i32.to_le_bytes());
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            bytes.extend(5_i32.to_le_bytes());
+            bytes.extend([0xa5_u8; 32]);
+            bytes
+        }
+        ReaderKind::LineElementBody10_1 => {
+            // 版本 3：EP 前缀 + 符号/几何空标记 + int32 + int16。
+            let mut bytes = 3_u16.to_le_bytes().to_vec();
+            bytes.extend(6_u16.to_le_bytes());
+            bytes.extend(encoded(""));
+            bytes.extend(encoded("文本"));
+            bytes.extend(value_bytes(0, &[]));
+            bytes.extend(0xffff_u16.to_le_bytes());
+            bytes.extend(5393_f64.to_le_bytes());
+            bytes.extend(6_i32.to_le_bytes());
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            bytes.extend(5_i32.to_le_bytes());
+            bytes.extend(7_u16.to_le_bytes());
+            bytes
+        }
+        ReaderKind::RgbColorBody10_1 => {
+            // RgbColor 版本 1/1（flag==0，样本三实例同构）：short ×2 + byte +
+            // double ×3 + byte ×2。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.push(0);
+            for value in [1.0_f64, 2.0, 3.0] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(0);
+            bytes.push(0xFF);
+            bytes
+        }
+        ReaderKind::SimpleMarkerSymbolBody10_1 => {
+            // SMS 版本 1 最小体（接线轮移入 display_symbol）：双 IColor 空标
+            // 记 + 标量段（颜色槽经五类颜色分派，空标记不消耗深度）。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([0_u8; 16]); // 主色：空标记
+            bytes.extend(6.0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(13_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            for value in [0.0_f64; 3] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(1);
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend([0_u8; 16]); // 轮廓色：空标记
+            bytes
+        }
+        ReaderKind::TextSymbolBody10_1 => {
+            // TextSymbol 版本 4（样本 TextElement 符号槽的流内类，接线轮符号
+            // 槽 #2 经对象层符号分派）：双 RgbColor 新对象 + 全部标量组 +
+            // 原样 GUID + 双空标记 + 串 + 标量组 + SimpleFillSymbol 新对象
+            // （#2 分派）+ IFontDisp 空标记 + 版本门尾段。
+            let rgb = |key: u32| {
+                let mut bytes = RGB_COLOR_CLASS_ID.to_vec();
+                bytes.extend(key.to_le_bytes());
+                bytes.extend(1_u16.to_le_bytes());
+                bytes.extend(1_u16.to_le_bytes());
+                bytes.push(0);
+                for value in [0.0_f64; 3] {
+                    bytes.extend(value.to_le_bytes());
+                }
+                bytes.push(0);
+                bytes.push(0);
+                bytes
+            };
+            let mut bytes = 4_u16.to_le_bytes().to_vec();
+            bytes.extend(&rgb(1615)); // IColor #1
+            bytes.extend((-1_i32).to_le_bytes());
+            bytes.extend(3_i32.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.push(0);
+            bytes.push(0);
+            for value in [0.0_f64; 3] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.extend(13_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(&rgb(1616)); // IColor #2
+            for value in [0.0_f64; 2] {
+                bytes.extend(value.to_le_bytes());
+            }
+            for value in [0_i32; 2] {
+                bytes.extend(value.to_le_bytes());
+            }
+            for value in [0.0_f64; 3] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(1);
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(90_f64.to_le_bytes());
+            bytes.push(1);
+            bytes.extend(TEXT_SYMBOL_CLASS_ID); // 原样 GUID
+            bytes.extend([0_u8; 16]); // ITextPath
+            bytes.extend([0_u8; 16]); // ISymbol #1
+            bytes.extend(encoded("T35"));
+            bytes.extend(8_f64.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(1.5_f64.to_le_bytes());
+            // ISymbol #2：SimpleFillSymbol 新对象（体：轮廓空标记 + 填充色
+            // 空标记 + int32 ×3）。
+            bytes.extend(mxd2qgz::objects::display_symbol::SIMPLE_FILL_SYMBOL_CLASS_ID);
+            bytes.extend(1593_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            for value in [0_i32; 3] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.extend([0_u8; 16]); // IFontDisp
+            bytes.extend(1_u16.to_le_bytes()); // 版本 >1
+            bytes.extend(TEXT_SYMBOL_CLASS_ID); // 版本 ≥3 GUID
+            bytes.extend(1_u16.to_le_bytes()); // 版本 ≥4
+            bytes
+        }
+        // —— A 轮：标注环三体 + FeatureIDSet 体（计数 0 最小合法形态）——
+        ReaderKind::AnnotatePropsBody10_1 => {
+            // 版本 2 + 计数 0 + 尾 int32。
+            let mut bytes = 2_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::LabelEnginePropsBody10_1 => lelp_body_v7_sample(),
+        ReaderKind::EditTemplateManagerBody10_1 => {
+            // 版本 2 + 计数 0 + 版本 ≥2 尾字节。
+            let mut bytes = 2_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.push(0);
+            bytes
+        }
+        ReaderKind::FeatureIdSetBody10_1 => {
+            // 版本 1 + 计数 0。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        // —— B 轮：符号族第二轮直读入口（最小合法形态，全部完整消费）——
+        ReaderKind::TemplateBody10_1 => {
+            // 版本 1 + double 间隔 + 计数 0。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(2.5_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::LineDecorationBody10_1 => {
+            // 版本 1 + 元素计数 0。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::SimpleLineDecorationElementBody10_1 => {
+            // 版本 1 + byte ×3 + short + ISymbol 空标记 + 位置计数 0。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([1_u8, 0, 1]);
+            bytes.extend(0_i16.to_le_bytes());
+            bytes.extend([0_u8; 16]);
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::MultiLayerLineSymbolBody10_1 => {
+            // 版本 1：标量 + 层计数 0 + 数组计数 0 ×2；版本 <2 无串段。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::MultiLayerMarkerSymbolBody10_1 => {
+            // 版本 1：标量 + 颜色/符号空标记 + 层计数 0 + 数组 0 ×2；无背景
+            // 槽（v≥2）与串段（v≥3）。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            for _ in 0..4 {
+                bytes.extend(0_f64.to_le_bytes());
+            }
+            bytes.extend([0_u8; 16]); // IColor
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend([0_u8; 16]); // ISymbol
+            // 层计数 0：同时界定 ⑭⑮ 两个 int32 数组（无独立计数）。
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::MultiLayerFillSymbolBody10_1 => {
+            // 版本 1：标量 + 颜色空标记 + 层计数 0 + 数组 0 ×2；版本 <2 无串。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend([0_u8; 16]);
+            // 层计数 0：同时界定 ⑦⑧ 两个 int32 数组（无独立计数）。
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::CharacterMarkerSymbolBody10_1 => {
+            // 版本 1：颜色空标记 + 标量 + v<3 的 IFontDisp 对象槽（空标记）；
+            // v>1 的 short 与 v≥3 描述符、v>3 第二槽均不出现。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([0_u8; 16]);
+            bytes.extend(0_i32.to_le_bytes());
+            for _ in 0..6 {
+                bytes.extend(0_f64.to_le_bytes());
+            }
+            bytes.extend([0_u8; 16]); // v<3 IFontDisp 槽
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::PictureMarkerSymbolBody10_1 => {
+            // 版本 9 类型 2 且 N=0（无流内位图字节）+ 共享尾段。
+            let mut bytes = 9_u16.to_le_bytes().to_vec();
+            bytes.extend(2_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes()); // N=0
+            for _ in 0..3 {
+                bytes.extend([0_u8; 16]); // IColor ×3
+            }
+            for _ in 0..6 {
+                bytes.extend(0_f64.to_le_bytes());
+            }
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.push(1);
+            bytes.extend(0_i16.to_le_bytes());
+            for _ in 0..3 {
+                bytes.extend(0_i16.to_le_bytes());
+            }
+            bytes
+        }
+        ReaderKind::PictureLineSymbolBody10_1 => {
+            // 版本 1 + byte + double ×2 + IPictureFillSymbol 空标记。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.push(1);
+            bytes.extend(2.0_f64.to_le_bytes());
+            bytes.extend(3.0_f64.to_le_bytes());
+            bytes.extend([0_u8; 16]);
+            bytes
+        }
+        ReaderKind::ArrowMarkerSymbolBody10_1 => {
+            // 版本 1：颜色空标记 + 标量（v>1 无尾 short）。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([0_u8; 16]);
+            for _ in 0..3 {
+                bytes.extend(0_f64.to_le_bytes());
+            }
+            for _ in 0..3 {
+                bytes.extend(0_i32.to_le_bytes());
+            }
+            for _ in 0..2 {
+                bytes.extend(0_f64.to_le_bytes());
+            }
+            bytes
+        }
+        ReaderKind::LineFillSymbolBody10_1 => {
+            // 版本 1：颜色空标记 + 双 ISymbol 槽空标记 + 标量段。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            for _ in 0..3 {
+                bytes.extend(0_f64.to_le_bytes());
+            }
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::MarkerFillSymbolBody10_1 => {
+            // 版本 1：int32 + double ×4 + 颜色/双 ISymbol 空标记 + 标量。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            for _ in 0..4 {
+                bytes.extend(0_f64.to_le_bytes());
+            }
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(45.0_f64.to_le_bytes());
+            bytes
+        }
+        ReaderKind::GradientFillSymbolBody10_1 => {
+            // 版本 1：色带/颜色/符号空标记 + 标量段。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            bytes.extend(30.0_f64.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(0.5_f64.to_le_bytes());
+            for _ in 0..3 {
+                bytes.extend(0_i32.to_le_bytes());
+            }
+            bytes
+        }
+        ReaderKind::DotDensityFillSymbolBody10_1 => {
+            // 版本 1：颜色 + 符号空标记 + 标量 + 标记计数 0 + 值计数 0 + 尾颜色。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.push(1);
+            bytes.extend(2.0_f64.to_le_bytes());
+            bytes.push(0);
+            bytes.extend([0_u8; 16]);
+            bytes.extend([0_u8; 16]);
+            for _ in 0..3 {
+                bytes.extend(0_i32.to_le_bytes());
+            }
+            bytes.extend(4.0_f64.to_le_bytes());
+            bytes.push(1);
+            // 标记计数 0（无独立计数字段）：值为空数组，随后尾颜色空标记。
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend([0_u8; 16]);
+            bytes
+        }
+        ReaderKind::SymbolSlotFull10_1 => {
+            // 全闭合槽位：SimpleMarkerSymbol 新对象（头 + 版本 1 最小体）。
+            let mut bytes = SIMPLE_MARKER_SYMBOL_CLASS_ID.to_vec();
+            bytes.extend(36_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend([0_u8; 16]); // 主色：空标记
+            bytes.extend(6.0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(13_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            for value in [0.0_f64; 3] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.push(1);
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend([0_u8; 16]); // 轮廓色：空标记
+            bytes
+        }
+        // —— C 轮：几何体 + 类分派 ——
+        ReaderKind::PolylineBody10_1 => {
+            // 版本 1（无空间参考段）+ 类型 0 空几何记录（4 字节）。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(4_u32.to_le_bytes());
+            bytes.extend(0_u32.to_le_bytes());
+            bytes
+        }
+        ReaderKind::GeometryBodyOfClass10_1 => {
+            // 类分派入口：同一 Polyline 最小体（类标识为 Polyline 常量）。
+            sample(ReaderKind::PolylineBody10_1)
+        }
+        // —— D 轮：数值格式 + Hyperlink 体 ——
+        ReaderKind::NumericFormatBody10_1 => {
+            // 版本 1 + int32 ×4 + short ×3。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            for value in [0_i32; 4] {
+                bytes.extend(value.to_le_bytes());
+            }
+            for value in [0_i16; 3] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes
+        }
+        ReaderKind::PercentageFormatBody10_1 => {
+            // 版本 2 满形态：short + 内嵌 NumericFormat 核心（同键无对象头）。
+            let mut bytes = 2_u16.to_le_bytes().to_vec();
+            bytes.extend(3_i16.to_le_bytes());
+            bytes.extend(&sample(ReaderKind::NumericFormatBody10_1));
+            bytes
+        }
+        ReaderKind::FractionFormatBody10_1 => {
+            // 版本 1 + int32 ×2（恒 10 字节体）。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(7_i32.to_le_bytes());
+            bytes.extend((-2_i32).to_le_bytes());
+            bytes
+        }
+        ReaderKind::RateFormatBody10_1 => {
+            // 版本 2 满形态：double + String + 内嵌核心。
+            let mut bytes = 2_u16.to_le_bytes().to_vec();
+            bytes.extend(1.5_f64.to_le_bytes());
+            bytes.extend(encoded("米每秒"));
+            bytes.extend(&sample(ReaderKind::NumericFormatBody10_1));
+            bytes
+        }
+        ReaderKind::HyperlinkBody10_1 => {
+            // 版本 1 满体：int32 + String + int32。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(encoded("链接"));
+            bytes.extend(0_i32.to_le_bytes());
+            bytes
+        }
     }
 }
 
@@ -497,8 +1389,346 @@ fn try_read(kind: ReaderKind, reader: &mut Reader<'_>) -> io::Result<()> {
         ReaderKind::LegendPrefix10_1 => {
             read_legend_prefix_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
         }
+        ReaderKind::CoreColorBody10_1 => {
+            mxd2qgz::objects::display_color::read_core_color_body_10_1(
+                reader,
+                &mut RefTable10_1::new(),
+                91,
+                "X",
+            )
+            .map(|_| ())
+        }
+        ReaderKind::CmykColorBody10_1 => {
+            mxd2qgz::objects::display_color::read_cmyk_color_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                92,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::ColorSlot10_1 => mxd2qgz::objects::display_color::read_color_slot_10_1(
+            reader,
+            1024,
+            &mut RefTable10_1::new(),
+        )
+        .map(|_| ()),
+        ReaderKind::SimpleLineSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_simple_line_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                21,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::SimpleFillSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_simple_fill_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                22,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::MarkerLineSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_marker_line_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                23,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::CartographicLineSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_cartographic_line_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                24,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::HashLineSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_hash_line_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                25,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::DisplaySymbolSlot10_1 => {
+            mxd2qgz::objects::display_symbol::read_display_symbol_slot_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::LegendClassFormatBody10_1 => {
+            mxd2qgz::layers::legend_format::read_legend_class_format_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                61,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::HorizontalLegendItemBody10_1 => {
+            mxd2qgz::layers::legend_item::read_horizontal_legend_item_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                62,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::EditTemplateBody10_1 => {
+            mxd2qgz::layers::edit_template::read_edit_template_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                63,
+            )
+            .map(|_| ())
+        }
         ReaderKind::VariantString10_8 | ReaderKind::VariantFixed10_8 => {
             read_value_10_8(reader, u32::MAX).map(|_| ())
+        }
+        ReaderKind::FeatureLayerSuccessor10_1 => {
+            mxd2qgz::layers::feature_layer_tail::read_feature_layer_successor_10_1(
+                reader,
+                34,
+                1024,
+                &mut RefTable10_1::new(),
+            )
+            .map(|_| ())
+        }
+        ReaderKind::PropertySetBody10_1 => {
+            read_property_set_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
+        }
+        ReaderKind::TextElementBody10_1 => read_element_body_of_class_10_1(
+            &TEXT_ELEMENT_CLASS_ID,
+            reader,
+            1024,
+            &mut RefTable10_1::new(),
+        )
+        .map(|_| ()),
+        ReaderKind::MarkerElementBody10_1 => read_element_body_of_class_10_1(
+            &MARKER_ELEMENT_CLASS_ID,
+            reader,
+            1024,
+            &mut RefTable10_1::new(),
+        )
+        .map(|_| ()),
+        ReaderKind::LineElementBody10_1 => read_element_body_of_class_10_1(
+            &LINE_ELEMENT_CLASS_ID,
+            reader,
+            1024,
+            &mut RefTable10_1::new(),
+        )
+        .map(|_| ()),
+        ReaderKind::RgbColorBody10_1 => {
+            read_rgb_color_body_10_1(reader, &mut RefTable10_1::new(), 93).map(|_| ())
+        }
+        ReaderKind::SimpleMarkerSymbolBody10_1 => {
+            read_simple_marker_symbol_body_10_1(reader, 1024, &mut RefTable10_1::new(), 94)
+                .map(|_| ())
+        }
+        ReaderKind::TextSymbolBody10_1 => {
+            mxd2qgz::objects::element_body::read_text_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+            )
+            .map(|_| ())
+        }
+        // —— 接线轮扩充读取器 ——
+        ReaderKind::AnnotatePropsBody10_1 => {
+            read_annotate_props_collection_body_10_1(reader, 1024, &mut RefTable10_1::new(), 59)
+                .map(|_| ())
+        }
+        ReaderKind::LabelEnginePropsBody10_1 => {
+            read_label_engine_props_body_10_1(reader, 1024, &mut RefTable10_1::new(), 60)
+                .map(|_| ())
+        }
+        ReaderKind::EditTemplateManagerBody10_1 => {
+            read_edit_template_manager_body_10_1(reader, 1024, &mut RefTable10_1::new(), 76)
+                .map(|_| ())
+        }
+        ReaderKind::FeatureIdSetBody10_1 => {
+            read_feature_id_set_body_10_1(reader, &mut RefTable10_1::new(), 75).map(|_| ())
+        }
+        ReaderKind::TemplateBody10_1 => mxd2qgz::objects::display_symbol::read_template_body_10_1(
+            reader,
+            1024,
+            &mut RefTable10_1::new(),
+            71,
+        )
+        .map(|_| ()),
+        ReaderKind::LineDecorationBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_line_decoration_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                80,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::SimpleLineDecorationElementBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_simple_line_decoration_element_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                81,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::MultiLayerLineSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_multi_layer_line_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                60,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::MultiLayerMarkerSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_multi_layer_marker_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                70,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::MultiLayerFillSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_multi_layer_fill_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                72,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::CharacterMarkerSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_character_marker_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                75,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::PictureMarkerSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_picture_marker_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                90,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::PictureLineSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_picture_line_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                100,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::ArrowMarkerSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_arrow_marker_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                110,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::LineFillSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_line_fill_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                102,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::MarkerFillSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_marker_fill_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                103,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::GradientFillSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_gradient_fill_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                104,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::DotDensityFillSymbolBody10_1 => {
+            mxd2qgz::objects::display_symbol::read_dot_density_fill_symbol_body_10_1(
+                reader,
+                1024,
+                &mut RefTable10_1::new(),
+                120,
+                mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+            )
+            .map(|_| ())
+        }
+        ReaderKind::SymbolSlotFull10_1 => read_symbol_slot_full_10_1(
+            reader,
+            1024,
+            &mut RefTable10_1::new(),
+            mxd2qgz::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH,
+        )
+        .map(|_| ()),
+        ReaderKind::PolylineBody10_1 => {
+            read_polyline_body_10_1(reader, 1024, &mut RefTable10_1::new()).map(|_| ())
+        }
+        ReaderKind::GeometryBodyOfClass10_1 => read_geometry_body_of_class_10_1(
+            &POLYLINE_CLASS_ID,
+            reader,
+            1024,
+            &mut RefTable10_1::new(),
+        )
+        .map(|_| ()),
+        ReaderKind::NumericFormatBody10_1 => {
+            read_numeric_format_body_10_1(reader, &mut RefTable10_1::new(), 42).map(|_| ())
+        }
+        ReaderKind::PercentageFormatBody10_1 => {
+            read_percentage_format_body_10_1(reader, &mut RefTable10_1::new(), 43).map(|_| ())
+        }
+        ReaderKind::FractionFormatBody10_1 => {
+            read_fraction_format_body_10_1(reader, &mut RefTable10_1::new(), 44).map(|_| ())
+        }
+        ReaderKind::RateFormatBody10_1 => {
+            read_rate_format_body_10_1(reader, 1024, &mut RefTable10_1::new(), 45).map(|_| ())
+        }
+        ReaderKind::HyperlinkBody10_1 => {
+            read_hyperlink_body_10_1(reader, 1024, &mut RefTable10_1::new(), 80).map(|_| ())
         }
     }
 }

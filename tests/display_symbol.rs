@@ -1,0 +1,2024 @@
+//! `display_symbol`（DisplayCore.dll 简单线条/填充符号族）严格读取器的合成
+//! 输入测试。
+//!
+//! 原生证据见 `docs/arcmap-10.1-display-tails.md`：五类符号的字段序来自
+//! 10.1 原生 DLL 反编译，读写两侧对称闭合；仓库参考样本无这五类实例
+//! （无字节佐证）。本文件全部使用合成输入，仅验证读取器自身契约（正常/
+//! 异常/截断/事务性/嵌套深度），不代表 MXD 格式已验证，未在目标软件中
+//! 核对。
+
+use mxd2qgz::objects::display_color::{
+    CMYK_COLOR_CLASS_ID, ColorSlot10_1, RGB_COLOR_CLASS_ID, read_color_slot_10_1,
+};
+use mxd2qgz::objects::display_symbol::{
+    MAX_SYMBOL_NESTING_DEPTH, SIMPLE_FILL_SYMBOL_CLASS_ID, SIMPLE_LINE_SYMBOL_CLASS_ID,
+    SIMPLE_MARKER_SYMBOL_CLASS_ID, SimpleMarkerSymbolStop10_1, SymbolStop10_1,
+    read_cartographic_line_symbol_body_10_1, read_display_symbol_slot_10_1,
+    read_hash_line_symbol_body_10_1, read_marker_line_symbol_body_10_1,
+    read_simple_fill_symbol_body_10_1, read_simple_line_symbol_body_10_1,
+};
+use mxd2qgz::storage::object_refs::RefTable10_1;
+use mxd2qgz::stream::reader::Reader;
+use std::io::ErrorKind;
+
+/// 追加对象条目头（16 字节类标识 + 4 字节键）。
+fn push_entry(bytes: &mut Vec<u8>, class_id: &[u8; 16], key: u32) {
+    bytes.extend_from_slice(class_id);
+    bytes.extend(key.to_le_bytes());
+}
+
+/// 追加 16 字节空标记。
+fn push_null(bytes: &mut Vec<u8>) {
+    bytes.extend_from_slice(&[0_u8; 16]);
+}
+
+/// RgbColor 体（版本 1/1，flag==0）。
+fn rgb_color_body() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.push(0);
+    for value in [1.0_f64, 2.0, 3.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(0);
+    bytes.push(0xFF);
+    bytes
+}
+
+/// SimpleMarkerSymbol 体（版本 1 最小形）：颜色双槽空标记 + 标量段。
+fn sms_body_v1() -> Vec<u8> {
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes); // 主色
+    bytes.extend(6.0_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(13_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    for value in [0.0_f64; 3] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(1);
+    bytes.extend(1.0_f64.to_le_bytes());
+    push_null(&mut bytes); // 轮廓色
+    bytes
+}
+
+/// CmykColor 体（版本 4，无串分支）。
+fn cmyk_color_body() -> Vec<u8> {
+    let mut bytes = 4_u16.to_le_bytes().to_vec();
+    bytes.push(0); // byte → this-0x10
+    bytes.push(0); // 标志 0：无串段
+    bytes.extend(0x0302_0100_u32.to_le_bytes());
+    bytes.push(0x21);
+    bytes.push(0x43);
+    bytes
+}
+
+#[test]
+fn simple_line_symbol_full_body_and_nested_colors() {
+    // 版本 1 + 空颜色槽 + 标量段：完整消费。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes);
+    bytes.extend(2.0_f64.to_le_bytes());
+    bytes.extend(4_i32.to_le_bytes());
+    bytes.extend(5_i32.to_le_bytes());
+    bytes.extend(6_i32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_simple_line_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 11).unwrap();
+    assert_eq!(result.key, 11);
+    assert_eq!(result.version, 1);
+    assert_eq!(result.color, ColorSlot10_1::Null);
+    assert_eq!(result.width, Some(2.0));
+    assert_eq!(result.style, Some(4));
+    assert_eq!(result.int32_7c, Some(5));
+    assert_eq!(result.int32_74, Some(6));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 颜色槽为 RgbColor 新对象（键 37）：嵌套解析，其余完整。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_entry(&mut bytes, &RGB_COLOR_CLASS_ID, 37);
+    bytes.extend(&rgb_color_body());
+    bytes.extend(3.0_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_simple_line_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 12).unwrap();
+    match &result.color {
+        ColorSlot10_1::Color { class_id, body } => {
+            assert_eq!(*class_id, RGB_COLOR_CLASS_ID);
+            match body {
+                mxd2qgz::objects::display_color::ColorBody10_1::Rgb(body) => {
+                    assert_eq!(body.key, 37)
+                }
+                other => panic!("期望 Rgb 体，得到 {other:?}"),
+            }
+        }
+        other => panic!("期望颜色体，得到 {other:?}"),
+    }
+    assert_eq!(result.width, Some(3.0));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 颜色槽为 CmykColor 新对象（键 60）：同样闭合。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_entry(&mut bytes, &CMYK_COLOR_CLASS_ID, 60);
+    bytes.extend(&cmyk_color_body());
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_simple_line_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 13).unwrap();
+    assert!(matches!(
+        result.color,
+        ColorSlot10_1::Color {
+            class_id: CMYK_COLOR_CLASS_ID,
+            body: mxd2qgz::objects::display_color::ColorBody10_1::Cmyk(_)
+        }
+    ));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn simple_line_symbol_unknown_color_stops_at_slot() {
+    // 未知颜色类：停止于槽位起点，标量不可达，键不保留。
+    let unknown = [0xcd_u8; 16];
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_entry(&mut bytes, &unknown, 700);
+    bytes.extend(9.0_f64.to_le_bytes()); // 不得被消费
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_simple_line_symbol_body_10_1(&mut reader, 1024, &mut table, 14).unwrap();
+    match result.stop {
+        Some(SymbolStop10_1::Slot {
+            kind,
+            class_id,
+            key,
+        }) => {
+            assert_eq!(
+                kind,
+                mxd2qgz::objects::display_symbol::DisplaySlotKind10_1::Color
+            );
+            assert_eq!(class_id, unknown);
+            assert_eq!(key, 700);
+        }
+        other => panic!("期望 Slot 停止，得到 {other:?}"),
+    }
+    assert_eq!(result.width, None);
+    assert_eq!(result.style, None);
+    // 游标停在槽位起点（版本 short 之后）。
+    assert_eq!(reader.position(), 2);
+    assert!(table.is_empty(), "未知键不保留");
+}
+
+#[test]
+fn simple_line_symbol_rejects_versions_and_truncation() {
+    for bad in [2_u16, 0x8000_u16] {
+        let mut bytes = bad.to_le_bytes().to_vec();
+        push_null(&mut bytes);
+        let mut reader = Reader::new(&bytes);
+        let error =
+            read_simple_line_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 1)
+                .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "bad={bad}");
+        assert_eq!(reader.position(), 0);
+    }
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_entry(&mut bytes, &RGB_COLOR_CLASS_ID, 37);
+    bytes.extend(&rgb_color_body());
+    bytes.extend(2.0_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    for end in 0..bytes.len() {
+        let mut reader = Reader::new(&bytes[..end]);
+        let first =
+            read_simple_line_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 1);
+        assert!(first.is_err(), "end={end}");
+        assert_eq!(reader.position(), 0, "end={end}");
+        let second =
+            read_simple_line_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 1);
+        assert_eq!(
+            first.unwrap_err().kind(),
+            second.unwrap_err().kind(),
+            "end={end}"
+        );
+        assert_eq!(reader.position(), 0, "end={end}");
+    }
+}
+
+#[test]
+fn simple_fill_symbol_nests_line_symbol_outline() {
+    // 版本 1 + 轮廓槽为 SimpleLineSymbol 新对象（键 21，内嵌 RgbColor）+
+    // 填充色空标记 + 标量段：完整消费。
+    let mut outline = 1_u16.to_le_bytes().to_vec();
+    push_entry(&mut outline, &RGB_COLOR_CLASS_ID, 41);
+    outline.extend(&rgb_color_body());
+    outline.extend(4.0_f64.to_le_bytes());
+    outline.extend(0_i32.to_le_bytes());
+    outline.extend(0_i32.to_le_bytes());
+    outline.extend(0_i32.to_le_bytes());
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_entry(&mut bytes, &SIMPLE_LINE_SYMBOL_CLASS_ID, 21);
+    bytes.extend(&outline);
+    push_entry(&mut bytes, &RGB_COLOR_CLASS_ID, 42); // 填充色
+    bytes.extend(&rgb_color_body());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+
+    let mut reader = Reader::new(&bytes);
+    let result = read_simple_fill_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        20,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    match &result.outline {
+        mxd2qgz::objects::display_symbol::DisplaySymbolSlot10_1::SimpleLineSymbol(body) => {
+            assert_eq!(body.key, 21);
+            assert_eq!(body.width, Some(4.0));
+            assert_eq!(body.stop, None);
+        }
+        other => panic!("期望嵌套 SimpleLineSymbol，得到 {other:?}"),
+    }
+    match &result.color {
+        Some(ColorSlot10_1::Color { class_id, .. }) => assert_eq!(*class_id, RGB_COLOR_CLASS_ID),
+        other => panic!("期望填充色体，得到 {other:?}"),
+    }
+    assert_eq!(result.style, Some(0));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+    // 嵌套键已登记（21 = 轮廓符号，41/42 = 颜色）；外层对象键 20 由调用者
+    // 登记，体读取器不代登记。
+    let mut table = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    read_simple_fill_symbol_body_10_1(&mut reader, 1024, &mut table, 20, MAX_SYMBOL_NESTING_DEPTH)
+        .unwrap();
+    for key in [21_u32, 41, 42] {
+        assert!(table.contains(key), "键 {key} 应已登记");
+    }
+    assert_eq!(table.len(), 3);
+}
+
+#[test]
+fn simple_fill_symbol_unknown_outline_stops() {
+    let unknown = [0x5e_u8; 16];
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_entry(&mut bytes, &unknown, 800);
+    push_null(&mut bytes); // 填充色槽不得被消费
+    bytes.extend(0_i32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_simple_fill_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        15,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert!(matches!(
+        result.outline,
+        mxd2qgz::objects::display_symbol::DisplaySymbolSlot10_1::Unsupported { key: 800, .. }
+    ));
+    assert_eq!(result.color, None);
+    assert_eq!(result.style, None);
+    assert!(matches!(
+        result.stop,
+        Some(SymbolStop10_1::Slot {
+            kind: mxd2qgz::objects::display_symbol::DisplaySlotKind10_1::Symbol,
+            key: 800,
+            ..
+        })
+    ));
+    // 游标停在轮廓槽位起点；键不保留。
+    assert_eq!(reader.position(), 2);
+    assert!(table.is_empty());
+}
+
+#[test]
+fn marker_line_symbol_versions_and_unclosed_slots() {
+    // 版本 2（含尾段）：三个槽位全空标记，完整消费。
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.push(1); // byte → this-0x20d8
+    bytes.extend(10.0_f64.to_le_bytes());
+    push_null(&mut bytes); // IMarkerSymbol
+    push_null(&mut bytes); // ITemplate 候选
+    push_null(&mut bytes); // ILineDecoration 候选
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(3.0_f64.to_le_bytes());
+    bytes.extend(4_i32.to_le_bytes());
+    bytes.extend(5_i32.to_le_bytes());
+    bytes.extend(6.0_f64.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result = read_marker_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        30,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.version, 2);
+    assert_eq!(result.byte_20d8, 1);
+    assert_eq!(result.double_20d4, 10.0);
+    assert_eq!(
+        result.marker_symbol,
+        mxd2qgz::objects::display_symbol::DisplaySymbolSlot10_1::Null
+    );
+    assert_eq!(
+        result.template,
+        Some(mxd2qgz::objects::display_symbol::DecorationSlot10_1::Null)
+    );
+    assert_eq!(
+        result.line_decoration,
+        Some(mxd2qgz::objects::display_symbol::DecorationSlot10_1::Null)
+    );
+    assert_eq!(result.int32_2094, Some(4));
+    assert_eq!(result.double_208c, Some(6.0));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 版本 1：无尾段，完整消费。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.push(1);
+    bytes.extend(10.0_f64.to_le_bytes());
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(3.0_f64.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result = read_marker_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        31,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.int32_2094, None);
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // ITemplate 候选槽出现新对象（合成未知类，代表未闭合 coclass）：
+    // 停止于槽位起点，装饰槽与标量不可达，键不保留。
+    let unclosed = [0xe1_u8; 16];
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.push(1);
+    bytes.extend(10.0_f64.to_le_bytes());
+    push_null(&mut bytes);
+    push_entry(&mut bytes, &unclosed, 900);
+    bytes.extend(1_i32.to_le_bytes()); // 不得被消费
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_marker_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        32,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.template, None);
+    assert_eq!(result.line_decoration, None);
+    assert_eq!(result.int32_2134, None);
+    assert!(matches!(
+        result.stop,
+        Some(SymbolStop10_1::Slot {
+            kind: mxd2qgz::objects::display_symbol::DisplaySlotKind10_1::Template,
+            key: 900,
+            ..
+        })
+    ));
+    // 游标停在模板槽位起点：版本(2)+byte(1)+double(8)+空标记(16) 之后。
+    assert_eq!(reader.position(), 2 + 1 + 8 + 16);
+    assert!(table.is_empty());
+
+    // 版本 3 被拒。
+    let mut bytes = 3_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes);
+    let mut reader = Reader::new(&bytes);
+    let error = read_marker_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        1,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(reader.position(), 0);
+}
+
+#[test]
+fn marker_line_symbol_nests_marker_symbol() {
+    // IMarkerSymbol 槽为 SimpleMarkerSymbol 新对象（键 36，样本同款键值）。
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.push(0);
+    bytes.extend(1.0_f64.to_le_bytes());
+    push_entry(&mut bytes, &SIMPLE_MARKER_SYMBOL_CLASS_ID, 36);
+    bytes.extend(&sms_body_v1());
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0.0_f64.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result = read_marker_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        33,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    match &result.marker_symbol {
+        mxd2qgz::objects::display_symbol::DisplaySymbolSlot10_1::SimpleMarkerSymbol(body) => {
+            assert_eq!(body.key, 36);
+            assert_eq!(body.stop, None);
+        }
+        other => panic!("期望嵌套 SimpleMarkerSymbol，得到 {other:?}"),
+    }
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn cartographic_line_symbol_full_body_and_truncation() {
+    let make = || {
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(2_i32.to_le_bytes());
+        bytes.extend(1.5_f64.to_le_bytes());
+        bytes.push(1);
+        bytes.extend(2.5_f64.to_le_bytes());
+        push_entry(&mut bytes, &RGB_COLOR_CLASS_ID, 43);
+        bytes.extend(&rgb_color_body());
+        push_null(&mut bytes); // ITemplate 候选
+        push_null(&mut bytes); // ILineDecoration 候选
+        bytes.extend(3_i32.to_le_bytes());
+        bytes.extend(4_i32.to_le_bytes());
+        bytes.push(1);
+        bytes.extend(0.5_f64.to_le_bytes());
+        bytes.extend(1.0_f64.to_le_bytes());
+        bytes
+    };
+    let bytes = make();
+    let mut reader = Reader::new(&bytes);
+    let result = read_cartographic_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        40,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.int32_10a8, 1);
+    assert_eq!(result.double_109c, 1.5);
+    assert_eq!(result.byte_1094, 1);
+    assert_eq!(result.double_108c, 2.5);
+    assert!(matches!(&result.color, Some(ColorSlot10_1::Color { .. })));
+    assert_eq!(
+        result.template,
+        Some(mxd2qgz::objects::display_symbol::DecorationSlot10_1::Null)
+    );
+    assert_eq!(result.int32_10fc, Some(3));
+    assert_eq!(result.double_1054, Some(1.0));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 逐字节截断扫描。
+    for end in 0..bytes.len() {
+        let mut reader = Reader::new(&bytes[..end]);
+        let first = read_cartographic_line_symbol_body_10_1(
+            &mut reader,
+            1024,
+            &mut RefTable10_1::new(),
+            40,
+            MAX_SYMBOL_NESTING_DEPTH,
+        );
+        assert!(first.is_err(), "end={end}");
+        assert_eq!(reader.position(), 0, "end={end}");
+        let second = read_cartographic_line_symbol_body_10_1(
+            &mut reader,
+            1024,
+            &mut RefTable10_1::new(),
+            40,
+            MAX_SYMBOL_NESTING_DEPTH,
+        );
+        assert_eq!(
+            first.unwrap_err().kind(),
+            second.unwrap_err().kind(),
+            "end={end}"
+        );
+        assert_eq!(reader.position(), 0, "end={end}");
+    }
+}
+
+#[test]
+fn hash_line_symbol_full_body_and_nested_symbol() {
+    // ISymbol 槽为 SimpleLineSymbol 新对象（键 22），颜色槽空标记，
+    // 模板/装饰槽空标记：完整消费。
+    let mut nested = 1_u16.to_le_bytes().to_vec();
+    push_null(&mut nested);
+    nested.extend(5.0_f64.to_le_bytes());
+    nested.extend(0_i32.to_le_bytes());
+    nested.extend(0_i32.to_le_bytes());
+    nested.extend(0_i32.to_le_bytes());
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(7.0_f64.to_le_bytes());
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(3.0_f64.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(4.0_f64.to_le_bytes());
+    push_entry(&mut bytes, &SIMPLE_LINE_SYMBOL_CLASS_ID, 22);
+    bytes.extend(&nested);
+    push_null(&mut bytes); // IColor
+    push_null(&mut bytes); // ITemplate 候选
+    push_null(&mut bytes); // ILineDecoration 候选
+    bytes.extend(5_i32.to_le_bytes());
+    bytes.extend(6_i32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend(2.0_f64.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result = read_hash_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        50,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    match &result.symbol {
+        Some(mxd2qgz::objects::display_symbol::DisplaySymbolSlot10_1::SimpleLineSymbol(body)) => {
+            assert_eq!(body.key, 22);
+            assert_eq!(body.width, Some(5.0));
+        }
+        other => panic!("期望嵌套 SimpleLineSymbol，得到 {other:?}"),
+    }
+    assert_eq!(result.color, Some(ColorSlot10_1::Null));
+    assert_eq!(result.int32_217c, Some(5));
+    assert_eq!(result.double_210c, Some(2.0));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 逐字节截断扫描。
+    for end in 0..bytes.len() {
+        let mut reader = Reader::new(&bytes[..end]);
+        let first = read_hash_line_symbol_body_10_1(
+            &mut reader,
+            1024,
+            &mut RefTable10_1::new(),
+            50,
+            MAX_SYMBOL_NESTING_DEPTH,
+        );
+        assert!(first.is_err(), "end={end}");
+        assert_eq!(reader.position(), 0, "end={end}");
+    }
+}
+
+#[test]
+fn slot_dispatcher_reports_unsupported_and_depth_limit() {
+    // 未知符号类：Unsupported + 回退 + 键不保留。
+    let unknown = [0x99_u8; 16];
+    let mut bytes = Vec::new();
+    push_entry(&mut bytes, &unknown, 910);
+    bytes.extend([0x11; 8]);
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    match read_display_symbol_slot_10_1(&mut reader, 1024, &mut table, MAX_SYMBOL_NESTING_DEPTH)
+        .unwrap()
+    {
+        mxd2qgz::objects::display_symbol::DisplaySymbolSlot10_1::Unsupported { class_id, key } => {
+            assert_eq!(class_id, unknown);
+            assert_eq!(key, 910);
+        }
+        other => panic!("期望 Unsupported，得到 {other:?}"),
+    }
+    assert_eq!(reader.position(), 0);
+    assert!(table.is_empty());
+
+    // 深度限额：连续嵌套 SimpleFillSymbol 超过 16 层报 InvalidInput。
+    // 构造深度 17 的嵌套（每层轮廓槽为下一层 SimpleFillSymbol；最内层轮廓
+    // 槽为空标记，其后每层补填充色槽与标量段）。
+    let mut bytes = Vec::new();
+    let mut level_key = 1_000_u32;
+    for _ in 0..17 {
+        push_entry(&mut bytes, &SIMPLE_FILL_SYMBOL_CLASS_ID, level_key);
+        level_key += 1;
+        bytes.extend(1_u16.to_le_bytes()); // 版本 1
+    }
+    // 最内层轮廓槽：空标记 + 颜色空标记 + 标量段（合法最小体）。
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    for _ in 0..3 {
+        bytes.extend(0_i32.to_le_bytes());
+    }
+    // 16 个外层：轮廓体结束后回到外层的填充色槽与标量段。
+    for _ in 0..16 {
+        push_null(&mut bytes);
+        for _ in 0..3 {
+            bytes.extend(0_i32.to_le_bytes());
+        }
+    }
+    let mut reader = Reader::new(&bytes);
+    let error = read_display_symbol_slot_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(reader.position(), 0);
+
+    // 恰好 16 层（最内层为合法体）应当成功：16 层头 + 最内层体 + 15 个
+    // 外层尾段。
+    let mut bytes = Vec::new();
+    let mut level_key = 2_000_u32;
+    for _ in 0..16 {
+        push_entry(&mut bytes, &SIMPLE_FILL_SYMBOL_CLASS_ID, level_key);
+        level_key += 1;
+        bytes.extend(1_u16.to_le_bytes());
+    }
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    for _ in 0..3 {
+        bytes.extend(0_i32.to_le_bytes());
+    }
+    for _ in 0..15 {
+        push_null(&mut bytes);
+        for _ in 0..3 {
+            bytes.extend(0_i32.to_le_bytes());
+        }
+    }
+    let mut reader = Reader::new(&bytes);
+    let slot = read_display_symbol_slot_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert!(matches!(
+        slot,
+        mxd2qgz::objects::display_symbol::DisplaySymbolSlot10_1::SimpleFillSymbol(_)
+    ));
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn sms_stop_propagates_as_nested_incomplete() {
+    // 嵌套 SimpleMarkerSymbol 体的颜色槽为未知类 → SMS 停止 →
+    // MarkerLineSymbol 记录 NestedIncomplete，标量不可达。
+    let unknown = [0x71_u8; 16];
+    let mut sms = 1_u16.to_le_bytes().to_vec();
+    push_entry(&mut sms, &unknown, 920);
+    sms.extend(6.0_f64.to_le_bytes()); // SMS 停止后不可达
+
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.push(0);
+    bytes.extend(1.0_f64.to_le_bytes());
+    push_entry(&mut bytes, &SIMPLE_MARKER_SYMBOL_CLASS_ID, 36);
+    bytes.extend(&sms); // SMS 完整体：版本 1 + 未知颜色条目 + 尾随 double
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0.0_f64.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_marker_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        60,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    match &result.marker_symbol {
+        mxd2qgz::objects::display_symbol::DisplaySymbolSlot10_1::SimpleMarkerSymbol(body) => {
+            // 停止原因携带未知颜色条的类标识与键（该条目键 920）。
+            assert!(body.stop.is_some(), "SMS 应在其颜色槽停止");
+            match body.stop {
+                Some(SimpleMarkerSymbolStop10_1::ColorUnsupported { class_id, key }) => {
+                    assert_eq!(class_id, unknown);
+                    assert_eq!(key, 920);
+                }
+                other => panic!("期望 ColorUnsupported 停止，得到 {other:?}"),
+            }
+        }
+        other => panic!("期望嵌套 SMS，得到 {other:?}"),
+    }
+    assert_eq!(result.template, None);
+    assert_eq!(result.int32_2134, None);
+    assert!(matches!(
+        result.stop,
+        Some(SymbolStop10_1::NestedIncomplete {
+            class_id: SIMPLE_MARKER_SYMBOL_CLASS_ID,
+            ..
+        })
+    ));
+    // 游标停在内层停止点：头(2+1+8) + SMS 头(20) + SMS 版本(2) = 33。
+    assert_eq!(reader.position(), 33);
+    // 登记表保留到停止点为止的键（36，原生登记先于持久化）；外层键 60 由
+    // 调用者登记，体读取器不代登记。
+    assert!(table.contains(36));
+    assert_eq!(table.len(), 1);
+}
+
+#[test]
+fn direct_reader_calls_stay_transactional_on_the_table() {
+    // 直接调用各体读取器的截断输入：错误路径不得修改登记表。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_entry(&mut bytes, &RGB_COLOR_CLASS_ID, 41);
+    let body = rgb_color_body();
+    bytes.extend(&body[..body.len() - 2]);
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let error = read_simple_line_symbol_body_10_1(&mut reader, 1024, &mut table, 9).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
+    assert_eq!(reader.position(), 0);
+    assert!(table.is_empty());
+
+    // 对照：颜色槽直读同样事务性（键 41 未被登记）。
+    let mut reader = Reader::new(&bytes[2..]);
+    let error = read_color_slot_10_1(&mut reader, 1024, &mut table).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
+    assert_eq!(reader.position(), 0);
+    assert!(table.is_empty());
+}
+// ===== 第二轮闭合类（docs/arcmap-10.1-display-symbols-round2.md）=====
+//
+// 全部为合成输入：样本 0 实例（无字节佐证），只验证读取器自身契约。
+
+use mxd2qgz::objects::display_symbol::{
+    DecorationSlot10_1, GRADIENT_FILL_SYMBOL_CLASS_ID, LINE_DECORATION_CLASS_ID,
+    SIMPLE_LINE_DECORATION_ELEMENT_CLASS_ID, SymbolSlotFull10_1, TEMPLATE_CLASS_ID,
+    UnclosedSlot10_1, read_arrow_marker_symbol_body_10_1, read_character_marker_symbol_body_10_1,
+    read_dot_density_fill_symbol_body_10_1, read_gradient_fill_symbol_body_10_1,
+    read_line_decoration_body_10_1, read_line_fill_symbol_body_10_1,
+    read_marker_fill_symbol_body_10_1, read_multi_layer_fill_symbol_body_10_1,
+    read_multi_layer_line_symbol_body_10_1, read_multi_layer_marker_symbol_body_10_1,
+    read_picture_line_symbol_body_10_1, read_picture_marker_symbol_body_10_1,
+    read_simple_line_decoration_element_body_10_1, read_symbol_slot_full_10_1,
+    read_template_body_10_1,
+};
+
+/// 追加 4 字节计数（int32 LE）。
+fn push_count(bytes: &mut Vec<u8>, count: i32) {
+    bytes.extend(count.to_le_bytes());
+}
+
+/// 追加 String（原生 4 字节长度[含终止零] + UTF-16LE 数据 + 终止零）。
+fn push_string(bytes: &mut Vec<u8>, text: &str) {
+    let raw: Vec<u8> = text.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    bytes.extend(((raw.len() + 2) as u32).to_le_bytes());
+    bytes.extend_from_slice(&raw);
+    bytes.extend_from_slice(&[0, 0]);
+}
+
+#[test]
+fn template_body_full_consumption_and_limits() {
+    // 版本 1 + double 间隔 + 2 个 16 字节标记：完整消费。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(2.5_f64.to_le_bytes());
+    push_count(&mut bytes, 2);
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend(90.0_f64.to_le_bytes());
+    bytes.extend(2.0_f64.to_le_bytes());
+    bytes.extend(45.0_f64.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result = read_template_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 71).unwrap();
+    assert_eq!(result.key, 71);
+    assert_eq!(result.version, 1);
+    assert_eq!(result.interval, 2.5);
+    assert_eq!(result.mark_count, 2);
+    assert_eq!(result.marks, [[1.0, 90.0], [2.0, 45.0]]);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 版本 2 拒绝；负计数拒绝；超限计数拒绝；逐字节截断事务性。
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.extend(0.0_f64.to_le_bytes());
+    push_count(&mut bytes, 0);
+    let mut reader = Reader::new(&bytes);
+    let error =
+        read_template_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 1).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(reader.position(), 0);
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(0.0_f64.to_le_bytes());
+    push_count(&mut bytes, -1);
+    let mut reader = Reader::new(&bytes);
+    let error =
+        read_template_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 1).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(reader.position(), 0);
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(0.0_f64.to_le_bytes());
+    push_count(&mut bytes, 3);
+    bytes.extend([0_u8; 16]);
+    let mut reader = Reader::new(&bytes);
+    let error = read_template_body_10_1(&mut reader, 2, &mut RefTable10_1::new(), 1).unwrap_err();
+    assert_eq!(
+        error.kind(),
+        ErrorKind::InvalidData,
+        "计数超 max_bytes 限额"
+    );
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(1.0_f64.to_le_bytes());
+    push_count(&mut bytes, 1);
+    bytes.extend([1_u8; 16]);
+    for end in 0..bytes.len() {
+        let mut reader = Reader::new(&bytes[..end]);
+        let first = read_template_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 1);
+        assert!(first.is_err(), "end={end}");
+        assert_eq!(reader.position(), 0, "end={end}");
+    }
+}
+
+#[test]
+fn line_decoration_nests_element_and_stops_on_unknown() {
+    // 版本 1 + 1 个 SimpleLineDecorationElement（键 81，符号槽为空标记，
+    // 2 个位置 double）：完整消费。
+    let mut element = 1_u16.to_le_bytes().to_vec();
+    element.push(1);
+    element.push(0);
+    element.push(1);
+    element.extend(0_i16.to_le_bytes());
+    push_null(&mut element);
+    push_count(&mut element, 2);
+    element.extend(0.25_f64.to_le_bytes());
+    element.extend(0.75_f64.to_le_bytes());
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_count(&mut bytes, 1);
+    push_entry(&mut bytes, &SIMPLE_LINE_DECORATION_ELEMENT_CLASS_ID, 81);
+    bytes.extend(&element);
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result =
+        read_line_decoration_body_10_1(&mut reader, 1024, &mut table, 80, MAX_SYMBOL_NESTING_DEPTH)
+            .unwrap();
+    assert_eq!(result.element_count, 1);
+    assert_eq!(result.elements.len(), 1);
+    match &result.elements[0] {
+        mxd2qgz::objects::display_symbol::LineDecorationElement10_1::Element(body) => {
+            assert_eq!(body.key, 81);
+            assert_eq!(body.short_14, 0);
+            assert_eq!(body.positions.as_deref(), Some(&[0.25, 0.75][..]));
+            assert_eq!(body.stop, None);
+        }
+        other => panic!("期望嵌套元素体，得到 {other:?}"),
+    }
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+    assert!(table.contains(81));
+
+    // 元素为未知 ILineDecorationElement 实现类：停止于该条目起点，键不保留。
+    let unknown = [0xa7_u8; 16];
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_count(&mut bytes, 2);
+    push_null(&mut bytes); // 首条目空标记可消费
+    push_entry(&mut bytes, &unknown, 901);
+    bytes.push(0xFF); // 不得被消费
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result =
+        read_line_decoration_body_10_1(&mut reader, 1024, &mut table, 82, MAX_SYMBOL_NESTING_DEPTH)
+            .unwrap();
+    assert_eq!(result.elements.len(), 2);
+    assert_eq!(
+        result.elements[0],
+        mxd2qgz::objects::display_symbol::LineDecorationElement10_1::Null
+    );
+    assert!(matches!(
+        result.elements[1],
+        mxd2qgz::objects::display_symbol::LineDecorationElement10_1::Unsupported { key: 901, .. }
+    ));
+    match result.stop {
+        Some(SymbolStop10_1::Slot {
+            kind,
+            class_id,
+            key,
+        }) => {
+            assert_eq!(
+                kind,
+                mxd2qgz::objects::display_symbol::DisplaySlotKind10_1::LineDecorationElement
+            );
+            assert_eq!(class_id, unknown);
+            assert_eq!(key, 901);
+        }
+        other => panic!("期望 Slot 停止，得到 {other:?}"),
+    }
+    // 游标停在未知条目起点：版本(2)+计数(4)+空标记(16) 之后。
+    assert_eq!(reader.position(), 2 + 4 + 16);
+    assert!(table.is_empty());
+}
+
+#[test]
+fn sldelem_symbol_slot_stop_keeps_prefix() {
+    // 符号槽未知类：停止于槽位起点，位置数组不可达。
+    let unknown = [0x3c_u8; 16];
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.push(1);
+    bytes.push(0);
+    bytes.push(0);
+    bytes.extend(2_i16.to_le_bytes());
+    push_entry(&mut bytes, &unknown, 910);
+    bytes.extend(1.0_f64.to_le_bytes()); // 不得被消费
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_simple_line_decoration_element_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        85,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.byte_18, 1);
+    assert_eq!(result.short_14, 2);
+    assert!(matches!(
+        result.symbol,
+        Some(SymbolSlotFull10_1::Unsupported { key: 910, .. })
+    ));
+    assert_eq!(result.positions, None);
+    assert!(result.stop.is_some());
+    assert_eq!(reader.position(), 2 + 3 + 2);
+    assert!(table.is_empty());
+}
+
+#[test]
+fn multi_layer_line_symbol_layers_arrays_and_strings() {
+    // 版本 2：1 个 SimpleLineSymbol 层（键 22）+ int 数组 + 串数组。
+    let mut layer = 1_u16.to_le_bytes().to_vec();
+    push_null(&mut layer);
+    layer.extend(4.0_f64.to_le_bytes());
+    layer.extend(0_i32.to_le_bytes());
+    layer.extend(0_i32.to_le_bytes());
+    layer.extend(0_i32.to_le_bytes());
+
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    push_count(&mut bytes, 1);
+    push_entry(&mut bytes, &SIMPLE_LINE_SYMBOL_CLASS_ID, 22);
+    bytes.extend(&layer);
+    push_count(&mut bytes, 7);
+    push_count(&mut bytes, 9);
+    push_string(&mut bytes, "层");
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_multi_layer_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        60,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.version, 2);
+    assert_eq!(result.int32_c4, 1);
+    assert_eq!(result.int32_bc, 2);
+    assert_eq!(result.layer_count, 1);
+    assert!(matches!(
+        &result.layers[0],
+        SymbolSlotFull10_1::SimpleLineSymbol(body) if body.width == Some(4.0)
+    ));
+    assert_eq!(result.ints_60.as_deref(), Some(&[7][..]));
+    assert_eq!(result.ints_4c.as_deref(), Some(&[9][..]));
+    assert_eq!(result.strings.as_deref(), Some(&["层".to_string()][..]));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+    assert!(table.contains(22));
+
+    // 版本 1：无串段（流内不存在），数组仍消费。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    push_count(&mut bytes, 0);
+    let mut reader = Reader::new(&bytes);
+    let result = read_multi_layer_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        61,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.strings, None);
+    assert_eq!(result.ints_60.as_deref(), Some(&[][..]));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 未知层符号类：停止于该层条目起点，数组与串不可达。
+    let unknown = [0xb1_u8; 16];
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    push_count(&mut bytes, 1);
+    push_entry(&mut bytes, &unknown, 911);
+    bytes.push(0);
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_multi_layer_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        62,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert!(matches!(
+        &result.layers[0],
+        SymbolSlotFull10_1::Unsupported { key: 911, .. }
+    ));
+    assert_eq!(result.ints_60, None);
+    assert_eq!(result.strings, None);
+    assert!(result.stop.is_some());
+    assert_eq!(reader.position(), 2 + 4 + 4 + 4);
+    assert!(table.is_empty());
+}
+
+#[test]
+fn multi_layer_marker_symbol_v3_full_body() {
+    // 版本 3：颜色空标记 + ISymbol 空标记 + 1 个 SMS 层（键 36）+ 数组 +
+    // MarkerBackground 空标记 + 串。
+    let mut bytes = 3_u16.to_le_bytes().to_vec();
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    for value in [1.0_f64, 2.0, 3.0, 4.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    push_null(&mut bytes); // IColor
+    bytes.extend(5_i32.to_le_bytes());
+    bytes.extend(6.0_f64.to_le_bytes());
+    push_null(&mut bytes); // ISymbol
+    push_count(&mut bytes, 1);
+    push_entry(&mut bytes, &SIMPLE_MARKER_SYMBOL_CLASS_ID, 36);
+    bytes.extend(&sms_body_v1());
+    push_count(&mut bytes, 1);
+    push_count(&mut bytes, 2);
+    push_null(&mut bytes); // IMarkerBackground
+    push_string(&mut bytes, "T");
+
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_multi_layer_marker_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        70,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.version, 3);
+    assert_eq!(result.color, Some(ColorSlot10_1::Null));
+    assert_eq!(result.int32_34, Some(5));
+    assert_eq!(result.double_24, Some(6.0));
+    assert_eq!(result.symbol, Some(SymbolSlotFull10_1::Null));
+    assert_eq!(result.layer_count, 1);
+    assert!(matches!(
+        &result.layers[0],
+        SymbolSlotFull10_1::SimpleMarkerSymbol(_)
+    ));
+    assert_eq!(result.ints_a8.as_deref(), Some(&[1][..]));
+    assert_eq!(result.ints_94.as_deref(), Some(&[2][..]));
+    assert_eq!(result.marker_background, Some(UnclosedSlot10_1::Null));
+    assert_eq!(result.strings.as_deref(), Some(&["T".to_string()][..]));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+    assert!(table.contains(36));
+
+    // 版本 2：MarkerBackground 槽存在但无串段。
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    for _ in 0..2 {
+        bytes.extend(0_i32.to_le_bytes());
+    }
+    for _ in 0..4 {
+        bytes.extend(0.0_f64.to_le_bytes());
+    }
+    push_null(&mut bytes);
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0.0_f64.to_le_bytes());
+    push_null(&mut bytes);
+    push_count(&mut bytes, 0);
+    push_null(&mut bytes); // IMarkerBackground
+    let mut reader = Reader::new(&bytes);
+    let result = read_multi_layer_marker_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        71,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.strings, None);
+    assert!(result.marker_background.is_some());
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 版本 4 拒绝。
+    let bytes = 4_u16.to_le_bytes().to_vec();
+    let mut reader = Reader::new(&bytes);
+    let error = read_multi_layer_marker_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        1,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(reader.position(), 0);
+}
+
+#[test]
+fn multi_layer_fill_symbol_layers_and_strings() {
+    // 版本 2：颜色 + 1 个 SimpleFillSymbol 层（键 21，轮廓与填充色空标记）
+    // + 数组 + 串。
+    let mut layer = 1_u16.to_le_bytes().to_vec();
+    push_null(&mut layer);
+    push_null(&mut layer);
+    for _ in 0..3 {
+        layer.extend(0_i32.to_le_bytes());
+    }
+
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    push_null(&mut bytes); // IColor
+    push_count(&mut bytes, 1);
+    push_entry(&mut bytes, &SIMPLE_FILL_SYMBOL_CLASS_ID, 21);
+    bytes.extend(&layer);
+    push_count(&mut bytes, 4);
+    push_count(&mut bytes, 5);
+    push_string(&mut bytes, "");
+
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_multi_layer_fill_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        72,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.color, Some(ColorSlot10_1::Null));
+    assert_eq!(result.layer_count, 1);
+    assert!(matches!(
+        &result.layers[0],
+        SymbolSlotFull10_1::SimpleFillSymbol(body) if body.stop.is_none()
+    ));
+    assert_eq!(result.ints_50.as_deref(), Some(&[4][..]));
+    assert_eq!(result.ints_3c.as_deref(), Some(&[5][..]));
+    assert_eq!(result.strings.as_deref(), Some(&[String::new()][..]));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+    assert!(table.contains(21));
+}
+
+#[test]
+fn character_marker_symbol_version_gates() {
+    // 版本 4：颜色空标记 + 标量 + 字体描述符（v≥3）+ 第二字体槽空标记
+    // （v>3）；无 v<3 字体对象槽。
+    let mut bytes = 4_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes); // IColor
+    bytes.extend(1_i32.to_le_bytes());
+    for value in [10.0_f64, 1.0, 2.0, 90.0, 3.0, 4.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(7_i32.to_le_bytes());
+    bytes.extend(8_i32.to_le_bytes());
+    bytes.extend(1_i16.to_le_bytes()); // v>1 short
+    push_string(&mut bytes, "Arial"); // v≥3 字体名
+    for value in [16_i32, 700, 0, 0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0_i16.to_le_bytes());
+    bytes.extend(204_i16.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(1_i32.to_le_bytes());
+    push_null(&mut bytes); // v>3 第二 IFontDisp 槽
+
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_character_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 75)
+            .unwrap();
+    assert_eq!(result.version, 4);
+    assert_eq!(result.color, Some(ColorSlot10_1::Null));
+    assert_eq!(result.double_9c, 90.0);
+    assert_eq!(result.font_slot_v3, None, "版本 ≥3 无 v<3 字体对象槽");
+    assert_eq!(result.int32_124, Some(7));
+    assert_eq!(result.int32_11c, Some(8));
+    assert_eq!(result.short_10c, Some(1));
+    assert_eq!(result.font_name.as_deref(), Some("Arial"));
+    assert_eq!(result.font_ints_a, Some([16, 700, 0, 0]));
+    assert_eq!(result.font_shorts, Some([0, 204]));
+    assert_eq!(result.font_ints_b, Some([0, 1]));
+    assert_eq!(result.font_slot_v5, Some(UnclosedSlot10_1::Null));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 版本 2：v<3 字体对象槽存在（空标记）；两个 int32 与 short 恒有；
+    // 无字体描述符（≥3 不成立）；无第二槽（v>3 不成立）。
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes);
+    bytes.extend(0_i32.to_le_bytes());
+    for _ in 0..6 {
+        bytes.extend(0.0_f64.to_le_bytes());
+    }
+    push_null(&mut bytes); // v<3 IFontDisp 槽
+    bytes.extend(3_i32.to_le_bytes());
+    bytes.extend(4_i32.to_le_bytes());
+    bytes.extend(1_i16.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_character_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 76)
+            .unwrap();
+    assert_eq!(result.font_slot_v3, Some(UnclosedSlot10_1::Null));
+    assert_eq!(result.int32_124, Some(3));
+    assert_eq!(result.int32_11c, Some(4));
+    assert_eq!(result.short_10c, Some(1));
+    assert_eq!(result.font_name, None);
+    assert_eq!(result.font_slot_v5, None);
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 版本 1：v<3 字体对象槽存在（实现类未闭合，以未知类停止）。
+    let unknown = [0xf0_u8; 16];
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes);
+    bytes.extend(0_i32.to_le_bytes());
+    for _ in 0..6 {
+        bytes.extend(0.0_f64.to_le_bytes());
+    }
+    push_entry(&mut bytes, &unknown, 920);
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_character_marker_symbol_body_10_1(&mut reader, 1024, &mut table, 77).unwrap();
+    assert_eq!(result.font_slot_v3, None);
+    assert!(matches!(
+        result.stop,
+        Some(SymbolStop10_1::Slot {
+            kind: mxd2qgz::objects::display_symbol::DisplaySlotKind10_1::Font,
+            key: 920,
+            ..
+        })
+    ));
+    assert_eq!(reader.position(), 2 + 16 + 4 + 48);
+    assert!(table.is_empty());
+}
+
+#[test]
+fn picture_marker_symbol_v9_type_branches() {
+    // 类型 1（路径 String + double）+ 共享尾段。
+    let mut bytes = 9_u16.to_le_bytes().to_vec();
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    push_string(&mut bytes, "pic.png");
+    bytes.extend(0.5_f64.to_le_bytes());
+    for _ in 0..3 {
+        push_null(&mut bytes); // IColor ×3
+    }
+    for value in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(0_i16.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend(0_i16.to_le_bytes());
+    }
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_picture_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 90)
+            .unwrap();
+    match &result.image {
+        mxd2qgz::objects::display_symbol::PictureImage10_1::V9 {
+            image_type,
+            aux_int32,
+            payload,
+        } => {
+            assert_eq!(*image_type, 1);
+            assert_eq!(*aux_int32, 0);
+            match payload {
+                Some(mxd2qgz::objects::display_symbol::PictureImagePayload10_1::Path {
+                    path,
+                    double_value,
+                }) => {
+                    assert_eq!(path, "pic.png");
+                    assert_eq!(*double_value, 0.5);
+                }
+                other => panic!("期望 Path 载荷，得到 {other:?}"),
+            }
+        }
+        other => panic!("期望 V9 图像块，得到 {other:?}"),
+    }
+    assert_eq!(
+        result.colors,
+        [
+            Some(ColorSlot10_1::Null),
+            Some(ColorSlot10_1::Null),
+            Some(ColorSlot10_1::Null)
+        ]
+    );
+    assert_eq!(result.doubles, Some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 类型 2（int32 N=5 + 5 字节位图数据）。
+    let mut bytes = 9_u16.to_le_bytes().to_vec();
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(5_i32.to_le_bytes());
+    bytes.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD, 0xEE]);
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    for value in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(0_i16.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend(0_i16.to_le_bytes());
+    }
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_picture_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 91)
+            .unwrap();
+    match &result.image {
+        mxd2qgz::objects::display_symbol::PictureImage10_1::V9 {
+            payload:
+                Some(mxd2qgz::objects::display_symbol::PictureImagePayload10_1::Blob { size, data }),
+            ..
+        } => {
+            assert_eq!(*size, 5);
+            assert_eq!(data.as_deref(), Some(&[0xAA, 0xBB, 0xCC, 0xDD, 0xEE][..]));
+        }
+        other => panic!("期望 Blob 载荷，得到 {other:?}"),
+    }
+
+    // 类型 2 且 N=0：无流内数据字节。
+    let mut bytes = 9_u16.to_le_bytes().to_vec();
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    for value in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(0_i16.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend(0_i16.to_le_bytes());
+    }
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_picture_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 92)
+            .unwrap();
+    match &result.image {
+        mxd2qgz::objects::display_symbol::PictureImage10_1::V9 {
+            payload:
+                Some(mxd2qgz::objects::display_symbol::PictureImagePayload10_1::Blob { size, data }),
+            ..
+        } => {
+            assert_eq!(*size, 0);
+            assert_eq!(*data, None);
+        }
+        other => panic!("期望空 Blob 载荷，得到 {other:?}"),
+    }
+
+    // 类型 4 拒绝。
+    let mut bytes = 9_u16.to_le_bytes().to_vec();
+    bytes.extend(4_i32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let error =
+        read_picture_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 93)
+            .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(reader.position(), 0);
+
+    // 类型 3 槽位为未知实现类：停止于槽位起点（载荷 None）。
+    let unknown = [0x77_u8; 16];
+    let mut bytes = 9_u16.to_le_bytes().to_vec();
+    bytes.extend(3_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    push_entry(&mut bytes, &unknown, 930);
+    bytes.push(0);
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_picture_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 94)
+            .unwrap();
+    match &result.image {
+        mxd2qgz::objects::display_symbol::PictureImage10_1::V9 { payload, .. } => {
+            assert_eq!(*payload, None)
+        }
+        other => panic!("期望 V9 图像块，得到 {other:?}"),
+    }
+    assert!(result.stop.is_some());
+    assert_eq!(reader.position(), 2 + 4 + 4);
+}
+
+#[test]
+fn picture_marker_symbol_legacy_paths() {
+    // 版本 8：String（非空 → double）→ 颜色 ×3 → 标量 → short ×3 → blob。
+    let mut bytes = 8_u16.to_le_bytes().to_vec();
+    push_string(&mut bytes, "pic");
+    bytes.extend(1.5_f64.to_le_bytes());
+    for _ in 0..3 {
+        push_null(&mut bytes);
+    }
+    for _ in 0..6 {
+        bytes.extend(0.0_f64.to_le_bytes());
+    }
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(1); // v>1 byte
+    bytes.extend(0_i16.to_le_bytes()); // v>2 short
+    for _ in 0..3 {
+        bytes.extend(0_i16.to_le_bytes()); // v>4 short ×3
+    }
+    bytes.extend(3_i32.to_le_bytes()); // v8 blob 尺寸
+    bytes.extend_from_slice(&[1, 2, 3]);
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_picture_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 95)
+            .unwrap();
+    match &result.image {
+        mxd2qgz::objects::display_symbol::PictureImage10_1::Legacy(legacy) => {
+            assert_eq!(legacy.path.as_deref(), Some("pic"));
+            assert_eq!(legacy.path_double, Some(1.5));
+            assert_eq!(legacy.picture_a, None, "版本 ≥4 无第一槽");
+            assert_eq!(legacy.picture_b, None, "路径非空无第二槽");
+            assert_eq!(legacy.blob_size, Some(3));
+            assert_eq!(legacy.blob_data.as_deref(), Some(&[1, 2, 3][..]));
+        }
+        other => panic!("期望历史图像块，得到 {other:?}"),
+    }
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 版本 2：无 String 段（v≥7 才有）；第一槽（v<4）与第二槽（v≤6）为空
+    // 标记；无 short ×3（v>4 不成立）；无 blob。
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    for _ in 0..3 {
+        push_null(&mut bytes);
+    }
+    for _ in 0..6 {
+        bytes.extend(0.0_f64.to_le_bytes());
+    }
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(0_i16.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_picture_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 96)
+            .unwrap();
+    match &result.image {
+        mxd2qgz::objects::display_symbol::PictureImage10_1::Legacy(legacy) => {
+            assert_eq!(legacy.picture_a, Some(UnclosedSlot10_1::Null));
+            assert_eq!(legacy.picture_b, Some(UnclosedSlot10_1::Null));
+            assert_eq!(legacy.path, None);
+            assert_eq!(legacy.blob_size, None);
+        }
+        other => panic!("期望历史图像块，得到 {other:?}"),
+    }
+    assert_eq!(result.stop, None);
+    // 版本 2 不读 short_134（v>2 门），流止于 141−2。
+    assert_eq!(reader.position(), bytes.len() - 2);
+
+    // 版本 10 拒绝。
+    let bytes = 10_u16.to_le_bytes().to_vec();
+    let mut reader = Reader::new(&bytes);
+    let error =
+        read_picture_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 1)
+            .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(reader.position(), 0);
+}
+
+#[test]
+fn picture_line_symbol_slot_and_fill_family_bodies() {
+    // PictureLineSymbol：图像填充槽空标记完整消费。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.push(1);
+    bytes.extend(2.0_f64.to_le_bytes());
+    bytes.extend(3.0_f64.to_le_bytes());
+    push_null(&mut bytes);
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_picture_line_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 100)
+            .unwrap();
+    assert_eq!(result.byte_30, 1);
+    assert_eq!(result.picture_fill_symbol, Some(UnclosedSlot10_1::Null));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 图像填充槽未知类：停止于槽位起点。
+    let unknown = [0x19_u8; 16];
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.push(0);
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.extend(0.0_f64.to_le_bytes());
+    push_entry(&mut bytes, &unknown, 940);
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_picture_line_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 101)
+            .unwrap();
+    assert_eq!(result.picture_fill_symbol, None);
+    assert!(matches!(
+        result.stop,
+        Some(SymbolStop10_1::Slot {
+            kind: mxd2qgz::objects::display_symbol::DisplaySlotKind10_1::PictureFillSymbol,
+            key: 940,
+            ..
+        })
+    ));
+    assert_eq!(reader.position(), 2 + 1 + 8 + 8);
+
+    // LineFillSymbol：颜色空标记 + 双 ISymbol 槽（SimpleLineSymbol 键 22 与
+    // 空标记）+ 标量段。
+    let mut nested = 1_u16.to_le_bytes().to_vec();
+    push_null(&mut nested);
+    nested.extend(5.0_f64.to_le_bytes());
+    nested.extend(0_i32.to_le_bytes());
+    nested.extend(0_i32.to_le_bytes());
+    nested.extend(0_i32.to_le_bytes());
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes);
+    push_entry(&mut bytes, &SIMPLE_LINE_SYMBOL_CLASS_ID, 22);
+    bytes.extend(&nested);
+    push_null(&mut bytes);
+    for value in [1.0_f64, 2.0, 3.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(4_i32.to_le_bytes());
+    bytes.extend(5_i32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result = read_line_fill_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        102,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert!(matches!(
+        result.symbol_a,
+        Some(SymbolSlotFull10_1::SimpleLineSymbol(_))
+    ));
+    assert_eq!(result.symbol_b, Some(SymbolSlotFull10_1::Null));
+    assert_eq!(result.doubles, Some([1.0, 2.0, 3.0]));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // MarkerFillSymbol：int32 + double ×4 + 颜色 + 双 ISymbol 槽 + 标量。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(1_i32.to_le_bytes());
+    for value in [1.0_f64, 2.0, 3.0, 4.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(45.0_f64.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result = read_marker_fill_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        103,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.color, Some(ColorSlot10_1::Null));
+    assert_eq!(result.symbol_a, Some(SymbolSlotFull10_1::Null));
+    assert_eq!(result.symbol_b, Some(SymbolSlotFull10_1::Null));
+    assert_eq!(result.int32s, Some([1, 2]));
+    assert_eq!(result.double_c, Some(45.0));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // GradientFillSymbol：色带空标记 + 颜色 + 符号 + 标量，完整消费。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    bytes.extend(30.0_f64.to_le_bytes());
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(0.5_f64.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend(0_i32.to_le_bytes());
+    }
+    let mut reader = Reader::new(&bytes);
+    let result = read_gradient_fill_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        104,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.color_ramp, Some(UnclosedSlot10_1::Null));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 色带未知类：停止于槽位起点。
+    let unknown = [0x5f_u8; 16];
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_entry(&mut bytes, &unknown, 950);
+    bytes.push(0);
+    let mut reader = Reader::new(&bytes);
+    let result = read_gradient_fill_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        105,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.color_ramp, None);
+    assert_eq!(result.color, None);
+    assert!(matches!(
+        result.stop,
+        Some(SymbolStop10_1::Slot {
+            kind: mxd2qgz::objects::display_symbol::DisplaySlotKind10_1::ColorRamp,
+            key: 950,
+            ..
+        })
+    ));
+    assert_eq!(reader.position(), 2);
+}
+
+#[test]
+fn arrow_marker_symbol_short_and_color_stop() {
+    // 版本 2：颜色空标记 + 标量 + 尾 short（流内位模式原样保留）。
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes);
+    for value in [1.0_f64, 2.0, 3.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    for value in [1_i32, 2, 3] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(4.0_f64.to_le_bytes());
+    bytes.extend(5.0_f64.to_le_bytes());
+    bytes.extend(0x0102_u16.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_arrow_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 110)
+            .unwrap();
+    assert_eq!(result.color, Some(ColorSlot10_1::Null));
+    assert_eq!(result.double_8c, 1.0);
+    assert_eq!(result.short_c4, Some(0x0102));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 版本 1：无尾 short。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    push_null(&mut bytes);
+    for _ in 0..3 {
+        bytes.extend(0.0_f64.to_le_bytes());
+    }
+    for _ in 0..3 {
+        bytes.extend(0_i32.to_le_bytes());
+    }
+    for _ in 0..2 {
+        bytes.extend(0.0_f64.to_le_bytes());
+    }
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_arrow_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 111)
+            .unwrap();
+    assert_eq!(result.short_c4, None);
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+
+    // 版本 3 拒绝。
+    let bytes = 3_u16.to_le_bytes().to_vec();
+    let mut reader = Reader::new(&bytes);
+    let error = read_arrow_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 1)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(reader.position(), 0);
+
+    // 颜色槽未知类：停止于槽位起点（标量不可达）。
+    let unknown = [0xd3_u8; 16];
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    push_entry(&mut bytes, &unknown, 960);
+    bytes.push(0);
+    let mut reader = Reader::new(&bytes);
+    let result =
+        read_arrow_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 112)
+            .unwrap();
+    assert!(matches!(
+        result.color,
+        Some(ColorSlot10_1::Unsupported { key: 960, .. })
+    ));
+    assert!(result.stop.is_some());
+    assert_eq!(reader.position(), 2);
+}
+
+#[test]
+fn dot_density_fill_symbol_markers_values_and_color() {
+    // 版本 1：颜色 + 符号空标记 + 标量 + 2 个 SMS 标记（键 36/37）+ 值数组
+    // + 尾颜色。
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.push(1);
+    bytes.extend(2.0_f64.to_le_bytes());
+    bytes.push(0);
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(3_i32.to_le_bytes());
+    bytes.extend(4.0_f64.to_le_bytes());
+    bytes.push(1);
+    push_count(&mut bytes, 2);
+    push_entry(&mut bytes, &SIMPLE_MARKER_SYMBOL_CLASS_ID, 36);
+    bytes.extend(&sms_body_v1());
+    push_entry(&mut bytes, &SIMPLE_MARKER_SYMBOL_CLASS_ID, 37);
+    bytes.extend(&sms_body_v1());
+    push_count(&mut bytes, 2);
+    push_count(&mut bytes, 0);
+    push_null(&mut bytes);
+
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_dot_density_fill_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        120,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert_eq!(result.marker_count, 2);
+    assert_eq!(result.markers.len(), 2);
+    assert_eq!(result.values.as_deref(), Some(&[2, 0][..]));
+    assert_eq!(result.color_b, Some(ColorSlot10_1::Null));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+    assert!(table.contains(36) && table.contains(37));
+
+    // 标记数组内未知类：停止于该条目起点，值数组与尾颜色不可达。
+    let unknown = [0xe4_u8; 16];
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.push(0);
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.push(0);
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    for _ in 0..3 {
+        bytes.extend(0_i32.to_le_bytes());
+    }
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.push(0);
+    push_count(&mut bytes, 1);
+    push_entry(&mut bytes, &unknown, 970);
+    bytes.push(0);
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_dot_density_fill_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        121,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert!(matches!(
+        &result.markers[0],
+        SymbolSlotFull10_1::Unsupported { key: 970, .. }
+    ));
+    assert_eq!(result.values, None);
+    assert_eq!(result.color_b, None);
+    assert!(result.stop.is_some());
+    // 游标停在未知标记条目起点：2+1+8+1+16+16+12+8+1+4 之后。
+    assert_eq!(reader.position(), 2 + 1 + 8 + 1 + 16 + 16 + 12 + 8 + 1 + 4);
+    assert!(table.is_empty());
+}
+
+#[test]
+fn full_dispatcher_resolves_new_classes_and_stops_unknown() {
+    // 全闭合入口直接分派 GradientFillSymbol（对象条目头 + 体版本 + 体）。
+    let mut bytes = Vec::new();
+    push_entry(&mut bytes, &GRADIENT_FILL_SYMBOL_CLASS_ID, 985);
+    bytes.extend(1_u16.to_le_bytes());
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    push_null(&mut bytes);
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0.0_f64.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend(0_i32.to_le_bytes());
+    }
+    let mut reader = Reader::new(&bytes);
+    let slot = read_symbol_slot_full_10_1(
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    assert!(matches!(slot, SymbolSlotFull10_1::GradientFillSymbol(_)));
+    assert_eq!(reader.position(), bytes.len());
+
+    // 未知类回退 + Unsupported。
+    let unknown = [0xcc_u8; 16];
+    let mut bytes = Vec::new();
+    push_entry(&mut bytes, &unknown, 980);
+    bytes.extend([0x22_u8; 4]);
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    match read_symbol_slot_full_10_1(&mut reader, 1024, &mut table, MAX_SYMBOL_NESTING_DEPTH)
+        .unwrap()
+    {
+        SymbolSlotFull10_1::Unsupported { class_id, key } => {
+            assert_eq!(class_id, unknown);
+            assert_eq!(key, 980);
+        }
+        other => panic!("期望 Unsupported，得到 {other:?}"),
+    }
+    assert_eq!(reader.position(), 0);
+    assert!(table.is_empty());
+}
+
+#[test]
+fn full_dispatcher_nests_template_and_line_decoration() {
+    // Template 体（无嵌套对象）与 LineDecoration（内嵌元素）经全闭合入口
+    // 相邻消费（对应 MarkerLine 的模板槽 + 装饰槽序）。
+    let template_body = {
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        bytes.extend(1.0_f64.to_le_bytes());
+        push_count(&mut bytes, 1);
+        bytes.extend(0.5_f64.to_le_bytes());
+        bytes.extend(0.0_f64.to_le_bytes());
+        bytes
+    };
+    let mut element = 1_u16.to_le_bytes().to_vec();
+    element.push(0);
+    element.push(0);
+    element.push(0);
+    element.extend(0_i16.to_le_bytes());
+    push_null(&mut element);
+    push_count(&mut element, 0);
+
+    let mut bytes = Vec::new();
+    push_entry(&mut bytes, &TEMPLATE_CLASS_ID, 140);
+    bytes.extend(&template_body);
+    push_entry(&mut bytes, &LINE_DECORATION_CLASS_ID, 141);
+    bytes.extend(1_u16.to_le_bytes()); // 体版本
+    push_count(&mut bytes, 1);
+    push_entry(&mut bytes, &SIMPLE_LINE_DECORATION_ELEMENT_CLASS_ID, 142);
+    bytes.extend(&element);
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+
+    let template =
+        read_symbol_slot_full_10_1(&mut reader, 1024, &mut table, MAX_SYMBOL_NESTING_DEPTH)
+            .unwrap();
+    match &template {
+        SymbolSlotFull10_1::Template(body) => {
+            assert_eq!(body.key, 140);
+            assert_eq!(body.marks, [[0.5, 0.0]]);
+        }
+        other => panic!("期望 Template 体，得到 {other:?}"),
+    }
+
+    let decoration =
+        read_symbol_slot_full_10_1(&mut reader, 1024, &mut table, MAX_SYMBOL_NESTING_DEPTH)
+            .unwrap();
+    match &decoration {
+        SymbolSlotFull10_1::LineDecoration(body) => {
+            assert_eq!(body.key, 141);
+            assert_eq!(body.elements.len(), 1);
+            assert!(body.stop.is_none());
+        }
+        other => panic!("期望 LineDecoration 体，得到 {other:?}"),
+    }
+    assert_eq!(reader.position(), bytes.len());
+    for key in [140_u32, 141, 142] {
+        assert!(table.contains(key), "键 {key} 应已登记");
+    }
+}
+
+#[test]
+fn marker_line_body_parses_closed_template_and_decoration_slots() {
+    // MarkerLineSymbol（第一轮体）的 ITemplate/ILineDecoration 槽在本轮起
+    // 按类分派：槽内 Template/LineDecoration 新对象整体解析。
+    let template_body = {
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        bytes.extend(1.0_f64.to_le_bytes());
+        push_count(&mut bytes, 1);
+        bytes.extend(0.5_f64.to_le_bytes());
+        bytes.extend(0.0_f64.to_le_bytes());
+        bytes
+    };
+    let mut element = 1_u16.to_le_bytes().to_vec();
+    element.push(0);
+    element.push(0);
+    element.push(0);
+    element.extend(0_i16.to_le_bytes());
+    push_null(&mut element);
+    push_count(&mut element, 0);
+
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.push(0);
+    bytes.extend(1.0_f64.to_le_bytes());
+    push_null(&mut bytes); // IMarkerSymbol
+    push_entry(&mut bytes, &TEMPLATE_CLASS_ID, 150);
+    bytes.extend(&template_body);
+    push_entry(&mut bytes, &LINE_DECORATION_CLASS_ID, 151);
+    bytes.extend(1_u16.to_le_bytes()); // 体版本
+    push_count(&mut bytes, 1);
+    push_entry(&mut bytes, &SIMPLE_LINE_DECORATION_ELEMENT_CLASS_ID, 152);
+    bytes.extend(&element);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(3.0_f64.to_le_bytes());
+    bytes.extend(4_i32.to_le_bytes());
+    bytes.extend(5_i32.to_le_bytes());
+    bytes.extend(6.0_f64.to_le_bytes());
+
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_marker_line_symbol_body_10_1(
+        &mut reader,
+        1024,
+        &mut table,
+        130,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+    .unwrap();
+    match &result.template {
+        Some(DecorationSlot10_1::Template(body)) => {
+            assert_eq!(body.key, 150);
+            assert_eq!(body.marks, [[0.5, 0.0]]);
+        }
+        other => panic!("期望 Template 槽体，得到 {other:?}"),
+    }
+    match &result.line_decoration {
+        Some(DecorationSlot10_1::LineDecoration(body)) => {
+            assert_eq!(body.key, 151);
+            assert_eq!(body.elements.len(), 1);
+        }
+        other => panic!("期望 LineDecoration 槽体，得到 {other:?}"),
+    }
+    assert_eq!(result.int32_2134, Some(1));
+    assert_eq!(result.int32_2094, Some(4));
+    assert_eq!(result.double_208c, Some(6.0));
+    assert_eq!(result.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+    for key in [150_u32, 151, 152] {
+        assert!(table.contains(key), "键 {key} 应已登记");
+    }
+}
