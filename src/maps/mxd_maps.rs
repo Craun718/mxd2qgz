@@ -51,7 +51,7 @@
 //! 解析结果与诊断都是候选观察：单元测试仅验证代码自身契约，解析规则未在
 //! ArcMap 10.1 或 QGIS 中人工目视验证；通过解析不代表 MXD 格式已验证。
 
-use crate::layers::fdo_graphics_layer::AssociatedLayer10_1;
+use crate::layers::fdo_graphics_layer::{AssociatedLayer10_1, ElementCollectionSlot10_1};
 use crate::layers::feature_layer::{
     DataSource10_1, FeatureClassNameNested10_1, WorkspaceNameEntry10_1,
 };
@@ -62,7 +62,7 @@ use crate::maps::map_object::{
 use crate::maps::maps_stream::read_root_prefix_10_1;
 use crate::model::{
     CoordinateSystem, DataFrame, DataSource, Extent, Layer, LayerGroup, LayerNode, Map,
-    UnknownField,
+    ProjectedCoordinateSystem, UnknownField,
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1};
 use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
@@ -241,15 +241,35 @@ fn parse_first_frame(
         prefix.name, prefix.secondary_name, prefix.version
     ));
     match &prefix.spatial_reference {
-        Some(pcs) => diagnostics.push(format!(
-            "空间参考：ProjectedCoordinateSystem（保存版本 {}，WKT {} 字节）；\
-             域字符串、垂向标志、精度标志与 double 已由读取器解析但语义未确认，不写入模型",
-            pcs.save_version,
-            pcs.wkt.len()
-        )),
+        Some(sr) => diagnostics.push(match sr {
+            crate::maps::map_object::MapSpatialReference10_1::Projected(pcs) => format!(
+                "空间参考：ProjectedCoordinateSystem（保存版本 {}，WKT {} 字节）；\
+                 域字符串、垂向标志、精度标志与 double 已由读取器解析但语义未确认，不写入模型",
+                pcs.save_version,
+                pcs.wkt.len()
+            ),
+            crate::maps::map_object::MapSpatialReference10_1::Geographic(gcs) => format!(
+                "空间参考：GeographicCoordinateSystem（保存版本 {}，WKT {} 字节；F 轮三分派）；\
+                 域字符串、范围与精度块已由读取器解析但语义未确认，不写入模型",
+                gcs.save_version,
+                gcs.wkt.len()
+            ),
+            crate::maps::map_object::MapSpatialReference10_1::UnknownCoordinateSystem(unk) => {
+                format!(
+                    "空间参考：UnknownCoordinateSystem（保存版本 {}，字符串 4 条，无 WKT；\
+                     F 轮三分派）；字符串与精度块已由读取器解析但语义未确认，不写入模型",
+                    unk.save_version
+                )
+            }
+        }),
         None => diagnostics
             .push("空间参考：嵌套对象头为 16 零字节空引用标记，该数据框未设置坐标系".to_string()),
     }
+    let map_crs = prefix
+        .spatial_reference
+        .as_ref()
+        .and_then(map_spatial_reference_to_model);
+    let map_crs_key = prefix.spatial_reference_key;
 
     // 后缀读取：图层列表 → 基本图形层 → MapSurround → WKSEnvelope → 两个
     // int32 → IEnvelope → 书签循环，到书签循环为止。后缀读取器从 Map 对象体
@@ -296,12 +316,18 @@ fn parse_first_frame(
                 }
                 feature_layer_successor_note(prefix, entry.index, diagnostics);
                 let source = feature_layer_source(prefix, entry.index, diagnostics);
+                let crs = feature_layer_crs(
+                    prefix,
+                    map_crs_key,
+                    map_crs.as_ref(),
+                    entry.index,
+                    diagnostics,
+                );
                 Some(LayerNode::Layer(Layer {
                     name: prefix.name.clone(),
                     visible,
                     source,
-                    // 图层坐标系宿主为图层体内 Envelope（尾段未闭合），保留为 None。
-                    crs: None,
+                    crs,
                     extent: None,
                     unknown_fields: Vec::new(),
                 }))
@@ -318,32 +344,71 @@ fn parse_first_frame(
                         }
                         diagnostics.push(format!(
                             "条目 {}：FDOGraphicsLayer（版本 {}，int32={}，short=0x{:04x}）关\
-                             联要素图层前缀已解析；其体在 {:?} 处停止，ElementCollection2 槽\
-                             起的字段不可达",
+                             联要素图层前缀已解析；{}",
                             entry.index + 1,
                             prefix.version,
                             prefix.int32_field,
                             prefix.short_field,
-                            associated.stop
+                            prefix.stop.describe()
                         ));
                         feature_layer_successor_note(associated, entry.index, diagnostics);
                         let source = feature_layer_source(associated, entry.index, diagnostics);
+                        let crs = feature_layer_crs(
+                            associated,
+                            map_crs_key,
+                            map_crs.as_ref(),
+                            entry.index,
+                            diagnostics,
+                        );
+                        // IElementCollection2 槽（A 轮起 FL 体 TailCompleted 后
+                        // 可达）：透传其消费摘要。
+                        if let Some(slot) = &prefix.element_collection {
+                            let detail = match slot {
+                                ElementCollectionSlot10_1::Null => "空标记".to_string(),
+                                ElementCollectionSlot10_1::BackReference { key, .. } => {
+                                    format!("回引（键 {key}）")
+                                }
+                                ElementCollectionSlot10_1::ElementCollection(body) => format!(
+                                    "ElementCollection 新对象：版本 {}，元素声明 {}、已消费 \
+                                     {}（{}）",
+                                    body.version,
+                                    body.count,
+                                    match &body.body {
+                                        crate::objects::element_collection::ElementCollectionBody10_1::Interleaved { slots } => slots.len(),
+                                        crate::objects::element_collection::ElementCollectionBody10_1::Sequential { elements, .. } => elements.len(),
+                                    },
+                                    match &body.stop {
+                                        Some(stop) => format!("体内停止：{stop:?}"),
+                                        None => "体完整消费".to_string(),
+                                    }
+                                ),
+                                ElementCollectionSlot10_1::Unsupported { class_id, key } => format!(
+                                    "新对象非 ElementCollection（类 {}，键 {key}）",
+                                    crate::storage::class_id_hex(class_id)
+                                ),
+                            };
+                            diagnostics.push(format!(
+                                "条目 {}：IElementCollection2 槽：{detail}",
+                                entry.index + 1
+                            ));
+                        }
                         if let Some(delegated) = &prefix.delegated_layer {
                             diagnostics.push(format!(
                                 "条目 {}：委派注记图层（无对象头，按 FeatureLayer 字段序）前\
-                                 缀：名称 {:?}，第二名称 {:?}；其体剩余未解析（{} 字节），\
-                                 不构造节点",
+                                 缀：名称 {:?}，第二名称 {:?}；后续流剩余 {} 字节，\
+                                 停止状态 {:?}，不构造节点",
                                 entry.index + 1,
                                 delegated.name,
                                 delegated.secondary_name,
-                                delegated.remaining_bytes
+                                delegated.remaining_bytes,
+                                delegated.stop
                             ));
                         }
                         Some(LayerNode::Layer(Layer {
                             name: associated.name.clone(),
                             visible,
                             source,
-                            crs: None,
+                            crs,
                             extent: None,
                             unknown_fields: Vec::new(),
                         }))
@@ -390,7 +455,13 @@ fn parse_first_frame(
                             parsed,
                             ..
                         } => {
-                            if let Some(node) = body_prefix_node(parsed, entry.index, diagnostics) {
+                            if let Some(node) = body_prefix_node(
+                                parsed,
+                                entry.index,
+                                map_crs_key,
+                                map_crs.as_ref(),
+                                diagnostics,
+                            ) {
                                 group_children.push(node);
                             }
                         }
@@ -398,7 +469,13 @@ fn parse_first_frame(
                             parsed: Some(parsed),
                             ..
                         } => {
-                            if let Some(node) = body_prefix_node(parsed, entry.index, diagnostics) {
+                            if let Some(node) = body_prefix_node(
+                                parsed,
+                                entry.index,
+                                map_crs_key,
+                                map_crs.as_ref(),
+                                diagnostics,
+                            ) {
                                 group_children.push(node);
                             }
                         }
@@ -540,6 +617,16 @@ fn parse_first_frame(
                     key,
                     ..
                 }) => format!("内嵌 PCS（键 {key}）"),
+                Some(crate::objects::envelope::SpatialReferenceEntry10_1::Geographic {
+                    key,
+                    ..
+                }) => format!("内嵌 GCS（键 {key}；F 轮三分派）"),
+                Some(
+                    crate::objects::envelope::SpatialReferenceEntry10_1::UnknownCoordinateSystem {
+                        key,
+                        ..
+                    },
+                ) => format!("内嵌未知坐标系（键 {key}；F 轮三分派）"),
                 None => "该版本分支无此段".to_string(),
             }
         ));
@@ -617,10 +704,7 @@ fn parse_first_frame(
         name: prefix.name,
         secondary_name: Some(prefix.secondary_name),
         children,
-        crs: prefix.spatial_reference.map(|pcs| CoordinateSystem {
-            definition: pcs.wkt,
-            unknown_fields: Vec::new(),
-        }),
+        crs: map_crs,
         extent,
         unknown_fields: frame_unknown,
     };
@@ -642,6 +726,107 @@ fn variant_bool_to_model(raw: u16, what: &str) -> (bool, Option<String>) {
                  （COM 惯例，原生比较语义未取证）"
             )),
         ),
+    }
+}
+
+fn map_spatial_reference_to_model(
+    sr: &crate::maps::map_object::MapSpatialReference10_1,
+) -> Option<CoordinateSystem> {
+    match sr {
+        crate::maps::map_object::MapSpatialReference10_1::Projected(pcs) => {
+            Some(CoordinateSystem {
+                definition: pcs.wkt.clone(),
+                projected: Some(ProjectedCoordinateSystem {
+                    save_version: pcs.save_version,
+                    domains: pcs.domains.as_ref().map(|domains| domains.strings.clone()),
+                    vertical_flag: pcs.domains.as_ref().map(|domains| domains.vertical_flag),
+                    precision_flags: pcs.precision.as_ref().map(|p| p.flags),
+                    precision_doubles: pcs.precision.as_ref().map(|p| p.doubles),
+                    trailing_doubles: pcs.trailing_doubles,
+                }),
+                unknown_fields: Vec::new(),
+            })
+        }
+        crate::maps::map_object::MapSpatialReference10_1::Geographic(gcs) => {
+            Some(CoordinateSystem {
+                definition: gcs.wkt.clone(),
+                projected: None,
+                unknown_fields: Vec::new(),
+            })
+        }
+        crate::maps::map_object::MapSpatialReference10_1::UnknownCoordinateSystem(_) => None,
+    }
+}
+
+/// 只把 FeatureLayer 已确认的 +0x1f4 Envelope 槽坐标系接入图层模型。
+fn feature_layer_crs(
+    layer: &crate::layers::feature_layer::FeatureLayerPrefix10_1,
+    map_crs_key: Option<u32>,
+    map_crs: Option<&CoordinateSystem>,
+    entry_index: usize,
+    diagnostics: &mut Vec<String>,
+) -> Option<CoordinateSystem> {
+    use crate::layers::annotate_props::EnvelopeSlot10_1;
+
+    let envelope = layer.successor.as_ref().and_then(|s| s.envelope_2.as_ref());
+    let reference = match envelope {
+        Some(EnvelopeSlot10_1::Envelope(body)) => body.spatial_reference.as_ref(),
+        Some(EnvelopeSlot10_1::BackReference { key, .. }) => {
+            diagnostics.push(format!(
+                "条目 {}：+0x1f4 Envelope 本身为回引（键 {key}），没有该 Envelope 的已解析体；不推断图层 CRS",
+                entry_index + 1
+            ));
+            return None;
+        }
+        Some(EnvelopeSlot10_1::Null) | None => return None,
+    };
+    envelope_reference_to_model(reference, map_crs_key, map_crs, entry_index, diagnostics)
+}
+
+fn envelope_reference_to_model(
+    reference: Option<&crate::objects::envelope::SpatialReferenceEntry10_1>,
+    map_crs_key: Option<u32>,
+    map_crs: Option<&CoordinateSystem>,
+    entry_index: usize,
+    diagnostics: &mut Vec<String>,
+) -> Option<CoordinateSystem> {
+    use crate::objects::envelope::SpatialReferenceEntry10_1;
+
+    match reference {
+        Some(SpatialReferenceEntry10_1::Projected { body, .. }) => map_spatial_reference_to_model(
+            &crate::maps::map_object::MapSpatialReference10_1::Projected(body.clone()),
+        ),
+        Some(SpatialReferenceEntry10_1::Geographic { body, .. }) => map_spatial_reference_to_model(
+            &crate::maps::map_object::MapSpatialReference10_1::Geographic(body.clone()),
+        ),
+        Some(SpatialReferenceEntry10_1::BackReference { class_id, key }) => {
+            let expected_class_id = map_crs.map(|crs| {
+                if crs.projected.is_some() {
+                    crate::objects::spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID
+                } else {
+                    crate::objects::spatial_reference_slots::GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID
+                }
+            });
+            if map_crs_key == Some(*key) && expected_class_id == Some(*class_id) {
+                return map_crs.cloned();
+            }
+            diagnostics.push(format!(
+                "条目 {}：+0x1f4 Envelope 空间参考回引键 {key}/类标识 {} 与 Map CRS 键 {:?}/类标识 {:?} 不匹配；图层 CRS 留空",
+                entry_index + 1,
+                crate::storage::class_id_hex(class_id),
+                map_crs_key,
+                expected_class_id.map(|id| crate::storage::class_id_hex(&id))
+            ));
+            None
+        }
+        Some(SpatialReferenceEntry10_1::UnknownCoordinateSystem { key, .. }) => {
+            diagnostics.push(format!(
+                "条目 {}：+0x1f4 Envelope 空间参考为无已确认 WKT 的 UnknownCoordinateSystem（键 {key}）；图层 CRS 留空",
+                entry_index + 1
+            ));
+            None
+        }
+        Some(SpatialReferenceEntry10_1::Null) | None => None,
     }
 }
 
@@ -667,40 +852,36 @@ fn feature_layer_successor_note(
         successor.hyperlinks.len(),
         successor.string_154,
     ));
-    // ㊴ DisplayExpressionProperties 已闭合前缀消费完毕的停止（接线轮起样本
-    //   可达）：透传前缀内容与未闭合尾段说明，字段风格循既有诊断。
-    if successor.stop == crate::layers::feature_layer_tail::SuccessorStop10_1::ExpressionPropsBody {
-        let engine_note = match &successor.expression_props {
-            Some(crate::layers::feature_layer_tail::ExpressionPropsSlot10_1::Display(prefix)) => {
-                format!(
-                    "版本 {}、表达式 {:?}、int16 {}、引擎槽 {}",
-                    prefix.version,
-                    prefix.string,
-                    prefix.short,
-                    match &prefix.engine {
-                        crate::layers::annotate_props::ExpressionEngineSlot10_1::VbscriptEngine(
-                            engine,
-                        ) => format!("AnnotationVBScriptEngine（键 {}）", engine.key),
-                        crate::layers::annotate_props::ExpressionEngineSlot10_1::BackReference {
-                            key,
-                            ..
-                        } => format!("回引（键 {key}）"),
-                        crate::layers::annotate_props::ExpressionEngineSlot10_1::Null => {
-                            "空标记".to_string()
-                        }
-                        crate::layers::annotate_props::ExpressionEngineSlot10_1::Unsupported {
-                            key,
-                            ..
-                        } => format!("未知类（键 {key}，槽前停止）"),
-                    }
-                )
+    // ㊴ DisplayExpressionProperties 完整体（A 轮接线起样本可达）：透传体
+    //   内容摘要，字段风格循既有诊断。DEP::Load 读流序列仅四项（版本/
+    //   表达式/int16/引擎槽），体在引擎槽处完结、无尾段
+    //   （docs/arcmap-10.1-dep-tail.md 第一节）。
+    if let Some(crate::layers::feature_layer_tail::ExpressionPropsSlot10_1::Display(prefix)) =
+        &successor.expression_props
+    {
+        let engine_note = match &prefix.engine {
+            crate::layers::annotate_props::ExpressionEngineSlot10_1::VbscriptEngine(engine) => {
+                format!("AnnotationVBScriptEngine（键 {}）", engine.key)
             }
-            _ => "槽位形态非 Display 新对象（与停止原因不一致，原样透传）".to_string(),
+            crate::layers::annotate_props::ExpressionEngineSlot10_1::BackReference {
+                key, ..
+            } => {
+                format!("回引（键 {key}）")
+            }
+            crate::layers::annotate_props::ExpressionEngineSlot10_1::Null => "空标记".to_string(),
+            crate::layers::annotate_props::ExpressionEngineSlot10_1::Unsupported {
+                key, ..
+            } => {
+                format!("未知类（键 {key}，槽前停止）")
+            }
         };
         diagnostics.push(format!(
-            "条目 {}：㊴ DisplayExpressionProperties（esri.clsid 声明）已闭合前缀消费完毕\
-             （{}）；其未闭合尾段（字段序未取证）及其后字节保留未知，游标停在尾段起点",
+            "条目 {}：㊴ DisplayExpressionProperties（esri.clsid 声明）体完整消费\
+             （版本 {}、表达式 {:?}、int16 {}、引擎槽 {}；A 轮裁决无尾段）",
             entry_index + 1,
+            prefix.version,
+            prefix.string,
+            prefix.short,
             engine_note,
         ));
     }
@@ -850,6 +1031,8 @@ fn feature_layer_source(
 fn body_prefix_node(
     prefix: &LayerBodyPrefix10_1,
     entry_index: usize,
+    map_crs_key: Option<u32>,
+    map_crs: Option<&CoordinateSystem>,
     diagnostics: &mut Vec<String>,
 ) -> Option<LayerNode> {
     match prefix {
@@ -859,11 +1042,12 @@ fn body_prefix_node(
                 diagnostics.push(note);
             }
             let source = feature_layer_source(fl, entry_index, diagnostics);
+            let crs = feature_layer_crs(fl, map_crs_key, map_crs, entry_index, diagnostics);
             Some(LayerNode::Layer(Layer {
                 name: fl.name.clone(),
                 visible,
                 source,
-                crs: None,
+                crs,
                 extent: None,
                 unknown_fields: Vec::new(),
             }))
@@ -875,11 +1059,13 @@ fn body_prefix_node(
                     diagnostics.push(note);
                 }
                 let source = feature_layer_source(associated, entry_index, diagnostics);
+                let crs =
+                    feature_layer_crs(associated, map_crs_key, map_crs, entry_index, diagnostics);
                 Some(LayerNode::Layer(Layer {
                     name: associated.name.clone(),
                     visible,
                     source,
-                    crs: None,
+                    crs,
                     extent: None,
                     unknown_fields: Vec::new(),
                 }))
@@ -901,7 +1087,9 @@ fn body_prefix_node(
                         parsed,
                         ..
                     } => {
-                        if let Some(node) = body_prefix_node(parsed, entry_index, diagnostics) {
+                        if let Some(node) =
+                            body_prefix_node(parsed, entry_index, map_crs_key, map_crs, diagnostics)
+                        {
                             children.push(node);
                         }
                     }
@@ -909,7 +1097,9 @@ fn body_prefix_node(
                         parsed: Some(parsed),
                         ..
                     } => {
-                        if let Some(node) = body_prefix_node(parsed, entry_index, diagnostics) {
+                        if let Some(node) =
+                            body_prefix_node(parsed, entry_index, map_crs_key, map_crs, diagnostics)
+                        {
                             children.push(node);
                         }
                     }
@@ -1074,6 +1264,13 @@ mod tests {
         assert_eq!(extent.ymax, 2520951.8351);
         let crs = frame.crs.as_ref().unwrap();
         assert_eq!(crs.definition, "PROJCS[\"CGCS2000\"]");
+        let projected = crs.projected.as_ref().expect("PCS 体字段应进入模型");
+        assert_eq!(projected.save_version, 6);
+        assert_eq!(projected.domains, Some([vec![], vec![], vec![], vec![]]));
+        assert_eq!(projected.vertical_flag, Some(0));
+        assert_eq!(projected.precision_flags, Some(1));
+        assert_eq!(projected.precision_doubles, Some(SAMPLE_SEVEN_DOUBLES));
+        assert_eq!(projected.trailing_doubles, Some(SAMPLE_THREE_DOUBLES));
         assert_eq!(crs.unknown_fields, []);
         // 图层列表为空（计数 0）：除尾部外没有其他未知体；尾部起点是书签
         // 计数之后的停止点。
@@ -1116,6 +1313,113 @@ mod tests {
                 .iter()
                 .any(|note| note.contains("书签计数 0"))
         );
+    }
+
+    #[test]
+    fn envelope_crs_back_reference_requires_exact_map_object_key() {
+        let map_crs = CoordinateSystem {
+            definition: "GEOGCS[\"Map CRS\"]".to_string(),
+            projected: None,
+            unknown_fields: Vec::new(),
+        };
+        let reference = crate::objects::envelope::SpatialReferenceEntry10_1::BackReference {
+            class_id:
+                crate::objects::spatial_reference_slots::GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID,
+            key: SAMPLE_PCS_KEY,
+        };
+        let mut diagnostics = Vec::new();
+        let matched = envelope_reference_to_model(
+            Some(&reference),
+            Some(SAMPLE_PCS_KEY),
+            Some(&map_crs),
+            0,
+            &mut diagnostics,
+        );
+        assert_eq!(matched, Some(map_crs.clone()));
+
+        let mismatched = envelope_reference_to_model(
+            Some(&reference),
+            Some(SAMPLE_PCS_KEY + 1),
+            Some(&map_crs),
+            0,
+            &mut diagnostics,
+        );
+        assert_eq!(mismatched, None);
+        assert!(diagnostics.iter().any(|note| note.contains("不匹配")));
+
+        // 同键但不同类也不能复用 Map CRS。
+        let wrong_class = crate::objects::envelope::SpatialReferenceEntry10_1::BackReference {
+            class_id: crate::objects::spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID,
+            key: SAMPLE_PCS_KEY,
+        };
+        assert_eq!(
+            envelope_reference_to_model(
+                Some(&wrong_class),
+                Some(SAMPLE_PCS_KEY),
+                Some(&map_crs),
+                0,
+                &mut diagnostics,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn envelope_inline_crs_is_independent_of_map_crs() {
+        use crate::objects::envelope::SpatialReferenceEntry10_1;
+
+        let bytes = pcs_body("PROJCS[\"Layer CRS\"]");
+        let body = crate::objects::spatial_reference::read_projected_coordinate_system_10_1(
+            &mut Reader::new(&bytes),
+            MAX_FIELD_BYTES,
+        )
+        .unwrap();
+        let reference = SpatialReferenceEntry10_1::Projected {
+            key: 81,
+            body: body.clone(),
+        };
+        let mut diagnostics = Vec::new();
+        let crs =
+            envelope_reference_to_model(Some(&reference), None, None, 0, &mut diagnostics).unwrap();
+        assert_eq!(crs.definition, body.wkt);
+        assert_eq!(
+            crs.projected.unwrap().precision_doubles,
+            body.precision.map(|p| p.doubles)
+        );
+        assert!(diagnostics.is_empty());
+        let map_crs = CoordinateSystem {
+            definition: "GEOGCS[\"Map CRS\"]".to_string(),
+            projected: None,
+            unknown_fields: Vec::new(),
+        };
+        assert_eq!(
+            envelope_reference_to_model(
+                Some(&SpatialReferenceEntry10_1::Null),
+                None,
+                Some(&map_crs),
+                0,
+                &mut diagnostics,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn reference_sample_associated_layer_crs_reaches_model() {
+        // 仅检查仓库样本的解析接线，不代表 ArcMap/QGIS 软件验收。
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/测试底图.mxd");
+        let mut document = cfb::open(path).unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut document.open_stream("/Maps").unwrap(), &mut bytes)
+            .unwrap();
+        let report = parse_maps_10_1(&bytes).unwrap();
+        let frame = &report.map.frames[0];
+        let LayerNode::Layer(layer) = &frame.children[0] else {
+            panic!("参考样本首节点应为 FDO 关联要素图层");
+        };
+        let crs = layer.crs.as_ref().expect("已解析 Envelope 应提供图层 CRS");
+        assert!(!crs.definition.is_empty());
+        assert!(crs.projected.is_some());
     }
 
     #[test]

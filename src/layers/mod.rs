@@ -2,6 +2,7 @@
 
 pub mod annotate_props;
 pub mod composite_graphics;
+pub mod dep_tail;
 pub mod edit_template;
 pub mod fdo_graphics_layer;
 pub mod fdo_legacy;
@@ -12,3 +13,5 @@ pub mod group_layer;
 pub mod layer_list;
 pub mod legend_format;
 pub mod legend_item;
+pub mod legend_item_family;
+pub mod patch;
