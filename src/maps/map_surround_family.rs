@@ -68,7 +68,8 @@ use crate::maps::map_surround::{
     MapSurroundCommonPrefix10_1, read_map_surround_common_prefix_10_1,
 };
 use crate::objects::display_symbol::{
-    MAX_SYMBOL_NESTING_DEPTH, SymbolSlotFull10_1, read_symbol_slot_full_10_1,
+    DisplaySlotKind10_1, MAX_SYMBOL_NESTING_DEPTH, SymbolSlotFull10_1, SymbolStop10_1,
+    read_symbol_slot_full_10_1, slot_full_stop_10_1,
 };
 use crate::objects::element_body::{
     MARKER_ELEMENT_CLASS_ID, MarkerElementBody10_1, TEXT_ELEMENT_CLASS_ID, TEXT_SYMBOL_CLASS_ID,
@@ -167,6 +168,15 @@ pub const DOUBLE_ALTERNATING_SCALEBAR_CLASS_ID: [u8; 16] = [
     0x48, 0xf1, 0x89, 0x65, 0xf7, 0xf7, 0xd2, 0x11, 0xb8, 0x72, 0x00, 0x60, 0x08, 0x02, 0xe6, 0x03,
 ];
 
+/// ScaleLine `{6589F140-F7F7-11D2-B872-00600802E603}`，见续查记录。
+pub const SCALE_LINE_CLASS_ID: [u8; 16] = [
+    0x40, 0xf1, 0x89, 0x65, 0xf7, 0xf7, 0xd2, 0x11, 0xb8, 0x72, 0x00, 0x60, 0x08, 0x02, 0xe6, 0x03,
+];
+/// SteppedScaleLine `{6589F141-F7F7-11D2-B872-00600802E603}`。
+pub const STEPPED_SCALE_LINE_CLASS_ID: [u8; 16] = [
+    0x41, 0xf1, 0x89, 0x65, 0xf7, 0xf7, 0xd2, 0x11, 0xb8, 0x72, 0x00, 0x60, 0x08, 0x02, 0xe6, 0x03,
+];
+
 /// 版本门上限：Scalebar/比例尺子类自身版本（有符号 >1 拒绝；Save 恒写 1）。
 const MAX_OWN_VERSION_1: i16 = 1;
 /// 版本门上限：BaseNorthArrow 版本（有符号 >4 拒绝；10.1 写 4）。
@@ -206,12 +216,25 @@ pub enum FamilyStop10_1 {
         class_id: [u8; 16],
         key: u32,
     },
+    /// MarkerElement 的内层读取未完成；具体原因保存在元素体的 stop 字段。
+    MarkerElementIncomplete,
+    /// 旧版 IMarkerSymbol 槽或其嵌套体未完成。
+    LegacyMarkerSymbol(SymbolStop10_1),
+    /// 比例尺的填充或线符号槽未完整读取。
+    ScalebarSymbol(SymbolStop10_1),
 }
 
 impl FamilyStop10_1 {
     /// 停止原因的固定说明（供诊断直接输出）。
     pub fn describe(self) -> String {
         match self {
+            Self::MarkerElementIncomplete => {
+                "MarkerNorthArrow 的 MarkerElement 体内停止；详情见元素体".to_owned()
+            }
+            Self::ScalebarSymbol(reason) => format!("比例尺符号槽停止：{reason:?}"),
+            Self::LegacyMarkerSymbol(reason) => {
+                format!("MarkerNorthArrow 的旧版符号槽停止：{reason:?}")
+            }
             Self::SlotUnsupported {
                 slot,
                 class_id,
@@ -240,46 +263,65 @@ fn read_typed_slot_10_1<T>(
     target_class: &[u8; 16],
     read_body: impl FnOnce(&mut Reader<'_>, &mut RefTable10_1, u32) -> io::Result<T>,
 ) -> io::Result<(SlotEntry10_1<T>, Option<FamilyStop10_1>)> {
-    let origin = reader.clone();
+    read_checked_family_slot(reader, table, slot, target_class, |r, t, k| {
+        read_body(r, t, k).map(Some)
+    })
+}
+
+fn read_family_text_slot(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    slot: &'static str,
+) -> io::Result<(SlotEntry10_1<TextSymbolBody10_1>, Option<FamilyStop10_1>)> {
+    read_checked_family_slot(reader, table, slot, &TEXT_SYMBOL_CLASS_ID, |r, t, _| {
+        let body = read_text_symbol_body_10_1(r, max_bytes, t)?;
+        Ok(body.stop.is_none().then_some(body))
+    })
+}
+
+fn read_checked_family_slot<T>(
+    reader: &mut Reader<'_>,
+    table: &mut RefTable10_1,
+    slot: &'static str,
+    target_class: &[u8; 16],
+    read_body: impl FnOnce(&mut Reader<'_>, &mut RefTable10_1, u32) -> io::Result<Option<T>>,
+) -> io::Result<(SlotEntry10_1<T>, Option<FamilyStop10_1>)> {
     let mut trial = reader.clone();
     let mut staged = table.clone();
-    match read_object_entry_10_1(&mut trial, &mut staged)? {
-        ObjectEntry10_1::Null => {
-            *reader = trial;
-            *table = staged;
-            Ok((SlotEntry10_1::Null, None))
-        }
+    let entry = match read_object_entry_10_1(&mut trial, &mut staged)? {
+        ObjectEntry10_1::Null => SlotEntry10_1::Null,
         ObjectEntry10_1::BackReference { class_id, key } => {
-            *reader = trial;
-            *table = staged;
-            Ok((SlotEntry10_1::BackReference { class_id, key }, None))
+            SlotEntry10_1::BackReference { class_id, key }
         }
         ObjectEntry10_1::NewObject { class_id, key } => {
-            if class_id == *target_class {
-                let body = read_body(&mut trial, &mut staged, key)?;
-                *reader = trial;
-                *table = staged;
-                Ok((SlotEntry10_1::Body(Box::new(body)), None))
+            let body = if class_id == *target_class {
+                read_body(&mut trial, &mut staged, key)?
             } else {
-                *reader = origin;
-                Ok((
+                None
+            };
+            let Some(body) = body else {
+                return Ok((
                     SlotEntry10_1::Unsupported { class_id, key },
                     Some(FamilyStop10_1::SlotUnsupported {
                         slot,
                         class_id,
                         key,
                     }),
-                ))
-            }
+                ));
+            };
+            SlotEntry10_1::Body(Box::new(body))
         }
-    }
+    };
+    *reader = trial;
+    *table = staged;
+    Ok((entry, None))
 }
 
 /// 从对象头之后的位置读取 MapTitle（地图标题）对象体。
 ///
 /// 字段序（Load `0x794426f0` / Save `0x79442740`）：① int16 自身版本
-/// （原生无拒绝门、负值位模式通过；Save 恒写 1（`DAT_79480d48`），本
-/// 读取器仅接受 0..=1 较原生更严）→ ② MapSurround 族共同前缀（含其
+/// （Load 保留全部位模式；Save 恒写 1，见 `DAT_79480d48`）→ ② MapSurround 族共同前缀（含其
 /// 自身的版本 short/String/IMap 槽/条件字段）。**MapTitle 的持久化体
 /// 到此完结**（Save 侧同构：短 + 共同前缀 Save `0x79441510`）。
 pub fn read_map_title_body_10_1(
@@ -288,21 +330,9 @@ pub fn read_map_title_body_10_1(
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<MapTitleBody10_1> {
-    let start = reader.position();
     let mut trial = reader.clone();
-    let invalid = |reason: String| {
-        io::Error::new(
-            ErrorKind::InvalidData,
-            format!("MapTitle 对象体 offset 0x{start:x}: {reason}"),
-        )
-    };
+    // 原生仅检查 short 读取成功，随后无条件委派给共同前缀。
     let version = trial.read_u16_le()?;
-    if version > 1 {
-        return Err(invalid(format!(
-            "版本位模式 {version}（0x{version:04x}）超出本读取器接受范围 0..=1（Load \
-             0x794426f0 无拒绝门、负值位模式亦通过；Save 恒写 1，其余值无字节佐证，拒绝）"
-        )));
-    }
     let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, table)?;
     *reader = trial;
     Ok(MapTitleBody10_1 {
@@ -317,8 +347,7 @@ pub fn read_map_title_body_10_1(
 pub struct MapTitleBody10_1 {
     /// 对象头键。
     pub key: u32,
-    /// int16 自身版本的无符号位模式（原生无拒绝门；Save 恒写 1；读取器
-    /// 仅接受 0..=1，较原生更严）。
+    /// int16 自身版本的无符号位模式（原生无拒绝门；Save 恒写 1）。
     pub version: u16,
     /// MapSurround 族共同前缀（第 2 字段起，含其版本门条件字段）。
     pub common: MapSurroundCommonPrefix10_1,
@@ -557,14 +586,8 @@ pub fn read_scale_text_body_10_1(
     let mut stop = None;
     if version < 2 {
         legacy_text = Some(read_string_10_1(&mut trial, max_bytes)?);
-        let (slot, reason) = read_typed_slot_10_1(
-            &mut trial,
-            max_bytes,
-            table,
-            "legacy_symbol(ITextSymbol)",
-            &TEXT_SYMBOL_CLASS_ID,
-            |reader, table, _key| read_text_symbol_body_10_1(reader, max_bytes, table),
-        )?;
+        let (slot, reason) =
+            read_family_text_slot(&mut trial, max_bytes, table, "legacy_symbol(ITextSymbol)")?;
         legacy_symbol = slot;
         stop = reason;
     }
@@ -769,11 +792,12 @@ pub fn read_marker_north_arrow_body_10_1(
     let mut marker_element: SlotEntry10_1<MarkerElementBody10_1> = SlotEntry10_1::Null;
     if stop.is_none() {
         if version < 2 {
-            // 10.1 不可达：int32 读入即丢 + IMarkerSymbol 槽（未知符号类
-            // 的 Unsupported 由枚举承载，不触发整体停止）。
+            // 10.1 写侧不可达：int32 读入即丢，再归约符号槽内停止。
             let _ = trial.read_bytes(4)?;
             legacy_marker =
                 read_symbol_slot_full_10_1(&mut trial, max_bytes, table, MAX_SYMBOL_NESTING_DEPTH)?;
+            stop = slot_full_stop_10_1(&legacy_marker, DisplaySlotKind10_1::Symbol)
+                .map(FamilyStop10_1::LegacyMarkerSymbol);
         } else {
             let (slot, reason) = read_typed_slot_10_1(
                 &mut trial,
@@ -783,8 +807,13 @@ pub fn read_marker_north_arrow_body_10_1(
                 &MARKER_ELEMENT_CLASS_ID,
                 |reader, table, _key| read_marker_element_body_10_1(reader, max_bytes, table),
             )?;
+            stop = reason.or_else(|| match &slot {
+                SlotEntry10_1::Body(body) if body.stop.is_some() => {
+                    Some(FamilyStop10_1::MarkerElementIncomplete)
+                }
+                _ => None,
+            });
             marker_element = slot;
-            stop = reason;
         }
     }
 
@@ -821,18 +850,17 @@ pub struct MarkerNorthArrowBody10_1 {
     pub base_version: u16,
     /// MapSurround 族共同前缀。
     pub common: MapSurroundCommonPrefix10_1,
-    /// 基类 double（`−0x2c`，位模式）。
+    /// INorthArrow.Size 的持久化缓存值。
     pub base_double_a: f64,
-    /// 基类 double（`−0x24`，位模式）。
+    /// INorthArrow.Angle。
     pub base_double_b: f64,
-    /// 基类版本 ≥2 的 double（`−0x1c`，位模式；<2 内存清零不读流）。
+    /// 基类版本 ≥2 的 INorthArrow.CalibrationAngle。
     pub base_double_c: Option<f64>,
-    /// 基类版本 ≥3 的 IPoint 槽（`−0x14`；<3 不读流）。
+    /// 基类版本 ≥3 的 INorthArrow.ReferenceLocation。
     pub base_point: SlotEntry10_1<PointBody10_1>,
     /// 基类版本 ≥4 的 int32（`−0x34`，位模式；<4 不读流）。
     pub base_int32: Option<i32>,
-    /// 自身版本 <2 的 IMarkerSymbol 槽（10.1 不可达；槽内 Unsupported 由
-    /// 枚举承载）。
+    /// 自身版本 <2 的 IMarkerSymbol 槽（10.1 写侧不可达；停止向外传播）。
     pub legacy_marker: SymbolSlotFull10_1,
     /// 自身版本 ≥2 的 IMarkerElement 槽（`−0x1c`；标记元素候选）。
     pub marker_element: SlotEntry10_1<MarkerElementBody10_1>,
@@ -864,6 +892,7 @@ pub fn read_legend_format_body_10_1(
 ) -> io::Result<LegendFormatBody10_1> {
     let start = reader.position();
     let mut trial = reader.clone();
+    let mut staged = table.clone();
     let invalid = |reason: String| {
         io::Error::new(
             ErrorKind::InvalidData,
@@ -884,13 +913,11 @@ pub fn read_legend_format_body_10_1(
     let extra_short = trial.read_u16_le()?;
 
     // 3. ITextSymbol 槽（−0x88）。
-    let (title_symbol, mut stop) = read_typed_slot_10_1(
+    let (title_symbol, mut stop) = read_family_text_slot(
         &mut trial,
         max_bytes,
-        table,
+        &mut staged,
         "title_symbol(ITextSymbol)",
-        &TEXT_SYMBOL_CLASS_ID,
-        |reader, table, _key| read_text_symbol_body_10_1(reader, max_bytes, table),
     )?;
 
     // 4. int32（−0x84）。
@@ -908,28 +935,30 @@ pub fn read_legend_format_body_10_1(
     }
 
     // 6./7. ILinePatch / IAreaPatch 槽。
+    let read_patch = |reader: &mut Reader<'_>, table: &mut RefTable10_1, key| {
+        let body = read_patch_body_10_1(reader, max_bytes, table, key)?;
+        Ok(body.stop.is_none().then_some(body))
+    };
     let mut line_patch: SlotEntry10_1<PatchBody10_1> = SlotEntry10_1::Null;
     let mut area_patch: SlotEntry10_1<PatchBody10_1> = SlotEntry10_1::Null;
     if stop.is_none() {
-        let (slot, reason) = read_typed_slot_10_1(
+        let (slot, reason) = read_checked_family_slot(
             &mut trial,
-            max_bytes,
-            table,
+            &mut staged,
             "line_patch(ILinePatch)",
             &LINE_PATCH_CLASS_ID,
-            |reader, table, key| read_patch_body_10_1(reader, max_bytes, table, key),
+            read_patch,
         )?;
         line_patch = slot;
         stop = reason;
     }
     if stop.is_none() {
-        let (slot, reason) = read_typed_slot_10_1(
+        let (slot, reason) = read_checked_family_slot(
             &mut trial,
-            max_bytes,
-            table,
+            &mut staged,
             "area_patch(IAreaPatch)",
             &AREA_PATCH_CLASS_ID,
-            |reader, table, key| read_patch_body_10_1(reader, max_bytes, table, key),
+            read_patch,
         )?;
         area_patch = slot;
         stop = reason;
@@ -951,6 +980,7 @@ pub fn read_legend_format_body_10_1(
 
     let remaining = trial.remaining();
     *reader = trial;
+    *table = staged;
     Ok(LegendFormatBody10_1 {
         key,
         version,
@@ -975,21 +1005,22 @@ pub struct LegendFormatBody10_1 {
     /// int16 版本的无符号位模式（有符号 >2 拒绝；10.1 恒写 2；负值拒绝
     /// 较原生更严）。
     pub version: u16,
-    /// int16（`−0x8c`，原样位模式，语义未定）。
+    /// ILegendFormat.ShowTitle 的原始 short 位模式。
     pub extra_short: u16,
-    /// ITextSymbol 槽（`−0x88`；标题符号候选）。
+    /// ILegendFormat.TitleSymbol。
     pub title_symbol: SlotEntry10_1<TextSymbolBody10_1>,
-    /// int32（`−0x84`，位模式）。
+    /// ILegendFormat.TitlePosition 的枚举值。
     pub raw_int32: Option<i32>,
-    /// double ×11（`−0x7c..−0x2c`，位模式；索引 n 对应 `−0x7c + 8n`）。
+    /// 依次为 TitleGap、VerticalItemGap、HorizontalItemGap、LayerNameGap、GroupGap、
+    /// HeadingGap、TextGap、VerticalPatchGap、HorizontalPatchGap、DefaultPatchWidth、DefaultPatchHeight。
     pub doubles: [f64; 11],
-    /// ILinePatch 槽（`−0x14`；线补丁候选）。
+    /// ILegendFormat.DefaultLinePatch。
     pub line_patch: SlotEntry10_1<PatchBody10_1>,
-    /// IAreaPatch 槽（`−0x10`；面补丁候选）。
+    /// ILegendFormat.DefaultAreaPatch。
     pub area_patch: SlotEntry10_1<PatchBody10_1>,
-    /// int16（`−0xc`，原样位模式）。
+    /// ILegendLayout.ScaleGraphicsOnResize 的原始 short 位模式。
     pub tail_short: Option<u16>,
-    /// 版本 ≥2 的 double ×2（`−0x24/−0x1c`）。
+    /// 版本 ≥2 的 ILegendFormat2.LabelWidth 和 DescriptionWidth。
     pub patch_doubles: Option<[f64; 2]>,
     /// 停止原因；`None` = 体已完整消费。
     pub stop: Option<FamilyStop10_1>,
@@ -1022,6 +1053,33 @@ impl ScalebarSubclassKind10_1 {
     }
 }
 
+fn read_scalebar_symbols(
+    reader: &mut Reader<'_>,
+    table: &mut RefTable10_1,
+    max_bytes: usize,
+    count: usize,
+    kind: DisplaySlotKind10_1,
+    symbols: &mut Vec<SymbolSlotFull10_1>,
+) -> io::Result<Option<FamilyStop10_1>> {
+    for _ in 0..count {
+        let mut trial = reader.clone();
+        let mut staged = table.clone();
+        let symbol = read_symbol_slot_full_10_1(
+            &mut trial,
+            max_bytes,
+            &mut staged,
+            MAX_SYMBOL_NESTING_DEPTH,
+        )?;
+        if let Some(reason) = slot_full_stop_10_1(&symbol, kind) {
+            return Ok(Some(FamilyStop10_1::ScalebarSymbol(reason)));
+        }
+        symbols.push(symbol);
+        *reader = trial;
+        *table = staged;
+    }
+    Ok(None)
+}
+
 /// 从对象头之后的位置读取四个比例尺子类（Hollow/SingleDivision/Alternating/
 /// DoubleAlternating）的对象体。
 ///
@@ -1029,7 +1087,7 @@ impl ScalebarSubclassKind10_1 {
 /// → ② 基类段（Load `0x79451120`）：int16 基类版本（有符号 >6 拒绝；
 /// Save 版本表 `DAT_79480d28`=[3,3,3,3,4,6] → 10.1 恒写 6）→ 共同前缀 →
 /// double（`−0x17c`）→ int16 ×3（`−0x174/−0x172/−0x170`）→ int32（`−0x16c`）
-/// → String（`−0x168`，数字格式串候选）→ int32（`−0x164`）→ double
+/// → String（`−0x168`，单位标签）→ int32（`−0x164`）→ double
 /// （`−0x15c`）→ ITextSymbol 槽（`−0x154`）→ int32（`−0x150`）→ [基类
 /// 版本 <2：int32 读入即丢（10.1 不可达）] int32（`−0x148`）→ double
 /// （`−0x144`）→ ITextSymbol 槽（`−0x13c`）→ [≥2] INumberFormat 槽
@@ -1042,9 +1100,7 @@ impl ScalebarSubclassKind10_1 {
 /// → double（+0x18）→ int32（+0x20）→ [≥2] int32（+0x24；<2 原生按标志
 /// 写内存默认 0/5，不读流）。
 ///
-/// ISymbol 族槽经 [`read_symbol_slot_full_10_1`] 全量分派（未知符号类为
-/// 槽内 `Unsupported` 枚举值，不整体停止——与其余槽的整体停止语义不同，
-/// 与仓库既有符号槽约定一致）。
+/// 填充或线符号未闭合时回退到该符号的对象头。
 pub fn read_scalebar_subclass_body_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -1052,6 +1108,7 @@ pub fn read_scalebar_subclass_body_10_1(
     key: u32,
     kind: ScalebarSubclassKind10_1,
 ) -> io::Result<ScalebarSubclassBody10_1> {
+    let mut staged = table.clone();
     let start = reader.position();
     let mut trial = reader.clone();
     let invalid = |reason: String| {
@@ -1079,7 +1136,7 @@ pub fn read_scalebar_subclass_body_10_1(
              [3,3,3,3,4,6]，10.1 恒写 6）"
         )));
     }
-    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, table)?;
+    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, &mut staged)?;
     let base_double_a = trial.read_f64_le()?;
     let mut base_shorts = [0_u16; 3];
     for slot in &mut base_shorts {
@@ -1089,13 +1146,11 @@ pub fn read_scalebar_subclass_body_10_1(
     let base_number_string = read_string_10_1(&mut trial, max_bytes)?;
     let base_int32_b = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
     let base_double_b = trial.read_f64_le()?;
-    let (label_symbol, mut stop) = read_typed_slot_10_1(
+    let (label_symbol, mut stop) = read_family_text_slot(
         &mut trial,
         max_bytes,
-        table,
+        &mut staged,
         "label_symbol(ITextSymbol)",
-        &TEXT_SYMBOL_CLASS_ID,
-        |reader, table, _key| read_text_symbol_body_10_1(reader, max_bytes, table),
     )?;
     let mut base_int32_c = None;
     let mut legacy_discard = None;
@@ -1114,13 +1169,11 @@ pub fn read_scalebar_subclass_body_10_1(
         }
         base_int32_d = Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
         base_double_c = Some(trial.read_f64_le()?);
-        let (slot, reason) = read_typed_slot_10_1(
+        let (slot, reason) = read_family_text_slot(
             &mut trial,
             max_bytes,
-            table,
+            &mut staged,
             "second_symbol(ITextSymbol)",
-            &TEXT_SYMBOL_CLASS_ID,
-            |reader, table, _key| read_text_symbol_body_10_1(reader, max_bytes, table),
         )?;
         second_symbol = slot;
         stop = reason;
@@ -1129,7 +1182,7 @@ pub fn read_scalebar_subclass_body_10_1(
         let (slot, reason) = read_typed_slot_10_1(
             &mut trial,
             max_bytes,
-            table,
+            &mut staged,
             "number_format(INumberFormat)",
             &NUMERIC_FORMAT_CLASS_ID,
             |reader, table, slot_key| read_numeric_format_body_10_1(reader, table, slot_key),
@@ -1166,15 +1219,14 @@ pub fn read_scalebar_subclass_body_10_1(
         }
         mid_version = Some(mid);
         mid_double = Some(trial.read_f64_le()?);
-        for index in 0..kind.fill_slot_count() {
-            let _ = index;
-            fill_symbols.push(read_symbol_slot_full_10_1(
-                &mut trial,
-                max_bytes,
-                table,
-                MAX_SYMBOL_NESTING_DEPTH,
-            )?);
-        }
+        stop = read_scalebar_symbols(
+            &mut trial,
+            &mut staged,
+            max_bytes,
+            kind.fill_slot_count(),
+            DisplaySlotKind10_1::FillSymbol,
+            &mut fill_symbols,
+        )?;
     }
 
     // 4. 尾段：short + [<2] 标志 + ILineSymbol 槽 ×2 + double ×2 + int32 ×2。
@@ -1195,21 +1247,31 @@ pub fn read_scalebar_subclass_body_10_1(
         if tail < 2 {
             legacy_flag = Some(trial.read_u16_le()?);
         }
-        for _ in 0..2 {
-            let slot =
-                read_symbol_slot_full_10_1(&mut trial, max_bytes, table, MAX_SYMBOL_NESTING_DEPTH)?;
-            line_symbols.push(slot);
-        }
+        stop = read_scalebar_symbols(
+            &mut trial,
+            &mut staged,
+            max_bytes,
+            2,
+            DisplaySlotKind10_1::LineSymbol,
+            &mut line_symbols,
+        )?;
+    }
+    if stop.is_none() {
         let a = trial.read_f64_le()?;
         let b = trial.read_f64_le()?;
         tail_doubles = Some([a, b]);
         let c = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-        let d = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
+        let d = match legacy_flag {
+            Some(0) => 0,
+            Some(_) => 5,
+            None => i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()),
+        };
         tail_ints = Some([c, d]);
     }
 
     let remaining = trial.remaining();
     *reader = trial;
+    *table = staged;
     Ok(ScalebarSubclassBody10_1 {
         key,
         kind,
@@ -1262,31 +1324,31 @@ pub struct ScalebarSubclassBody10_1 {
     pub common: MapSurroundCommonPrefix10_1,
     /// 基类 double（`−0x17c`，位模式）。
     pub base_double_a: f64,
-    /// 基类 int16 ×3（`−0x174/−0x172/−0x170`，位模式）。
+    /// 依次为 Divisions、DivisionsBeforeZero、Subdivisions 的 short 位模式。
     pub base_shorts: [u16; 3],
-    /// 基类 int32（`−0x16c`，位模式）。
+    /// IScaleBar.Units 枚举值。
     pub base_int32_a: i32,
-    /// 基类 String（`−0x168`，数字格式串候选）。
+    /// IScaleBar.UnitLabel（`−0x168`）。
     pub base_number_string: String,
-    /// 基类 int32（`−0x164`，位模式）。
+    /// IScaleBar.UnitLabelPosition 枚举值。
     pub base_int32_b: i32,
-    /// 基类 double（`−0x15c`，位模式）。
+    /// IScaleBar.UnitLabelGap。
     pub base_double_b: f64,
     /// 基类 ITextSymbol 槽（`−0x154`；标签符号候选）。
     pub label_symbol: SlotEntry10_1<TextSymbolBody10_1>,
-    /// 基类 int32（`−0x150`，位模式）。
+    /// IScaleBar.LabelFrequency 枚举值。
     pub base_int32_c: Option<i32>,
     /// 基类版本 <2 读入即丢的 int32（10.1 不可达）。
     pub legacy_discard: Option<i32>,
-    /// 基类 int32（`−0x148`，位模式）。
+    /// IScaleBar.LabelPosition 枚举值。
     pub base_int32_d: Option<i32>,
-    /// 基类 double（`−0x144`，位模式）。
+    /// IScaleBar.LabelGap。
     pub base_double_c: Option<f64>,
     /// 基类第二 ITextSymbol 槽（`−0x13c`）。
     pub second_symbol: SlotEntry10_1<TextSymbolBody10_1>,
     /// 基类版本 ≥2 的 INumberFormat 槽（`−0x14c`）。
     pub number_format: SlotEntry10_1<NumericFormatBody10_1>,
-    /// 基类版本 ≥3 的 int32（`−0x138`，位模式）。
+    /// 基类版本 ≥3 的 IScaleBar.ResizeHint。
     pub tail_int32: Option<i32>,
     /// 基类版本 ≥4 的 double（`−0xec`，位模式）。
     pub tail_double: Option<f64>,
@@ -1303,19 +1365,353 @@ pub struct ScalebarSubclassBody10_1 {
     pub fill_symbols: Vec<SymbolSlotFull10_1>,
     /// 尾段版本的无符号位模式（有符号 >2 拒绝；Save 恒写 2）。
     pub tail_version: Option<u16>,
-    /// 尾段版本 <2 的 int16 标志（10.1 不可达；≥2 时原生置 +0x24 内存
-    /// 默认 0/5）。
+    /// 尾段版本 <2 的 int16 标志，原生据其计算 +0x24 的值。
     pub legacy_flag: Option<u16>,
-    /// 尾段 ILineSymbol 槽 ×2（`+4/+8`；刻度线符号候选）。
+    /// 依次为 IScaleMarks.DivisionMarkSymbol 和 SubdivisionMarkSymbol。
     pub line_symbols: Vec<SymbolSlotFull10_1>,
-    /// 尾段 double ×2（`+0x10/+0x18`，位模式）。
+    /// 依次为 DivisionMarkHeight 和 SubdivisionMarkHeight。
     pub tail_doubles: Option<[f64; 2]>,
-    /// 尾段 int32 ×2（`+0x20/+0x24`，位模式）。
+    /// MarkPosition 和 MarkFrequency。版本 <2 时第二项由标志计算，版本 2 从流读取。
     pub tail_ints: Option<[i32; 2]>,
     /// 停止原因；`None` = 体已完整消费。
     pub stop: Option<FamilyStop10_1>,
     /// 停止点之后剩余的字节数。
     pub remaining_bytes: usize,
+}
+
+/// 两个具体类共享的读取入口类别；由调用者核对对象头 CLSID 后选择。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScaleLineKind10_1 {
+    ScaleLine,
+    SteppedScaleLine,
+}
+
+/// 已消费的字段；未定名标量以原始小端字节保留，顺序与原生流一致。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScaleLineField10_1 {
+    Raw { name: &'static str, bytes: Vec<u8> },
+    Text { name: &'static str, value: String },
+    TextSymbol(SlotEntry10_1<TextSymbolBody10_1>),
+    NumberFormat(SlotEntry10_1<NumericFormatBody10_1>),
+    LineSymbol(SymbolSlotFull10_1),
+}
+
+/// 未闭合对象槽：整个槽及其新增登记均回滚，偏移指向槽头。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScaleLineStop10_1 {
+    Object {
+        slot: &'static str,
+        offset: usize,
+        class_id: [u8; 16],
+        key: u32,
+    },
+    Symbol {
+        slot: &'static str,
+        offset: usize,
+        reason: SymbolStop10_1,
+    },
+}
+
+/// 已确认的比例尺线对象体；`stop == None` 才表示完整消费。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScaleLineBody10_1 {
+    pub key: u32,
+    pub kind: ScaleLineKind10_1,
+    pub version: u16,
+    pub base_version: u16,
+    pub common: MapSurroundCommonPrefix10_1,
+    pub fields: Vec<ScaleLineField10_1>,
+    pub stop: Option<ScaleLineStop10_1>,
+    pub remaining_bytes: usize,
+}
+
+fn scale_line_version(reader: &mut Reader<'_>, max: u16, label: &str) -> io::Result<u16> {
+    let offset = reader.position();
+    let value = reader.read_u16_le()?;
+    // 负值原生比较可通过，但不属于已确认的写侧版本。
+    if (value as i16) < 0 || value > max {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("{label} 版本 {value} 在 0x{offset:x} 超出 0..={max}"),
+        ));
+    }
+    Ok(value)
+}
+
+fn scale_line_object<T>(
+    reader: &mut Reader<'_>,
+    table: &mut RefTable10_1,
+    slot: &'static str,
+    expected: &[u8; 16],
+    body_reader: impl FnOnce(&mut Reader<'_>, &mut RefTable10_1, u32) -> io::Result<(T, bool)>,
+) -> io::Result<Result<SlotEntry10_1<T>, ScaleLineStop10_1>> {
+    let mut trial = reader.clone();
+    let mut staged = table.clone();
+    let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
+    let result = match entry {
+        ObjectEntry10_1::Null => SlotEntry10_1::Null,
+        ObjectEntry10_1::BackReference { class_id, key } => {
+            SlotEntry10_1::BackReference { class_id, key }
+        }
+        ObjectEntry10_1::NewObject { class_id, key } => {
+            if class_id != *expected {
+                return Ok(Err(ScaleLineStop10_1::Object {
+                    slot,
+                    offset: reader.position(),
+                    class_id,
+                    key,
+                }));
+            }
+            let (body, complete) = body_reader(&mut trial, &mut staged, key)?;
+            if !complete {
+                return Ok(Err(ScaleLineStop10_1::Object {
+                    slot,
+                    offset: reader.position(),
+                    class_id,
+                    key,
+                }));
+            }
+            SlotEntry10_1::Body(Box::new(body))
+        }
+    };
+    *reader = trial;
+    *table = staged;
+    Ok(Ok(result))
+}
+
+fn scale_line_symbol(
+    reader: &mut Reader<'_>,
+    table: &mut RefTable10_1,
+    max_bytes: usize,
+    slot: &'static str,
+) -> io::Result<Result<SymbolSlotFull10_1, ScaleLineStop10_1>> {
+    use crate::objects::display_symbol::{
+        CARTOGRAPHIC_LINE_SYMBOL_CLASS_ID, HASH_LINE_SYMBOL_CLASS_ID, MARKER_LINE_SYMBOL_CLASS_ID,
+        MULTI_LAYER_LINE_SYMBOL_CLASS_ID, PICTURE_LINE_SYMBOL_CLASS_ID,
+        SIMPLE_LINE_SYMBOL_CLASS_ID,
+    };
+    let mut trial = reader.clone();
+    let mut staged = table.clone();
+    let mut probe = trial.clone();
+    let mut probe_table = staged.clone();
+    if let ObjectEntry10_1::NewObject { class_id, key } =
+        read_object_entry_10_1(&mut probe, &mut probe_table)?
+    {
+        if ![
+            SIMPLE_LINE_SYMBOL_CLASS_ID,
+            MARKER_LINE_SYMBOL_CLASS_ID,
+            CARTOGRAPHIC_LINE_SYMBOL_CLASS_ID,
+            HASH_LINE_SYMBOL_CLASS_ID,
+            MULTI_LAYER_LINE_SYMBOL_CLASS_ID,
+            PICTURE_LINE_SYMBOL_CLASS_ID,
+        ]
+        .contains(&class_id)
+        {
+            return Ok(Err(ScaleLineStop10_1::Object {
+                slot,
+                offset: reader.position(),
+                class_id,
+                key,
+            }));
+        }
+    }
+    let symbol =
+        read_symbol_slot_full_10_1(&mut trial, max_bytes, &mut staged, MAX_SYMBOL_NESTING_DEPTH)?;
+    if let Some(reason) = slot_full_stop_10_1(&symbol, DisplaySlotKind10_1::Symbol) {
+        return Ok(Err(ScaleLineStop10_1::Symbol {
+            slot,
+            offset: reader.position(),
+            reason,
+        }));
+    }
+    *reader = trial;
+    *table = staged;
+    Ok(Ok(symbol))
+}
+
+/// 读取 ScaleLine 或 SteppedScaleLine 的对象体；对象头须由调用者读取。
+///
+/// 依据 Map.dll 10.1 的 `0x794537f0` / `0x794682d0`，证据及旧版分支见
+/// `docs/mxd-terra-nextpass-scale.md`。错误回滚整个调用；遇到未知或未完成的
+/// 嵌套体时返回停止原因，回滚整个对应槽，之前完整字段和登记保留。
+pub fn read_scale_line_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: u32,
+    kind: ScaleLineKind10_1,
+) -> io::Result<ScaleLineBody10_1> {
+    let mut trial = reader.clone();
+    let mut staged = table.clone();
+    let version = scale_line_version(&mut trial, 1, "ScaleLine")?;
+    let base_version = scale_line_version(&mut trial, 6, "ScaleLine 基类")?;
+    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, &mut staged)?;
+    let mut fields = Vec::new();
+    let mut stop = None;
+    // 闭包在首次未闭合槽停止；外层统一提交已完成前缀。
+    (|| -> io::Result<()> {
+        macro_rules! raw {
+            ($name:expr, $len:expr) => {
+                fields.push(ScaleLineField10_1::Raw {
+                    name: $name,
+                    bytes: trial.read_bytes($len)?.to_vec(),
+                })
+            };
+        }
+        macro_rules! object {
+            ($result:expr, $variant:ident) => {
+                match $result? {
+                    Ok(value) => fields.push(ScaleLineField10_1::$variant(value)),
+                    Err(reason) => {
+                        stop = Some(reason);
+                        return Ok(());
+                    }
+                }
+            };
+        }
+        raw!("base_double_a", 8);
+        raw!("base_shorts", 6);
+        raw!("base_int_a", 4);
+        fields.push(ScaleLineField10_1::Text {
+            name: "base_string",
+            value: read_string_10_1(&mut trial, max_bytes)?,
+        });
+        raw!("base_int_b", 4);
+        raw!("base_double_b", 8);
+        object!(
+            scale_line_object(
+                &mut trial,
+                &mut staged,
+                "label_symbol",
+                &TEXT_SYMBOL_CLASS_ID,
+                |r, t, _| {
+                    let body = read_text_symbol_body_10_1(r, max_bytes, t)?;
+                    let complete = body.stop.is_none();
+                    Ok((body, complete))
+                }
+            ),
+            TextSymbol
+        );
+        raw!("base_int_c", 4);
+        if base_version < 2 {
+            raw!("base_legacy_discard", 4);
+        }
+        raw!("base_int_d", 4);
+        raw!("base_double_c", 8);
+        object!(
+            scale_line_object(
+                &mut trial,
+                &mut staged,
+                "second_symbol",
+                &TEXT_SYMBOL_CLASS_ID,
+                |r, t, _| {
+                    let body = read_text_symbol_body_10_1(r, max_bytes, t)?;
+                    let complete = body.stop.is_none();
+                    Ok((body, complete))
+                }
+            ),
+            TextSymbol
+        );
+        if base_version >= 2 {
+            object!(
+                scale_line_object(
+                    &mut trial,
+                    &mut staged,
+                    "number_format",
+                    &NUMERIC_FORMAT_CLASS_ID,
+                    |r, t, k| Ok((read_numeric_format_body_10_1(r, t, k)?, true))
+                ),
+                NumberFormat
+            );
+        }
+        if base_version >= 3 {
+            raw!("base_tail_int", 4);
+        }
+        if base_version >= 4 {
+            raw!("base_tail_double", 8);
+        }
+        if base_version >= 5 {
+            raw!("base_tail_short_a", 2);
+        }
+        if base_version >= 6 {
+            raw!("base_tail_short_b", 2);
+        }
+        let mid = scale_line_version(&mut trial, 1, "ScaleLineImpl")?;
+        fields.push(ScaleLineField10_1::Raw {
+            name: "line_version",
+            bytes: mid.to_le_bytes().to_vec(),
+        });
+        object!(
+            scale_line_symbol(&mut trial, &mut staged, max_bytes, "line_symbol"),
+            LineSymbol
+        );
+        let tail = scale_line_version(&mut trial, 2, "ScaleLine 尾段")?;
+        fields.push(ScaleLineField10_1::Raw {
+            name: "tail_version",
+            bytes: tail.to_le_bytes().to_vec(),
+        });
+        if tail < 2 {
+            raw!("tail_legacy_flag", 2);
+        }
+        object!(
+            scale_line_symbol(&mut trial, &mut staged, max_bytes, "tail_symbol_a"),
+            LineSymbol
+        );
+        object!(
+            scale_line_symbol(&mut trial, &mut staged, max_bytes, "tail_symbol_b"),
+            LineSymbol
+        );
+        raw!("tail_double_a", 8);
+        raw!("tail_double_b", 8);
+        raw!("tail_int_a", 4);
+        if tail >= 2 {
+            raw!("tail_int_b", 4);
+        }
+        if kind == ScaleLineKind10_1::SteppedScaleLine {
+            // IScaleBar.BarHeight，保留对外字段名及原始位模式。
+            raw!("stepped_double", 8);
+        }
+        Ok(())
+    })()?;
+    let remaining_bytes = trial.remaining();
+    *reader = trial;
+    *table = staged;
+    Ok(ScaleLineBody10_1 {
+        key,
+        kind,
+        version,
+        base_version,
+        common,
+        fields,
+        stop,
+        remaining_bytes,
+    })
+}
+
+/// ScaleLine 专用入口。
+pub fn read_scale_line_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: u32,
+) -> io::Result<ScaleLineBody10_1> {
+    read_scale_line_body_10_1(reader, max_bytes, table, key, ScaleLineKind10_1::ScaleLine)
+}
+
+/// SteppedScaleLine 专用入口。
+pub fn read_stepped_scale_line_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: u32,
+) -> io::Result<ScaleLineBody10_1> {
+    read_scale_line_body_10_1(
+        reader,
+        max_bytes,
+        table,
+        key,
+        ScaleLineKind10_1::SteppedScaleLine,
+    )
 }
 
 #[cfg(test)]
@@ -1560,16 +1956,20 @@ mod tests {
     }
 
     #[test]
-    fn rejects_map_title_version_out_of_range() {
-        let mut data = vec![0xaau8; 16];
-        data.extend_from_slice(&9u32.to_le_bytes());
-        data.extend(2u16.to_le_bytes()); // >1 拒绝
-        data.extend_from_slice(&common_prefix_bytes());
-        assert!(read_body(&data, read_map_title_body_10_1).is_err());
-        let mut negative = data;
-        negative[20] = 0xff;
-        negative[21] = 0xff;
-        assert!(read_body(&negative, read_map_title_body_10_1).is_err());
+    fn map_title_outer_version_does_not_change_body_boundary() {
+        for version in [0u16, 2, 0x7fff, 0x8000, 0xffff] {
+            let mut data = vec![0; 20];
+            data.extend(version.to_le_bytes());
+            data.extend(common_prefix_bytes());
+            data.push(0xac);
+            read_body(&data, |reader, max, table, key| {
+                let body = read_map_title_body_10_1(reader, max, table, key)?;
+                assert_eq!(body.version, version);
+                assert_eq!(reader.read_bytes(1)?, &[0xac]);
+                Ok(())
+            })
+            .unwrap();
+        }
     }
 
     /// Scalebar 完整体（版本 1 + 前缀 + 标量段 + 3 个 StdFont 槽 + 尾段）。
@@ -1739,6 +2139,118 @@ mod tests {
         assert_eq!(body.remaining_bytes, 0);
     }
 
+    /// 元素共同前缀版本 6；VT_EMPTY、空名称与类型字符串。
+    fn marker_element_prefix() -> Vec<u8> {
+        let mut bytes = 3u16.to_le_bytes().to_vec();
+        bytes.extend(6u16.to_le_bytes());
+        bytes.extend(string_bytes(""));
+        bytes.extend(string_bytes("Marker"));
+        bytes.extend(0u16.to_le_bytes());
+        bytes.extend(0u16.to_le_bytes());
+        bytes.extend(0f64.to_le_bytes());
+        bytes.extend(0i32.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn marker_north_arrow_propagates_element_stop_to_map_suffix() {
+        use crate::maps::map_object::{MapSuffixStop, read_map_suffix_10_1};
+        use crate::objects::element_body::ElementBodyStop10_1;
+        let mut data = 51u16.to_le_bytes().to_vec();
+        data.extend(string_bytes("Map"));
+        data.extend(string_bytes(""));
+        data.extend([0u8; 16]); // 地图空间参考为空。
+        data.extend(0i32.to_le_bytes()); // 空图层列表。
+        data.extend((-1i32).to_le_bytes());
+        data.extend([0u8; 16]); // 基本图形层为空。
+        data.extend(1i32.to_le_bytes());
+        let surround_offset = data.len();
+        data.extend(MARKER_NORTH_ARROW_CLASS_ID);
+        data.extend(41u32.to_le_bytes());
+        let arrow = mna_v2_bytes();
+        data.extend_from_slice(&arrow[20..arrow.len() - 16]);
+        data.extend(MARKER_ELEMENT_CLASS_ID);
+        data.extend(42u32.to_le_bytes());
+        data.extend(marker_element_prefix());
+        let symbol_offset = data.len();
+        data.extend([0x77u8; 16]); // 未知 IMarkerSymbol 新对象。
+        data.extend(43u32.to_le_bytes());
+        data.extend([0u8; 64]); // 确保错误继续时能观察是否读取后续字段。
+
+        let mut table = RefTable10_1::new();
+        table.register(30); // 共同前缀中的地图回引。
+        let mut reader = Reader::new(&data);
+        let suffix = read_map_suffix_10_1(&mut reader, 4096, &mut table).unwrap();
+        assert_eq!(
+            suffix.stop,
+            MapSuffixStop::MapSurroundFamilyBody {
+                index: 0,
+                offset: surround_offset,
+                class_id: MARKER_NORTH_ARROW_CLASS_ID,
+                key: 41,
+                reason: FamilyStop10_1::MarkerElementIncomplete,
+            }
+        );
+        assert_eq!(reader.position(), symbol_offset);
+        assert!(table.contains(30) && table.contains(41) && table.contains(42));
+        assert!(!table.contains(43));
+        assert!(suffix.extent.is_none());
+        let Some(crate::maps::map_object::MapSurroundElement10_1::MarkerNorthArrow(arrow)) =
+            &suffix.map_surround_parsed[0]
+        else {
+            panic!("缺少指北针体")
+        };
+        let SlotEntry10_1::Body(element) = &arrow.marker_element else {
+            panic!("缺少元素体")
+        };
+        assert!(
+            matches!(element.stop, Some(ElementBodyStop10_1::NestedObjectNotClosed { key: 43, offset, .. }) if offset == symbol_offset)
+        );
+    }
+
+    #[test]
+    fn marker_north_arrow_legacy_symbol_stops_are_propagated() {
+        use crate::objects::display_symbol::SIMPLE_MARKER_SYMBOL_CLASS_ID;
+        for nested in [false, true] {
+            let mut data = mna_v2_bytes();
+            data[20..22].copy_from_slice(&1u16.to_le_bytes());
+            data.truncate(data.len() - 16);
+            data.extend(0i32.to_le_bytes());
+            if nested {
+                data.extend(SIMPLE_MARKER_SYMBOL_CLASS_ID);
+                data.extend(50u32.to_le_bytes());
+                data.extend(1u16.to_le_bytes());
+            }
+            let stop_offset = data.len();
+            data.extend([0x77u8; 16]);
+            data.extend(51u32.to_le_bytes());
+            let mut table = RefTable10_1::new();
+            table.register(30);
+            let mut reader = Reader::new(&data);
+            reader.read_bytes(20).unwrap();
+            let body = read_marker_north_arrow_body_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+            let expected = if nested {
+                SymbolStop10_1::NestedIncomplete {
+                    class_id: SIMPLE_MARKER_SYMBOL_CLASS_ID,
+                    key: 50,
+                }
+            } else {
+                SymbolStop10_1::Slot {
+                    kind: DisplaySlotKind10_1::Symbol,
+                    class_id: [0x77; 16],
+                    key: 51,
+                }
+            };
+            assert_eq!(
+                body.stop,
+                Some(FamilyStop10_1::LegacyMarkerSymbol(expected))
+            );
+            assert_eq!(reader.position(), stop_offset);
+            assert_eq!(table.contains(50), nested);
+            assert!(!table.contains(51));
+        }
+    }
+
     #[test]
     fn rejects_marker_north_arrow_version_out_of_range() {
         // 自身版本 3 拒绝（>2 无写侧来源）。
@@ -1820,6 +2332,39 @@ mod tests {
         assert_eq!(body.tail_short, None);
         assert_eq!(body.patch_doubles, None);
         assert!(body.stop.is_some());
+    }
+
+    #[test]
+    fn legend_format_rolls_back_unfinished_patch_and_truncated_suffix() {
+        let fixture = legend_format_v2_bytes();
+        for (at, id) in [
+            (132, LINE_PATCH_CLASS_ID),
+            (fixture.len() - 34, AREA_PATCH_CLASS_ID),
+        ] {
+            let mut bytes = fixture.clone();
+            bytes.truncate(at);
+            bytes.extend(backref_header(&id, 80));
+            bytes.extend(3u16.to_le_bytes());
+            bytes.extend(backref_header(&[0x77; 16], 81));
+            let mut reader = Reader::new(&bytes);
+            reader.read_bytes(20).unwrap();
+            let mut refs = RefTable10_1::new();
+            let body = read_legend_format_body_10_1(&mut reader, 4096, &mut refs, 9).unwrap();
+            assert!(matches!(
+                body.stop,
+                Some(FamilyStop10_1::SlotUnsupported { key: 80, .. })
+            ));
+            assert_eq!(reader.position(), at);
+            assert_eq!(refs.contains(31), id == AREA_PATCH_CLASS_ID);
+            assert!(!refs.contains(80) && !refs.contains(81));
+            assert!(body.tail_short.is_none());
+        }
+        let mut reader = Reader::new(&fixture[..fixture.len() - 1]);
+        reader.read_bytes(20).unwrap();
+        let mut refs = RefTable10_1::new();
+        assert!(read_legend_format_body_10_1(&mut reader, 4096, &mut refs, 9).is_err());
+        assert_eq!(reader.position(), 20);
+        assert_eq!(refs.len(), 0);
     }
 
     #[test]
@@ -1909,6 +2454,116 @@ mod tests {
     }
 
     #[test]
+    fn filled_scalebar_stops_at_incomplete_symbol_headers() {
+        use crate::objects::display_symbol::SIMPLE_LINE_SYMBOL_CLASS_ID;
+        let fixture = subclass_full_bytes();
+        let tail = fixture.len() - 58;
+        let label =
+            24 + common_prefix_bytes().len() + 8 + 6 + 4 + string_bytes("#,##0").len() + 4 + 8;
+        for (offset, class_id, kind) in [
+            (label, TEXT_SYMBOL_CLASS_ID, None),
+            (tail - 16, [0x77; 16], Some(DisplaySlotKind10_1::FillSymbol)),
+            (
+                tail + 18,
+                SIMPLE_LINE_SYMBOL_CLASS_ID,
+                Some(DisplaySlotKind10_1::LineSymbol),
+            ),
+        ] {
+            let mut data = fixture.clone();
+            let mut entry = backref_header(&class_id, 55);
+            if class_id != [0x77; 16] {
+                entry.extend(1u16.to_le_bytes());
+                entry.extend(backref_header(&[0x77; 16], 56));
+            }
+            data.splice(offset..offset + 16, entry);
+            read_body(&data, |r, m, t, k| {
+                let before = t.clone();
+                let body = read_scalebar_subclass_body_10_1(
+                    r,
+                    m,
+                    t,
+                    k,
+                    ScalebarSubclassKind10_1::SingleDivision,
+                )?;
+                match kind {
+                    None => assert!(matches!(
+                        body.stop,
+                        Some(FamilyStop10_1::SlotUnsupported { key: 55, .. })
+                    )),
+                    Some(DisplaySlotKind10_1::FillSymbol) => assert!(matches!(
+                        body.stop,
+                        Some(FamilyStop10_1::ScalebarSymbol(SymbolStop10_1::Slot {
+                            key: 55,
+                            kind: DisplaySlotKind10_1::FillSymbol,
+                            ..
+                        }))
+                    )),
+                    _ => assert!(matches!(
+                        body.stop,
+                        Some(FamilyStop10_1::ScalebarSymbol(
+                            SymbolStop10_1::NestedIncomplete { key: 55, .. }
+                        ))
+                    )),
+                }
+                assert_eq!(r.position(), offset);
+                assert_eq!(*t, before);
+                assert!(body.tail_ints.is_none());
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn legacy_scalebar_tail_leaves_successor_unread() {
+        for (version, flag, expected) in [(0_u16, 0_u16, 0), (1, 0xffff, 5)] {
+            let mut data = subclass_full_bytes();
+            let start = data.len() - 58;
+            data.truncate(data.len() - 4);
+            data.splice(
+                start..start + 2,
+                version.to_le_bytes().into_iter().chain(flag.to_le_bytes()),
+            );
+            let body = read_body(&data, |r, m, t, k| {
+                read_scalebar_subclass_body_10_1(
+                    r,
+                    m,
+                    t,
+                    k,
+                    ScalebarSubclassKind10_1::SingleDivision,
+                )
+            })
+            .unwrap();
+            assert_eq!(body.tail_ints, Some([16, expected]));
+            data.pop();
+            assert!(
+                read_body(&data, |r, m, t, k| {
+                    read_scalebar_subclass_body_10_1(
+                        r,
+                        m,
+                        t,
+                        k,
+                        ScalebarSubclassKind10_1::SingleDivision,
+                    )
+                })
+                .is_err()
+            );
+            data.extend([0, 0xde, 0xad, 0xbe, 0xef]);
+            let body = read_body(&data, |r, m, t, k| {
+                read_scalebar_subclass_body_10_1(
+                    r,
+                    m,
+                    t,
+                    k,
+                    ScalebarSubclassKind10_1::SingleDivision,
+                )
+            })
+            .unwrap();
+            assert_eq!(body.remaining_bytes, 4);
+        }
+    }
+
+    #[test]
     fn reads_hollow_with_two_fill_slots() {
         let data = subclass_full_bytes_two_fills();
         let body = read_body(&data, |r, m, t, k| {
@@ -1940,6 +2595,344 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    // 返回各对象槽与版本字段的位置，供边界和回滚测试定位。
+    fn scale_line_fixture(base: u16, tail: u16, stepped: bool) -> (Vec<u8>, Vec<usize>) {
+        let mut data = vec![0xabu8; 3];
+        let mut positions = Vec::new();
+        data.extend(1u16.to_le_bytes());
+        data.extend(base.to_le_bytes());
+        data.extend(common_prefix_bytes());
+        data.extend([0u8; 18]);
+        data.extend(string_bytes("scale"));
+        data.extend([0u8; 12]);
+        positions.push(data.len());
+        data.extend([0u8; 16]);
+        data.extend([0u8; 4]);
+        if base < 2 {
+            data.extend(0x12345678u32.to_le_bytes());
+        }
+        data.extend([0u8; 12]);
+        positions.push(data.len());
+        data.extend([0u8; 16]);
+        if base >= 2 {
+            positions.push(data.len());
+            data.extend([0u8; 16]);
+        }
+        if base >= 3 {
+            data.extend([0u8; 4]);
+        }
+        if base >= 4 {
+            data.extend([0u8; 8]);
+        }
+        if base >= 5 {
+            data.extend([0u8; 2]);
+        }
+        if base >= 6 {
+            data.extend([0u8; 2]);
+        }
+        positions.push(data.len());
+        data.extend(1u16.to_le_bytes());
+        positions.push(data.len());
+        data.extend([0u8; 16]);
+        positions.push(data.len());
+        data.extend(tail.to_le_bytes());
+        if tail < 2 {
+            data.extend(0xffffu16.to_le_bytes());
+        }
+        positions.push(data.len());
+        data.extend([0u8; 16]);
+        positions.push(data.len());
+        data.extend([0u8; 16]);
+        data.extend([0u8; 20]);
+        if tail >= 2 {
+            data.extend(0xabcdef01u32.to_le_bytes());
+        }
+        if stepped {
+            data.extend(0x7ff8_0000_0000_1234u64.to_le_bytes());
+        }
+        (data, positions)
+    }
+
+    fn scale_table() -> RefTable10_1 {
+        let mut table = RefTable10_1::new();
+        table.register(30);
+        table
+    }
+
+    #[test]
+    fn map_surround_loop_reads_both_scale_line_classes_before_extent() {
+        use crate::maps::map_object::{MapSurroundElement10_1, read_map_suffix_10_1};
+        let mut data = 51_u16.to_le_bytes().to_vec();
+        data.extend(string_bytes("Map"));
+        data.extend(string_bytes(""));
+        data.extend([0; 16]); // 空空间参考。
+        data.extend(0_i32.to_le_bytes()); // 空图层列表。
+        data.extend((-1_i32).to_le_bytes());
+        data.extend([0; 16]); // 空基本图形层。
+        data.extend(2_i32.to_le_bytes());
+        for (class_id, key, stepped) in [
+            (SCALE_LINE_CLASS_ID, 41_u32, false),
+            (STEPPED_SCALE_LINE_CLASS_ID, 42_u32, true),
+        ] {
+            data.extend(class_id);
+            data.extend(key.to_le_bytes());
+            data.extend_from_slice(&scale_line_fixture(6, 2, stepped).0[3..]);
+        }
+        let extent_offset = data.len();
+        for bound in [1.0_f64, 2.0, 3.0, 4.0] {
+            data.extend(bound.to_le_bytes());
+        }
+        data.extend([0; 8 + 16 + 4]);
+        let mut reader = Reader::new(&data);
+        let mut table = scale_table();
+        let map = read_map_suffix_10_1(&mut reader, 4096, &mut table).unwrap();
+        for (item, expected) in map.map_surround_parsed.iter().zip([
+            ScaleLineKind10_1::ScaleLine,
+            ScaleLineKind10_1::SteppedScaleLine,
+        ]) {
+            assert!(
+                matches!(item, Some(MapSurroundElement10_1::ScaleLine(body)) if body.kind == expected && body.stop.is_none())
+            );
+        }
+        assert_eq!(map.map_surround_parsed.len(), 2);
+        assert_eq!(map.extent_offset, Some(extent_offset));
+        assert!(table.contains(41) && table.contains(42));
+        assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn scale_line_reads_all_legacy_and_current_boundaries() {
+        for base in 0..=6 {
+            for tail in 0..=2 {
+                for stepped in [false, true] {
+                    let (mut data, _) = scale_line_fixture(base, tail, stepped);
+                    let end = data.len();
+                    data.extend([0xde, 0xad, 0xbe, 0xef]);
+                    let mut reader = Reader::new(&data);
+                    reader.read_bytes(3).unwrap();
+                    let mut table = scale_table();
+                    let kind = if stepped {
+                        ScaleLineKind10_1::SteppedScaleLine
+                    } else {
+                        ScaleLineKind10_1::ScaleLine
+                    };
+                    let body =
+                        read_scale_line_body_10_1(&mut reader, 4096, &mut table, 9, kind).unwrap();
+                    assert_eq!(body.stop, None);
+                    assert_eq!(
+                        reader.position(),
+                        end,
+                        "base={base} tail={tail} stepped={stepped}"
+                    );
+                    assert_eq!(body.remaining_bytes, 4);
+                    assert_eq!(
+                        body.fields.iter().any(|field| matches!(
+                            field,
+                            ScaleLineField10_1::Raw {
+                                name: "base_legacy_discard",
+                                ..
+                            }
+                        )),
+                        base < 2
+                    );
+                    assert_eq!(
+                        body.fields.iter().any(|field| matches!(
+                            field,
+                            ScaleLineField10_1::Raw {
+                                name: "tail_int_b",
+                                ..
+                            }
+                        )),
+                        tail >= 2
+                    );
+                    assert_eq!(body.fields.iter().any(|field| matches!(field, ScaleLineField10_1::Raw { name: "stepped_double", bytes } if bytes == &0x7ff8_0000_0000_1234u64.to_le_bytes())), stepped);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scale_line_stops_and_rolls_back_each_unknown_slot() {
+        let (data, offsets) = scale_line_fixture(6, 2, false);
+        for (index, slot) in [
+            (0, "label_symbol"),
+            (1, "second_symbol"),
+            (2, "number_format"),
+            (4, "line_symbol"),
+            (6, "tail_symbol_a"),
+            (7, "tail_symbol_b"),
+        ] {
+            let offset = offsets[index];
+            let mut bytes = data.clone();
+            bytes.splice(offset..offset + 16, backref_header(&[0x77; 16], 99));
+            let mut table = scale_table();
+            let mut reader = Reader::new(&bytes);
+            reader.read_bytes(3).unwrap();
+            let body = read_scale_line_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+            assert_eq!(
+                body.stop,
+                Some(ScaleLineStop10_1::Object {
+                    slot,
+                    offset,
+                    class_id: [0x77; 16],
+                    key: 99
+                })
+            );
+            assert_eq!(reader.position(), offset);
+            assert!(!table.contains(99));
+        }
+    }
+
+    #[test]
+    fn scale_line_rolls_back_unfinished_nested_symbol_and_accepts_backrefs() {
+        use crate::objects::display_symbol::SIMPLE_LINE_SYMBOL_CLASS_ID;
+        let (data, offsets) = scale_line_fixture(6, 2, false);
+        let offset = offsets[4];
+        let mut nested = backref_header(&SIMPLE_LINE_SYMBOL_CLASS_ID, 55);
+        nested.extend(1u16.to_le_bytes());
+        nested.extend(backref_header(&[0x77; 16], 56));
+        let mut bytes = data.clone();
+        bytes.splice(offset..offset + 16, nested);
+        let mut reader = Reader::new(&bytes);
+        reader.read_bytes(3).unwrap();
+        let mut table = scale_table();
+        let body = read_scale_line_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+        assert!(
+            matches!(body.stop, Some(ScaleLineStop10_1::Symbol { slot: "line_symbol", offset: at, reason: SymbolStop10_1::NestedIncomplete { key: 55, .. } }) if at == offset)
+        );
+        assert_eq!(reader.position(), offset);
+        assert!(!table.contains(55) && !table.contains(56));
+
+        let mut bytes = data;
+        bytes.splice(
+            offset..offset + 16,
+            backref_header(&SIMPLE_LINE_SYMBOL_CLASS_ID, 55),
+        );
+        let mut reader = Reader::new(&bytes);
+        reader.read_bytes(3).unwrap();
+        let mut table = scale_table();
+        table.register(55);
+        let body = read_scale_line_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+        assert_eq!(body.stop, None);
+        assert!(body.fields.iter().any(|f| matches!(
+            f,
+            ScaleLineField10_1::LineSymbol(SymbolSlotFull10_1::BackReference { key: 55, .. })
+        )));
+    }
+
+    #[test]
+    fn scale_line_retains_closed_objects_and_rolls_back_failed_calls() {
+        use crate::objects::display_symbol::SIMPLE_LINE_SYMBOL_CLASS_ID;
+        let (mut data, offsets) = scale_line_fixture(6, 2, false);
+        let mut format = backref_header(&NUMERIC_FORMAT_CLASS_ID, 70);
+        format.extend(numeric_format_bytes());
+        let delta = format.len() - 16;
+        data.splice(offsets[2]..offsets[2] + 16, format);
+        let line_offset = offsets[4] + delta;
+        let mut line = backref_header(&SIMPLE_LINE_SYMBOL_CLASS_ID, 71);
+        line.extend(1u16.to_le_bytes());
+        line.extend([0u8; 16]);
+        line.extend([0u8; 20]);
+        data.splice(line_offset..line_offset + 16, line);
+        let mut reader = Reader::new(&data);
+        reader.read_bytes(3).unwrap();
+        let mut table = scale_table();
+        let body = read_scale_line_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+        assert_eq!(body.stop, None);
+        assert!(table.contains(70) && table.contains(71));
+        assert!(body.fields.iter().any(|field| matches!(
+            field,
+            ScaleLineField10_1::NumberFormat(SlotEntry10_1::Body(_))
+        )));
+        assert!(body.fields.iter().any(|field| matches!(
+            field,
+            ScaleLineField10_1::LineSymbol(SymbolSlotFull10_1::SimpleLineSymbol(_))
+        )));
+
+        let mut reader = Reader::new(&data[..data.len() - 1]);
+        reader.read_bytes(3).unwrap();
+        let mut table = scale_table();
+        assert!(read_scale_line_10_1(&mut reader, 4096, &mut table, 9).is_err());
+        assert_eq!(reader.position(), 3);
+        assert!(!table.contains(70) && !table.contains(71));
+
+        let mut data = data;
+        let tail_slot = offsets[6] + delta + (20 + 2 + 16 + 20 - 16);
+        data.splice(tail_slot..tail_slot + 16, backref_header(&[0x77; 16], 72));
+        let mut reader = Reader::new(&data);
+        reader.read_bytes(3).unwrap();
+        let mut table = scale_table();
+        let body = read_scale_line_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+        assert!(matches!(
+            body.stop,
+            Some(ScaleLineStop10_1::Object {
+                slot: "tail_symbol_a",
+                key: 72,
+                ..
+            })
+        ));
+        assert!(table.contains(70) && table.contains(71) && !table.contains(72));
+    }
+
+    #[test]
+    fn scale_line_rolls_back_unfinished_text_symbol() {
+        let (mut data, offsets) = scale_line_fixture(6, 2, false);
+        let mut text = backref_header(&TEXT_SYMBOL_CLASS_ID, 80);
+        text.extend(1u16.to_le_bytes());
+        text.extend(backref_header(&[0x77; 16], 81));
+        data.splice(offsets[0]..offsets[0] + 16, text);
+        let mut reader = Reader::new(&data);
+        reader.read_bytes(3).unwrap();
+        let mut table = scale_table();
+        let body = read_scale_line_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+        assert!(matches!(
+            body.stop,
+            Some(ScaleLineStop10_1::Object {
+                slot: "label_symbol",
+                key: 80,
+                ..
+            })
+        ));
+        assert_eq!(reader.position(), offsets[0]);
+        assert!(!table.contains(80) && !table.contains(81));
+    }
+
+    #[test]
+    fn scale_line_truncations_and_invalid_versions_are_transactional() {
+        for stepped in [false, true] {
+            let (data, offsets) = scale_line_fixture(6, 2, stepped);
+            for cut in 3..data.len() {
+                let mut reader = Reader::new(&data[..cut]);
+                reader.read_bytes(3).unwrap();
+                let mut table = scale_table();
+                let result = read_scale_line_body_10_1(
+                    &mut reader,
+                    4096,
+                    &mut table,
+                    9,
+                    if stepped {
+                        ScaleLineKind10_1::SteppedScaleLine
+                    } else {
+                        ScaleLineKind10_1::ScaleLine
+                    },
+                );
+                assert!(result.is_err(), "截断 {cut}");
+                assert_eq!(reader.position(), 3);
+                assert_eq!(table.len(), 1);
+            }
+            for (offset, invalid) in [(3, 2u16), (5, 7), (offsets[3], 2), (offsets[5], 3)] {
+                let mut bytes = data.clone();
+                bytes[offset..offset + 2].copy_from_slice(&invalid.to_le_bytes());
+                let mut reader = Reader::new(&bytes);
+                reader.read_bytes(3).unwrap();
+                let mut table = scale_table();
+                assert!(read_scale_line_10_1(&mut reader, 4096, &mut table, 9).is_err());
+                assert_eq!(reader.position(), 3);
+                assert_eq!(table.len(), 1);
+            }
+        }
     }
 
     #[test]

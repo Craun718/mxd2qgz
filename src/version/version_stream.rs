@@ -7,7 +7,8 @@ use crate::stream::native_string::{read_string_10_1, read_string_10_8};
 use crate::stream::reader::Reader;
 use std::io;
 
-/// 10.1 局部读取分支的输出值，不代表完整版本映射。
+/// PageLayout 10.1 的 short 分类值，同 ArcMap 10.1 的 short 回退分支。
+/// ArcMap 打开 `Mx Document` 成功时另查 Build Number。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompatibilityBranch10_1 {
     Three,
@@ -97,9 +98,42 @@ pub fn write_arcmap_header_10_1(
     object_count: Option<i32>,
 ) -> io::Result<Vec<u8>> {
     const SHORTS: [i16; 6] = [10, 13, 14, 16, 18, 19];
+    encode_arcmap_header(
+        save_index,
+        text,
+        object_count.map(i32::to_le_bytes),
+        &SHORTS,
+    )
+}
+
+/// 构造 10.8 内置保存路径成功回填后的 /Version 字节。
+///
+/// 调用者提供实际解析到的本地化版本文本及对象写表条目数。
+/// 索引 0 没有计数字段；索引大于表上限时使用最后一个 short。
+/// 此函数不创建 OLE 容器，也不模拟原生 Seek 或部分写入失败。
+pub fn write_arcmap_header_10_8(
+    save_index: i32,
+    text: &str,
+    write_table_entry_count: Option<u32>,
+) -> io::Result<Vec<u8>> {
+    const SHORTS: [i16; 12] = [10, 13, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25];
+    encode_arcmap_header(
+        save_index,
+        text,
+        write_table_entry_count.map(u32::to_le_bytes),
+        &SHORTS,
+    )
+}
+
+fn encode_arcmap_header(
+    save_index: i32,
+    text: &str,
+    object_count: Option<[u8; 4]>,
+    shorts: &[i16],
+) -> io::Result<Vec<u8>> {
     let index = usize::try_from(save_index)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "保存版本索引不能为负数"))?;
-    let short = SHORTS[index.min(SHORTS.len() - 1)];
+    let short = shorts[index.min(shorts.len() - 1)];
     if text.contains('\0') || (save_index == 0) != object_count.is_none() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -119,7 +153,7 @@ pub fn write_arcmap_header_10_1(
     }
     out.extend_from_slice(&short.to_le_bytes());
     if let Some(count) = object_count {
-        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count);
     }
     Ok(out)
 }
@@ -169,6 +203,56 @@ pub fn read_layout_10_8(
     };
     *reader = trial;
     Ok(result)
+}
+
+/// ArcMap 10.8 读取分支确认的头部。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArcMapVersionHeader10_8 {
+    pub prefix: VersionLayout10_8,
+    /// short 大于 11 时读取的四个原始字节。
+    pub conditional_bytes: Option<[u8; 4]>,
+    /// 已确认头部之后保留的字节数。
+    pub remaining_bytes: usize,
+}
+
+impl ArcMapVersionHeader10_8 {
+    /// 将条件字段按 10.8 保存路径写入的对象写表条目数解释为候选值。
+    ///
+    /// 任意输入不保证来自该保存路径；原始字节仍可通过 `conditional_bytes` 获取。
+    pub fn write_table_entry_count_candidate(&self) -> Option<u32> {
+        self.conditional_bytes.map(u32::from_le_bytes)
+    }
+}
+
+/// 读取 10.8 原生读取分支的已确认头部，失败时不推进游标。
+///
+/// ArcMap.exe 0x47a250 对有符号 short 大于 25 的输入报错；大于 11 时
+/// 消费四字节。保存路径回填写表条目数，读取路径将其用作对象读表容量提示。
+/// 保留头部之后的任何字节，供诊断非标准或来源不明的输入。
+pub fn read_arcmap_header_10_8(
+    reader: &mut Reader<'_>,
+    max_text_bytes: usize,
+) -> io::Result<ArcMapVersionHeader10_8> {
+    let mut trial = reader.clone();
+    let prefix = read_layout_10_8(&mut trial, max_text_bytes)?;
+    if prefix.compatibility_short > 0x19 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ArcMap 10.8 不支持大于 0x19 的 Version short",
+        ));
+    }
+    let conditional_bytes = if prefix.compatibility_short > 0x0b {
+        Some(trial.read_bytes(4)?.try_into().unwrap())
+    } else {
+        None
+    };
+    let remaining_bytes = trial.remaining();
+    *reader = trial;
+    Ok(ArcMapVersionHeader10_8 {
+        prefix,
+        conditional_bytes,
+        remaining_bytes,
+    })
 }
 
 #[cfg(test)]
@@ -222,5 +306,39 @@ mod tests {
         let error = read_arcmap_header_10_1(&mut reader, 1024).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
         assert_eq!(reader.position(), 0);
+    }
+
+    #[test]
+    fn arcmap_10_8_header_checks_signed_thresholds_and_preserves_tail() {
+        for short in [-1_i16, 11, 12, 25, 26] {
+            let mut bytes = encoded_text("10.8");
+            bytes.extend_from_slice(&short.to_le_bytes());
+            bytes.extend_from_slice(&[0x12, 0x34, 0x56, 0x78, 0xaa]);
+            let mut reader = Reader::new(&bytes);
+            let result = read_arcmap_header_10_8(&mut reader, 1024);
+            if short == 26 {
+                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+                assert_eq!(reader.position(), 0);
+            } else {
+                let header = result.unwrap();
+                assert_eq!(
+                    header.conditional_bytes,
+                    (short > 11).then_some([0x12, 0x34, 0x56, 0x78])
+                );
+                assert_eq!(reader.remaining(), if short > 11 { 1 } else { 5 });
+            }
+        }
+    }
+
+    #[test]
+    fn arcmap_10_8_header_rejects_all_truncated_prefixes_transactionally() {
+        let mut bytes = encoded_text("10.8");
+        bytes.extend_from_slice(&12_i16.to_le_bytes());
+        bytes.extend_from_slice(&[1, 2, 3, 4]);
+        for end in 0..bytes.len() {
+            let mut reader = Reader::new(&bytes[..end]);
+            assert!(read_arcmap_header_10_8(&mut reader, 1024).is_err());
+            assert_eq!(reader.position(), 0, "截断位置 {end}");
+        }
     }
 }

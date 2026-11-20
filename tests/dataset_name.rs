@@ -56,14 +56,31 @@ fn push_entry_header(bytes: &mut Vec<u8>, class_id: &[u8; 16], key: u32) {
 /// IPropertySet 空标记 + 标志 0（无工厂 CLSID）+ int32 0）。返回（字节,
 /// 体长）。
 fn full_workspace_body() -> Vec<u8> {
+    full_workspace_body_with_path("D:\\测试.gdb")
+}
+
+fn full_workspace_body_with_path(path: &str) -> Vec<u8> {
     let mut bytes = 1_u16.to_le_bytes().to_vec();
-    bytes.extend(encoded("D:\\测试.gdb"));
+    bytes.extend(encoded(path));
     bytes.extend(empty_string());
     bytes.extend(encoded("File Geodatabase"));
     bytes.extend([0_u8; 16]); // IPropertySet 空标记（16 字节零，无键）
     bytes.push(0); // 工厂标志 0：无 16 字节工厂 CLSID
     bytes.extend(0_i32.to_le_bytes());
     bytes
+}
+
+#[test]
+fn workspace_path_accessor_preserves_an_empty_path_string() {
+    let (mut body, _) = feature_dataset_prefix(1, 0);
+    push_entry_header(&mut body, &WORKSPACE_NAME_CLASS_ID, WS_KEY);
+    body.extend(full_workspace_body_with_path(""));
+    let mut bytes = Vec::new();
+    push_entry_header(&mut bytes, &FEATURE_DATASET_NAME_CLASS_ID, FDN_KEY);
+    bytes.extend(body);
+
+    let (_, parsed) = read_fdn_entry(&bytes, &mut RefTable10_1::new()).unwrap();
+    assert_eq!(parsed.workspace_path(), Some(""));
 }
 
 /// 在 WorkspaceName 体内 IPropertySet 槽位携带新对象（体未闭合）的体：
@@ -136,14 +153,14 @@ fn read_tn_entry(
 }
 
 /// 完整 TN→FDN→WS(new) 链的字节与游标锚点。
-fn full_topology_chain() -> (Vec<u8>, usize, usize) {
+fn full_topology_chain(version: u16) -> (Vec<u8>, usize, usize) {
     // FDN 头 + 体（含 WS 头 + 体）
-    let (mut fdn, fdn_ws_slot) = feature_dataset_prefix(1, 1);
+    let (mut fdn, fdn_ws_slot) = feature_dataset_prefix(version, 1);
     push_entry_header(&mut fdn, &WORKSPACE_NAME_CLASS_ID, WS_KEY);
     fdn.extend(full_workspace_body());
     let fdn_ws_header = fdn_ws_slot;
     // TN 头 + 体（含 FDN 头 + 体）
-    let (mut tn, tn_slot) = topology_prefix(1);
+    let (mut tn, tn_slot) = topology_prefix(version);
     push_entry_header(&mut tn, &FEATURE_DATASET_NAME_CLASS_ID, FDN_KEY);
     tn.extend(fdn.clone());
     // 锚点：TN 的 IDatasetName 槽起点、FDN 的 IWorkspaceName 槽起点（TN 流内）
@@ -172,12 +189,15 @@ fn reads_full_feature_dataset_name_chain_with_workspace() {
     assert_eq!(parsed.string_b, "");
     assert_eq!(parsed.string_c, "File Geodatabase Feature Dataset");
     assert_eq!(parsed.string_d, "拓扑数据集");
+    assert_eq!(parsed.feature_class_category(), "拓扑数据集");
     assert_eq!(parsed.flag, 1);
+    assert!(parsed.enumerates_as_single_feature_class());
     let WorkspaceNameSlot10_1::WorkspaceName(ws) = &parsed.workspace else {
         panic!("工作空间槽应解析 WorkspaceName 体：{:?}", parsed.workspace);
     };
     assert_eq!(ws.version, 1);
     assert_eq!(ws.path, "D:\\测试.gdb");
+    assert_eq!(parsed.workspace_path(), Some("D:\\测试.gdb"));
     assert_eq!(ws.stop, None);
     assert_eq!(parsed.stop, None, "链完整消费不应停止");
     // 登记：FDN 键 + WS 键均已提交。
@@ -213,6 +233,7 @@ fn feature_dataset_name_workspace_null_and_back_reference_consume_no_body() {
     let mut table = RefTable10_1::new();
     let (_, parsed) = read_fdn_entry(&bytes, &mut table).unwrap();
     assert_eq!(parsed.workspace, WorkspaceNameSlot10_1::Null);
+    assert_eq!(parsed.workspace_path(), None);
     assert_eq!(parsed.stop, None);
     assert_eq!(table.len(), 1, "空标记不产生新键");
 
@@ -232,6 +253,11 @@ fn feature_dataset_name_workspace_null_and_back_reference_consume_no_body() {
             key: WS_KEY
         }
     );
+    assert_eq!(parsed.workspace_path(), None);
+    assert!(matches!(
+        parsed.workspace,
+        WorkspaceNameSlot10_1::BackReference { key: WS_KEY, .. }
+    ));
     assert_eq!(parsed.stop, None);
     assert_eq!(table.len(), 2);
 }
@@ -262,6 +288,7 @@ fn feature_dataset_name_unknown_workspace_class_stops_and_rolls_back() {
             key: WS_KEY
         }
     );
+    assert_eq!(parsed.workspace_path(), None);
     // 游标回退到工作空间槽位起点（对象头之后 + 前缀长度），未知类键不登记
     //（新表重读，避免首读登记影响分类）。
     let mut table = RefTable10_1::new();
@@ -368,33 +395,36 @@ fn feature_dataset_name_failures_keep_cursor_and_table_unchanged() {
 
 #[test]
 fn reads_full_topology_name_chain_with_nested_feature_dataset() {
-    let (bytes, _, _) = full_topology_chain();
-    let mut table = RefTable10_1::new();
-    let (key, parsed) = read_tn_entry(&bytes, &mut table).unwrap();
-    assert_eq!(key, TN_KEY);
-    assert_eq!(parsed.version, 1);
-    assert_eq!(parsed.string_a, "拓扑");
-    assert_eq!(parsed.string_b, "");
-    let DatasetNameSlot10_1::FeatureDataset(fdn) = &parsed.dataset else {
-        panic!("数据集槽应解析 FeatureDatasetName 体：{:?}", parsed.dataset);
-    };
-    assert_eq!(fdn.version, 1);
-    assert!(matches!(
-        fdn.workspace,
-        WorkspaceNameSlot10_1::WorkspaceName(_)
-    ));
-    assert_eq!(fdn.stop, None);
-    assert_eq!(parsed.stop, None);
-    assert!(table.contains(TN_KEY));
-    assert!(table.contains(FDN_KEY));
-    assert!(table.contains(WS_KEY));
-    assert_eq!(table.len(), 3);
-    // 新表重读：完整链无剩余字节（避免首读登记把嵌套条目变成回引）。
-    let mut table = RefTable10_1::new();
-    let mut reader = Reader::new(&bytes);
-    read_object_entry_10_1(&mut reader, &mut table).unwrap();
-    read_topology_name_body_10_1(&mut reader, usize::MAX, &mut table, TN_KEY).unwrap();
-    assert_eq!(reader.remaining(), 0);
+    for version in [0, 1] {
+        let (bytes, _, _) = full_topology_chain(version);
+        let mut table = RefTable10_1::new();
+        let (key, parsed) = read_tn_entry(&bytes, &mut table).unwrap();
+        assert_eq!(key, TN_KEY);
+        assert_eq!(parsed.version, version);
+        assert_eq!(parsed.string_a, "拓扑");
+        assert_eq!(parsed.string_b, "");
+        let DatasetNameSlot10_1::FeatureDataset(fdn) = &parsed.dataset else {
+            panic!("数据集槽应解析 FeatureDatasetName 体：{:?}", parsed.dataset);
+        };
+        assert_eq!(fdn.version, version);
+        assert_eq!(fdn.workspace_path(), Some("D:\\测试.gdb"));
+        assert!(matches!(
+            fdn.workspace,
+            WorkspaceNameSlot10_1::WorkspaceName(_)
+        ));
+        assert_eq!(fdn.stop, None);
+        assert_eq!(parsed.stop, None);
+        assert!(table.contains(TN_KEY));
+        assert!(table.contains(FDN_KEY));
+        assert!(table.contains(WS_KEY));
+        assert_eq!(table.len(), 3);
+        // 新表重读：完整链无剩余字节（避免首读登记把嵌套条目变成回引）。
+        let mut table = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        read_object_entry_10_1(&mut reader, &mut table).unwrap();
+        read_topology_name_body_10_1(&mut reader, usize::MAX, &mut table, TN_KEY).unwrap();
+        assert_eq!(reader.remaining(), 0);
+    }
 }
 
 #[test]
@@ -517,7 +547,7 @@ fn topology_name_nested_stop_propagates_to_surface() {
 
 #[test]
 fn topology_name_truncation_is_transactional_and_limit_forwards() {
-    let (bytes, _, _) = full_topology_chain();
+    let (bytes, _, _) = full_topology_chain(1);
     for end in 0..bytes.len() {
         let mut table = RefTable10_1::new();
         let mut reader = Reader::new(&bytes[..end]);
@@ -545,8 +575,8 @@ fn topology_name_truncation_is_transactional_and_limit_forwards() {
 
 #[test]
 fn non_canonical_flag_byte_is_preserved_verbatim() {
-    // 原生按 bool 存储；非 0/1 位模式不做解释，原样保留（工作空间槽走空
-    // 标记以隔离该字段）。
+    // 接口访问器会把 VARIANT_BOOL 归一化为 0/1，但 Load/Save 直接读写单字节；
+    // 读取器应保留非规范位模式（工作空间槽用空标记以隔离该字段）。
     let (mut body, _) = feature_dataset_prefix(1, 0x5A);
     body.extend([0_u8; 16]);
     let mut bytes = Vec::new();
@@ -555,5 +585,6 @@ fn non_canonical_flag_byte_is_preserved_verbatim() {
     let mut table = RefTable10_1::new();
     let (_, parsed) = read_fdn_entry(&bytes, &mut table).unwrap();
     assert_eq!(parsed.flag, 0x5A);
+    assert!(!parsed.enumerates_as_single_feature_class());
     assert_eq!(parsed.stop, None);
 }

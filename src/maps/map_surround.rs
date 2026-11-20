@@ -33,37 +33,34 @@
 //! 的 `IPersistStream::Load` 先调共享基类前缀读取（`0x794413d0` 共 9 个
 //! 调用者，含 Legend `0x793da2f2`、Scalebar `0x794460fd`），再读各自尾段：
 //!
-//! 1. int16 版本（**原生无上限拒绝**，负值位模式也通过；本读取器仅接受
-//!    0..=3 并拒绝其余，较原生更严——写侧版本表 `DAT_79480d58` =
-//!    `[2,2,2,2,3]`（`AfStreamGetSaveVersion(docVer, 5, 表)`，docVer≥N 取
-//!    `表[N−1]`，见 AfCore `0x68a847f0`），10.1（esriArcGISVersion=5）恒写
-//!    3，>3 无写侧来源）；
+//! 1. int16 版本，按有符号值判断后续字段。写侧版本表 `DAT_79480d58`
+//!    为 `[2,2,2,2,3]`，10.1 写 3；
 //! 2. String（名称 → `this−0xa0`，AfCore String::Read 布局）；
 //! 3. `LoadObject`（请求 IID `{E6BDAA75-…}` IMap）：关联地图对象。流内为
 //!    对已持久化 Map 的键回引头（20 字节，无体）；空标记与回引之外的新对象
 //!   属未预期形态，本读取器报不支持错误；
-//! 4. 版本 ≥2：int16（`this−0x8c`，原样保留）；
-//! 5. 版本 ≥3：32 字节原始读取（WKSEnvelope 候选；原生读取后未存储——读入
-//!    栈后丢弃，写侧取 `this−0x84` 恒写，字段语义开放）。原样保留字节。
+//! 4. 版本 ≥2：FixedAspectRatio 的 int16 位模式（`this−0x8c`）；
+//! 5. 版本 ≥3：32 字节 WKSEnvelope；原生 Load 读入栈后丢弃，Save 取
+//!    FitToBounds 更新的 `this−0x84`。读取器原样保留字节。
 //!
 //! ## AOIBookmark（空间书签，体完全闭合）
 //!
 //! CLSID `{BBB1AE73-41E3-11D2-AE1E-080009EC732A}`（esri.clsid 声明 Map.dll；
 //! GetClassID `0x793a2600` 写出该 CLSID，虚表 `0x79481550`，adjustor 0x14）。
-//! Load `0x793a2cd0`：① int16 版本（有符号比较 `1 < (short)v`，仅 0..=1 接受，
-//! 负值原生即拒绝）→ ② `LoadObject`（请求 IID `{1B077914-…}` IEnvelope，
+//! Load `0x793a2cd0`：① int16 版本（原生有符号比较仅拒绝 >1；本读取器仅接受 0..=1）→ ② `LoadObject`（请求 IID `{1B077914-…}` IEnvelope，
 //! 位置包络）→ ③ String（书签名称）。Save `0x793a2d60` 恒写版本 1
 //! （`DAT_79480eac`）+ `SaveObject` + `String::Write`，读写对称。
 //!
 //! ## FeatureBookmark（要素书签，体完全闭合）
 //!
 //! CLSID `{EC65B35B-4342-11D2-AE22-080009EC732A}`（GetClassID `0x793b5520`，
-//! 虚表 `0x79482be8`）。Load `0x793b5c50`：① int16 版本（0..=1）→ ② int32
-//! （`this+4`，语义未定，原样保留）→ ③ `LoadObject`（请求 IID
+//! 虚表 `0x79482be8`）。Load `0x793b5c50`：① int16 版本（有符号 ≤1；本
+//! 读取器仅接受 0..=1）→ ② int32
+//! （`this+4`，IFeatureBookmark.FeatureId，原样保留）→ ③ `LoadObject`（请求 IID
 //! `{4BA33331-…}` IName，名称对象）→ ④ String（书签名称）。Save
 //! `0x793b5d70` 恒写版本 1（`DAT_79480e94`）+ int32 + `SaveObject` +
-//! `String::Write`，对称。名称对象的新对象体无读取器（IName 实现类众多），
-//! 本模块只分类条目、不解析体。
+//! `String::Write`，对称。名称对象支持 FeatureClassName 和 TableName 的
+//! 保守子集；证据与版本门差异见 `docs/mxd-terra-round9-bookmark.md`。
 //!
 //! ## Legend（图例，已确认前缀）
 //!
@@ -84,7 +81,8 @@
 //! 5. 版本 ==1：double ×2（读后丢弃的旧版遗留段，原样保留位模式；写侧
 //!    无对应写出）；
 //! 6. int16 ×3（`this−0xf0/−0xee/−0xec`，原样保留）；
-//! 7. int16（传入集合接口 `+0xa8`；写侧恒写 `0xFFFF`）；
+//! 7. int16（读入临时变量，10.1 Load 未使用该值；随后调用虚表 `+0xa8`
+//!    清空原有条目；写侧恒写 `0xFFFF`）；
 //! 8. int32 计数 + 循环 `LoadObject`（请求 IID `{52AA5BC0-…}` ILegendItem）：
 //!    空标记 / 回引条目消费后继续；新对象且类标识为 HorizontalLegendItem 时
 //!    整体解析其体（接线轮接入 `legend_item` 模块，体内停止透传），其余
@@ -105,12 +103,18 @@
 //! 覆盖上述字段的严格安全子集：无样本字节佐证，未接入 `parse` 命令与
 //! 中间模型，人工目视验收未做，不得声称已验证。
 //!
-//! 未解决问题（详见研究记录开放项）：共同前缀第 5 段 32 字节与各 short
-//! 的业务语义未定性；FeatureBookmark int32 语义未定；LegendFormat、
-//! LegendItem 及装饰物的若干标量字段未定性；ScaleLine 族三个共同前缀
-//! 调用者的类归属与若干对象接口调用仍未闭合；共同前缀版本 0/1
+//! 未解决问题（详见研究记录开放项）：LegendFormat、
+//! LegendItem 及装饰物的若干标量字段未定性；此前被列为 ScaleLine 候选的
+//! 三个共同前缀调用者分别属于 ImageInset、MapInset、Overview，其对象接口
+//! 调用语义仍未闭合（见 `docs/mxd-terra-integrate-page.md`）；共同前缀版本 0/1
 //! （docVersion 83..93 写 2）无门字段差异之外的真实流字节佐证。
 
+use crate::layers::feature_layer::{
+    COVERAGE_FEATURE_CLASS_NAME_CLASS_ID, FEATURE_CLASS_NAME_CLASS_ID,
+    FGDB_FEATURE_CLASS_NAME_CLASS_ID, FeatureClassNamePrefix10_1,
+    read_coverage_feature_class_name_body_10_1, read_feature_class_name_body_10_1,
+    read_fgdb_feature_class_name_body_10_1,
+};
 use crate::layers::legend_item::{
     HORIZONTAL_LEGEND_ITEM_CLASS_ID, HorizontalLegendItemBody10_1, HorizontalLegendItemStop10_1,
     read_horizontal_legend_item_body_10_1,
@@ -121,11 +125,28 @@ use crate::layers::legend_item_family::{
     VerticalLegendItemBody10_1, read_horizontal_bar_legend_item_body_10_1,
     read_nested_legend_item_body_10_1, read_vertical_legend_item_body_10_1,
 };
+use crate::layers::raster_dataset_name::RASTER_CATALOG_NAME_CLASS_ID;
 use crate::maps::map_surround_family::{
     FamilyStop10_1, LEGEND_FORMAT_CLASS_ID as FAMILY_LEGEND_FORMAT_CLASS_ID, LegendFormatBody10_1,
     read_legend_format_body_10_1,
 };
+use crate::maps::standalone_table::{TABLE_NAME_CLASS_ID, read_table_name_body_10_1};
+use crate::objects::ams_dataset_name::{
+    AMS_DATASET_NAME_CLASS_ID, AmsDatasetName10_1, read_ams_dataset_name_10_1,
+};
+use crate::objects::dataset_name_more::{
+    FEATURE_QUERY_NAME_CLASS_ID, FeatureQueryNameBody10_1, NETCDF_FEATURE_CLASS_NAME_CLASS_ID,
+    NetCdfFeatureClassNameBody10_1, REL_QUERY_TABLE_NAME_CLASS_ID, RelQueryTableNameBody10_1,
+    TABLE_QUERY_NAME_CLASS_ID, TableQueryNameBody10_1, XY_EVENT_SOURCE_NAME_CLASS_ID,
+    XyEventSourceNameBody10_1, read_feature_query_name_body_10_1,
+    read_netcdf_feature_class_name_body_10_1, read_rel_query_table_name_body_10_1,
+    read_table_query_name_body_10_1, read_xy_event_source_name_body_10_1,
+};
 use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
+use crate::objects::route_event_name::{
+    ROUTE_EVENT_SOURCE_NAME_CLASS_ID, RouteEventSourceNameBody10_1,
+    read_route_event_source_name_body_10_1,
+};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;
@@ -138,7 +159,7 @@ use std::io::{self, ErrorKind};
 /// GetClassID `0x793a2600` 写出该 CLSID（`DAT_79481590`）。样本中无实例
 /// （书签计数 0），无字节佐证。
 pub const AOI_BOOKMARK_CLASS_ID: [u8; 16] = [
-    0x73, 0xae, 0xb1, 0xbb, 0x41, 0xe3, 0x11, 0xd2, 0xae, 0x1e, 0x08, 0x00, 0x09, 0xec, 0x73, 0x2a,
+    0x73, 0xae, 0xb1, 0xbb, 0xe3, 0x41, 0xd2, 0x11, 0xae, 0x1e, 0x08, 0x00, 0x09, 0xec, 0x73, 0x2a,
 ];
 
 /// FeatureBookmark（要素书签）类标识（CLSID）的 16 字节内存序。
@@ -147,7 +168,7 @@ pub const AOI_BOOKMARK_CLASS_ID: [u8; 16] = [
 /// esri.clsid.xml 声明 Map.dll；Map.dll GetClassID `0x793b5520` 写出
 /// （`DAT_79482c18`）。样本中无实例，无字节佐证。
 pub const FEATURE_BOOKMARK_CLASS_ID: [u8; 16] = [
-    0x5b, 0xb3, 0x65, 0xec, 0x42, 0x43, 0x11, 0xd2, 0xae, 0x22, 0x08, 0x00, 0x09, 0xec, 0x73, 0x2a,
+    0x5b, 0xb3, 0x65, 0xec, 0x42, 0x43, 0xd2, 0x11, 0xae, 0x22, 0x08, 0x00, 0x09, 0xec, 0x73, 0x2a,
 ];
 
 /// Legend（图例）类标识（CLSID）的 16 字节内存序。
@@ -194,19 +215,28 @@ pub struct MapBackReference10_1 {
 pub struct MapSurroundCommonPrefix10_1 {
     /// int16 版本的无符号位模式。
     ///
-    /// 原生无上限拒绝、负值位模式通过；本读取器仅接受 0..=3（写侧版本表
-    /// `[2,2,2,2,3]`，10.1 恒写 3；>3 与负值均无字节佐证，一并拒绝，较
-    /// 原生更严）。版本 0/1 无门字段，2 追加 short，3 再追加 32 字节。
+    /// 原生按有符号值判断，≥2 追加 short，≥3 再追加 32 字节。
     pub version: u16,
     /// 装饰物名称（String::Read → `this−0xa0`）。
     pub name: String,
-    /// 关联地图条目：`None` = 16 字节空标记；`Some` = 20 字节回引。
+    /// 关联地图条目（请求 esriCarto `IMap`，IID
+    /// `{E6BDAA75-4D35-11D0-98BE-00805F7CED21}`）：`None` = 16 字节空标记；
+    /// `Some` = 20 字节回引。该成员语义由 Map.dll 10.1 Load 的接口 IID、
+    /// 接口 setter 调用及 Save 对应对象指针的写出共同确认；回引目标类标识
+    /// 仍原样保留。
     pub map_entry: Option<MapBackReference10_1>,
-    /// 版本 ≥2 的 int16 原样位模式（`this−0x8c`，语义未定）。
+    /// 版本 ≥2 的 FixedAspectRatio 原始 int16 位模式（持久化接口 `this−0x8c`）。
     pub extra_short: Option<u16>,
-    /// 版本 ≥3 的 32 字节原始读取（WKSEnvelope 候选；原生读入后丢弃，
-    /// 写侧取 `this−0x84` 恒写。仅原样保留字节，不做数值解释）。
+    /// 版本 ≥3 的 WKSEnvelope 原始字节。Save 取 FitToBounds 更新的 `this−0x84`，Load 读入
+    /// 局部 WKSEnvelope 后丢弃；不作为装饰物的当前范围。
     pub raw_envelope: Option<[u8; 32]>,
+}
+
+impl MapSurroundCommonPrefix10_1 {
+    /// 返回流中写入的固定纵横比标志。旧版本未存该属性时返回 `None`。
+    pub fn fixed_aspect_ratio(&self) -> Option<bool> {
+        self.extra_short.map(|raw| raw != 0)
+    }
 }
 
 /// AOIBookmark 位置包络槽（请求 IID `{1B077914-…}` IEnvelope）的分类结果。
@@ -224,10 +254,9 @@ pub enum BookmarkEnvelopeEntry10_1 {
 /// AOIBookmark 对象体（Load `0x793a2cd0` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct AoiBookmark10_1 {
-    /// int16 版本的无符号位模式（原生有符号比较仅接受 0..=1，负值即拒绝；
-    /// Save 恒写 1）。
+    /// int16 版本位模式（本读取器接受 0..=1；原生有符号比较也接受负值；Save 恒写 1）。
     pub version: u16,
-    /// 位置包络条目（第 2 字段）。
+    /// IAOIBookmark.Location 位置包络（第 2 字段）。
     pub envelope: BookmarkEnvelopeEntry10_1,
     /// 书签名称（第 3 字段，String::Read → `this+8`）。
     pub name: String,
@@ -237,22 +266,36 @@ pub struct AoiBookmark10_1 {
 
 /// FeatureBookmark 名称对象槽（请求 IID `{4BA33331-…}` IName）的分类结果。
 ///
-/// IName 实现类众多（FeatureClassName 等已由 `feature_layer` 在图层上下文
-/// 闭合，但该槽不限于这些类）；新对象体一律不支持，只分类空标记与回引。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 支持已取证且完整消费的名称体。
+#[derive(Debug, Clone, PartialEq)]
 pub enum BookmarkNameEntry10_1 {
     /// 16 字节全零类标识：空引用标记。
     Null,
     /// 键已在本会话登记：20 字节回引条目，其后没有对象体。
-    BackReference { class_id: [u8; 16], key: u32 },
+    BackReference {
+        class_id: [u8; 16],
+        key: u32,
+    },
+    /// 内联要素类名称对象。
+    FeatureClassName(Box<FeatureClassNamePrefix10_1>),
+    RasterCatalogName(Box<FeatureClassNamePrefix10_1>),
+    /// 内联表名称对象；不代表能够打开为要素类。
+    TableName(Box<crate::maps::standalone_table::TableNameBody10_1>),
+    FeatureQueryName(Box<FeatureQueryNameBody10_1>),
+    NetCdfFeatureClassName(Box<NetCdfFeatureClassNameBody10_1>),
+    XyEventSourceName(Box<XyEventSourceNameBody10_1>),
+    RouteEventSourceName(Box<RouteEventSourceNameBody10_1>),
+    TableQueryName(Box<TableQueryNameBody10_1>),
+    RelQueryTableName(Box<RelQueryTableNameBody10_1>),
+    AmsDatasetName(Box<AmsDatasetName10_1>),
 }
 
 /// FeatureBookmark 对象体（Load `0x793b5c50` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct FeatureBookmark10_1 {
-    /// int16 版本的无符号位模式（原生有符号比较仅接受 0..=1；Save 恒写 1）。
+    /// int16 版本位模式（本读取器接受 0..=1；原生有符号比较也接受负值）。
     pub version: u16,
-    /// 第 2 字段 int32 的原样位模式（`this+4`，语义未定）。
+    /// 第 2 字段原值（`this+4`，IFeatureBookmark.FeatureId）；不检查要素是否存在。
     pub raw_int32: i32,
     /// 名称对象条目（第 3 字段）。
     pub name_object: BookmarkNameEntry10_1,
@@ -315,9 +358,9 @@ pub struct LegendItemEntry10_1 {
 /// Legend 版本 ≥5 尾组的 4 个原样标量（`this−0x9c..−0x94`）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LegendTailGroup10_1 {
-    /// 三个 int16 的原样位模式。
+    /// FixedFrame、AutoColumns、AutoFit 的 int16 原样位模式。
     pub shorts: [u16; 3],
-    /// 尾随 double 的原样位模式（<5 时原生写默认 4.5，不读流）。
+    /// MinFontSize（<5 时原生写默认 4.0，不读流）。
     pub value: f64,
 }
 
@@ -350,6 +393,11 @@ pub enum LegendStop10_1 {
         index: usize,
         /// HorizontalLegendItem 体内的停止原因。
         reason: HorizontalLegendItemStop10_1,
+    },
+    /// NestedLegendItem 的装饰符号未读完。
+    LegendItemSymbol {
+        index: usize,
+        reason: crate::objects::display_symbol::SymbolStop10_1,
     },
     /// C 轮接线新增：ILegendFormat 槽为 LegendFormat 新对象且其体内出现
     /// 停止（原因透传）。游标停在其内层停止点。
@@ -388,6 +436,9 @@ impl LegendStop10_1 {
                  ILegendItem 实现类体未闭合，停止并保留剩余",
                 class_id_hex(&class_id)
             ),
+            Self::LegendItemSymbol { index, reason } => {
+                format!("图例项 {index} 的符号未读完：{reason:?}")
+            }
             Self::LegendItemBodyIncomplete { index, reason } => format!(
                 "Legend 条目 {index}（HorizontalLegendItem）体在停止点停止：{reason:?}；\
                  游标停在内层停止点，其后条目不可达"
@@ -414,17 +465,17 @@ pub struct LegendPrefix10_1 {
     /// 版本 ==1 的两个 double 原样位模式（读后丢弃的旧版遗留段；写侧无
     /// 对应写出，仅旧文档出现）。
     pub legacy_doubles: Option<[f64; 2]>,
-    /// 三个 int16 原样位模式（第 6 字段，`this−0xf0/−0xee/−0xec`）。
+    /// AutoAdd、AutoReorder、AutoVisibility 的 int16 原样位模式（第 6 字段）。
     pub shorts: [u16; 3],
-    /// 集合接口 `+0xa8` 的 int16 原样位模式（第 7 字段；写侧恒写 `0xFFFF`）。
+    /// 第 7 字段 int16 原样位模式；10.1 Load 不使用该值，Save 恒写 `0xFFFF`。
     pub selection_short: u16,
     /// 条目循环 int32 计数原始值（第 8 字段；负数拒绝，较原生更严）。
     pub item_count: i32,
     /// 已消费的条目（按流内顺序；末位可能是触发停止的新对象头）。
     pub items: Vec<LegendItemEntry10_1>,
-    /// 版本 ≥3 的 int16 原样位模式（`this−0xe8`）。
+    /// 版本 ≥3 的流向内部标志原样位模式（`this−0xe8`）；FlowRight getter 取反。
     pub tail_short_1: Option<u16>,
-    /// 版本 ≥4 的 int16 原样位模式（`this−0xe6`）。
+    /// 版本 ≥4 的 ScaleSymbols int16 原样位模式（`this−0xe6`）。
     pub tail_short_2: Option<u16>,
     /// 版本 ≥5 的尾组（int16 ×3 + double）；<5 时原生写默认值不读流。
     pub tail_group: Option<LegendTailGroup10_1>,
@@ -446,33 +497,22 @@ pub fn read_map_surround_common_prefix_10_1(
     max_bytes: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<MapSurroundCommonPrefix10_1> {
-    let start = reader.position();
-    let invalid = |reason: String| {
-        io::Error::new(
-            ErrorKind::InvalidData,
-            format!("MapSurround 共同前缀 offset 0x{start:x}: {reason}"),
-        )
-    };
     let mut trial = reader.clone();
     let mut trial_table = table.clone();
 
-    // 1. int16 版本：原生无上限拒绝、负值通过；仅接受 0..=3（较原生更严，
-    //    写侧 10.1 恒写 3，其余位模式无字节佐证）。
+    // 原生用有符号 short 进行两处版本比较。
     let version = trial.read_u16_le()?;
-    if version > 3 {
-        return Err(invalid(format!(
-            "版本位模式 {version}（0x{version:04x}）超出本读取器接受范围 0..=3；原生读取\
-             （0x794413d0）无上限拒绝、负值位模式亦通过，写侧版本表 DAT_79480d58 \
-             = [2,2,2,2,3]（10.1 恒写 3），其余值无字节佐证，拒绝"
-        )));
-    }
+    let signed_version = version as i16;
 
     // 2. 名称字符串（String::Read 布局 → this−0xa0）。
     let name = read_string_10_1(&mut trial, max_bytes)?;
 
-    // 3. LoadObject(IMap {E6BDAA75-…})：关联地图。登记先于持久化使该槽在
-    //    真实流中恒为回引；空标记与回引之外的新对象（整棵 Map 体，无外部
-    //    长度）不可跳过，报不支持。
+    // 3. LoadObject(IMap {E6BDAA75-4D35-11D0-98BE-00805F7CED21})：关联地图。
+    //    Load 通过关联 MapSurround 接口子对象的 +0x10 虚函数设置该 IMap；
+    //    Save（Map.dll 0x79441510）从其对象指针成员调用 SaveObject。两侧
+    //    的 this 调整方式不同，不把伪代码参数偏移误当成相同绝对偏移。
+    //    登记先于持久化使该槽在真实流中恒为回引；空标记与回引之外的新对象
+    //    （整棵 Map 体，无外部长度）不可跳过，报不支持。
     let map_offset = trial.position();
     let map_entry = match read_object_entry_10_1(&mut trial, &mut trial_table)? {
         ObjectEntry10_1::Null => None,
@@ -492,16 +532,16 @@ pub fn read_map_surround_common_prefix_10_1(
         }
     };
 
-    // 4. 版本 ≥2：int16 原样（this−0x8c）。
-    let extra_short = if version >= 2 {
+    // 4. 版本 ≥2：保留 FixedAspectRatio 的 int16 位模式（this−0x8c）。
+    let extra_short = if signed_version >= 2 {
         Some(trial.read_u16_le()?)
     } else {
         None
     };
 
-    // 5. 版本 ≥3：32 字节原样（WKSEnvelope 候选；原生读入后丢弃，写侧取
+    // 5. 版本 ≥3：WKSEnvelope 原样（原生读入后丢弃，写侧取
     //    this−0x84 恒写）。
-    let raw_envelope = if version >= 3 {
+    let raw_envelope = if signed_version >= 3 {
         let bytes = trial.read_bytes(32)?;
         Some(bytes.try_into().expect("固定 32 字节"))
     } else {
@@ -542,13 +582,11 @@ pub fn read_aoi_bookmark_10_1(
     let mut trial = reader.clone();
     let mut trial_table = table.clone();
 
-    // 1. int16 版本：原生 `lVar4<0 || 1<(short)v` 拒绝，即有符号 0..=1
-    //    （负值原生即拒绝，与位模式 >1 的拒绝合并为同一无符号判定）。
+    // 1. int16 版本：原生有符号比较只拒绝 >1；本读取器同时拒绝负值位模式。
     let version = trial.read_u16_le()?;
     if version > 1 {
         return Err(invalid(format!(
-            "版本位模式 {version}（0x{version:04x}）超出原生接受范围 0..=1（Load \
-             0x793a2cd0 有符号比较，>1 或负值拒绝 0x80004005；Save 恒写 1）"
+            "版本位模式 {version}（0x{version:04x}）超出读取器支持范围 0..=1"
         )));
     }
 
@@ -591,12 +629,11 @@ pub fn read_aoi_bookmark_10_1(
     Ok(result)
 }
 
-/// 从对象头之后的位置读取 FeatureBookmark（要素书签）对象体，失败时不
-/// 推进游标、不修改共享登记表。
+/// 从对象头之后读取 FeatureBookmark；错误时游标及登记表不变。
 ///
-/// 起点约定：调用者已读取对象头并比对 [`FEATURE_BOOKMARK_CLASS_ID`]。
-/// 名称对象槽（IName）只分类空标记与回引；新对象体一律报
-/// [`ErrorKind::Unsupported`]（IName 实现类众多，无外部长度字段）。
+/// 调用者已读取对象头并比对 [`FEATURE_BOOKMARK_CLASS_ID`]。名称槽支持空值、
+/// 回引及 [`BookmarkNameEntry10_1`] 中可完整读取的名称体；未知类或体内停止返回
+/// [`ErrorKind::Unsupported`]，避免错读随后的书签名称。
 pub fn read_feature_bookmark_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -612,32 +649,193 @@ pub fn read_feature_bookmark_10_1(
     let mut trial = reader.clone();
     let mut trial_table = table.clone();
 
-    // 1. int16 版本：原生有符号 0..=1。
+    // 1. 原生有符号比较只拒绝大于 1；本安全子集也拒绝负值位模式。
     let version = trial.read_u16_le()?;
     if version > 1 {
         return Err(invalid(format!(
-            "版本位模式 {version}（0x{version:04x}）超出原生接受范围 0..=1（Load \
-             0x793b5c50 有符号比较；Save 恒写 1）"
+            "版本位模式 {version}（0x{version:04x}）超出读取器支持的 0..=1（原生有符号比较只拒绝大于 1；Save 恒写 1）"
         )));
     }
 
-    // 2. int32 原样（this+4，语义未定）。
+    // 2. IFeatureBookmark.FeatureId（this+4）。
     let raw_int32 = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
 
-    // 3. LoadObject(IName {4BA33331-…})：名称对象，只分类空标记/回引。
+    // 3. LoadObject(IName {4BA33331-…})。
     let name_offset = trial.position();
     let name_object = match read_object_entry_10_1(&mut trial, &mut trial_table)? {
         ObjectEntry10_1::Null => BookmarkNameEntry10_1::Null,
         ObjectEntry10_1::BackReference { class_id, key } => {
             BookmarkNameEntry10_1::BackReference { class_id, key }
         }
+        ObjectEntry10_1::NewObject {
+            class_id:
+                class_id @ (FEATURE_CLASS_NAME_CLASS_ID
+                | FGDB_FEATURE_CLASS_NAME_CLASS_ID
+                | COVERAGE_FEATURE_CLASS_NAME_CLASS_ID
+                | RASTER_CATALOG_NAME_CLASS_ID),
+            key,
+        } => {
+            let body = match class_id {
+                FGDB_FEATURE_CLASS_NAME_CLASS_ID => read_fgdb_feature_class_name_body_10_1(
+                    &mut trial,
+                    max_bytes,
+                    &mut trial_table,
+                    key,
+                )?,
+                COVERAGE_FEATURE_CLASS_NAME_CLASS_ID => read_coverage_feature_class_name_body_10_1(
+                    &mut trial,
+                    max_bytes,
+                    &mut trial_table,
+                    key,
+                )?,
+                _ => {
+                    read_feature_class_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?
+                }
+            };
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: FeatureClassName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            if class_id == RASTER_CATALOG_NAME_CLASS_ID {
+                BookmarkNameEntry10_1::RasterCatalogName(Box::new(body))
+            } else {
+                BookmarkNameEntry10_1::FeatureClassName(Box::new(body))
+            }
+        }
+        ObjectEntry10_1::NewObject { class_id, .. } if class_id == TABLE_NAME_CLASS_ID => {
+            let (body, stopped) =
+                read_table_name_body_10_1(&mut trial, &mut trial_table, max_bytes)?;
+            if stopped {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: TableName 未读完"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::TableName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: NETCDF_FEATURE_CLASS_NAME_CLASS_ID,
+            key,
+        } => {
+            let body = read_netcdf_feature_class_name_body_10_1(
+                &mut trial,
+                max_bytes,
+                &mut trial_table,
+                key,
+            )?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: NetCDFFeatureClassName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::NetCdfFeatureClassName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: XY_EVENT_SOURCE_NAME_CLASS_ID,
+            key,
+        } => {
+            let body =
+                read_xy_event_source_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: XYEventSourceName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::XyEventSourceName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: ROUTE_EVENT_SOURCE_NAME_CLASS_ID,
+            key,
+        } => {
+            let body = read_route_event_source_name_body_10_1(
+                &mut trial,
+                max_bytes,
+                &mut trial_table,
+                key,
+            )?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: RouteEventSourceName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::RouteEventSourceName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: FEATURE_QUERY_NAME_CLASS_ID,
+            key,
+        } => {
+            let body =
+                read_feature_query_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            if let Some(stop) = &body.table.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: FeatureQueryName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::FeatureQueryName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: TABLE_QUERY_NAME_CLASS_ID,
+            key,
+        } => {
+            let body =
+                read_table_query_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: TableQueryName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::TableQueryName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: REL_QUERY_TABLE_NAME_CLASS_ID,
+            key,
+        } => {
+            let body =
+                read_rel_query_table_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: RelQueryTableName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::RelQueryTableName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: AMS_DATASET_NAME_CLASS_ID,
+            key: _,
+        } => BookmarkNameEntry10_1::AmsDatasetName(Box::new(read_ams_dataset_name_10_1(
+            &mut trial,
+            max_bytes,
+            &mut trial_table,
+        )?)),
         ObjectEntry10_1::NewObject { class_id, key } => {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,
                 format!(
-                    "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: 类标识 {}（键 \
-                     {key}）为新对象；IName 实现类众多且对象体无外部长度字段，本读取器\
-                     不解析任何 IName 新对象体",
+                    "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: 类标识 {}（键 {key}）为不支持的新对象",
                     class_id_hex(&class_id)
                 ),
             ));
@@ -755,7 +953,7 @@ pub fn read_legend_prefix_10_1(
             legacy_doubles = Some(pair);
         }
 
-        // 6/7. int16 ×3 + int16（集合接口 +0xa8；写侧恒写 0xFFFF）。
+        // 6/7. int16 ×3 + 保留位模式的 int16（原生读后不用，写侧恒写 0xFFFF）。
         for slot in &mut shorts {
             *slot = trial.read_u16_le()?;
         }
@@ -836,6 +1034,8 @@ pub fn read_legend_prefix_10_1(
                     )?;
                     if let Some(reason) = body.base.stop.clone() {
                         stop = Some(LegendStop10_1::LegendItemBodyIncomplete { index, reason });
+                    } else if let Some(reason) = body.symbol_stop {
+                        stop = Some(LegendStop10_1::LegendItemSymbol { index, reason });
                     }
                     LegendItemSlot10_1::NestedLegendItem(Box::new(body))
                 }
@@ -883,7 +1083,7 @@ pub fn read_legend_prefix_10_1(
         if version >= 4 {
             tail_short_2 = Some(trial.read_u16_le()?);
         }
-        // 11. 版本 ≥5：int16 ×3 + double（<5 时原生写默认 4.5，不读流）。
+        // 11. 版本 ≥5：int16 ×3 + double（<5 时原生写默认 4.0，不读流）。
         if version >= 5 {
             let mut group = LegendTailGroup10_1 {
                 shorts: [0; 3],

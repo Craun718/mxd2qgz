@@ -15,16 +15,26 @@
 
 use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
 use crate::stream::reader::Reader;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 
 /// 跨流共享的已见键登记表（对应原生 ObjectStream 读表）。
 ///
 /// 原生 `SetStream` 不清空该表，因此同一文档会话的全部流共用一个实例。
-/// 键重复登记对应写侧键重复替换分支的读侧对偶：覆盖旧登记并保留替换次数。
-#[derive(Debug, Clone, Default)]
+/// 本表只保留读侧已见键及显式重复登记次数，不保存 COM 对象指针。
+/// 写侧插入器另有同键替换分支；正常读侧先查表，命中后直接作为回引返回，
+/// 不会再次登记。因此这里的重复登记计数不能当作写侧替换行为的模拟。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RefTable10_1 {
     seen: HashMap<u32, u32>,
+    map_keys: HashSet<u32>,
+    // 共享键表的试读副本也继承跨类图形对象的当前递归深度。
+    graphics_nesting: u8,
+    // 数据集名称和关联名称也可能经不同槽互相嵌套。
+    dataset_name_nesting: u8,
+    // 栅格信息可以经 Variant、工作空间或压缩流重新进入自身。
+    raster_info_nesting: u8,
+    raster_info_variant_depth: usize,
 }
 
 impl RefTable10_1 {
@@ -33,15 +43,107 @@ impl RefTable10_1 {
         Self::default()
     }
 
+    /// 图形容器可经图层和标注属性互相嵌套；限制新对象层数，回引不占用深度。
+    pub(crate) fn with_nested_graphics<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> io::Result<T>,
+    ) -> io::Result<T> {
+        const MAX_GRAPHICS_NESTING: u8 = 8;
+        let depth = self.graphics_nesting;
+        if depth >= MAX_GRAPHICS_NESTING {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("图形容器嵌套深度超过读取器限额 {MAX_GRAPHICS_NESTING}"),
+            ));
+        }
+        self.graphics_nesting = depth + 1;
+        let result = read(self);
+        self.graphics_nesting = depth;
+        result
+    }
+
+    pub(crate) fn with_nested_dataset_name<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> io::Result<T>,
+    ) -> io::Result<T> {
+        const MAX_DATASET_NAME_NESTING: u8 = 32;
+        let depth = self.dataset_name_nesting;
+        if depth >= MAX_DATASET_NAME_NESTING {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("数据集名称嵌套深度超过读取器限额 {MAX_DATASET_NAME_NESTING}"),
+            ));
+        }
+        self.dataset_name_nesting = depth + 1;
+        let result = read(self);
+        self.dataset_name_nesting = depth;
+        result
+    }
+
+    pub(crate) fn with_nested_raster_info<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> io::Result<T>,
+    ) -> io::Result<T> {
+        const MAX_RASTER_INFO_NESTING: u8 = 16;
+        let depth = self.raster_info_nesting;
+        if depth >= MAX_RASTER_INFO_NESTING {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "栅格信息对象跨流嵌套超过限额",
+            ));
+        }
+        self.raster_info_nesting = depth + 1;
+        let result = read(self);
+        self.raster_info_nesting = depth;
+        result
+    }
+
+    /// 合并栅格的压缩子流重新分配键，继续受外层栅格信息对象的嵌套限额约束。
+    pub(crate) fn isolated_raster_stream(&self) -> Self {
+        Self {
+            raster_info_nesting: self.raster_info_nesting,
+            raster_info_variant_depth: self.raster_info_variant_depth,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn raster_info_variant_depth(&self) -> usize {
+        self.raster_info_variant_depth
+    }
+
+    /// 普通对象、子流或新属性集再次读取 Variant 时，继续计算外层 Variant 的深度。
+    pub(crate) fn with_raster_info_variant_depth<T>(
+        &mut self,
+        depth: usize,
+        read: impl FnOnce(&mut Self) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let old_depth = self.raster_info_variant_depth;
+        self.raster_info_variant_depth = depth;
+        let result = read(self);
+        self.raster_info_variant_depth = old_depth;
+        result
+    }
+
+    /// 标记经真实对象头确认的 Map，供嵌套布局校验 IMap 回引。
+    pub(crate) fn mark_map(&mut self, key: u32) {
+        debug_assert!(self.contains(key));
+        self.map_keys.insert(key);
+    }
+
+    pub(crate) fn contains_map(&self, key: u32) -> bool {
+        self.map_keys.contains(&key)
+    }
+
     /// 键是否已在本会话登记过；命中即回引。
     pub fn contains(&self, key: u32) -> bool {
         self.seen.contains_key(&key)
     }
 
-    /// 登记键；返回 `true` 表示该键此前已存在（重复登记=替换）。
+    /// 登记键；返回 `true` 表示该键此前已登记。
     ///
     /// 新对象必须在解析对象体之前登记：原生登记先于持久化，循环引用的
-    /// 解析依赖此顺序。值字段保留替换次数（饱和计数，仅观测用途）。
+    /// 解析依赖此顺序。重复次数是本读取器的观测值，不代表原生对象被替换；
+    /// 正常条目读取遇到已见键时会返回回引，不调用本方法。
     pub fn register(&mut self, key: u32) -> bool {
         match self.seen.get_mut(&key) {
             Some(count) => {

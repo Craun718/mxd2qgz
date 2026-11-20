@@ -37,13 +37,12 @@
 //!   保留为尾部未知字段；
 //! - 活动图层索引与各对象槽位只进诊断与报告
 //!   （[`MapsParseReport10_1::layer_list`]）；
-//! - 工程名称、其余数据框对象与根尾部值之后的字段没有已确认证据，保留为
-//!   [`UnknownField`](crate::model::UnknownField) 或空字段，不做任何推断。
+//! - 工程名称、未闭合的数据框对象与根尾部值之后的字段保留为
+//!   [`UnknownField`](crate::model::UnknownField) 或空字段。
 //!
-//! 对象循环边界未闭合：Map 之后的对象体没有外部长度字段，本模块不跳过未知
-//! 对象，因此无论数量是多少，最多只解析首个 Map 对象。正数量时根前缀读取器
-//! 在首对象头之后读取的 4 字节按写侧证据（数量 → 对象循环 → 循环尾部值）
-//! 属于首对象体，不是循环尾部值，本模块不把它解释为尾部。
+//! 仅当当前 Map 对象体到达已确认的结束位置时，才循序读下一对象头。整个根
+//! 循环完成后读出实际根尾值；正数量时，根前缀在首对象头后试读的 4 字节属于
+//! 对象体，不解释为根尾。未知对象没有通用长度，不跳过。
 //!
 //! 解析失败（根前缀错误、首对象非 Map、已确认前缀或后缀内的截断与非法值）
 //! 返回明确错误且不返回部分模型；后缀在结构停止点（标志 1 新对象体、未接入
@@ -53,20 +52,24 @@
 
 use crate::layers::fdo_graphics_layer::{AssociatedLayer10_1, ElementCollectionSlot10_1};
 use crate::layers::feature_layer::{
-    DataSource10_1, FeatureClassNameNested10_1, WorkspaceNameEntry10_1,
+    DataSource10_1, DatasetNameEntry10_1, FeatureClassNameNested10_1, WorkspaceNameEntry10_1,
 };
 use crate::layers::layer_list::{LayerBodyPrefix10_1, LayerEntryObject, LayerList10_1};
 use crate::maps::map_object::{
-    MAP_CLASS_ID, ObjectSlot10_1, read_map_prefix_10_1, read_map_suffix_10_1,
+    MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSurroundElement10_1,
+    MapTransformationDirection10_1, ObjectSlot10_1, read_map_prefix_object_stream_10_1,
+    read_map_suffix_10_1,
 };
 use crate::maps::maps_stream::read_root_prefix_10_1;
+use crate::maps::page_layout_prefix::{PageLayoutElements10_1, read_page_layout_elements_10_1};
 use crate::model::{
     CoordinateSystem, DataFrame, DataSource, Extent, Layer, LayerGroup, LayerNode, Map,
     ProjectedCoordinateSystem, UnknownField,
 };
-use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1};
-use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
+use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
+use crate::storage::object_stream::ObjectHeader;
 use crate::stream::reader::Reader;
+use crate::version::mxd_version::MxdVersionReport;
 use std::io::{self, ErrorKind};
 
 /// 数据框数量限额：进入对象循环前拒绝超过该值的数量，避免按异常数量申请解析工作。
@@ -88,11 +91,15 @@ pub struct MapsParseReport10_1 {
     /// 仅数量为 0（空循环）时它才是循环尾部值；数量为正时按写侧证据该位置
     /// 属于首对象体，本模块不解释，字段仅保留位模式供诊断。
     pub tail_raw: u32,
+    /// 仅在对象循环完整消费后确认的根尾值（流内偏移、原始位模式）。
+    pub confirmed_tail: Option<(usize, u32)>,
     /// 首个数据框的图层列表解析结果（含条目、活动图层索引与停止信息）。
     ///
     /// 活动图层索引按约定放报告不放模型。仅存在被解析的 Map 对象时为
     /// `Some`（数量为 0 或首对象头为空标记时为 `None`）。
     pub layer_list: Option<LayerList10_1>,
+    /// 按相同 ObjectStream 键表解出的页面元素；尚未识别的后段保存在工程未知字段中。
+    pub page_layout: Option<PageLayoutElements10_1>,
     /// `/Version` 识别候选的摘要行。
     ///
     /// `/Maps` 解析不读取其他数据流，本字段由调用方（`parse` 命令）按需
@@ -117,6 +124,40 @@ pub fn parse_maps_10_1_with_limits(
     max_count: u32,
     max_bytes: usize,
 ) -> io::Result<MapsParseReport10_1> {
+    parse_mxd_streams_10_1_with_limits(maps, None, None, max_count, max_bytes)
+}
+
+/// 在 /Maps 的根尾得到确认之后，从同一会话继续识别 /PageLayout 中的元素。
+/// 布局缺失或读到未知字段，不改变 /Maps 的读取结果。
+pub fn parse_mxd_streams_10_1(
+    maps: &[u8],
+    page_layout: Option<&[u8]>,
+) -> io::Result<MapsParseReport10_1> {
+    parse_mxd_streams_10_1_with_version(maps, page_layout, None)
+}
+
+/// 同时提供 /Version 的识别结果，供 /PageLayout 中与旧保存索引绑定的打印设置使用。
+pub fn parse_mxd_streams_10_1_with_version(
+    maps: &[u8],
+    page_layout: Option<&[u8]>,
+    version: Option<&MxdVersionReport>,
+) -> io::Result<MapsParseReport10_1> {
+    parse_mxd_streams_10_1_with_limits(
+        maps,
+        page_layout,
+        version.and_then(|report| report.candidate_save_index),
+        MAX_MAP_COUNT,
+        MAX_FIELD_BYTES,
+    )
+}
+
+fn parse_mxd_streams_10_1_with_limits(
+    maps: &[u8],
+    page_layout: Option<&[u8]>,
+    save_index: Option<usize>,
+    max_count: u32,
+    max_bytes: usize,
+) -> io::Result<MapsParseReport10_1> {
     let mut diagnostics = Vec::new();
     let mut reader = Reader::new(maps);
     let root = read_root_prefix_10_1(&mut reader, max_count)?;
@@ -129,6 +170,10 @@ pub fn parse_maps_10_1_with_limits(
     let mut frames: Vec<DataFrame> = Vec::new();
     let mut map_unknown: Vec<UnknownField> = Vec::new();
     let mut report_layer_list: Option<LayerList10_1> = None;
+    let mut confirmed_tail = None;
+    let mut refs = RefTable10_1::new();
+    let mut map_indices = std::collections::HashMap::<u32, (usize, usize)>::new();
+    let mut nested_maps = std::collections::HashMap::new();
 
     if root.count == 0 {
         // 空循环：此处的 4 字节才是读侧循环结束后无条件读取的尾部值。
@@ -137,6 +182,7 @@ pub fn parse_maps_10_1_with_limits(
             root.tail_raw
         ));
         let consumed = reader.position();
+        confirmed_tail = Some((consumed - 4, root.tail_raw));
         if root.remaining_bytes > 0 {
             map_unknown.push(UnknownField {
                 stream: "/Maps".to_string(),
@@ -159,8 +205,8 @@ pub fn parse_maps_10_1_with_limits(
                 diagnostics.push(
                     "首对象头为全零空引用标记：无类标识可解析，其后字节保留为未知".to_string(),
                 );
-                let consumed = reader.position();
-                if root.remaining_bytes > 0 {
+                let consumed = reader.position() - 4;
+                if consumed < maps.len() {
                     map_unknown.push(UnknownField {
                         stream: "/Maps".to_string(),
                         offset: consumed as u64,
@@ -169,10 +215,121 @@ pub fn parse_maps_10_1_with_limits(
                 }
             }
             ObjectHeader::Object { class_id, key: _ } if class_id == MAP_CLASS_ID => {
-                let (frame, layer_list) =
-                    parse_first_frame(maps, root.count, &mut diagnostics, max_bytes)?;
-                frames.push(frame);
-                report_layer_list = layer_list;
+                let mut reference_copy_budget = maps.len();
+                let mut objects = Reader::new(maps).reposition_to(4);
+                let mut complete = true;
+                for index in 0..root.count {
+                    let entry_offset = objects.position();
+                    let entry = read_object_entry_10_1(&mut objects, &mut refs);
+                    match entry {
+                        Ok(ObjectEntry10_1::NewObject { class_id, key })
+                            if class_id == MAP_CLASS_ID =>
+                        {
+                            refs.mark_map(key);
+                            let body = parse_frame(
+                                maps,
+                                objects.position(),
+                                index,
+                                root.count,
+                                &mut diagnostics,
+                                max_bytes,
+                                &mut refs,
+                            );
+                            let (frame, suffix, end) = match body {
+                                Ok(result) => result,
+                                Err(error) if index == 0 => return Err(error),
+                                Err(error) => {
+                                    diagnostics.push(format!(
+                                        "数据框体读取失败（0x{entry_offset:x}）：{error}"
+                                    ));
+                                    preserve_maps_tail(maps, entry_offset, &mut map_unknown);
+                                    complete = false;
+                                    break;
+                                }
+                            };
+                            if let Some(end) = end {
+                                map_indices.insert(key, (frames.len(), end - entry_offset));
+                            }
+                            frames.push(frame);
+                            if let Some(mut suffix) = suffix {
+                                collect_nested_maps(&mut suffix, &mut nested_maps, maps.len());
+                                if index == 0 {
+                                    report_layer_list = Some(suffix.layer_list);
+                                }
+                            }
+                            let Some(end) = end else {
+                                complete = false;
+                                break;
+                            };
+                            objects = objects.reposition_to(end);
+                        }
+                        Ok(ObjectEntry10_1::BackReference { class_id, key })
+                            if class_id == MAP_CLASS_ID && map_indices.contains_key(&key) =>
+                        {
+                            let (original, len) = map_indices[&key];
+                            // 模型持有独立节点；限制大对象的重复回引复制量。
+                            let Some(remaining) = reference_copy_budget.checked_sub(len) else {
+                                diagnostics.push(format!(
+                                    "数据框回引复制超过输入长度限额：0x{entry_offset:x}"
+                                ));
+                                preserve_maps_tail(maps, entry_offset, &mut map_unknown);
+                                complete = false;
+                                break;
+                            };
+                            reference_copy_budget = remaining;
+                            frames.push(frames[original].clone());
+                            diagnostics.push(format!(
+                                "数据框 {}/{}：回引键 {key}",
+                                index + 1,
+                                root.count
+                            ));
+                        }
+                        Ok(ObjectEntry10_1::BackReference {
+                            class_id: MAP_CLASS_ID,
+                            key,
+                        }) if nested_maps.contains_key(&key) => {
+                            let (body, len) = nested_maps.remove(&key).unwrap();
+                            let (prefix, suffix) = *body;
+                            let (frame, _) = frame_from_body(
+                                maps,
+                                prefix,
+                                &suffix,
+                                index,
+                                root.count,
+                                &mut diagnostics,
+                            );
+                            refs.mark_map(key);
+                            map_indices.insert(key, (frames.len(), len));
+                            frames.push(frame);
+                            diagnostics.push(format!(
+                                "数据框 {}/{}：回引内嵌 Map 键 {key}",
+                                index + 1,
+                                root.count
+                            ));
+                        }
+                        _ => {
+                            diagnostics.push(format!(
+                                "未支持的数据框对象或无法确认的回引：0x{entry_offset:x}"
+                            ));
+                            preserve_maps_tail(maps, entry_offset, &mut map_unknown);
+                            complete = false;
+                            break;
+                        }
+                    }
+                }
+                if complete {
+                    let offset = objects.position();
+                    if let Ok(raw) = objects.read_u32_le() {
+                        confirmed_tail = Some((offset, raw));
+                        diagnostics.push(format!(
+                            "循环尾部值原始位模式 0x{raw:08x}（流内偏移 0x{offset:x}）"
+                        ));
+                    } else {
+                        diagnostics
+                            .push(format!("数据框对象循环完成，但根尾值在 0x{offset:x} 截断"));
+                    }
+                    preserve_maps_tail(maps, objects.position(), &mut map_unknown);
+                }
             }
             ObjectHeader::Object { class_id, key } => {
                 // 首对象不是 Map 类：对象体无外部长度字段，无法跳过未知类
@@ -189,6 +346,84 @@ pub fn parse_maps_10_1_with_limits(
         }
     }
 
+    let page_layout = page_layout.and_then(|page| {
+        let result = if confirmed_tail.is_some() && map_unknown.is_empty() {
+            match read_page_layout_elements_10_1(page, max_bytes, &mut refs, save_index, |key| {
+                map_indices.contains_key(&key)
+            }) {
+                Ok(layout) => {
+                    diagnostics.push(format!(
+                        "/PageLayout 元素：已读 {}/{}，地图框 {}，装饰框 {}",
+                        layout.consumed_elements,
+                        layout.prefix.element_count,
+                        layout.map_frames.len(),
+                        layout.surround_frames.len()
+                    ));
+                    for frame in layout.map_frames.iter().chain(
+                        layout
+                            .surround_frames
+                            .iter()
+                            .filter_map(|frame| frame.map_frame_body.as_deref()),
+                    ) {
+                        if let ObjectEntry10_1::BackReference { key, .. } = frame.prefix.map {
+                            diagnostics.push(format!(
+                                "MapFrame 键 {} 在 /PageLayout:0x{:x} 回引 /Maps 的 Map 键 {key}",
+                                frame.prefix.frame_key, frame.prefix.map_offset
+                            ));
+                        }
+                    }
+                    if let Some(reason) = &layout.stop {
+                        diagnostics.push(format!(
+                            "/PageLayout 在 0x{:x} 停止：{reason}",
+                            layout.end_offset
+                        ));
+                    }
+                    if let Some(tail) = &layout.tail {
+                        diagnostics.push(format!(
+                            "/PageLayout 对象体完整消费至 0x{:x}，锚定条目 {}",
+                            tail.end_offset,
+                            tail.anchors.len()
+                        ));
+                    }
+                    if let Some(flag) = layout.print_settings_flag {
+                        diagnostics.push(format!("/PageLayout 打印设置标记 0x{flag:04x}"));
+                    }
+                    if let Some(settings) = &layout.print_settings {
+                        diagnostics.push(format!(
+                            "/PageLayout 已读 Paper v{} 及打印机槽至 0x{:x}",
+                            settings.paper.version, settings.end_offset
+                        ));
+                    }
+                    if let Some(reason) = &layout.tail_error {
+                        diagnostics.push(format!(
+                            "/PageLayout 尾段从 0x{:x} 保留：{reason}",
+                            layout.consumed_end_offset()
+                        ));
+                    }
+                    Some(layout)
+                }
+                Err(error) => {
+                    diagnostics.push(format!("/PageLayout 根未解析：{error}"));
+                    None
+                }
+            }
+        } else {
+            diagnostics.push("/Maps 根循环尚有未知内容，/PageLayout 暂保留原始字节".into());
+            None
+        };
+        let offset = result
+            .as_ref()
+            .map_or(0, PageLayoutElements10_1::consumed_end_offset);
+        if offset < page.len() {
+            map_unknown.push(UnknownField {
+                stream: "/PageLayout".into(),
+                offset: offset as u64,
+                bytes: page[offset..].to_vec(),
+            });
+        }
+        result
+    });
+
     diagnostics.push(
         "解析仅覆盖显式 10.1 已确认前缀；单元测试不代表目标软件验证，\
          未在 ArcMap 10.1 或 QGIS 中人工目视验证"
@@ -204,41 +439,43 @@ pub fn parse_maps_10_1_with_limits(
         },
         count: root.count,
         tail_raw: root.tail_raw,
+        confirmed_tail,
         layer_list: report_layer_list,
+        page_layout,
         version_candidates: Vec::new(),
         diagnostics,
     })
 }
 
-/// 解析首个 Map 对象体的已确认前缀与后缀并构造数据框。
-///
-/// `maps` 是完整流字节；本函数从数量之后重新读取 Map 对象头（与根前缀读取
-/// 器的确定性行为一致），再依次调用 [`read_map_prefix_10_1`] 与
-/// [`read_map_suffix_10_1`]。后缀使用跨流共享的键登记表：Map 对象自身的键
-/// 在读取对象头时登记（与原生 ObjectStream `+0x44` 读头即查表/登记一致），
-/// 嵌套 PCS 键与后缀新对象键由后缀读取器登记。返回数据框与图层列表
-/// （图层列表放报告不放模型，见模块文档）。
-fn parse_first_frame(
+fn preserve_maps_tail(maps: &[u8], offset: usize, unknown: &mut Vec<UnknownField>) {
+    if let Some(bytes) = maps.get(offset..).filter(|bytes| !bytes.is_empty()) {
+        unknown.push(UnknownField {
+            stream: "/Maps".to_string(),
+            offset: offset as u64,
+            bytes: bytes.to_vec(),
+        });
+    }
+}
+
+/// 从已登记的 Map 对象头之后解析一个数据框。仅完整对象返回下一根字段的偏移。
+fn parse_frame(
     maps: &[u8],
+    body_offset: usize,
+    index: i32,
     count: i32,
     diagnostics: &mut Vec<String>,
     max_bytes: usize,
-) -> io::Result<(DataFrame, Option<LayerList10_1>)> {
-    // 从数量之后重读首对象头：read_header_10_1 与根前缀读取器使用同一实现，
-    // 头部消耗量确定（对象 20 字节），重读不引入新的解释。
-    let mut body = Reader::new(maps);
-    body.read_bytes(4)?;
-    let header = read_header_10_1(&mut body)?;
-    debug_assert!(matches!(
-        header,
-        ObjectHeader::Object { class_id, .. } if class_id == MAP_CLASS_ID
-    ));
-
-    let prefix = read_map_prefix_10_1(&mut body, max_bytes)?;
+    table: &mut RefTable10_1,
+) -> io::Result<(DataFrame, Option<MapSuffix10_1>, Option<usize>)> {
+    let mut body = Reader::new(maps).reposition_to(body_offset);
+    let prefix = read_map_prefix_object_stream_10_1(&mut body, max_bytes, table)?;
 
     diagnostics.push(format!(
-        "数据框 1/{count}：名称 {:?}，第二名称 {:?}，架构版本 {}（>51 已由读取器拒绝）",
-        prefix.name, prefix.secondary_name, prefix.version
+        "数据框 {}/{count}：名称 {:?}，第二名称 {:?}，架构版本 {}（>51 已由读取器拒绝）",
+        index + 1,
+        prefix.name,
+        prefix.secondary_name,
+        prefix.version
     ));
     match &prefix.spatial_reference {
         Some(sr) => diagnostics.push(match sr {
@@ -262,6 +499,11 @@ fn parse_first_frame(
                 )
             }
         }),
+        None if prefix.spatial_reference_back_reference.is_some() => {
+            if let Some(key) = prefix.spatial_reference_key {
+                diagnostics.push(format!("空间参考：会话内回引键 {key}"));
+            }
+        }
         None => diagnostics
             .push("空间参考：嵌套对象头为 16 零字节空引用标记，该数据框未设置坐标系".to_string()),
     }
@@ -269,23 +511,88 @@ fn parse_first_frame(
         .spatial_reference
         .as_ref()
         .and_then(map_spatial_reference_to_model);
-    let map_crs_key = prefix.spatial_reference_key;
 
-    // 后缀读取：图层列表 → 基本图形层 → MapSurround → WKSEnvelope → 两个
-    // int32 → IEnvelope → 书签循环，到书签循环为止。后缀读取器从 Map 对象体
-    // 起点接收 Reader（内部重读前缀以登记嵌套 PCS 键并定位图层列表起点），
-    // 因此这里从数量之后重建一个 Reader；共享登记表先登记 Map 对象自身的键
-    //（对象头在上方重读时获得）。
-    let map_key = match header {
-        ObjectHeader::Object { key, .. } => key,
-        ObjectHeader::Null => unreachable!("首对象为 Map 类时对象头不是空标记"),
+    // 后缀读取器从对象体起点重读前缀；所有 Map 共用根流会话键表。
+    let mut suffix_reader = Reader::new(maps).reposition_to(body_offset);
+    let suffix = match read_map_suffix_10_1(&mut suffix_reader, max_bytes, table) {
+        Ok(suffix) => suffix,
+        Err(error) if prefix.version < 23 => {
+            let stop_offset = body.position();
+            let remaining = &maps[stop_offset..];
+            diagnostics.push(format!(
+                "Map 架构版本 {} 小于 23（0x17）：旧版后缀未读完（{error}），从 \
+             /Maps:0x{stop_offset:x} 起保留 {} 字节",
+                prefix.version,
+                remaining.len()
+            ));
+            if let remaining_count @ 1.. = count - index - 1 {
+                diagnostics.push(format!(
+                    "其余 {remaining_count} 个数据框对象未解析：当前 Map 后缀边界未知"
+                ));
+            }
+            let unknown_fields = if remaining.is_empty() {
+                Vec::new()
+            } else {
+                vec![UnknownField {
+                    stream: "/Maps".to_string(),
+                    offset: stop_offset as u64,
+                    bytes: remaining.to_vec(),
+                }]
+            };
+            return Ok((
+                DataFrame {
+                    name: prefix.name,
+                    secondary_name: Some(prefix.secondary_name),
+                    children: Vec::new(),
+                    crs: map_crs,
+                    extent: None,
+                    unknown_fields,
+                },
+                None,
+                None,
+            ));
+        }
+        Err(error) => return Err(error),
     };
-    let mut table = RefTable10_1::new();
-    table.register(map_key);
-    let mut suffix_reader = Reader::new(maps);
-    suffix_reader.read_bytes(4)?;
-    read_header_10_1(&mut suffix_reader)?;
-    let suffix = read_map_suffix_10_1(&mut suffix_reader, max_bytes, &mut table)?;
+
+    let (frame, end) = frame_from_body(maps, prefix, &suffix, index, count, diagnostics);
+    Ok((frame, Some(suffix), end))
+}
+
+type NestedMaps = std::collections::HashMap<u32, (Box<(MapPrefix10_1, MapSuffix10_1)>, usize)>;
+
+/// 把已完整消费的内嵌 Map 保留到根对象循环结束，供根列表回引复用。
+fn collect_nested_maps(suffix: &mut MapSuffix10_1, maps: &mut NestedMaps, stream_len: usize) {
+    let Some(slot) = suffix
+        .post_border_tail
+        .persist_collections
+        .as_mut()
+        .and_then(|collections| collections.map_interface.as_mut())
+    else {
+        return;
+    };
+    if let ObjectEntry10_1::NewObject { key, .. } = slot.entry
+        && let Some(mut body) = slot.body.take()
+    {
+        collect_nested_maps(&mut body.1, maps, stream_len);
+        let len = stream_len - body.1.remaining_bytes - slot.offset;
+        maps.insert(key, (body, len));
+    }
+}
+
+fn frame_from_body(
+    maps: &[u8],
+    prefix: MapPrefix10_1,
+    suffix: &MapSuffix10_1,
+    index: i32,
+    count: i32,
+    diagnostics: &mut Vec<String>,
+) -> (DataFrame, Option<usize>) {
+    let map_crs = prefix
+        .spatial_reference
+        .as_ref()
+        .and_then(map_spatial_reference_to_model);
+    let map_crs_key = prefix.spatial_reference_key;
 
     // —— 图层列表诊断、体前缀模型填充与未知体保留 ——
     let list = &suffix.layer_list;
@@ -349,7 +656,13 @@ fn parse_first_frame(
                             prefix.version,
                             prefix.int32_field,
                             prefix.short_field,
-                            prefix.stop.describe()
+                            if prefix.completion().is_some() {
+                                "委派 FeatureLayer 和 FDO 后续字段已完整消费".to_string()
+                            } else if let Some(tail) = &prefix.fdo_tail {
+                                format!("FDO 后续字段在未知内容处停止：{:?}", tail.stop)
+                            } else {
+                                prefix.stop.describe()
+                            }
                         ));
                         feature_layer_successor_note(associated, entry.index, diagnostics);
                         let source = feature_layer_source(associated, entry.index, diagnostics);
@@ -483,13 +796,12 @@ fn parse_first_frame(
                     }
                 }
                 diagnostics.push(format!(
-                    "条目 {}：组图层子图层声明 {} 个，已消费 {} 条，其中 {} 条经类分派解析\
-                     出前缀并填充 children；解析失败的子图层体与尾段保留未知（无组图层样\
-                     本，分派行为无字节佐证）",
+                    "条目 {}：组图层子图层声明 {} 个，已读取 {} 条，其中 {} 条进入中间模型；{}",
                     entry.index + 1,
                     prefix.child_count,
                     prefix.children.len(),
-                    group_children.len()
+                    group_children.len(),
+                    prefix.stop.describe()
                 ));
                 Some(LayerNode::Group(LayerGroup {
                     name: prefix.name.clone(),
@@ -507,6 +819,64 @@ fn parse_first_frame(
                 ));
                 None
             }
+            Some(prefix @ LayerBodyPrefix10_1::ProcessLayer(_)) => body_prefix_node(
+                prefix,
+                entry.index,
+                map_crs_key,
+                map_crs.as_ref(),
+                diagnostics,
+            ),
+            Some(LayerBodyPrefix10_1::Graphics3d(layer)) => {
+                diagnostics.push(format!(
+                    "条目 {}：三维图形层 {:?}，已读取 {} 个元素",
+                    entry.index + 1,
+                    layer.name,
+                    layer.elements.len()
+                ));
+                None
+            }
+            Some(LayerBodyPrefix10_1::RasterLayer(raster)) => {
+                raster_node(raster, entry.index, diagnostics)
+            }
+            Some(LayerBodyPrefix10_1::WcsLayer(layer)) => {
+                if let ObjectEntry10_1::BackReference {
+                    class_id: crate::layers::layer_list::RASTER_LAYER_CLASS_ID,
+                    key,
+                } = layer.raster.entry
+                {
+                    parsed_by_key
+                        .iter()
+                        .find(|(seen, _)| *seen == key)
+                        .map(|(_, layer)| layer.clone())
+                } else {
+                    layer
+                        .raster
+                        .body
+                        .as_deref()
+                        .and_then(|raster| raster_node(raster, entry.index, diagnostics))
+                }
+            }
+            Some(LayerBodyPrefix10_1::ImageServerLayer(layer)) => Some(image_server_layer_node(
+                &layer.prefix,
+                entry.index,
+                diagnostics,
+            )),
+            Some(
+                LayerBodyPrefix10_1::BasemapLayer(_)
+                | LayerBodyPrefix10_1::TiledLayer(_)
+                | LayerBodyPrefix10_1::CadLayer(_),
+            ) => None,
+            Some(
+                LayerBodyPrefix10_1::CadAnnotationLayer(_)
+                | LayerBodyPrefix10_1::CoverageAnnotationLayer(_),
+            ) => None,
+            Some(prefix @ LayerBodyPrefix10_1::CadFeatureLayer(_)) => body_prefix_node(
+                prefix,
+                entry.index,
+                map_crs_key,
+                map_crs.as_ref(),
+                diagnostics,
+            ),
             None => None,
         };
         // 回引条目：键命中先前已解析条目时复用同对象节点（原生同一图层对象
@@ -523,6 +893,11 @@ fn parse_first_frame(
             }
         }
         if let Some(node) = node {
+            if let Some(LayerBodyPrefix10_1::WcsLayer(wcs)) = &entry.parsed
+                && let ObjectEntry10_1::NewObject { key, .. } = wcs.raster.entry
+            {
+                parsed_by_key.push((key, node.clone()));
+            }
             if let LayerEntryObject::Entry(ObjectEntry10_1::NewObject { key, .. }) = &entry.object {
                 parsed_by_key.push((*key, node.clone()));
             }
@@ -569,8 +944,7 @@ fn parse_first_frame(
     if let Some(parsed) = &suffix.base_graphics_layer_parsed {
         diagnostics.push(format!(
             "基本图形层体前缀（CompositeGraphicsLayer）：名称 {:?}，元素组计数 {}（已消费 \
-             {} 组），子图层计数 {}（已消费 {} 条）；读取器在其停止点（{}）处结束，\
-             体剩余保留为未知尾部",
+             {} 组），子图层计数 {}（已消费 {} 条）；{}",
             parsed.name,
             parsed.group_count,
             parsed.element_groups.len(),
@@ -581,11 +955,19 @@ fn parse_first_frame(
     }
     if let Some(surround_count) = suffix.map_surround_count {
         diagnostics.push(format!(
-            "MapSurround 计数 {surround_count}（地图装饰物集合候选，元素 coclass 语义\
-             开放，样本计数 0 未经非空实例验证）；已消费 {} 个条目",
+            "MapSurround 计数 {surround_count}（地图装饰物集合）；已消费 {} 个条目",
             suffix.map_surrounds.len()
         ));
         push_slot_diagnostics(&suffix.map_surrounds, "MapSurround 条目", diagnostics);
+        for (index, parsed) in suffix.map_surround_parsed.iter().enumerate() {
+            if let Some(MapSurroundElement10_1::Legend(legend)) = parsed {
+                diagnostics.push(format!(
+                    "MapSurround Legend 条目 {}：主体版本 {}",
+                    index + 1,
+                    legend.version
+                ));
+            }
+        }
     }
     if let Some(envelope) = &suffix.envelope_object {
         diagnostics.push(format!(
@@ -633,11 +1015,198 @@ fn parse_first_frame(
     }
     if let Some(bookmark_count) = suffix.bookmark_count {
         diagnostics.push(format!(
-            "书签计数 {bookmark_count}（空间书签集合候选，样本计数 0 未经非空实例\
-             验证）；已消费 {} 个条目",
+            "书签计数 {bookmark_count}（空间书签集合）；已消费 {} 个条目",
             suffix.bookmarks.len()
         ));
         push_slot_diagnostics(&suffix.bookmarks, "书签条目", diagnostics);
+    }
+    if let Some(post) = suffix.post_bookmark {
+        diagnostics.push(format!(
+            "书签后属性（offset 0x{:x}）：VerboseEvents(+0x19c)={}，\
+             ReferenceScale(+0x200)={}，UseSymbolLevels(+0x264)={}，{}计数 {}，首个 short=0x{:04x}",
+            post.offset,
+            post.short_19c,
+            post.double_200,
+            post.short_264,
+            if prefix.version < 11 {
+                "旧表 IName"
+            } else {
+                "独立表"
+            },
+            post.standalone_table_count,
+            post.leading_short,
+        ));
+    }
+
+    if !suffix.legacy_table_names.is_empty() {
+        diagnostics.push(format!(
+            "已读旧表 IName 条目 {} 个",
+            suffix.legacy_table_names.len()
+        ));
+    }
+
+    for (index, (slot, body)) in suffix.standalone_tables.iter().enumerate() {
+        diagnostics.push(format!(
+            "独立表 {}（offset 0x{:x}）：{}",
+            index + 1,
+            slot.offset,
+            slot.describe(),
+        ));
+        if let Some(body) = body {
+            diagnostics.push(format!("独立表体版本 {}", body.version));
+        }
+    }
+
+    if let Some(illumination) = suffix.illumination {
+        diagnostics.push(format!(
+            "IlluminationProps 槽位（offset 0x{:x}）：{}",
+            illumination.object.offset,
+            illumination.object.describe(),
+        ));
+    }
+    if let Some((offset, values)) = suffix.legacy_illumination {
+        diagnostics.push(format!(
+            "内联照明（offset 0x{offset:x}，double 位）：{values:x?}"
+        ));
+    }
+    if let Some(fields) = suffix.legacy_illumination_fields {
+        diagnostics.push(format!("早期照明后字段（存盘值）：{fields:x?}"));
+    }
+    if let Some(post) = suffix.post_illumination {
+        diagnostics.push(format!(
+            "照明后定长字段（offset 0x{:x}，存盘值）：ConserveMemory(+0x1a0)=0x{:04x}，\
+             临时值=0x{:04x}，OutputBandSize(+0x1b0)=0x{:08x}，\
+             DelayBackgroundDraw(+0x1ac)=0x{:04x}，Expanded(+0x268)=0x{:04x}",
+            post.offset,
+            post.short_1a0,
+            post.discarded_short,
+            post.int_1b0,
+            post.short_1ac,
+            post.short_268,
+        ));
+    }
+    if let Some((geometry, _)) = &suffix.post_illumination_geometry {
+        diagnostics.push(format!(
+            "照明后 IGeometry 槽位（offset 0x{:x}）：{}",
+            geometry.offset,
+            geometry.describe(),
+        ));
+    }
+    if let Some((offset, border)) = &suffix.post_illumination_border {
+        diagnostics.push(format!(
+            "照明后 IBorder 槽位（offset 0x{:x}）：{:?}",
+            offset, border,
+        ));
+    }
+
+    if suffix.post_border_tail.short_308.is_some() {
+        let tail = &suffix.post_border_tail;
+        diagnostics.push(format!(
+            "IBorder 后版本块：short={:?}、{:?}、{:?}、{:?}，double 位={:?}；\
+             两个 int32={:?}、{:?}，临时 short={:?}、double 位={:?}；\
+             坐标变换计数={:?}，完整对象槽 {} 条",
+            tail.short_308,
+            tail.short_310,
+            tail.short_318,
+            tail.short_31a,
+            tail.double_bits,
+            tail.int_1a4,
+            tail.int_1a8,
+            tail.temporary_short,
+            tail.temporary_double_bits,
+            tail.transformation_count,
+            tail.transformations
+                .iter()
+                .filter(|item| item.object.is_some())
+                .count()
+        ));
+        let (mut forward, mut reverse, mut unknown) = (0, 0, 0);
+        for item in &tail.transformations {
+            match item.direction_on_disk() {
+                Some(MapTransformationDirection10_1::Forward) => forward += 1,
+                Some(MapTransformationDirection10_1::Reverse) => reverse += 1,
+                Some(MapTransformationDirection10_1::Unknown(_)) => unknown += 1,
+                None => {}
+            }
+        }
+        if forward + reverse + unknown > 0 {
+            diagnostics.push(format!(
+                "坐标变换存盘方向：正向 {forward} 条、反向 {reverse} 条、未知 {unknown} 条"
+            ));
+        }
+    }
+
+    if let Some(value) = suffix.post_border_tail.post_transform_double_bits {
+        let tail = &suffix.post_border_tail;
+        diagnostics.push(format!(
+            "变换循环后：double 位={value:?}，short={:?}，背景槽={:?}，后续空对象槽={:?}",
+            tail.post_transform_short,
+            tail.post_transform_background,
+            tail.post_transform_null_object
+        ));
+    }
+
+    if let Some((slot, body)) = &suffix.post_border_tail.post_transform_overposter {
+        diagnostics.push(format!(
+            "BasicOverposterProperties（offset 0x{:x}）：{}，版本 {}，颜色槽 {:?}",
+            slot.offset,
+            slot.describe(),
+            body.version,
+            body.color
+        ));
+    }
+
+    let tail = &suffix.post_border_tail;
+    if tail.short_32a.is_some() {
+        diagnostics.push(format!(
+            "后续版本字段：short={:?}，double 位={:?}，short={:?}；IEnvelope 槽={:?}，double 位={:?}、{:?}，int32={:?}",
+            tail.short_32a, tail.double_320_bits, tail.short_328,
+            tail.scale_envelopes, tail.scale_double_2b8_bits, tail.scale_double_2d8_bits, tail.scale_ints
+        ));
+    }
+    if tail.masking_version.is_some() {
+        diagnostics.push(format!(
+            "Map LayerMasking：版本={:?}，计数={:?}，已读条目={:?}，尾 short={:?}",
+            tail.masking_version,
+            tail.masking_count,
+            tail.masking_entries.as_ref().map(Vec::len),
+            tail.masking_empty_short
+        ));
+    }
+
+    if tail.post_masking.is_some() || !tail.layer_masking.is_empty() {
+        diagnostics.push(format!(
+            "Map 逐图层遮罩循环：已读 {} 条记录",
+            tail.layer_masking.len()
+        ));
+    }
+
+    if let Some(fields) = &tail.post_masking {
+        diagnostics.push(format!(
+            "逐图层遮罩后的 IsFramed 原始位={:?}，+0x398 字符串偏移={:?}，+0x3a0 short={:?}，+0x15d 字节={:?}",
+            fields.is_framed_bits,
+            fields.string_398.as_ref().map(|(offset, _)| offset),
+            fields.short_3a0,
+            fields.byte_15d,
+        ));
+    }
+
+    if let Some(collections) = &tail.persist_collections {
+        diagnostics.push(format!(
+            "Map 版本 33 集合：声明 {}，已读 {}，后续 LONG={:?}，停止={:?}",
+            collections.count,
+            collections.collection.len(),
+            collections.long_value,
+            collections.stop
+        ));
+    }
+
+    if let Some(late) = &tail.late_tail {
+        let stop = late.stop.as_deref().unwrap_or("已消费至对象终点");
+        diagnostics.push(format!(
+            "Map 版本 34 起的字段：已读 {} 项；{stop}",
+            late.fields.len()
+        ));
     }
 
     // —— 显示范围（WKSEnvelope，到达时才写入模型）——
@@ -665,25 +1234,21 @@ fn parse_first_frame(
     }
 
     // —— 停止点与尾部未知区 ——
-    let stop_offset = suffix_reader.position();
-    diagnostics.push(format!(
-        "后缀读取停止：{}；其后 {} 字节保留为数据框未知尾部（流内偏移 0x{stop_offset:x} \
-         起），不解释",
-        suffix.stop.describe(),
-        suffix.remaining_bytes
-    ));
-    if suffix.remaining_bytes > 0 {
-        frame_unknown.push(UnknownField {
-            stream: "/Maps".to_string(),
-            offset: stop_offset as u64,
-            bytes: maps[stop_offset..].to_vec(),
-        });
-    }
-    if count > 1 {
+    let stop_offset = maps.len() - suffix.remaining_bytes;
+    let complete = suffix.stop == crate::maps::map_object::MapSuffixStop::Complete;
+    if complete {
+        diagnostics.push(format!("Map 对象体完整消费至 /Maps:0x{stop_offset:x}"));
+    } else {
         diagnostics.push(format!(
-            "其余 {} 个数据框对象未解析：对象循环边界未闭合，对象体无外部长度字段，不跳过未知对象",
-            count - 1
+            "后缀读取停止：{}；其后 {} 字节保留为数据框未知尾部（流内偏移 0x{stop_offset:x} 起），不解释",
+            suffix.stop.describe(), suffix.remaining_bytes
         ));
+        preserve_maps_tail(maps, stop_offset, &mut frame_unknown);
+        if let remaining_count @ 1.. = count - index - 1 {
+            diagnostics.push(format!(
+                "其余 {remaining_count} 个数据框对象未解析：对象循环边界未闭合，对象体无外部长度字段，不跳过未知对象"
+            ));
+        }
     }
     if children.is_empty() {
         diagnostics.push(
@@ -708,7 +1273,7 @@ fn parse_first_frame(
         extent,
         unknown_fields: frame_unknown,
     };
-    Ok((frame, Some(suffix.layer_list.clone())))
+    (frame, complete.then_some(stop_offset))
 }
 
 /// VARIANT_BOOL 位模式 → 模型布尔值；非规范位模式按非零=真处理并返回说明。
@@ -758,7 +1323,7 @@ fn map_spatial_reference_to_model(
     }
 }
 
-/// 只把 FeatureLayer 已确认的 +0x1f4 Envelope 槽坐标系接入图层模型。
+/// 用 FeatureLayer 数据集范围缓存中的空间参考作为已序列化的图层 CRS 线索。
 fn feature_layer_crs(
     layer: &crate::layers::feature_layer::FeatureLayerPrefix10_1,
     map_crs_key: Option<u32>,
@@ -768,7 +1333,10 @@ fn feature_layer_crs(
 ) -> Option<CoordinateSystem> {
     use crate::layers::annotate_props::EnvelopeSlot10_1;
 
-    let envelope = layer.successor.as_ref().and_then(|s| s.envelope_2.as_ref());
+    let envelope = layer
+        .successor
+        .as_ref()
+        .and_then(|s| s.cached_dataset_extent());
     let reference = match envelope {
         Some(EnvelopeSlot10_1::Envelope(body)) => body.spatial_reference.as_ref(),
         Some(EnvelopeSlot10_1::BackReference { key, .. }) => {
@@ -863,6 +1431,9 @@ fn feature_layer_successor_note(
             crate::layers::annotate_props::ExpressionEngineSlot10_1::VbscriptEngine(engine) => {
                 format!("AnnotationVBScriptEngine（键 {}）", engine.key)
             }
+            crate::layers::annotate_props::ExpressionEngineSlot10_1::OtherEngine(engine) => {
+                format!("{}（键 {}）", engine.kind.class_name(), engine.body.key)
+            }
             crate::layers::annotate_props::ExpressionEngineSlot10_1::BackReference {
                 key, ..
             } => {
@@ -890,8 +1461,7 @@ fn feature_layer_successor_note(
     annotate_chain_note(successor, entry_index, diagnostics);
 }
 
-/// 标注环诊断：ALPC 槽为已解析集合时逐条列出 LELP 表达式/类名与 TextSymbol
-/// 体形态；均为已确认字段，业务语义不解释。
+/// 标注环诊断：逐条列出已读到的标注类 ID、名称、表达式和 TextSymbol 信息。
 fn annotate_chain_note(
     successor: &crate::layers::feature_layer_tail::FeatureLayerSuccessor10_1,
     entry_index: usize,
@@ -931,15 +1501,20 @@ fn annotate_chain_note(
             Some(reason) => format!("；LELP 体内停止：{reason:?}"),
             None => String::new(),
         };
+        let annotation_class_id_note = lelp
+            .annotation_class_id
+            .map(|id| format!("（标注类 ID {id}）"))
+            .unwrap_or_default();
         diagnostics.push(format!(
             "条目 {}：标注属性集合（键 {}）条目 LELP（键 {}，版本 {}）：表达式 {:?}、\
-             标注类名 {:?}；{}{}；条目键 {}",
+             标注类名 {:?}{}；{}{}；条目键 {}",
             entry_index + 1,
             alpc.key,
             lelp.key,
             lelp.version,
             lelp.expression,
             lelp.name,
+            annotation_class_id_note,
             text_symbol_note,
             lelp_stop_note,
             match entry.entry_key {
@@ -959,6 +1534,15 @@ fn feature_layer_source(
 ) -> Option<DataSource> {
     match &prefix.data_source {
         DataSource10_1::FeatureClassName(fcn) => {
+            if let Some(coverage) = fcn.coverage_wrapper {
+                diagnostics.push(format!(
+                    "条目 {}：数据源 CoverageFeatureClassName（键 {}，版本 {}）",
+                    entry_index + 1,
+                    fcn.key,
+                    coverage.version
+                ));
+                return None;
+            }
             let (path, workspace_note) = match &fcn.nested {
                 FeatureClassNameNested10_1::WorkspaceName(WorkspaceNameEntry10_1::NewObject(
                     ws,
@@ -986,6 +1570,41 @@ fn feature_layer_source(
                 FeatureClassNameNested10_1::WorkspaceName(_) => {
                     (None, Some("工作空间槽为空标记/回引，无路径".to_string()))
                 }
+                FeatureClassNameNested10_1::DatasetName(DatasetNameEntry10_1::NewObject(body)) => {
+                    use crate::objects::dataset_name::WorkspaceNameSlot10_1;
+                    use crate::objects::dataset_name_more::DatasetNameMoreBody10_1;
+
+                    if let DatasetNameMoreBody10_1::FeatureDataset(dataset) = body.as_ref() {
+                        let detail = match &dataset.workspace {
+                            WorkspaceNameSlot10_1::WorkspaceName(ws) => match &ws.stop {
+                                Some(stop) => {
+                                    format!("工作空间键 {}，路径已读，后续停止：{stop:?}", ws.key)
+                                }
+                                None => format!("工作空间键 {}，路径已读", ws.key),
+                            },
+                            WorkspaceNameSlot10_1::Null => "工作空间槽为空".to_string(),
+                            WorkspaceNameSlot10_1::BackReference { key, .. } => {
+                                format!("工作空间槽回引键 {key}，当前条目无路径体")
+                            }
+                            WorkspaceNameSlot10_1::Unsupported { class_id, key } => format!(
+                                "工作空间槽类 {}（键 {key}）未解析",
+                                crate::layers::layer_list::class_id_hex(class_id),
+                            ),
+                        };
+                        (
+                            dataset.workspace_path().map(str::to_owned),
+                            Some(format!(
+                                "FeatureDatasetName（键 {}）：{detail}",
+                                dataset.key
+                            )),
+                        )
+                    } else {
+                        (
+                            None,
+                            Some("IDatasetName 当前类未映射工作空间路径".to_string()),
+                        )
+                    }
+                }
                 FeatureClassNameNested10_1::DatasetName(_) => (
                     None,
                     Some("选择子 !=0 的 IDatasetName 分支：槽位保留未知".to_string()),
@@ -1012,6 +1631,33 @@ fn feature_layer_source(
                 connection: Some(fcn.name.clone()),
                 unknown_fields: Vec::new(),
             })
+        }
+        DataSource10_1::NetCdfFeatureClassName(body) => {
+            diagnostics.push(format!(
+                "条目 {}：数据源 NetCDFFeatureClassName（键 {}，版本 {}）",
+                entry_index + 1,
+                body.key,
+                body.version
+            ));
+            None
+        }
+        DataSource10_1::XyEventSourceName(body) => {
+            diagnostics.push(format!(
+                "条目 {}：数据源 XYEventSourceName（键 {}，版本 {}）",
+                entry_index + 1,
+                body.key,
+                body.version
+            ));
+            None
+        }
+        DataSource10_1::RouteEventSourceName(body) => {
+            diagnostics.push(format!(
+                "条目 {}：数据源 RouteEventSourceName（键 {}，版本 {}）",
+                entry_index + 1,
+                body.key,
+                body.version
+            ));
+            None
         }
         DataSource10_1::Null => None,
         DataSource10_1::BackReference { key, .. } => {
@@ -1072,7 +1718,12 @@ fn body_prefix_node(
             }
             _ => None,
         },
-        LayerBodyPrefix10_1::GroupLayer(group) => {
+        LayerBodyPrefix10_1::GroupLayer(_) | LayerBodyPrefix10_1::ProcessLayer(_) => {
+            let group = match prefix {
+                LayerBodyPrefix10_1::GroupLayer(group) => group.as_ref(),
+                LayerBodyPrefix10_1::ProcessLayer(body) => &body.group,
+                _ => unreachable!(),
+            };
             let (visible, note) = match group.visibility {
                 Some(raw) => variant_bool_to_model(raw, "可见性"),
                 None => (true, None),
@@ -1113,6 +1764,68 @@ fn body_prefix_node(
                 unknown_fields: Vec::new(),
             }))
         }
+        LayerBodyPrefix10_1::RasterLayer(raster) => raster_node(raster, entry_index, diagnostics),
+        LayerBodyPrefix10_1::WcsLayer(layer) => layer
+            .raster
+            .body
+            .as_deref()
+            .and_then(|raster| raster_node(raster, entry_index, diagnostics)),
+        LayerBodyPrefix10_1::ImageServerLayer(layer) => Some(image_server_layer_node(
+            &layer.prefix,
+            entry_index,
+            diagnostics,
+        )),
+        LayerBodyPrefix10_1::BasemapLayer(_) => None,
+        LayerBodyPrefix10_1::CadAnnotationLayer(_)
+        | LayerBodyPrefix10_1::CoverageAnnotationLayer(_) => {
+            diagnostics.push(format!(
+                "条目 {}：已读取注记图层 {:?}",
+                entry_index + 1,
+                prefix.layer_name()
+            ));
+            None
+        }
+        LayerBodyPrefix10_1::CadLayer(layer) => {
+            diagnostics.push(format!(
+                "条目 {}：已读取 CAD 绘图图层 {:?}",
+                entry_index + 1,
+                layer.name
+            ));
+            None
+        }
+        LayerBodyPrefix10_1::CadFeatureLayer(layer) => {
+            let base = layer.feature.as_ref()?;
+            let (visible, note) = variant_bool_to_model(base.visibility_raw, "可见性");
+            if let Some(note) = note {
+                diagnostics.push(note);
+            }
+            let crs = feature_layer_crs(base, map_crs_key, map_crs, entry_index, diagnostics);
+            Some(LayerNode::Layer(Layer {
+                name: base.name.clone(),
+                visible,
+                source: None,
+                crs,
+                extent: None,
+                unknown_fields: Vec::new(),
+            }))
+        }
+        LayerBodyPrefix10_1::TiledLayer(layer) => {
+            diagnostics.push(format!(
+                "条目 {}：已读取瓦片图层 {:?}",
+                entry_index + 1,
+                layer.name()
+            ));
+            None
+        }
+        LayerBodyPrefix10_1::Graphics3d(layer) => {
+            diagnostics.push(format!(
+                "条目 {}：三维图形层 {:?}，已读取 {} 个元素",
+                entry_index + 1,
+                layer.name,
+                layer.elements.len()
+            ));
+            None
+        }
         LayerBodyPrefix10_1::CompositeGraphicsLayer(cgl) => {
             diagnostics.push(format!(
                 "条目 {}：CompositeGraphicsLayer（名称 {:?}）为图形层，中间模型没有对应\
@@ -1123,6 +1836,46 @@ fn body_prefix_node(
             None
         }
     }
+}
+
+/// RasterLayer 的名称和可见性均经 10.1 ILayer 虚表和 Load 的完整对象偏移对位。
+fn image_server_layer_node(
+    prefix: &crate::layers::image_server_layer::ImageServerLayerPrefix10_1,
+    entry_index: usize,
+    diagnostics: &mut Vec<String>,
+) -> LayerNode {
+    let (visible, note) = variant_bool_to_model(prefix.visible_raw as u16, "可见性");
+    if let Some(note) = note {
+        diagnostics.push(format!("条目 {}：{note}", entry_index + 1));
+    }
+    LayerNode::Layer(Layer {
+        name: prefix.name.clone(),
+        visible,
+        source: None,
+        crs: None,
+        extent: None,
+        unknown_fields: Vec::new(),
+    })
+}
+
+fn raster_node(
+    prefix: &crate::layers::raster_layer::RasterLayerPrefix10_1,
+    entry_index: usize,
+    diagnostics: &mut Vec<String>,
+) -> Option<LayerNode> {
+    let continuation = prefix.continuation.as_ref()?;
+    let (visible, note) = variant_bool_to_model(continuation.fixed_shorts[0], "可见性");
+    if let Some(note) = note {
+        diagnostics.push(format!("条目 {}：{note}", entry_index + 1));
+    }
+    Some(LayerNode::Layer(Layer {
+        name: prefix.first_string.clone(),
+        visible,
+        source: None,
+        crs: None,
+        extent: None,
+        unknown_fields: Vec::new(),
+    }))
 }
 
 /// 输出后缀对象槽位（MapSurround / 书签条目）的诊断行。
@@ -1221,6 +1974,71 @@ mod tests {
         bytes.extend(9_i32.to_le_bytes());
         bytes.extend([0_u8; 16]); // IEnvelope：空标记
         bytes.extend(0_i32.to_le_bytes()); // 书签计数（样本 0）
+        bytes
+    }
+
+    /// 可闭合 Legend 对象体，用于核对解析诊断直连流内主体版本。
+    fn suffix_chain_with_legend(legend_version: u16) -> Vec<u8> {
+        let mut bytes = 0_i32.to_le_bytes().to_vec(); // 图层列表计数
+        bytes.extend((-1_i32).to_le_bytes()); // 活动图层索引
+        bytes.extend([0_u8; 16]); // 基本图形层空标记
+        bytes.extend(1_i32.to_le_bytes()); // 一个 MapSurround
+        bytes.extend(crate::maps::map_surround::LEGEND_CLASS_ID);
+        bytes.extend(0x2b_u32.to_le_bytes()); // Legend 对象键
+
+        bytes.extend(legend_version.to_le_bytes());
+        bytes.extend(3_u16.to_le_bytes()); // 共同前缀版本
+        bytes.extend(encoded("图例"));
+        bytes.extend([0_u8; 16]); // 关联地图空槽
+        bytes.extend(0_u16.to_le_bytes()); // 共同前缀 short
+        bytes.extend([0_u8; 32]); // 共同前缀原始块
+        bytes.extend([0_u8; 16]); // LegendFormat 空槽
+        bytes.extend(encoded("标题"));
+        if legend_version == 1 {
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend(2.0_f64.to_le_bytes());
+        }
+        bytes.extend([0_u16.to_le_bytes(); 3].concat()); // 三个 short
+        bytes.extend(0xffff_u16.to_le_bytes()); // 集合前 short
+        bytes.extend(0_i32.to_le_bytes()); // LegendItem 计数
+        if legend_version >= 3 {
+            bytes.extend(0_u16.to_le_bytes());
+        }
+        if legend_version >= 4 {
+            bytes.extend(0_u16.to_le_bytes());
+        }
+        if legend_version >= 5 {
+            bytes.extend([0_u16.to_le_bytes(); 3].concat());
+            bytes.extend(0.0_f64.to_le_bytes());
+        }
+
+        for value in [0.0_f64; 4] {
+            bytes.extend(value.to_le_bytes()); // WKSEnvelope
+        }
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend([0_u8; 16]); // IEnvelope 空槽
+        bytes.extend(0_i32.to_le_bytes()); // 书签计数
+        bytes
+    }
+
+    fn suffix_chain_with_aoi_bookmark() -> Vec<u8> {
+        let mut bytes = 0_i32.to_le_bytes().to_vec(); // 图层列表计数
+        bytes.extend((-1_i32).to_le_bytes()); // 活动图层索引
+        bytes.extend([0_u8; 16]); // 基本图形层空标记
+        bytes.extend(0_i32.to_le_bytes()); // MapSurround 计数
+        for value in [0.0_f64; 4] {
+            bytes.extend(value.to_le_bytes()); // WKSEnvelope
+        }
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend([0_u8; 16]); // IEnvelope 空槽
+        bytes.extend(1_i32.to_le_bytes()); // 一个 AOIBookmark
+        bytes.extend(crate::maps::map_surround::AOI_BOOKMARK_CLASS_ID);
+        bytes.extend(0x2b_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes()); // AOIBookmark 版本
+        bytes.extend([0_u8; 16]); // 位置 Envelope 空槽
+        bytes.extend(encoded("样例书签"));
         bytes
     }
 
@@ -1413,6 +2231,24 @@ mod tests {
         std::io::Read::read_to_end(&mut document.open_stream("/Maps").unwrap(), &mut bytes)
             .unwrap();
         let report = parse_maps_10_1(&bytes).unwrap();
+        let list = report.layer_list.as_ref().expect("应解析图层列表");
+        assert_eq!(list.entries.len(), 6, "FDO 完整消费后应继续读取后续图层");
+        assert_eq!(list.entries[1].offset, 0x2d22);
+        assert_eq!(list.active_index, Some(-1));
+        let Some(LayerBodyPrefix10_1::FdoGraphicsLayer(fdo)) = &list.entries[0].parsed else {
+            panic!("首个图层应为已解析的 FDO 对象");
+        };
+        assert!(fdo.completion().is_some());
+        assert_eq!(
+            fdo.fdo_tail
+                .as_ref()
+                .unwrap()
+                .sublayers
+                .as_ref()
+                .unwrap()
+                .len(),
+            1
+        );
         let frame = &report.map.frames[0];
         let LayerNode::Layer(layer) = &frame.children[0] else {
             panic!("参考样本首节点应为 FDO 关联要素图层");
@@ -1420,6 +2256,66 @@ mod tests {
         let crs = layer.crs.as_ref().expect("已解析 Envelope 应提供图层 CRS");
         assert!(!crs.definition.is_empty());
         assert!(crs.projected.is_some());
+        let model_rasters = &frame.children[frame.children.len() - 2..];
+        for ((index, expected_visible), model_node) in
+            [(4, false), (5, true)].into_iter().zip(model_rasters)
+        {
+            let Some(LayerBodyPrefix10_1::RasterLayer(raster)) = &list.entries[index].parsed else {
+                panic!("参考样本应读取栅格图层前缀");
+            };
+            let LayerNode::Layer(node) = model_node else {
+                panic!("栅格应成为叶节点");
+            };
+            assert!(!node.name.is_empty());
+            assert_eq!(node.name, raster.first_string);
+            assert_eq!(node.visible, expected_visible);
+            let tail = raster.tail.as_ref().expect("参考样本栅格图层应读到体末尾");
+            assert_eq!(list.entries[index].body.unwrap().len, 0);
+            assert_eq!(tail.raster_io.as_ref().unwrap().shorts_35_to_37, [0, 0, 0]);
+            assert!(f64::from_bits(tail.wks_bits.unwrap()[0]).is_nan());
+            let time = tail.time.as_ref().unwrap();
+            assert_eq!(
+                (
+                    time.data.version,
+                    time.display.version,
+                    time.dimension.version
+                ),
+                (2, 1, 1)
+            );
+            assert_eq!((time.display.int_a, time.display.int_b), (4, 8));
+        }
+        let Some(LayerBodyPrefix10_1::RasterLayer(raster)) = &list.entries[5].parsed else {
+            unreachable!();
+        };
+        use crate::layers::raster_dataset_name::RasterDatasetNameEntryBody10_1;
+        let Some(RasterDatasetNameEntryBody10_1::Dataset(name)) = &raster.names[0].body else {
+            panic!("普通栅格名称体应已消费");
+        };
+        assert_eq!(name.key, 1545);
+        assert!(name.stop.is_none());
+        use crate::layers::raster_renderer::RasterRendererPrefix10_1::{Colormap, Rgb};
+        use crate::layers::raster_renderer::{PansharpeningSlot10_1, RasterHistogramSlot10_1};
+        assert!(matches!(
+            raster.renderer.as_ref().and_then(|slot| slot.body.as_ref()),
+            Some(Rgb { version: 9, bands: [0, 1, 2], tail: Some(tail), stop: None, .. })
+                if tail.double_arrays.len() == 4 && tail.shared.version == 9
+                    && tail.pansharpening == Some(PansharpeningSlot10_1::Null)
+                    && tail.histograms.iter().all(|slot| matches!(slot,
+                        Some(RasterHistogramSlot10_1::Histogram(histogram))
+                            if histogram.bins.len() == 256
+                                && histogram.additional_bins.as_ref().is_some_and(|bins| bins.len() == 4)
+                    ))
+        ));
+        assert_eq!(list.entries[5].body.unwrap().offset, 0x16fb6);
+        let Some(LayerBodyPrefix10_1::RasterLayer(raster)) = &list.entries[4].parsed else {
+            unreachable!();
+        };
+        assert!(matches!(
+            raster.renderer.as_ref().and_then(|slot| slot.body.as_ref()),
+            Some(Colormap { version: 3, palette_values, tail: Some(tail), stop: None, .. })
+                if palette_values.iter().copied().eq(0..256) && tail.shared.version == 9
+        ));
+        assert_eq!(list.entries[4].body.unwrap().offset, 0x145a3);
     }
 
     #[test]
@@ -1560,8 +2456,8 @@ mod tests {
     fn suffix_parses_cgl_base_graphics_prefix_before_stopping() {
         // 基本图形层为合法 CompositeGraphicsLayer 前缀体：版本 6、元素组计数 0、
         // 名称、short ×3、double ×2、int32 ×3、嵌套空标记、版本 >1 的
-        // double+int32、子图层计数 0 → 读取器停在未展开尾段。该槽位对象体无
-        // 外部长度，后缀仍在槽位停止，但体前缀进入诊断。
+        // double+int32、子图层计数 0，然后尾段遇未知新对象。该槽位对象体无
+        // 外部长度，后缀保留未知头及其后数据，但已读部分进入诊断。
         let mut cgl_body = (6_u16).to_le_bytes().to_vec();
         cgl_body.extend(0_i32.to_le_bytes()); // 元素组计数 0
         cgl_body.extend(encoded("G")); // 名称
@@ -1579,12 +2475,14 @@ mod tests {
         cgl_body.extend(0_f64.to_le_bytes()); // 版本 >1：double
         cgl_body.extend(0_i32.to_le_bytes()); // 版本 >1：int32
         cgl_body.extend(0_i32.to_le_bytes()); // 子图层计数 0
+        cgl_body.extend(1_u32.to_le_bytes()); // 循环后 int32
+        let unknown_entry = [0x77; 20]; // 未知类标识 + 未登记对象键
         let mut suffix = 0_i32.to_le_bytes().to_vec();
         suffix.extend((-1_i32).to_le_bytes());
         suffix.extend(crate::layers::layer_list::COMPOSITE_GRAPHICS_LAYER_CLASS_ID);
         suffix.extend(1553_u32.to_le_bytes());
         suffix.extend(&cgl_body);
-        suffix.extend([0x77; 4]); // CGL 未展开尾段（后缀停止点之后的未知字节）
+        suffix.extend(unknown_entry);
         let mut body = frame_body("框", "", "PROJCS[\"X\"]");
         body.extend(&suffix);
         let stream = maps_stream(1, &body, &[]);
@@ -1598,9 +2496,53 @@ mod tests {
         );
         // MapSurround 计数仍未读取（槽位体无外部长度，后缀停止）。
         assert_eq!(report.map.frames[0].extent, None);
-        // 未知尾部 = CGL 体的未展开尾段（读取器停止点之后的字节）。
+        // 未知尾部从新对象头起保留。
         let unknown = &report.map.frames[0].unknown_fields[0];
-        assert_eq!(unknown.bytes, vec![0x77; 4]);
+        assert_eq!(unknown.bytes, unknown_entry);
+    }
+
+    #[test]
+    fn feature_dataset_workspace_path_reaches_the_layer_source() {
+        use crate::layers::feature_layer::{
+            FEATURE_CLASS_NAME_CLASS_ID, WORKSPACE_NAME_CLASS_ID, read_feature_layer_prefix_10_1,
+        };
+        use crate::objects::dataset_name::FEATURE_DATASET_NAME_CLASS_ID;
+
+        let mut body = 34_u16.to_le_bytes().to_vec();
+        body.extend(encoded("道路层"));
+        body.extend(encoded(""));
+        body.extend([0; 6]); // 可见性等三个 short
+        body.extend(FEATURE_CLASS_NAME_CLASS_ID);
+        body.extend(10_u32.to_le_bytes());
+        body.extend(2_u16.to_le_bytes());
+        for value in ["道路", "", "要素类", "交通"] {
+            body.extend(encoded(value));
+        }
+        body.extend([0; 8]); // 两个 int32
+        body.extend(1_u16.to_le_bytes()); // 选择 IDatasetName
+        body.extend(FEATURE_DATASET_NAME_CLASS_ID);
+        body.extend(11_u32.to_le_bytes());
+        body.extend(1_u16.to_le_bytes());
+        for value in ["交通", "", "要素数据集", ""] {
+            body.extend(encoded(value));
+        }
+        body.push(0);
+        body.extend(WORKSPACE_NAME_CLASS_ID);
+        body.extend(12_u32.to_le_bytes());
+        body.extend(1_u16.to_le_bytes());
+        for value in ["..\\data.gdb", "", "File Geodatabase"] {
+            body.extend(encoded(value));
+        }
+        body.extend([0; 16 + 1 + 4]); // 空 PropertySet、工厂标志 0、尾 int32
+        body.extend(0_u16.to_le_bytes()); // 不含 TopologyName
+        body.extend([0xa5; 20]); // 未知渲染器，读取器在该槽停止
+
+        let mut reader = Reader::new(&body);
+        let prefix =
+            read_feature_layer_prefix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+        let source = feature_layer_source(&prefix, 0, &mut Vec::new()).unwrap();
+        assert_eq!(source.path.as_deref(), Some("..\\data.gdb"));
+        assert_eq!(source.connection.as_deref(), Some("道路"));
     }
 
     #[test]
@@ -1751,8 +2693,8 @@ mod tests {
 
         assert_eq!(report.map.frames, []);
         assert_eq!(report.map.unknown_fields.len(), 1);
-        assert_eq!(report.map.unknown_fields[0].offset, 24);
-        assert_eq!(report.map.unknown_fields[0].bytes, [0x11, 0x22]);
+        assert_eq!(report.map.unknown_fields[0].offset, 20);
+        assert_eq!(report.map.unknown_fields[0].bytes, [0, 0, 0, 0, 0x11, 0x22]);
         assert!(
             report
                 .diagnostics
@@ -1800,6 +2742,77 @@ mod tests {
                 .iter()
                 .any(|note| note.contains("未设置坐标系"))
         );
+    }
+
+    #[test]
+    fn parsed_legend_versions_are_reported_for_old_and_current_layouts() {
+        for version in [1_u16, 5] {
+            let mut body = SAMPLE_VERSION.to_le_bytes().to_vec();
+            body.extend(encoded("图例测试框"));
+            body.extend(encoded(""));
+            body.extend([0_u8; 16]); // Map 空间参考
+            body.extend(suffix_chain_with_legend(version));
+            let report = parse_maps_10_1(&maps_stream(1, &body, &[])).unwrap();
+
+            assert!(report.diagnostics.iter().any(|line| {
+                line.contains(&format!("MapSurround Legend 条目 1：主体版本 {version}"))
+            }));
+            assert!(
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|line| line.contains("书签计数 0"))
+            );
+        }
+    }
+
+    #[test]
+    fn nonempty_aoi_bookmark_is_consumed() {
+        let mut body = SAMPLE_VERSION.to_le_bytes().to_vec();
+        body.extend(encoded("书签测试框"));
+        body.extend(encoded(""));
+        body.extend([0_u8; 16]); // Map 空间参考
+        body.extend(suffix_chain_with_aoi_bookmark());
+        let report = parse_maps_10_1(&maps_stream(1, &body, &[])).unwrap();
+
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("书签计数 1"))
+        );
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("书签条目 1/1"))
+        );
+        assert!(
+            !report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("后缀读取停止：书签条目 0"))
+        );
+    }
+
+    #[test]
+    fn truncated_nonempty_aoi_bookmark_stops_at_its_body_and_keeps_tail() {
+        let mut body = SAMPLE_VERSION.to_le_bytes().to_vec();
+        body.extend(encoded("书签测试框"));
+        body.extend(encoded(""));
+        body.extend([0_u8; 16]); // Map 空间参考
+        let mut suffix = suffix_chain_with_aoi_bookmark();
+        suffix.pop(); // 破坏名称字符串的 UTF-16LE 终止符，模拟短读
+        body.extend(suffix);
+        let report = parse_maps_10_1(&maps_stream(1, &body, &[])).unwrap();
+
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("后缀读取停止：书签条目 0"))
+        );
+        assert!(!report.map.frames[0].unknown_fields.is_empty());
     }
 
     #[test]

@@ -30,9 +30,10 @@
 //!     `DAT_6b1abcf0`）后调 `ConvertToFullPath`（LayerLib.dll 导出）——
 //!     除对象条目外不读流；
 //! 12. 版本 ≥2：int16；13. String；14. String；15. int32；
-//!     16. LoadObject（**IFeatureRenderer** `{F3435802-…}`，
-//!     `DAT_6b1abd70`，与 FeatureLayer 渲器槽同 IID）；17. int16；
-//!     18. int16；19. LoadObject（**IColor** `{20CD40B0-…}`）；
+//!     16. LoadObject（**ISymbol** `{F3435802-…}`，
+//!     `DAT_6b1abd70`，传给 SelectionSymbol；该槽复用已闭合的符号族分派器）；
+//!     17. int16；18. int16；19. LoadObject（**IColor** `{20CD40B0-…}`，
+//!     该槽复用已闭合的颜色族分派器）；
 //! 20. 版本 ≥3（`2 < ver`）：String（收尾）。
 //!
 //! 旧加载器在收尾 String 后返回——即旧体在最后一个字段处**完整终结**
@@ -97,6 +98,15 @@ use crate::layers::feature_layer::{
     FEATURE_CLASS_NAME_CLASS_ID, FEATURE_LAYER_CLASS_ID, FeatureClassNamePrefix10_1,
     FeatureClassNameStop10_1, FeatureLayerStop10_1, read_feature_class_name_body_10_1,
     read_feature_layer_prefix_10_1,
+};
+use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
+use crate::objects::display_symbol::{
+    DisplaySlotKind10_1, MAX_SYMBOL_NESTING_DEPTH, SymbolSlotFull10_1, SymbolStop10_1,
+    read_symbol_slot_full_10_1, slot_full_stop_10_1,
+};
+use crate::objects::element_collection::{
+    ELEMENT_COLLECTION_CLASS_ID, ElementCollection10_1, ElementCollectionStop10_1,
+    read_element_collection_10_1,
 };
 use crate::objects::spatial_reference::{
     PROJECTED_COORDINATE_SYSTEM_CLASS_ID, ProjectedCoordinateSystem10_1,
@@ -174,9 +184,10 @@ pub enum LegacyFdoStop10_1 {
     /// ISpatialReference 槽新对象的类标识不是 ProjectedCoordinateSystem
     /// （如 GCS）：体未知且无外部长度，游标回退到该对象头起点。
     SpatialReferenceUnsupported { class_id: [u8; 16], key: u32 },
-    /// IElementCollection2 槽新对象（含 ElementCollection 类，Layer.dll
-    /// 体布局未闭合）：游标回退到该对象头起点。
+    /// IElementCollection2 槽的未知新对象：游标回退到对象头起点。
     ElementCollectionNewObject { class_id: [u8; 16], key: u32 },
+    /// ElementCollection 内部停止，后续旧体字段不可达。
+    ElementCollectionStopped(ElementCollectionStop10_1),
     /// IName 槽新对象的类标识不是 FeatureClassName：游标回退到该对象头起
     /// 点。
     DataSourceUnsupported { class_id: [u8; 16], key: u32 },
@@ -186,11 +197,11 @@ pub enum LegacyFdoStop10_1 {
     DataSourceStopped { stop: FeatureClassNameStop10_1 },
     /// FeatureClassName 体读取失败：游标与登记表回退到该对象头起点。
     DataSourceFailed { reason: String },
-    /// 版本 ≥2 的 IFeatureRenderer 槽新对象（渲染器体未闭合）：游标回退
-    /// 到该对象头起点。
+    /// 版本 ≥2 的 SelectionSymbol 槽新对象类不在符号闭合集：游标回退到对象头。
     RendererNewObject { class_id: [u8; 16], key: u32 },
-    /// 版本 ≥2 的 IColor 槽新对象（颜色体未闭合）：游标回退到该对象头起
-    /// 点。
+    /// SelectionSymbol 符号体内部槽未闭合。
+    RendererBodyStopped { stop: SymbolStop10_1 },
+    /// 版本 ≥2 的 IColor 槽新对象类不在颜色闭合集：游标回退到对象头。
     ColorNewObject { class_id: [u8; 16], key: u32 },
 }
 
@@ -218,9 +229,12 @@ impl LegacyFdoStop10_1 {
             ),
             Self::ElementCollectionNewObject { class_id, key } => format!(
                 "旧加载器 IElementCollection2 槽新对象（键 {key}，类标识 {}）：\
-                 ElementCollection 体布局未闭合，游标回退到该对象头起点",
+                 类体未知，游标回退到该对象头起点",
                 crate::layers::layer_list::class_id_hex(class_id)
             ),
+            Self::ElementCollectionStopped(stop) => {
+                format!("旧加载器 ElementCollection 体内停止：{}", stop.describe())
+            }
             Self::DataSourceUnsupported { class_id, key } => format!(
                 "旧加载器 IName 槽新对象（键 {key}）类标识 {} 不是 \
                  FeatureClassName：体未知且无外部长度，游标回退到该对象头起点",
@@ -236,12 +250,15 @@ impl LegacyFdoStop10_1 {
                 format!("旧加载器数据源 FeatureClassName 体解析失败（{reason}），体保留未知")
             }
             Self::RendererNewObject { class_id, key } => format!(
-                "旧加载器 IFeatureRenderer 槽新对象（键 {key}，类标识 {}）：渲染器\
-                 体未闭合，游标回退到该对象头起点",
+                "旧加载器 SelectionSymbol 槽新对象（键 {key}，类标识 {}）不受支持：\
+                 游标回退到该对象头起点",
                 crate::layers::layer_list::class_id_hex(class_id)
             ),
+            Self::RendererBodyStopped { stop } => {
+                format!("旧加载器 SelectionSymbol 符号体内停止：{stop:?}")
+            }
             Self::ColorNewObject { class_id, key } => format!(
-                "旧加载器 IColor 槽新对象（键 {key}，类标识 {}）：颜色体未闭合，\
+                "旧加载器 IColor 槽新对象（键 {key}，类标识 {}）不受支持：\
                  游标回退到该对象头起点",
                 crate::layers::layer_list::class_id_hex(class_id)
             ),
@@ -256,15 +273,15 @@ pub struct LegacyFdoGraphicsLayerPrefix10_1 {
     /// 2 字节版本 short 的无符号位模式（主 Load 分发有符号比较 ≤3 进旧加
     /// 载器；负值位模式本读取器一并拒绝，较原生更严）。
     pub version: u16,
-    /// 名称 String（第 1 步；经内部接口 put，成员槽位语义未定性）。
+    /// 第 1 步 ILayer.Name。
     pub name: String,
-    /// 第 2 步 int16（传入内部接口，语义未定性），原样保留。
+    /// 第 2 步 ILayer.Visible 的原始 short。
     pub short_a: u16,
-    /// 第 3 步 int16（传入内部接口，语义未定性），原样保留。
+    /// 第 3 步 ILayer.ShowTips 的原始 short。
     pub short_b: u16,
-    /// 第 4 步 double（传入内部接口），原样保留。
+    /// 第 4 步 ILayer.MinimumScale 的原始 double。
     pub double_a: f64,
-    /// 第 5 步 double（传入内部接口），原样保留。
+    /// 第 5 步 ILayer.MaximumScale 的原始 double。
     pub double_b: f64,
     /// 第 6 步 int32 → this+0xe8（与主分支步骤 2 同槽，样本主分支值 3），
     /// 语义未定，原样保留。
@@ -278,26 +295,27 @@ pub struct LegacyFdoGraphicsLayerPrefix10_1 {
     pub spatial_reference: LegacySpatialReferenceSlot10_1,
     /// 第 10 步 IElementCollection2 槽位分类（到达时）。`None` = 未到达。
     pub element_collection: Option<ObjectEntry10_1>,
+    /// 新 ElementCollection 对象的已读取体；空值或其他类时为空。
+    pub element_collection_body: Option<Box<ElementCollection10_1>>,
     /// 第 11 步 IName 槽位（数据源）分类（到达时）。
     pub data_source: LegacyDataSource10_1,
-    /// 第 12 步 int16（版本 ≥2；传入内部接口，语义未定性）。
+    /// 第 12 步 IFeatureLayer.Selectable 原始 short（版本 ≥2）。
     pub v2_short: Option<u16>,
-    /// 第 13 步 String（版本 ≥2；传入内部接口）。
+    /// 第 13 步 IFeatureLayer.DataSourceType（版本 ≥2）。
     pub v2_string_a: Option<String>,
-    /// 第 14 步 String（版本 ≥2；传入内部接口）。
+    /// 第 14 步 IFeatureLayer.DisplayField（版本 ≥2）。
     pub v2_string_b: Option<String>,
-    /// 第 15 步 int32（版本 ≥2；传入内部接口）。
+    /// 第 15 步 IFeatureSelection.CombinationMethod 原始 int32（版本 ≥2）。
     pub v2_int32: Option<i32>,
-    /// 第 16 步 IFeatureRenderer 槽位分类（版本 ≥2，到达时）。`None` = 未
-    /// 到达或空标记前停止（空标记/回引继续，见 `stop`）。
+    /// 第 16 步 SelectionSymbol 的原始对象条目分类，保持既有公开类型和值。
     pub renderer_slot: Option<ObjectEntry10_1>,
-    /// 第 17 步 int16（版本 ≥2）。
+    /// 第 17 步 IFeatureLayer.ScaleSymbols 原始 short（版本 ≥2）。
     pub v2_short_x: Option<u16>,
-    /// 第 18 步 int16（版本 ≥2）。
+    /// 第 18 步 IFeatureSelection.SetSelectionSymbol 原始 short（版本 ≥2）。
     pub v2_short_y: Option<u16>,
-    /// 第 19 步 IColor 槽位分类（版本 ≥2，到达时）。`None` = 未到达。
+    /// 第 19 步 SelectionColor 的原始对象条目分类，保持既有公开类型和值。
     pub color_slot: Option<ObjectEntry10_1>,
-    /// 第 20 步收尾 String（版本 ≥3）。
+    /// 第 20 步 IDataLayer.RelativeBase（版本 ≥3）。
     pub tail_string: Option<String>,
     /// 停止原因；`None` = 旧体已完整消费（旧加载器在收尾 String 后返回）。
     pub stop: Option<LegacyFdoStop10_1>,
@@ -467,17 +485,25 @@ pub fn read_fdo_graphics_layer_legacy_prefix_10_1(
 
     // 10. IElementCollection2 槽位（与主分支步骤 5 同请求 IID）。
     let mut element_collection = None;
+    let mut element_collection_body = None;
     if stop.is_none() {
         let slot_offset = trial.position();
         let saved_table = trial_table.clone();
         let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
         element_collection = Some(entry);
         if let ObjectEntry10_1::NewObject { class_id, key } = entry {
-            // ElementCollection 体布局未闭合（Layer.dll）：任何新对象都按未
-            // 知体停止，回退到对象头起点。
-            trial_table = saved_table;
-            trial = reposition(&origin, entry_offset, slot_offset);
-            stop = Some(LegacyFdoStop10_1::ElementCollectionNewObject { class_id, key });
+            if class_id == ELEMENT_COLLECTION_CLASS_ID {
+                let body = read_element_collection_10_1(&mut trial, max_bytes, &mut trial_table)?;
+                stop = body
+                    .stop
+                    .clone()
+                    .map(LegacyFdoStop10_1::ElementCollectionStopped);
+                element_collection_body = Some(Box::new(body));
+            } else {
+                trial_table = saved_table;
+                trial = reposition(&origin, entry_offset, slot_offset);
+                stop = Some(LegacyFdoStop10_1::ElementCollectionNewObject { class_id, key });
+            }
         }
     }
 
@@ -545,31 +571,50 @@ pub fn read_fdo_graphics_layer_legacy_prefix_10_1(
         v2_string_b = Some(read_string_10_1(&mut trial, max_bytes)?);
         v2_int32 = Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
 
-        // 16. IFeatureRenderer 槽位（DAT_6b1abd70={F3435802-…}，与
-        //     FeatureLayer 渲染器槽同 IID）：空标记/回引继续，新对象停止。
+        // 16. SelectionSymbol 的 ISymbol 槽（DAT_6b1abd70={F3435802-…}）：
+        //     复用已闭合的符号族分派器。未知类回退至槽头，嵌套体停止则
+        //     保留停止原因，后续字段不可达。
         let slot_offset = trial.position();
         let saved_table = trial_table.clone();
-        let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
-        renderer_slot = Some(entry);
-        if let ObjectEntry10_1::NewObject { class_id, key } = entry {
+        let mut entry_reader = trial.clone();
+        let mut entry_table = trial_table.clone();
+        renderer_slot = Some(read_object_entry_10_1(&mut entry_reader, &mut entry_table)?);
+        let slot = read_symbol_slot_full_10_1(
+            &mut trial,
+            max_bytes,
+            &mut trial_table,
+            MAX_SYMBOL_NESTING_DEPTH,
+        )?;
+        if let SymbolSlotFull10_1::Unsupported { class_id, key } = &slot {
             trial_table = saved_table;
             trial = reposition(&origin, entry_offset, slot_offset);
-            stop = Some(LegacyFdoStop10_1::RendererNewObject { class_id, key });
+            stop = Some(LegacyFdoStop10_1::RendererNewObject {
+                class_id: *class_id,
+                key: *key,
+            });
+        } else {
+            if let Some(symbol_stop) = slot_full_stop_10_1(&slot, DisplaySlotKind10_1::Symbol) {
+                stop = Some(LegacyFdoStop10_1::RendererBodyStopped { stop: symbol_stop });
+            }
         }
-
         if stop.is_none() {
             v2_short_x = Some(trial.read_u16_le()?);
             v2_short_y = Some(trial.read_u16_le()?);
 
-            // 19. IColor 槽位（DAT_6b1abd50={20CD40B0-…}）。
+            // 19. IColor 槽位（DAT_6b1abd50={20CD40B0-…}）：解析已闭合颜色族。
             let slot_offset = trial.position();
             let saved_table = trial_table.clone();
-            let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
-            color_slot = Some(entry);
-            if let ObjectEntry10_1::NewObject { class_id, key } = entry {
+            let mut entry_reader = trial.clone();
+            let mut entry_table = trial_table.clone();
+            color_slot = Some(read_object_entry_10_1(&mut entry_reader, &mut entry_table)?);
+            let slot = read_color_slot_10_1(&mut trial, max_bytes, &mut trial_table)?;
+            if let ColorSlot10_1::Unsupported { class_id, key } = &slot {
                 trial_table = saved_table;
                 trial = reposition(&origin, entry_offset, slot_offset);
-                stop = Some(LegacyFdoStop10_1::ColorNewObject { class_id, key });
+                stop = Some(LegacyFdoStop10_1::ColorNewObject {
+                    class_id: *class_id,
+                    key: *key,
+                });
             }
         }
     }
@@ -592,6 +637,7 @@ pub fn read_fdo_graphics_layer_legacy_prefix_10_1(
         associated_layer,
         spatial_reference,
         element_collection,
+        element_collection_body,
         data_source,
         v2_short,
         v2_string_a,

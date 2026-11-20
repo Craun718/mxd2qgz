@@ -137,10 +137,10 @@ use crate::layers::annotate_props::{
     ANNOTATE_PROPS_COLLECTION_CLASS_ID, AnnotatePropsBody10_1, AnnotatePropsStop10_1,
     DISPLAY_EXPRESSION_PROPS_CLASS_ID, DisplayExpressionPropsPrefix10_1,
     EDIT_TEMPLATE_MANAGER_CLASS_ID, EditTemplateManagerBody10_1, EditTemplateManagerStop10_1,
-    EnvelopeSlot10_1, HOT_LINK_EXPRESSION_PROPS_CLASS_ID, HotLinkExpressionPropsBody10_1,
-    read_annotate_props_collection_body_10_1, read_display_expression_props_prefix_10_1,
-    read_edit_template_manager_body_10_1, read_hot_link_expression_props_body_10_1,
-    read_stream_string_10_1,
+    EnvelopeSlot10_1, ExpressionEngineSlot10_1, HOT_LINK_EXPRESSION_PROPS_CLASS_ID,
+    HotLinkExpressionPropsBody10_1, read_annotate_props_collection_body_10_1,
+    read_display_expression_props_prefix_10_1, read_edit_template_manager_body_10_1,
+    read_hot_link_expression_props_body_10_1, read_stream_string_10_1,
 };
 use crate::layers::dep_tail::{
     TIME_EXTENT_CLASS_ID, TIME_REFERENCE_CLASS_ID, TimeExtentSlot10_1, TimeReferenceSlot10_1,
@@ -149,9 +149,43 @@ use crate::layers::dep_tail::{
 use crate::layers::feature_id_set::{
     FEATURE_ID_SET_CLASS_ID, FeatureIdSetBody10_1, read_feature_id_set_body_10_1,
 };
+use crate::layers::globe_layer_properties::{
+    GLOBE_LAYER_PROPERTIES_CLASS_ID, GlobeLayerProperties10_1, read_bounded_globe_layer_properties,
+};
+pub use crate::layers::hatch_layer_extension::HATCH_LAYER_EXTENSION_CLASS_ID;
+use crate::layers::hatch_layer_extension::{
+    HatchLayerExtension10_1, read_bounded_hatch_layer_extension,
+};
+use crate::layers::layer_extensions::{
+    DYNAMIC_TILED_LAYER_PROPERTIES_CLASS_ID, DynamicTiledLayerProperties10_1,
+    E2LayerExtensionValues10_1, FeatureServiceLayerEditExtension10_1,
+    SERVER_LAYER_EXTENSION_CLASS_ID, ServerLayerExtension10_1,
+    read_bounded_dynamic_tiled_layer_properties, read_bounded_e2_layer_extension_values,
+    read_bounded_extension_property_set, read_bounded_feature_service_layer_edit_extension,
+    read_bounded_representation_layer_extension, read_bounded_server_layer_extension,
+};
+pub use crate::layers::layer_extensions::{
+    E2_LAYER_EXTENSION_VALUES_CLASS_ID, FEATURE_SERVICE_LAYER_EDIT_EXTENSION_CLASS_ID,
+    REPRESENTATION_LAYER_EXTENSION_CLASS_ID,
+};
 use crate::layers::legend_format::{
     LEGEND_CLASS_FORMAT_CLASS_ID, LegendClassFormatBody10_1, LegendClassFormatStop10_1,
     read_legend_class_format_body_10_1,
+};
+pub use crate::layers::route_layer_extension::ROUTE_LAYER_EXTENSION_CLASS_ID;
+use crate::layers::route_layer_extension::{
+    RouteLayerExtension10_1, read_bounded_route_layer_extension,
+};
+use crate::layers::scene_layer_properties::{
+    SceneLayerProperties10_1, is_scene_layer_properties, read_bounded_scene_layer_properties,
+};
+pub use crate::layers::time_layer_track_extension::TIME_LAYER_TRACK_EXTENSION_CLASS_ID;
+use crate::layers::time_layer_track_extension::{
+    TimeLayerTrackExtension10_1, read_bounded_time_layer_track_extension,
+};
+pub use crate::layers::tracking_filter_layer_extension::TRACKING_FILTER_LAYER_EXTENSION_CLASS_ID;
+use crate::layers::tracking_filter_layer_extension::{
+    TrackingFilterLayerExtension10_1, read_bounded_tracking_filter_layer_extension,
 };
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::display_symbol::{
@@ -159,6 +193,7 @@ use crate::objects::display_symbol::{
     read_symbol_slot_full_10_1, slot_full_stop_10_1,
 };
 use crate::objects::hyperlink::{HYPERLINK_CLASS_ID, HyperlinkBody10_1, read_hyperlink_body_10_1};
+use crate::objects::property_set::{PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;
@@ -817,51 +852,8 @@ pub fn read_simple_renderer_body_10_1(
     let mut rotation_tail = None;
     let mut size_tail = None;
     if stop.is_none() && (version as i16) > 2 {
-        let tail_offset = trial.position();
-        let rv = read_version_short(
-            &mut trial,
-            MAX_RENDERER_TAIL_VERSION,
-            "RotationRenderer",
-            tail_offset,
-        )?;
-        let mut flags = [0_i32; 2];
-        for slot in flags.iter_mut() {
-            *slot = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-        }
-        let mut expressions: [String; 3] = Default::default();
-        for slot in expressions.iter_mut() {
-            *slot = read_string_10_1(&mut trial, max_bytes)?;
-        }
-        let mut doubles = [0_f64; 6];
-        for slot in doubles.iter_mut() {
-            *slot = trial.read_f64_le()?;
-        }
-        rotation_tail = Some(RotationRendererTail10_1 {
-            version: rv,
-            flags,
-            expressions,
-            doubles,
-        });
-
-        let size_offset = trial.position();
-        let sv = read_version_short(
-            &mut trial,
-            MAX_RENDERER_TAIL_VERSION,
-            "SizeRenderer",
-            size_offset,
-        )?;
-        let size_flags = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-        let expression = read_string_10_1(&mut trial, max_bytes)?;
-        let mut size_doubles = [0_f64; 2];
-        for slot in size_doubles.iter_mut() {
-            *slot = trial.read_f64_le()?;
-        }
-        size_tail = Some(SizeRendererTail10_1 {
-            version: sv,
-            flags: size_flags,
-            expression,
-            doubles: size_doubles,
-        });
+        rotation_tail = Some(read_rotation_renderer_tail_10_1(&mut trial, max_bytes)?);
+        size_tail = Some(read_size_renderer_tail_10_1(&mut trial, max_bytes)?);
     }
 
     let remaining_bytes = trial.remaining();
@@ -883,6 +875,64 @@ pub fn read_simple_renderer_body_10_1(
     *table = staged_table;
     *reader = trial;
     Ok(result)
+}
+
+/// 读取各渲染器委派给 LayerLib 的现代旋转字段。
+pub(crate) fn read_rotation_renderer_tail_10_1(
+    trial: &mut Reader<'_>,
+    max_bytes: usize,
+) -> io::Result<RotationRendererTail10_1> {
+    let tail_offset = trial.position();
+    let rv = read_version_short(
+        trial,
+        MAX_RENDERER_TAIL_VERSION,
+        "RotationRenderer",
+        tail_offset,
+    )?;
+    let mut flags = [0_i32; 2];
+    for slot in flags.iter_mut() {
+        *slot = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
+    }
+    let mut expressions: [String; 3] = Default::default();
+    for slot in expressions.iter_mut() {
+        *slot = read_string_10_1(trial, max_bytes)?;
+    }
+    let mut doubles = [0_f64; 6];
+    for slot in doubles.iter_mut() {
+        *slot = trial.read_f64_le()?;
+    }
+    Ok(RotationRendererTail10_1 {
+        version: rv,
+        flags,
+        expressions,
+        doubles,
+    })
+}
+
+/// 读取各渲染器委派给 LayerLib 的现代尺寸字段。
+pub(crate) fn read_size_renderer_tail_10_1(
+    trial: &mut Reader<'_>,
+    max_bytes: usize,
+) -> io::Result<SizeRendererTail10_1> {
+    let size_offset = trial.position();
+    let sv = read_version_short(
+        trial,
+        MAX_RENDERER_TAIL_VERSION,
+        "SizeRenderer",
+        size_offset,
+    )?;
+    let size_flags = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
+    let expression = read_string_10_1(trial, max_bytes)?;
+    let mut size_doubles = [0_f64; 2];
+    for slot in size_doubles.iter_mut() {
+        *slot = trial.read_f64_le()?;
+    }
+    Ok(SizeRendererTail10_1 {
+        version: sv,
+        flags: size_flags,
+        expression,
+        doubles: size_doubles,
+    })
 }
 
 /// FieldInfo 类标识（CLSID）的 16 字节内存序。
@@ -950,6 +1000,55 @@ pub enum NumberFormatSlot10_1 {
     ScientificFormat(Box<ScientificFormatBody10_1>),
     /// 新 CustomNumberFormat 对象（体为 short 版本 + 格式串；样本 0 实例）。
     CustomNumberFormat(Box<CustomNumberFormatBody10_1>),
+}
+
+/// 从已登记的 INumberFormat 新对象头之后按 CLSID 读取对象体。
+pub(crate) fn read_number_format_body_for_class_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<Option<NumberFormatSlot10_1>> {
+    Ok(Some(match class_id {
+        NUMERIC_FORMAT_CLASS_ID => {
+            let body = read_numeric_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::NumericFormat(Box::new(body))
+        }
+        PERCENTAGE_FORMAT_CLASS_ID => {
+            let body = read_percentage_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::PercentageFormat(Box::new(body))
+        }
+        FRACTION_FORMAT_CLASS_ID => {
+            let body = read_fraction_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::FractionFormat(Box::new(body))
+        }
+        RATE_FORMAT_CLASS_ID => {
+            let body = read_rate_format_body_10_1(reader, max_bytes, table, key)?;
+            NumberFormatSlot10_1::RateFormat(Box::new(body))
+        }
+        CURRENCY_FORMAT_CLASS_ID => {
+            let body = read_currency_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::CurrencyFormat(Box::new(body))
+        }
+        LATLON_FORMAT_CLASS_ID => {
+            let body = read_latlon_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::LatLonFormat(Box::new(body))
+        }
+        ANGLE_FORMAT_CLASS_ID => {
+            let body = read_angle_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::AngleFormat(Box::new(body))
+        }
+        SCIENTIFIC_FORMAT_CLASS_ID => {
+            let body = read_scientific_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::ScientificFormat(Box::new(body))
+        }
+        CUSTOM_NUMBER_FORMAT_CLASS_ID => {
+            let body = read_custom_number_format_body_10_1(reader, max_bytes, table, key)?;
+            NumberFormatSlot10_1::CustomNumberFormat(Box::new(body))
+        }
+        _ => return Ok(None),
+    }))
 }
 
 /// FieldInfo 体读取的停止原因。
@@ -1051,53 +1150,22 @@ pub fn read_field_info_body_10_1(
         ObjectEntry10_1::BackReference { class_id, key } => {
             (NumberFormatSlot10_1::BackReference { class_id, key }, None)
         }
-        ObjectEntry10_1::NewObject { class_id, key } if class_id == NUMERIC_FORMAT_CLASS_ID => {
-            let body = read_numeric_format_body_10_1(&mut trial, &mut staged_table, key)?;
-            (NumberFormatSlot10_1::NumericFormat(Box::new(body)), None)
-        }
-        ObjectEntry10_1::NewObject { class_id, key } if class_id == PERCENTAGE_FORMAT_CLASS_ID => {
-            let body = read_percentage_format_body_10_1(&mut trial, &mut staged_table, key)?;
-            (NumberFormatSlot10_1::PercentageFormat(Box::new(body)), None)
-        }
-        ObjectEntry10_1::NewObject { class_id, key } if class_id == FRACTION_FORMAT_CLASS_ID => {
-            let body = read_fraction_format_body_10_1(&mut trial, &mut staged_table, key)?;
-            (NumberFormatSlot10_1::FractionFormat(Box::new(body)), None)
-        }
-        ObjectEntry10_1::NewObject { class_id, key } if class_id == RATE_FORMAT_CLASS_ID => {
-            let body = read_rate_format_body_10_1(&mut trial, max_bytes, &mut staged_table, key)?;
-            (NumberFormatSlot10_1::RateFormat(Box::new(body)), None)
-        }
-        ObjectEntry10_1::NewObject { class_id, key } if class_id == CURRENCY_FORMAT_CLASS_ID => {
-            let body = read_currency_format_body_10_1(&mut trial, &mut staged_table, key)?;
-            (NumberFormatSlot10_1::CurrencyFormat(Box::new(body)), None)
-        }
-        ObjectEntry10_1::NewObject { class_id, key } if class_id == LATLON_FORMAT_CLASS_ID => {
-            let body = read_latlon_format_body_10_1(&mut trial, &mut staged_table, key)?;
-            (NumberFormatSlot10_1::LatLonFormat(Box::new(body)), None)
-        }
-        ObjectEntry10_1::NewObject { class_id, key } if class_id == ANGLE_FORMAT_CLASS_ID => {
-            let body = read_angle_format_body_10_1(&mut trial, &mut staged_table, key)?;
-            (NumberFormatSlot10_1::AngleFormat(Box::new(body)), None)
-        }
-        ObjectEntry10_1::NewObject { class_id, key } if class_id == SCIENTIFIC_FORMAT_CLASS_ID => {
-            let body = read_scientific_format_body_10_1(&mut trial, &mut staged_table, key)?;
-            (NumberFormatSlot10_1::ScientificFormat(Box::new(body)), None)
-        }
-        ObjectEntry10_1::NewObject { class_id, key }
-            if class_id == CUSTOM_NUMBER_FORMAT_CLASS_ID =>
-        {
-            let body =
-                read_custom_number_format_body_10_1(&mut trial, max_bytes, &mut staged_table, key)?;
-            (
-                NumberFormatSlot10_1::CustomNumberFormat(Box::new(body)),
-                None,
-            )
-        }
         ObjectEntry10_1::NewObject { class_id, key } => {
-            let stop = FieldInfoStop10_1::NumberFormatUnsupported { class_id, key };
-            trial = reposition_to(reader, slot_offset);
-            staged_table = saved_table;
-            (NumberFormatSlot10_1::Null, Some(stop))
+            match read_number_format_body_for_class_10_1(
+                &mut trial,
+                max_bytes,
+                &mut staged_table,
+                class_id,
+                key,
+            )? {
+                Some(body) => (body, None),
+                None => {
+                    let stop = FieldInfoStop10_1::NumberFormatUnsupported { class_id, key };
+                    trial = reposition_to(reader, slot_offset);
+                    staged_table = saved_table;
+                    (NumberFormatSlot10_1::Null, Some(stop))
+                }
+            }
         }
     };
 
@@ -1228,10 +1296,10 @@ pub enum SuccessorStop10_1 {
     SymbolSlotUnsupported { class_id: [u8; 16], key: u32 },
     /// IUID 槽（`{1714D59B-…}`，版本 >0x10）的新对象类标识未闭合。
     UidUnsupported { class_id: [u8; 16], key: u32 },
-    /// `{A62B9EC2-…}`（版本 >0x19）的新对象类标识未闭合。
+    /// 显示或热链接表达式属性槽的新对象类，或其内部的引擎类尚未支持。
     ExpressionPropsUnsupported { class_id: [u8; 16], key: u32 },
     /// 版本 0x1c..0x1f 分支（10.1 不写）的槽位新对象类标识未闭合；`which`
-    /// 为槽序（0 = `{F6CBA4A3-…}`，1 = `{BD724B95-…}`，2 = `{E720618B-…}`）。
+    /// 为槽序（0 = `{F6CBA4A3-…}`，1 = `{BD724B95-…}`）。
     LegacyTimeSlotUnsupported {
         class_id: [u8; 16],
         key: u32,
@@ -1309,10 +1377,8 @@ pub enum SuccessorStop10_1 {
 /// `FUN_6f701ad0`、`FUN_6f6dd210`、`FUN_6f6fd550`、`FUN_6f7025b0`（选择集
 /// 刷新路径）经反编译核对均不读流，无流内字节。
 ///
-/// 版本 0x1c..0x1f 分支（`{F6CBA4A3}/{BD724B95}/{E720618B}` 槽 + 标量块，
-/// 10.1 docVersion 不写）：字段序已静态闭合但无样本字节佐证，实现按门
-/// `0x1c ≤ ver ≤ 0x1f` 接入、槽位新对象为停止点（[`SuccessorStop10_1::
-/// LegacyTimeSlotUnsupported`]），并注明较原生更严的负值版本拒绝。
+/// 版本 0x1c..0x1f 先读取旧标量块，0x1d 起读取 ITimeReference，
+/// 0x1e 起读取 ITimeExtent。0x1f 的热链接属性与 0x21 起使用同一读取器。
 #[derive(Debug, Clone, PartialEq)]
 pub struct FeatureLayerSuccessor10_1 {
     /// String → obj+0x154（样本「BSM」；语义未定，字段名样字符串候选）。
@@ -1354,7 +1420,7 @@ pub struct FeatureLayerSuccessor10_1 {
     /// ⑮ short → obj+0x1fe（样本 -1），语义未定。前置停止时 `None`。
     pub short_1fe: Option<i16>,
     /// ⑯ IDisplayFilter 槽分类（版本 ≥2）。前置停止/版本不足时 `None`。
-    pub display_filter: Option<RefSlot10_1>,
+    pub display_filter: Option<DisplayFilterSlot10_1>,
     /// ⑰ short ×3 → obj+0x21c/+0x220/+0x21e（版本 ≥3；样本 0/0/0），语义
     /// 未定。前置停止/版本不足时 `None`。
     pub shorts_21c_220_21e: Option<[i16; 3]>,
@@ -1368,8 +1434,10 @@ pub struct FeatureLayerSuccessor10_1 {
     pub relationship_classes: Vec<RefSlot10_1>,
     /// ㉑ String → obj+0x18c（版本 ≥8；样本 cb=2 空串），语义未定。
     pub string_18c: Option<String>,
-    /// ㉒ IEnvelope 槽分类（版本 >8；样本空标记）。
+    /// ㉒ 显式 AOI 的空引用或回引（版本 >8）。
     pub envelope_1: Option<RefSlot10_1>,
+    /// ㉒ 内联的显式 AOI 包络。缺失时原生范围回退由图层运行环境决定。
+    pub explicit_area_of_interest: Option<Box<crate::objects::envelope::Envelope10_1>>,
     /// ㉓ 范围计数（版本 >9；样本 0）。负数原生不进循环。
     pub range_count: Option<i32>,
     /// ㉓ 已消费的范围 int32（逐元素读）。
@@ -1387,7 +1455,7 @@ pub struct FeatureLayerSuccessor10_1 {
     pub short_12e: Option<i16>,
     /// ㉗ int32 → obj+0x1f0（版本 >0xe），语义未定。
     pub int32_1f0: Option<i32>,
-    /// ㉘ IEnvelope 槽 2 分类（版本 >0xe；第十轮起 Envelope 新对象整体解析）。
+    /// ㉘ 持久化的数据集范围缓存（版本 >0xe）；SQL 查询图层加载时也用它恢复数据源范围。
     pub envelope_2: Option<EnvelopeSlot10_1>,
     /// ㉙ IUID 槽分类（版本 >0x10；第十轮起 UID 新对象整体解析）。
     pub uid: Option<UidSlot10_1>,
@@ -1405,8 +1473,8 @@ pub struct FeatureLayerSuccessor10_1 {
     pub int32_244: Option<i32>,
     /// ㉟ short → obj+0x1be（版本 ≥0x17；样本未达），语义未定。
     pub short_1be: Option<i16>,
-    /// ㊱ PreJoinDefExpressions 块（版本 >0x17）。其后的样本 6 字节间隙
-    /// 归属未定；前置停止时 `None`。
+    /// ㊱ PreJoinDefExpressions 块（版本 >0x17；计数后直接为 String 对，
+    /// 前置停止时 `None`）。
     pub pre_join: Option<PreJoinBlock10_1>,
     /// ㊲ int32 → obj+0x2c0（版本 ≥0x19），语义未定。
     pub int32_2c0: Option<i32>,
@@ -1439,7 +1507,7 @@ pub struct FeatureLayerSuccessor10_1 {
     /// 槽接 dep_tail 体读取器；10.1 docVersion 不写该分支，无样本佐证）。
     /// 仅该版本区间读取。
     pub legacy_time_slots: Option<LegacyTimeSlots10_1>,
-    /// ㊷ {E720618B} 槽分类（版本 >0x20；第十轮起 HLEP 新对象整体解析）。
+    /// ㊷ IHotLinkExpressionProperties 槽（版本 0x1f 或 >0x20）。
     pub hot_link_expression_props: Option<HotLinkSlot10_1>,
     /// ㊸ short → obj+0x2ca（版本 >0x21；样本未达），语义未定。
     pub short_2ca: Option<i16>,
@@ -1447,6 +1515,13 @@ pub struct FeatureLayerSuccessor10_1 {
     pub stop: SuccessorStop10_1,
     /// 停止点之后剩余的字节数（相对传入 Reader 窗口）。
     pub remaining_bytes: usize,
+}
+
+impl FeatureLayerSuccessor10_1 {
+    /// 返回原始范围缓存槽；保留缺省、空引用、回引与已解析包络的区别。
+    pub fn cached_dataset_extent(&self) -> Option<&EnvelopeSlot10_1> {
+        self.envelope_2.as_ref()
+    }
 }
 
 /// 通用「仅空标记/回引可消费」槽位的分类结果（第九轮延续段的标量段之间的
@@ -1457,6 +1532,45 @@ pub enum RefSlot10_1 {
     Null,
     /// 键已见：回引条目，无对象体。类标识原样保留、不校验。
     BackReference { class_id: [u8; 16], key: u32 },
+}
+
+pub(super) const TRANSPARENCY_DISPLAY_FILTER_CLASS_ID: [u8; 16] = [
+    0x65, 0x4a, 0x75, 0xad, 0xb4, 0x13, 0xd3, 0x11, 0xb8, 0x9d, 0x00, 0x60, 0x08, 0x02, 0xe6, 0x03,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayFilterSlot10_1 {
+    Reference(RefSlot10_1),
+    Transparency {
+        key: u32,
+        version: u16,
+        filter_short: u16,
+        base_version: u16,
+        base_values: [u32; 2],
+    },
+}
+
+// DisplayCore 0x6ebe7fc0 读取本类字段，再委派 0x6eb9f4c0 读基类。
+pub(super) fn read_transparency_display_filter_10_1(
+    reader: &mut Reader<'_>,
+    key: u32,
+) -> io::Result<DisplayFilterSlot10_1> {
+    let version = reader.read_u16_le()?;
+    let filter_short = reader.read_u16_le()?;
+    let base_version = reader.read_u16_le()?;
+    if version > 1 || base_version > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "不支持的透明度过滤器版本",
+        ));
+    }
+    Ok(DisplayFilterSlot10_1::Transparency {
+        key,
+        version,
+        filter_short,
+        base_version,
+        base_values: [reader.read_u32_le()?, reader.read_u32_le()?],
+    })
 }
 
 /// ⑪ ALPC 槽（请求 IID `{1D5849F2-…}`）的分类结果。
@@ -1494,24 +1608,23 @@ pub enum UidSlot10_1 {
 }
 
 /// UID（SystemCore.dll，GetClassID `0x7fff8ca0` 写出
-/// `{78FF7FA1-FB2F-11D1-94A2-080009EEBECB}`）体的样本结构字段。
+/// `{78FF7FA1-FB2F-11D1-94A2-080009EEBECB}`）体的原始字段。
 ///
-/// 证据：样本结构(样本 `/Maps:0x14bd..0x14d0` 等 13 实例逐字节,两种形态:
-/// `[ver=1][flag=1][LELP CLSID]` 与 `[ver=2][flag=0][零 GUID]`)+ GetClassID
-/// 与工厂定位旁证;Load 实体未唯一定位(UID 类持久化经基类虚调用转发,
-/// 证据注于研究记录)。字段序:① int16 版本(样本 1/2,无门,原样保留)→
-/// ② u8(样本 1 = 携带 GUID、0 = 零值,语义候选)→ ③ 16 字节 GUID(样本 =
-/// 所在 LELP 的 CLSID;零值实例全零),原样保留。
-#[derive(Debug, Clone, PartialEq)]
+/// 证据：SystemCore.dll 虚表 `0x80074574` 的 GetClassID、Load、Save 槽及
+/// `0x7fff9320`/`0x7fff9380` 原生读写实现。字段序为 short 版本、u8
+/// 标志、16 字节 GUID、int32；语义未定，均原样保留。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UidBody10_1 {
     /// 对象头键(样本 82)。
     pub key: u32,
-    /// 体首 short 版本(样本 1/2;无反编译证据,不设上限)。
+    /// 体首 short 版本（原生 Load 未检查版本上限）。
     pub version: u16,
     /// u8 标志(样本 1/0;语义候选),原样保留。
     pub flag: u8,
     /// 16 字节 GUID(样本 = LELP CLSID / 全零),原样保留。
     pub guid: [u8; 16],
+    /// GUID 后的 int32，语义未定。
+    pub value_18: i32,
 }
 
 /// ㊴ {A62B9EC2}=IDisplayExpressionProperties 槽条目分类。
@@ -1547,7 +1660,7 @@ pub const UID_CLASS_ID: [u8; 16] = [
     0xa1, 0x7f, 0xff, 0x78, 0x2f, 0xfb, 0xd1, 0x11, 0x94, 0xa2, 0x08, 0x00, 0x09, 0xee, 0xbe, 0xcb,
 ];
 
-/// 从对象头之后的位置读取 10.1 UID 体(证据:样本结构,见 [`UidBody10_1`])。
+/// 从对象头之后的位置读取 10.1 UID 体（原生字段序见 [`UidBody10_1`]）。
 /// 失败时不推进游标、不修改登记表。
 pub fn read_uid_body_10_1(reader: &mut Reader<'_>, key: u32) -> io::Result<UidBody10_1> {
     let mut trial = reader.clone();
@@ -1555,12 +1668,14 @@ pub fn read_uid_body_10_1(reader: &mut Reader<'_>, key: u32) -> io::Result<UidBo
     let flag = trial.read_bytes(1)?[0];
     let mut guid = [0u8; 16];
     guid.copy_from_slice(trial.read_bytes(16)?);
+    let value_18 = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
     *reader = trial;
     Ok(UidBody10_1 {
         key,
         version,
         flag,
         guid,
+        value_18,
     })
 }
 
@@ -1571,6 +1686,19 @@ pub enum LayerExtension10_1 {
     /// 体内停止经 `body.stop` 以
     /// [`SuccessorStop10_1::EditTemplateManagerBody`] 传播）。
     EditTemplateManager(Box<EditTemplateManagerBody10_1>),
+    PropertySet(Option<Box<PropertySetObjectStream10_1>>),
+    ServerLayerExtension(Option<Box<ServerLayerExtension10_1>>),
+    /// 零长度旧式扩展由原生加载器跳过。
+    RepresentationLayerExtension(Option<i16>),
+    RouteLayerExtension(Option<Box<RouteLayerExtension10_1>>),
+    HatchLayerExtension(Option<Box<HatchLayerExtension10_1>>),
+    TrackingFilterLayerExtension(Option<Box<TrackingFilterLayerExtension10_1>>),
+    E2LayerExtensionValues(Option<E2LayerExtensionValues10_1>),
+    FeatureServiceLayerEditExtension(Option<Box<FeatureServiceLayerEditExtension10_1>>),
+    GlobeLayerProperties(Option<Box<GlobeLayerProperties10_1>>),
+    SceneLayerProperties(Option<Box<SceneLayerProperties10_1>>),
+    TimeLayerTrackExtension(Option<Box<TimeLayerTrackExtension10_1>>),
+    DynamicTiledLayerProperties(Option<Box<DynamicTiledLayerProperties10_1>>),
 }
 
 /// 版本 0x1c..0x1f 分支的标量块（10.1 docVersion 不写；本轮静态闭合，无样
@@ -1589,30 +1717,16 @@ pub struct LegacyTailScalars10_1 {
     pub int32_38: i32,
 }
 
-/// ㊱ PreJoinDefExpressions 块（LayerLib.dll `0x786c5d30`）与样本间隙原样
-/// 保留的数据。
+/// ㊱ PreJoinDefExpressions 块（LayerLib.dll `0x786c5d30`）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreJoinBlock10_1 {
     /// int32 计数(样本 0)。负数/零不进循环,原样保留。
     pub count: i32,
-    /// 兼容字段名：样本 count=0 时观察到的 6 个零字节，语义与归属未知。
-    /// 10.1 的 FL Load/Save 调用点及 Read/WritePreJoinDefExpressions 均无
-    /// 对应读取或写出；保留原始值以维持当前样本后续字段对位。非空 count
-    /// 分支的字节归属没有样本佐证。
-    pub reserved: [u8; 6],
     /// 计数 × [String + String](样本未达)。
     pub pairs: Vec<(String, String)>,
 }
 
-/// 版本 0x1c..0x1f 分支的时间族槽（A 轮起接 dep_tail 槽位分派；10.1
-/// docVersion 不写该分支，字段序仅有反编译证据，无样本字节佐证）。
-///
-/// 槽序按 FL::Load 反编译的三个 LoadObject 请求 IID
-/// （`DAT_6f7adab4`={F6CBA4A3}=ITimeReference、`DAT_6f7adad4`={BD724B95}=
-/// ITimeExtent、`DAT_6f7adde4`={E720618B}，见 docs/arcmap-10.1-dep-tail.md
-/// 第四节）；前两槽的新对象命中 TimeReference/TimeExtent 时整体解析其体，
-/// 第三槽（{E720618B}）维持新对象停止（其闭合读取器属 ㊷ 槽语境，本分支
-/// 不接线）。
+/// 旧版时间族槽。0x1d 起读取 ITimeReference，0x1e 起读取 ITimeExtent。
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegacyTimeSlots10_1 {
     /// ㊀ {F6CBA4A3}=ITimeReference 槽分类。
@@ -1648,7 +1762,7 @@ pub fn read_feature_layer_successor_10_1(
     // 登记表副本：循环与槽位登记先发生在副本上，整体成功才随外层提交。
     let mut staged_table = table.clone();
 
-    // ⑤ IHyperlink 计数循环：新对象为停止点（Hyperlink 族体未闭合）。
+    // ⑤ IHyperlink 计数循环：已知类读对象体，空标记和回引各计一项。
     let hyperlink_count = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
     let mut hyperlinks = Vec::new();
     let mut stop = None;
@@ -1768,6 +1882,7 @@ pub fn read_feature_layer_successor_10_1(
     let mut relationship_classes = Vec::new();
     let mut string_18c = None;
     let mut envelope_1 = None;
+    let mut explicit_area_of_interest = None;
     let mut range_count = None;
     let mut range_ids = Vec::new();
     let mut extension_count = None;
@@ -1906,22 +2021,31 @@ pub fn read_feature_layer_successor_10_1(
         // ⑮ short +0x1fe。
         short_1fe = Some(trial.read_u16_le()? as i16);
 
-        // ⑯ IDisplayFilter 槽（请求 IID {19F85377-…}，版本 ≥2）。此前
-        //    「EditTemplate 宿主」假设撤销：样本该槽为空标记；新对象类为
-        //    停止点。
+        // ⑯ IDisplayFilter 槽（请求 IID {19F85377-…}，版本 ≥2）。
+        //    Portland 实档使用 TransparencyDisplayFilter，其他新实现类保留。
         if (fl_version as i16) >= 2 {
             let slot_offset = trial.position();
             let pre_slot_table = staged_table.clone();
             match read_object_entry_10_1(&mut trial, &mut staged_table)? {
-                ObjectEntry10_1::Null => display_filter = Some(RefSlot10_1::Null),
+                ObjectEntry10_1::Null => {
+                    display_filter = Some(DisplayFilterSlot10_1::Reference(RefSlot10_1::Null));
+                }
                 ObjectEntry10_1::BackReference { class_id, key } => {
-                    display_filter = Some(RefSlot10_1::BackReference { class_id, key });
+                    display_filter = Some(DisplayFilterSlot10_1::Reference(
+                        RefSlot10_1::BackReference { class_id, key },
+                    ));
+                }
+                ObjectEntry10_1::NewObject {
+                    class_id: TRANSPARENCY_DISPLAY_FILTER_CLASS_ID,
+                    key,
+                } => {
+                    display_filter = Some(read_transparency_display_filter_10_1(&mut trial, key)?);
                 }
                 ObjectEntry10_1::NewObject { class_id, key } => {
                     stop = Some(SuccessorStop10_1::DisplayFilterUnsupported { class_id, key });
                     trial = reposition_to(reader, slot_offset);
                     staged_table = pre_slot_table;
-                    display_filter = Some(RefSlot10_1::Null);
+                    display_filter = Some(DisplayFilterSlot10_1::Reference(RefSlot10_1::Null));
                 }
             }
         }
@@ -1987,8 +2111,7 @@ pub fn read_feature_layer_successor_10_1(
             string_18c = Some(read_string_10_1(&mut trial, max_bytes)?);
         }
 
-        // ㉒ IEnvelope 槽（版本 >8；Envelope 体未在 src/ 闭合，新对象 =
-        //    停止点；样本空标记）。
+        // ㉒ 显式 AOI 的 IEnvelope 槽（版本 >8）。
         if stop.is_none() && (fl_version as i16) > 8 {
             let slot_offset = trial.position();
             let pre_slot_table = staged_table.clone();
@@ -1996,6 +2119,16 @@ pub fn read_feature_layer_successor_10_1(
                 ObjectEntry10_1::Null => envelope_1 = Some(RefSlot10_1::Null),
                 ObjectEntry10_1::BackReference { class_id, key } => {
                     envelope_1 = Some(RefSlot10_1::BackReference { class_id, key });
+                }
+                ObjectEntry10_1::NewObject { class_id, .. }
+                    if class_id == crate::objects::envelope::ENVELOPE_CLASS_ID =>
+                {
+                    explicit_area_of_interest =
+                        Some(Box::new(crate::objects::envelope::read_envelope_10_1(
+                            &mut trial,
+                            max_bytes,
+                            &mut staged_table,
+                        )?));
                 }
                 ObjectEntry10_1::NewObject { class_id, key } => {
                     stop = Some(SuccessorStop10_1::EnvelopeUnsupported {
@@ -2025,7 +2158,7 @@ pub fn read_feature_layer_successor_10_1(
         //    直接按 CLSID 实例化，不经对象流登记；尺寸 = 体字节数，不含
         //    CLSID 与尺寸字段本身——样本声明 387、体 0xfe7..0x116a 恰 387）。
         //    第九轮「[CLSID][键][体]、尺寸覆盖三者」的记录撤销。已知类
-        //    EditTemplateManager 体读取（键参数恒 0，扩展段无键）；其余类
+        //    已确认的扩展体（EditTemplateManager 键参数恒 0）；其余类
         //    为停止点（回退到该条目 [int64 尺寸] 字段起点，该条目整体不
         //    消费）。
         if stop.is_none() && (fl_version as i16) >= 0xb {
@@ -2064,6 +2197,169 @@ pub fn read_feature_layer_successor_10_1(
                         ));
                     }
                     extensions.push(LayerExtension10_1::EditTemplateManager(Box::new(body)));
+                } else if matches!(
+                    class_id,
+                    PROPERTY_SET_CLASS_ID
+                        | SERVER_LAYER_EXTENSION_CLASS_ID
+                        | REPRESENTATION_LAYER_EXTENSION_CLASS_ID
+                        | ROUTE_LAYER_EXTENSION_CLASS_ID
+                        | HATCH_LAYER_EXTENSION_CLASS_ID
+                        | TRACKING_FILTER_LAYER_EXTENSION_CLASS_ID
+                        | E2_LAYER_EXTENSION_VALUES_CLASS_ID
+                        | FEATURE_SERVICE_LAYER_EDIT_EXTENSION_CLASS_ID
+                        | GLOBE_LAYER_PROPERTIES_CLASS_ID
+                        | TIME_LAYER_TRACK_EXTENSION_CLASS_ID
+                        | DYNAMIC_TILED_LAYER_PROPERTIES_CLASS_ID
+                ) || is_scene_layer_properties(class_id)
+                {
+                    let size = usize::try_from(size)
+                        .ok()
+                        .filter(|&size| size <= max_bytes)
+                        .ok_or_else(|| {
+                            io::Error::new(ErrorKind::InvalidData, "图层扩展体长度超过限额")
+                        })?;
+                    let bytes = (size != 0).then(|| trial.read_bytes(size)).transpose()?;
+                    let extension = match class_id {
+                        PROPERTY_SET_CLASS_ID => LayerExtension10_1::PropertySet(
+                            bytes
+                                .map(|bytes| {
+                                    read_bounded_extension_property_set(
+                                        bytes,
+                                        max_bytes,
+                                        &mut staged_table,
+                                    )
+                                })
+                                .transpose()?,
+                        ),
+                        SERVER_LAYER_EXTENSION_CLASS_ID => {
+                            LayerExtension10_1::ServerLayerExtension(
+                                bytes
+                                    .map(|bytes| {
+                                        read_bounded_server_layer_extension(
+                                            bytes,
+                                            max_bytes,
+                                            &mut staged_table,
+                                        )
+                                    })
+                                    .transpose()?,
+                            )
+                        }
+                        class if is_scene_layer_properties(class) => {
+                            LayerExtension10_1::SceneLayerProperties(
+                                bytes
+                                    .map(|bytes| {
+                                        read_bounded_scene_layer_properties(
+                                            bytes,
+                                            max_bytes,
+                                            &mut staged_table,
+                                        )
+                                    })
+                                    .transpose()?,
+                            )
+                        }
+                        DYNAMIC_TILED_LAYER_PROPERTIES_CLASS_ID => {
+                            LayerExtension10_1::DynamicTiledLayerProperties(
+                                bytes
+                                    .map(|bytes| {
+                                        read_bounded_dynamic_tiled_layer_properties(
+                                            bytes,
+                                            max_bytes,
+                                            &mut staged_table,
+                                        )
+                                    })
+                                    .transpose()?,
+                            )
+                        }
+                        GLOBE_LAYER_PROPERTIES_CLASS_ID => {
+                            LayerExtension10_1::GlobeLayerProperties(
+                                bytes
+                                    .map(|bytes| {
+                                        read_bounded_globe_layer_properties(
+                                            bytes,
+                                            max_bytes,
+                                            &mut staged_table,
+                                        )
+                                    })
+                                    .transpose()?,
+                            )
+                        }
+                        TIME_LAYER_TRACK_EXTENSION_CLASS_ID => {
+                            LayerExtension10_1::TimeLayerTrackExtension(
+                                bytes
+                                    .map(|bytes| {
+                                        read_bounded_time_layer_track_extension(
+                                            bytes,
+                                            max_bytes,
+                                            &mut staged_table,
+                                        )
+                                    })
+                                    .transpose()?,
+                            )
+                        }
+                        FEATURE_SERVICE_LAYER_EDIT_EXTENSION_CLASS_ID => {
+                            LayerExtension10_1::FeatureServiceLayerEditExtension(
+                                bytes
+                                    .map(|bytes| {
+                                        read_bounded_feature_service_layer_edit_extension(
+                                            bytes,
+                                            max_bytes,
+                                            &mut staged_table,
+                                        )
+                                    })
+                                    .transpose()?,
+                            )
+                        }
+                        E2_LAYER_EXTENSION_VALUES_CLASS_ID => {
+                            LayerExtension10_1::E2LayerExtensionValues(
+                                bytes
+                                    .map(|bytes| {
+                                        read_bounded_e2_layer_extension_values(bytes, &staged_table)
+                                    })
+                                    .transpose()?,
+                            )
+                        }
+                        TRACKING_FILTER_LAYER_EXTENSION_CLASS_ID => {
+                            LayerExtension10_1::TrackingFilterLayerExtension(
+                                bytes
+                                    .map(|bytes| {
+                                        read_bounded_tracking_filter_layer_extension(
+                                            bytes,
+                                            max_bytes,
+                                            &mut staged_table,
+                                        )
+                                    })
+                                    .transpose()?,
+                            )
+                        }
+                        ROUTE_LAYER_EXTENSION_CLASS_ID => LayerExtension10_1::RouteLayerExtension(
+                            bytes
+                                .map(|bytes| {
+                                    read_bounded_route_layer_extension(
+                                        bytes,
+                                        max_bytes,
+                                        &mut staged_table,
+                                    )
+                                })
+                                .transpose()?,
+                        ),
+                        HATCH_LAYER_EXTENSION_CLASS_ID => LayerExtension10_1::HatchLayerExtension(
+                            bytes
+                                .map(|bytes| {
+                                    read_bounded_hatch_layer_extension(
+                                        bytes,
+                                        max_bytes,
+                                        &mut staged_table,
+                                    )
+                                })
+                                .transpose()?,
+                        ),
+                        _ => LayerExtension10_1::RepresentationLayerExtension(
+                            bytes
+                                .map(read_bounded_representation_layer_extension)
+                                .transpose()?,
+                        ),
+                    };
+                    extensions.push(extension);
                 } else {
                     stop = Some(SuccessorStop10_1::LayerExtensionUnsupported { class_id, size });
                     trial = reposition_to(reader, entry_offset);
@@ -2208,14 +2504,11 @@ pub fn read_feature_layer_successor_10_1(
         }
 
         // ㊱ PreJoinDefExpressions（版本 >0x17；LayerLib.dll
-        //    `0x786c5d30`：int32 计数 + count × [String + String]）。在样本
-        //    count=0 后、㊲ 前有 6 字节零间隙（/Maps 0x14f2..0x14f8）；10.1
-        //    FL 读写调用点与 helper 均未处理这些字节。当前为保持样本后续字
-        //    段对位而原样读取，字段归属保持未知。
+        //    `0x786c5d30`：int32 计数 + count × [String + String]）。样本
+        //    `/Maps:0x14f4` 为计数，后续 `0x14f8` 是 `+0x2c0` int32，
+        //    因此计数后不跳过额外字节。
         if stop.is_none() && (fl_version as i16) > 0x17 {
             let count = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-            let mut reserved = [0u8; 6];
-            reserved.copy_from_slice(trial.read_bytes(6)?);
             let mut pairs = Vec::new();
             if count > 0 {
                 for _ in 0..count as usize {
@@ -2224,11 +2517,7 @@ pub fn read_feature_layer_successor_10_1(
                     pairs.push((first, second));
                 }
             }
-            pre_join = Some(PreJoinBlock10_1 {
-                count,
-                reserved,
-                pairs,
-            });
+            pre_join = Some(PreJoinBlock10_1 { count, pairs });
         }
 
         // ㊲㊳ 版本 ≥0x19 标量块。
@@ -2267,6 +2556,10 @@ pub fn read_feature_layer_successor_10_1(
                         &mut staged_table,
                         key,
                     )?;
+                    if let ExpressionEngineSlot10_1::Unsupported { class_id, key } = prefix.engine {
+                        stop =
+                            Some(SuccessorStop10_1::ExpressionPropsUnsupported { class_id, key });
+                    }
                     expression_props = Some(ExpressionPropsSlot10_1::Display(Box::new(prefix)));
                 }
                 ObjectEntry10_1::NewObject { class_id, key } => {
@@ -2287,11 +2580,7 @@ pub fn read_feature_layer_successor_10_1(
             strings_304_308_30c = Some([s1, s2, s3]);
         }
 
-        // ㊶ 版本 0x1c..0x1f 分支（10.1 docVersion 不写；静态闭合，无样本
-        //    字节佐证）：标量块 + 三个时间族槽。A 轮起 ITimeReference/
-        //    ITimeExtent 槽接 dep_tail 体读取器（槽序 = Load 请求 IID 序，
-        //    见 [`LegacyTimeSlots10_1`]）；其余类与第三槽（{E720618B}）的新
-        //    对象维持停止回退。
+        // ㊶ 旧版时间字段，见 FeatureLayer.dll 0x6f6eacc7..0x6f6eae73。
         if stop.is_none() && (fl_version as i16) >= 0x1c && (fl_version as i16) < 0x20 {
             let legacy_short = trial.read_u16_le()? as i16;
             let l1 = read_string_10_1(&mut trial, max_bytes)?;
@@ -2312,8 +2601,8 @@ pub fn read_feature_layer_successor_10_1(
                 time_reference: None,
                 time_extent: None,
             };
-            // 槽 0：{F6CBA4A3}=ITimeReference。
-            {
+            // 槽 0：0x1d 起读取 ITimeReference。
+            if fl_version >= 0x1d {
                 let slot_offset = trial.position();
                 let pre_slot_table = staged_table.clone();
                 match read_object_entry_10_1(&mut trial, &mut staged_table)? {
@@ -2359,8 +2648,8 @@ pub fn read_feature_layer_successor_10_1(
                     }
                 }
             }
-            // 槽 1：{BD724B95}=ITimeExtent（前置停止时不读取）。
-            if stop.is_none() {
+            // 槽 1：0x1e 起读取 ITimeExtent。
+            if stop.is_none() && fl_version >= 0x1e {
                 let slot_offset = trial.position();
                 let pre_slot_table = staged_table.clone();
                 match read_object_entry_10_1(&mut trial, &mut staged_table)? {
@@ -2413,26 +2702,6 @@ pub fn read_feature_layer_successor_10_1(
                     }
                 }
             }
-            // 槽 2：{E720618B}（新对象 = 停止点；不接线）。
-            if stop.is_none() {
-                let slot_offset = trial.position();
-                let pre_slot_table = staged_table.clone();
-                match read_object_entry_10_1(&mut trial, &mut staged_table)? {
-                    ObjectEntry10_1::Null => {}
-                    ObjectEntry10_1::BackReference { class_id, key } => {
-                        let _ = (class_id, key);
-                    }
-                    ObjectEntry10_1::NewObject { class_id, key } => {
-                        stop = Some(SuccessorStop10_1::LegacyTimeSlotUnsupported {
-                            class_id,
-                            key,
-                            which: 2,
-                        });
-                        trial = reposition_to(reader, slot_offset);
-                        staged_table = pre_slot_table;
-                    }
-                }
-            }
             legacy_time_slots_field = Some(legacy_time_slots);
         }
 
@@ -2471,11 +2740,8 @@ pub fn read_feature_layer_successor_10_1(
             time_data_display = family.time_display;
         }
 
-        // ㊷ {E720618B} 槽（版本 >0x20；第十轮起 HotLinkExpressionProperties
-        //    新对象整体解析——样本该槽 = HLEP 新对象键 85;实现函数未定位,
-        //    体字段序为样本结构,证据注于类型文档;其余类维持停止回退)。
-        //    注意：读侧 ==0x1f 的同名槽属 0x1c..0x1f 分支（见上）。
-        if stop.is_none() && (fl_version as i16) > 0x20 {
+        // ㊷ 两条路径均读入同一热链接属性成员。
+        if stop.is_none() && (fl_version == 0x1f || (fl_version as i16) > 0x20) {
             let slot_offset = trial.position();
             let pre_slot_table = staged_table.clone();
             match read_object_entry_10_1(&mut trial, &mut staged_table)? {
@@ -2495,6 +2761,10 @@ pub fn read_feature_layer_successor_10_1(
                         &mut staged_table,
                         key,
                     )?;
+                    if let ExpressionEngineSlot10_1::Unsupported { class_id, key } = body.engine {
+                        stop =
+                            Some(SuccessorStop10_1::ExpressionPropsUnsupported { class_id, key });
+                    }
                     hot_link_expression_props = Some(HotLinkSlot10_1::Body(Box::new(body)));
                 }
                 ObjectEntry10_1::NewObject { class_id, key } => {
@@ -2541,6 +2811,7 @@ pub fn read_feature_layer_successor_10_1(
         relationship_classes,
         string_18c,
         envelope_1,
+        explicit_area_of_interest,
         range_count,
         range_ids,
         extension_count,

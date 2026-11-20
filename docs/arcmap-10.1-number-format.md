@@ -54,7 +54,7 @@ NumericFormat `0x8006d3e8` 同模式），属类表登记而非第二实现。
 | --- | --- | --- | --- |
 | ① | int16 版本 | 恒有（>2 拒绝） | — |
 | ② | short | 恒有 | this-0xc |
-| ③ | NumericFormat::Load(`0x7ffce4b0`) 内嵌核心（short 版本 + int32 ×4 + short ×3） | 版本 ≥2 | this-0xc（同槽升级） |
+| ③ | NumericFormat::Load(`0x7ffce4b0`) 内嵌核心（short 版本 + int32 ×4 + short ×3） | 版本 ≥2 | 传入 this-0xc（读入地址低于该指针） |
 
 **FractionFormat::Load `0x7ffc68a0`**（`1 < (short)ver` 拒绝）：
 
@@ -71,7 +71,7 @@ NumericFormat `0x8006d3e8` 同模式），属类表登记而非第二实现。
 | ① | int16 版本 | 恒有（>2 拒绝） | — |
 | ② | double | 恒有 | this-0x14 |
 | ③ | AfCore String::Read | 恒有 | this-0xc |
-| ④ | NumericFormat::Load 内嵌核心 | 版本 >1（≥2） | this-0x14（同槽升级，覆盖 ②） |
+| ④ | NumericFormat::Load 内嵌核心 | 版本 >1（≥2） | 传入 this-0x14（不覆盖 ②） |
 
 Save 侧（写方向互证，均写**静态版本 short**，无 AfStreamGetSaveVersion 表，
 版本常量字节逐一读出核对）：
@@ -85,10 +85,9 @@ Save 侧（写方向互证，均写**静态版本 short**，无 AfStreamGetSaveV
 
 要点：
 
-- Percentage/Rate 的内嵌 NumericFormat 核心与外壳**同槽升级**（版本 ≥2 时
-  `this-0xc` / `this-0x14` 由单标量升级为核心对象起点），流内为顺序字节
-  （外壳字段后紧跟核心的版本 short + int32 ×4 + short ×3），无独立对象头、
-  无独立键；这是「版本化继承」写法，与锚 NumericFormat 自身体完全同构。
+- Percentage/Rate 的外壳字段后顺序保存内嵌 NumericFormat 核心，无独立对象头或键。
+  Load 传入外壳字段地址，但核心各读入地址位于该指针之前，不会覆盖外壳字段，
+  见 [指令复核](mxd-terra-next-format.md#原生证据与更正)。
 - 版本 ≤门限（Percentage 0..1、Fraction 0、Rate 0..1）的短体形态只有反编
   译证据，无样本；写侧恒写满形态（版本常量 2/1/2）。
 - 版本门全部为原生有符号 short 比较；负值位模式原生可通过门（落到读字段
@@ -123,9 +122,8 @@ Fraction 10 字节体与版本 2 拒绝、Rate 版本 2 满形态（double+中�
 
 1. 三变体全部标量与 String 字段的业务语义未定性（对齐方式/位数/分母样
    式/单位描述等均为按类名与 NumericFormat 样本形态的候选）。
-2. Percentage/Rate 内嵌核心的「同槽升级」仅由反编译证据支撑（读侧写 this
-   -0xc/-0x14、写侧对称），无样本字节；短体形态（版本 ≤门限）同样无样
-   本。
+2. Percentage/Rate 内嵌核心及各旧版短体的边界已补做
+   [原生取证](#内嵌核心与旧版对象体的原生取证)。暂无含这些分支的实际 MXD 宿主。
 3. INumberFormat 槽位的四类分派接线未做（本模块只提供读取器；见上文迁移
    建议）。esriSystem 类型库中其余同族类（CurrencyFormat `{7E4F471A}`、
    LatLonFormat `{7E4F471D}`、AngleFormat `{7E4F471E}`、ScientificFormat
@@ -196,7 +194,7 @@ SystemCore.dll 10.1.0.3035（SHA 与文件身份同上文）静态映像 VA；�
 | ② | short | 恒有 | this-0x2c |
 | ③ | short | 恒有 | this-0x2a |
 | ④ | short + short | 版本 >1（≥2） | this-0xc / this-0xa（≤1 时原生置内存默认 -1/-1，流内无字段） |
-| ⑤ | NumericFormat::Load(`0x7ffce4b0`) 内嵌核心 | 版本 >2（≥3） | this-0x38（独立槽，非同槽升级；返回值受检，失败即 Load 失败） |
+| ⑤ | NumericFormat::Load(`0x7ffce4b0`) 内嵌核心 | 版本 >2（≥3） | 传入 this-0x38（返回值受检，失败即 Load 失败） |
 | ⑥ | short | 版本 >3（≥4） | this-0x8 |
 
 **AngleFormat::Load `0x7ffb33a0`**（`3 < (short)ver` 有符号拒绝）：
@@ -229,9 +227,8 @@ CustomNumberFormat ② 与 RateFormat ③ 为**同一 IAT 项**
 **核心升级形态归属（逐类核实，未类推）**：内嵌 NumericFormat 核心仅
 LatLon（版本 ≥3，this-0x38 独立槽，受检）与 Angle（版本 ≥2，this-0x10 独
 立槽，**原生不受检**）两类有；Currency/Scientific/CustomNumber **无核心**
-（反编译无 `0x7ffce4b0` 调用）；Percentage（同槽 this-0xc）/Rate（同槽
-this-0x14）沿用上文既有结论。LatLon/Angle 的核心是**独立槽**而非
-Percentage/Rate 那种「同槽升级」。
+（反编译无 `0x7ffce4b0` 调用）。Percentage/Rate 的传参指针和外壳字段地址相同，
+但核心并不写入该地址；以上传参指针均不能直接当作读入偏移。
 
 ### Save 侧（写方向互证；版本常量/表字节均已读出核对）
 
@@ -257,9 +254,9 @@ LatLon/Angle 的 Save 经 `AfStreamGetSaveVersion(文档版本, 表长, 表)`
 `read_angle_format_body_10_1`/`read_scientific_format_body_10_1`/
 `read_custom_number_format_body_10_1`），严格事务子集（失败不推进游标、
 不修改登记表；CustomNumber 的 String 受 `max_bytes` 限额）。与原生的已知
-偏离（均在读取器文档注明）：负值版本位模式拒绝（较原生更严）；Angle 的
-核心 Load 失败从「原生忽略继续」改为整体失败（较原生更严，不模拟容错路
-径）；LatLon ④ 的内存默认 -1/-1 与 Scientific ② 的内存默认 6 是对象内存
+偏离（均在读取器文档注明）：除 Angle 内嵌核心外，负值版本位模式拒绝；
+Angle 内嵌核心的版本拒绝路径见下文。LatLon ④ 的内存默认 -1/-1 与
+Scientific ② 的内存默认 6 是对象内存
 状态，不在流内，读取结果以 `Option::None` 表示。
 
 ### 测试（tests/number_format.rs，10 → 19 项）
@@ -291,17 +288,101 @@ Scientific 版本 2 int32/版本 1 短体（后续字节不消费）/版本 3 �
 
 1. 五类全部标量/String 字段的业务语义未定性（经纬度换算参数、角度格式、
    科学计数参数、自定义格式串等均为候选）。
-2. LatLon ④ 的 -1/-1 与 Scientific ② 的 6 为内存默认的推断（反编译立即
-   数写出，无样本佐证流内形态）；LatLon/Angle 内嵌核心的独立槽布局仅反
-   编译证据。
+2. LatLon ④ 的 -1/-1 与 Scientific ② 的 6 已确认是旧版 Load 设置的内存默认值。
+   LatLon/Angle 内嵌核心的独立槽由[原生写读往返](#内嵌核心与旧版对象体的原生取证)复核。
 3. LatLon/Angle Save 版本表的索引/封顶语义未反编译；`esriArcGISVersion`
    文档版本枚举值与产品版本的对应未确认。
-4. Angle 原生忽略核心 Load 失败的容错路径（继续读 ④）未在读取器中模拟；
-   若真实流出现核心截断，读取器比原生严格。
-5. 短体形态（Currency 0、LatLon 0..2、Angle 0..1、Scientific 0..1、
-   CustomNumber 0；含版本 0 是否合法出现亦无证据）无样本字节。
-6. 全部结论为静态取证；未运行 ArcMap 10.1，未人工目视验收，不声称已验
-   证。
+4. Angle 内嵌核心的 IStream 短读和游标传播已补做原生指令取证，见
+   [短读取证](#angleformat-短读取证)。读取器明确拒绝截断。
+5. v0 短体可由 10.1 Load 接受。历史版本实际写出情况仍缺 MXD 样本。
+6. 未运行 ArcMap 10.1，未做目标软件内的人工目视验收。
+
+### AngleFormat 短读取证
+
+从 10.1.0.3035 的 SystemCore.dll 提取 AngleFormat Load `0x7ffb33a0` 和
+NumericFormat Load `0x7ffce4b0`，从同版 AfCore.dll 提取两个导入共用的
+`AfStreamRead` `0x68a84830`。SystemCore 和 AfCore 的 SHA-256 分别为
+`f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a` 和
+`031858c414c0105b3b978c754f3d0f31ba1d98f15d44ff15b1589c9adcc47c17`。
+按原虚拟地址布置未修改的指令字节，以 QEMU i386 执行。测试 IStream 记录每次
+Read 的起始位置、请求长度、实际传输长度和 HRESULT。未加载 ArcMap 应用程序，
+也未覆盖 Windows 真实复合文档流。
+
+每个输入从位置 0 开始，外壳版本、外壳 short、内核版本各占 2 字节。
+内核首个 LONG 在位置 6 只读到 `55 66`，对象内存预填 `cc`。
+
+| Angle 版本 | IStream 短读与后续字节 | Load 返回 | 结束位置 | 观察 |
+| --- | --- | --- | --- | --- |
+| 2 | 首个 LONG 短读返回 `0x8003001e` | `S_OK` | 8 | 核心提前返回；只留下部分写入 `55 66 cc cc` |
+| 3 | 首个 LONG 同上，之后无字节 | `0x80004005` | 8 | 外层继续尝试读尾 short，尾部 Read 仍返回 `0x8003001e` |
+| 3 | 强制首个 LONG 短读并返回 `0x8003001e`，位置 8 尚有 `77 88` | `S_OK` | 10 | 外层从位置 8 读入 `77 88` 作为尾 short |
+| 2 | 首个 LONG 及后续 EOF 返回 `S_FALSE` | `S_OK` | 8 | 核心执行余下 6 次读取，均取到 0 字节 |
+| 3 | 首个 LONG 及后续 EOF 返回 `S_FALSE` | `S_OK` | 8 | 包含尾 short 在内的后续 7 次读取均取到 0 字节 |
+
+失败返回不会撤销 IStream 已消费的字节。核心因负 HRESULT 提前返回后，
+Angle v3 在当前位置读尾 short。原生只判断 HRESULT 的符号，`S_FALSE`
+会通过各标量读取门。Rust 对截断仍返回错误并恢复游标，避免将缺少字段的对象
+引入后续解析。
+
+### 内嵌核心与旧版对象体的原生取证
+
+沿用短读实验核对过 SHA-256 的 SystemCore.dll 和 AfCore.dll 10.1.0.3035。把
+上表四类及 NumericFormat 的 Load/Save、原生版本表、AfCore 的读写转发、
+`AfStreamGetSaveVersion`、String::Read/Write 和字符串赋值指令映射到原址，
+在 QEMU i386 中运行。测试提供顺序内存 IStream、指定的文档版本索引和固定容量的
+字符串缓冲。String 保留原生长度和数据读写过程，底层内存分配及 BSTR 分配由
+测试实现。输入是在每类对象的已知标量位置填入的受控值，没有启动 ArcMap、实例化
+完整 COM 类或打开 MXD。
+
+从对象体起点计算偏移。Rate 使用 `42.25` 和 `km/h`，字符串含终止零共 10 字节，
+所以核心起点是 `2 + 8 + 4 + 10 = 24`。
+
+| 外层对象 | 文档版本索引 | 对象体版本 | 内嵌核心范围 | 对象体长度 |
+| --- | ---: | ---: | --- | ---: |
+| Percentage | 5 | 2 | `[4, 28)` | 28 |
+| Rate | 5 | 2 | `[24, 48)` | 48 |
+| LatLon | 0 | 3 | `[10, 34)` | 34 |
+| LatLon | 5 | 4 | `[10, 34)` | 36 |
+| Angle | 0 | 2 | `[4, 28)` | 28 |
+| Angle | 5 | 3 | `[4, 28)` | 30 |
+
+六次原生 Save 和 Load 均返回 `S_OK`。核心依次写读版本 1、四个 LONG 和三个
+short，共 24 字节，无额外对象头或键。对比 Load 后的对象内存，四类核心标量全部
+恢复，Percentage 的外层 short、Rate 的 double 和字符串也分别恢复。读取跟踪显示
+LatLon v4 和 Angle v3 在核心之后各读一个 short。Rust 对每份原生 Save 输出均
+恢复七个核心标量，并在相同的对象边界前停止，下一条目的 `de ad` 标记保持可读。
+
+#### 旧版读取分支
+
+另用 19 个手工构造的旧版输入调用九个 10.1 原生 Load 入口。表中长度均包含
+两字节版本字段，String 测试值仍为 `km/h`。
+
+| 类 | v0/v1 字节数 | 其他旧版或字段结果 |
+| --- | ---: | --- |
+| Numeric | 24 | v0/v1 均读全七个字段 |
+| Percentage | 4 | 读外层 short，省略核心 |
+| Fraction | 10 | v0/v1 均读两个 LONG |
+| Rate | 24 | 读 double 和 String，省略核心 |
+| Currency | 2 | 只读版本 |
+| LatLon | 6 | v0/v1 将两项默认为 -1，v2 读取两项后在第 10 字节结束 |
+| Angle | 4 | 读外层 short，省略核心 |
+| Scientific | 2 | v0/v1 设置内存默认值 6 |
+| CustomNumber | 16 | v0/v1 都在 String 终止零后结束 |
+
+全部原生调用成功，Rust 的读取结束位置相同。以上验证了目标版本读端接受这些
+字节形态。实际旧版 MXD 是否曾写出每个分支，以及它们在真实宿主中的装载情况，
+仍缺实档证据。
+
+### AngleFormat 内嵌核心版本拒绝
+
+用同一 SystemCore.dll 10.1.0.3035 映像复核原始指令。核心
+`0x7ffce4b0` 先在 `0x7ffce4c0` 读取 2 字节版本，
+`0x7ffce4d7..0x7ffce4dc` 对有符号版本大于 1 直接返回错误。
+调用方 `0x7ffb33f4..0x7ffb340e` 忽略核心返回值，Angle v2 在已消费
+的核心版本后结束，v3 从紧随其后的 short 读取 DisplayDegrees。
+读取器保留被拒绝的核心版本，并按原生位置消费外层字段。构造测试确认
+两种外层版本的对象边界、后续字节及 v3 尾字段截断回滚。ArcMap 运行中
+的 IStream 短读传播和真实失败样本尚未验证。
 
 ### 接线轮落位（整合接线轮，2026-11-15）
 

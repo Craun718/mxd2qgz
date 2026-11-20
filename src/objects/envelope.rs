@@ -14,7 +14,7 @@
 //! 对象体布局（Load `0x71869b60` 的版本分支）：
 //!
 //! 1. 2 字节版本 short：>3 拒绝（原生 `FUN_719f1570` 记 `0x80004005`）；
-//!    版本 1 只读 32 字节（无 int32、无空间参考段）；版本 2/3 再读 int32；
+//!    版本 1 只读 32 字节（无 int32、无空间参考段）；版本 0/2/3 再读 int32；
 //! 2. 32 字节 = 4 个小端 double，字段序 `[XMin, YMin, XMax, YMax]`（写方向
 //!    确定，见上）；
 //! 3. int32 原样保留（RTTI 命名 IAttributeAwareness 候选，语义未定；样本
@@ -56,9 +56,8 @@
 //! LoadObject（IEnvelope），键 80 = FeatureLayer 版本 ≥0xf 槽（成员 +0x1f4），
 //! 键 151 = FDO 委派注记 FeatureLayer 体的同族槽；FL 的版本 >8 槽（+0x1b4）
 //! 样本全空标记，`+0x1f4` 与 LELP 槽的字段语义为「视图相交范围 ↔ 数据范围」
-//! 混合分布，成员命名证据仍缺，保持候选）；版本 0 的字段分支未在证据中闭合
-//! （证据仅覆盖版本 1 与版本 2/3 两组分支，本读取器显式拒绝，较原生「仅拒绝
-//! >3」更严）；版本 short 比较的符号性未闭合（按无符号处理，负值位模式一并
+//! 混合分布，成员命名证据仍缺，保持候选）；版本 0 的读取分支有静态证据，
+//! 但没有真实旧档或目标软件运行验证；版本 short 按无符号处理，负值位模式一并
 //! 拒绝，与 map_object 的版本处理一致）；嵌套空间参考仅支持投影坐标系，
 //! GeographicCoordinateSystem / UnknownCoordinateSystem 等其他空间参考类
 //! 无样本与分派证据；回引与新对象在流内不可局部区分（沿用
@@ -126,6 +125,65 @@ pub enum SpatialReferenceEntry10_1 {
     },
 }
 
+/// 读取一个普通 ObjectStream 的 ISpatialReference 槽。
+/// 调用者负责所属对象的游标和登记表事务。
+pub(crate) fn read_spatial_reference_entry_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<SpatialReferenceEntry10_1> {
+    let offset = reader.position();
+    let entry = read_object_entry_10_1(reader, table)?;
+    if let Some(reference) = read_spatial_reference_body_10_1(reader, max_bytes, &entry)? {
+        return Ok(reference);
+    }
+    let ObjectEntry10_1::NewObject { class_id, key } = entry else {
+        unreachable!("仅未知新类没有对象体读取器");
+    };
+    Err(io::Error::new(
+        ErrorKind::Unsupported,
+        format!(
+            "ISpatialReference 槽 offset 0x{offset:x}: 不支持的类 {}（键 {key}）；仅支持投影坐标系、地理坐标系及 UnknownCoordinateSystem，未知体无外部长度，无法跳过",
+            crate::storage::class_id_hex(&class_id)
+        ),
+    ))
+}
+
+/// 根据已读取的对象头解析已知的空间参考。未知新类返回 `None`。
+pub(crate) fn read_spatial_reference_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    entry: &ObjectEntry10_1,
+) -> io::Result<Option<SpatialReferenceEntry10_1>> {
+    use SpatialReferenceEntry10_1::*;
+    Ok(Some(match *entry {
+        ObjectEntry10_1::Null => Null,
+        ObjectEntry10_1::BackReference { class_id, key } => BackReference { class_id, key },
+        ObjectEntry10_1::NewObject {
+            class_id: PROJECTED_COORDINATE_SYSTEM_CLASS_ID,
+            key,
+        } => Projected {
+            key,
+            body: read_projected_coordinate_system_10_1(reader, max_bytes)?,
+        },
+        ObjectEntry10_1::NewObject {
+            class_id: GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID,
+            key,
+        } => Geographic {
+            key,
+            body: read_geographic_coordinate_system_10_1(reader, max_bytes)?,
+        },
+        ObjectEntry10_1::NewObject {
+            class_id: UNKNOWN_COORDINATE_SYSTEM_CLASS_ID,
+            key,
+        } => UnknownCoordinateSystem {
+            key,
+            body: read_unknown_coordinate_system_10_1(reader, max_bytes)?,
+        },
+        ObjectEntry10_1::NewObject { .. } => return Ok(None),
+    }))
+}
+
 /// 10.1 Envelope::Load（`0x71869b60`）可读取的 Envelope 对象体。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Envelope10_1 {
@@ -135,8 +193,7 @@ pub struct Envelope10_1 {
     /// 静态常量 3，样本 25/25 为 3。比较的符号性未在证据闭合：按无符号解释
     /// 时 0x8000..0xffff 同样大于 3，若原生为有符号比较则负值位模式可能通过
     /// 原生检查，此处一并拒绝（较原生更严，与 map_object 的版本处理一致）。
-    /// 版本 0 不属于证据覆盖的任何分支（版本 1 / 版本 2/3），本读取器显式
-    /// 拒绝，较原生「仅拒绝 >3」更严。
+    /// 版本 0 与 2 读取相同字段，尚无真实旧档验证。
     pub version: u16,
     /// WKSEnvelope 32 字节的 4 个小端 double，按写方向确定的字段序
     /// `[XMin, YMin, XMax, YMax]` 排列。
@@ -148,7 +205,7 @@ pub struct Envelope10_1 {
     /// （FL 版本 ≥0xf 槽与 LELP 槽呈「视图相交范围 ↔ 数据范围」混合分布，
     /// 见模块文档与证据文档归因轮），不作数值断言。
     pub coords: [f64; 4],
-    /// 版本 2/3 分支的 int32，按无符号位模式原样保留、不解释。
+    /// 版本 0/2/3 分支的 int32，按无符号位模式原样保留、不解释。
     ///
     /// 原生 Save 写 `this+0xc` 子接口虚表 +0xc 槽的返回值（RTTI 命名
     /// IAttributeAwareness 候选，语义未定）；Load 在其非零时调 `this+0xc`
@@ -189,7 +246,7 @@ pub struct Envelope10_1 {
 /// 新键在嵌套对象体读取之前登记到表的试读副本上，调用整体成功才一并提交；
 /// 任何失败既不推进游标、也不修改调用者的登记表。
 ///
-/// 嵌套条目为未见过的新键且类标识不是投影坐标系时返回
+/// 嵌套条目为未见过的新键且类标识不在已支持的空间参考类中时返回
 /// [`ErrorKind::Unsupported`]：嵌套对象体没有外部长度字段，本读取器无法
 /// 跳过未知类继续解析，调用者不能把该流继续当作 Envelope 体消费。
 ///
@@ -221,21 +278,15 @@ pub fn read_envelope_10_1(
             "版本 {version} 超出原生读取方法的接受范围（>3 记 0x80004005）"
         )));
     }
-    if version == 0 {
-        return Err(invalid(
-            "版本 0 不属于证据覆盖的字段分支（版本 1 / 版本 2/3），无法安全读取后续字节",
-        ));
-    }
-
     // 2. 32 字节 WKSEnvelope：4 个小端 double 按写方向序，仅原样保留位模式。
     let mut coords = [0.0; 4];
     for slot in &mut coords {
         *slot = trial.read_f64_le()?;
     }
 
-    // 3. 版本 2/3：int32 原样保留；低字节 bit6/bit7 追加 Z/M double 对。
+    // 3. 除版本 1 外读取 int32；低字节 bit6/bit7 追加 Z/M double 对。
     // int32 为 0 时两位必然为 0，与原生「非零才调接口再测位」的门等价。
-    let attribute_flags = if version >= 2 {
+    let attribute_flags = if version != 1 {
         Some(trial.read_u32_le()?)
     } else {
         None
@@ -245,47 +296,11 @@ pub fn read_envelope_10_1(
 
     // 4. 仅版本 3：嵌套空间参考条目（类身份完全由流内对象头决定）。
     let spatial_reference = if version == 3 {
-        let nested_offset = trial.position();
-        match read_object_entry_10_1(&mut trial, &mut trial_table)? {
-            ObjectEntry10_1::Null => Some(SpatialReferenceEntry10_1::Null),
-            ObjectEntry10_1::BackReference { class_id, key } => {
-                Some(SpatialReferenceEntry10_1::BackReference { class_id, key })
-            }
-            ObjectEntry10_1::NewObject { class_id, key }
-                if class_id == PROJECTED_COORDINATE_SYSTEM_CLASS_ID =>
-            {
-                // 投影坐标系对象体由专门读取器解析，max_bytes 原样转发。
-                let body = read_projected_coordinate_system_10_1(&mut trial, max_bytes)?;
-                Some(SpatialReferenceEntry10_1::Projected { key, body })
-            }
-            ObjectEntry10_1::NewObject { class_id, key }
-                if class_id == GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID =>
-            {
-                // 地理坐标系（F 轮接线三分派）。
-                let body = read_geographic_coordinate_system_10_1(&mut trial, max_bytes)?;
-                Some(SpatialReferenceEntry10_1::Geographic { key, body })
-            }
-            ObjectEntry10_1::NewObject { class_id, key }
-                if class_id == UNKNOWN_COORDINATE_SYSTEM_CLASS_ID =>
-            {
-                // 未知坐标系（F 轮接线三分派）。
-                let body = read_unknown_coordinate_system_10_1(&mut trial, max_bytes)?;
-                Some(SpatialReferenceEntry10_1::UnknownCoordinateSystem { key, body })
-            }
-            ObjectEntry10_1::NewObject { class_id, key } => {
-                // 严格子集只认投影坐标系嵌套。嵌套对象体无外部长度字段，
-                // 无法跳过未知类继续读取；显式报错，游标与登记表都不提交。
-                let id: String = class_id.iter().map(|byte| format!("{byte:02x}")).collect();
-                return Err(io::Error::new(
-                    ErrorKind::Unsupported,
-                    format!(
-                        "Envelope 对象体嵌套对象 offset 0x{nested_offset:x}: 类标识 {id}（键 \
-                         {key}）不是投影坐标系；本读取器仅支持投影坐标系嵌套，且对象体 \
-                         无外部长度字段，无法跳过未知类继续读取"
-                    ),
-                ));
-            }
-        }
+        Some(read_spatial_reference_entry_10_1(
+            &mut trial,
+            max_bytes,
+            &mut trial_table,
+        )?)
     } else {
         None
     };

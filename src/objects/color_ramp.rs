@@ -16,6 +16,8 @@
 //! - **AlgorithmicColorRamp** `{BEB8709B-…}`：虚表 `0x6ec0b468`，GetClassID
 //!   `0x6eb31010`（读常量 `0x6ec0b544`）、Load `0x6eb316c0`、Save `0x6eb317f0`。
 //!
+//! 名称字段均调用 AfCore 自由函数 ReadString/WriteString（BSTR 码元数），不是 String::Read/Write。
+//!
 //! ## 字段序（Load 反编译 + Save 对称互证；证据强度：确定的；样本 0 实例）
 //!
 //! **RandomColorRamp::Load `0x6eb3c190`**（版本 `2 < (short)ver` 拒绝
@@ -23,10 +25,9 @@
 //!
 //! 1. int16 版本；
 //! 2. String → this−0x30（名称候选）；
-//! 3. int32 → this−0x34（Load 读入 4 字节后内存槽置 0——反编译观察的「读取
-//!    即弃」形态；Save 写槽值。流内 4 字节原样保留）；
-//! 4. 2 字节 short，低字节 → bool this−0x28（流内 2 字节，高字节读侧不用；
-//!    Save 写 2 字节 short 低字节 = 布尔值）；
+//! 3. int32（Load 读入局部变量后将 this−0x34 清零；Save 写该槽，该槽也是
+//!    IColorRamp::Size setter 写入的请求值；流内 4 字节原样保留）；
+//! 4. 2 字节 short，整体与零比较后写入 bool this−0x28；流内值原样保留；
 //! 5. int32 → this−0x2c；
 //! 6. short ×6 → this−0x26（装载同写 this−0x24 同值）/ −0x22 / −0x20 /
 //!    −0x1e / −0x1c / −0x1a（IRandomColorRamp 色相/饱和度/明度端点候选）。
@@ -43,7 +44,8 @@
 //!    写出，Load 顺序消费，不倒序）；
 //! 5. 版本 ≥2：count × 8 字节（count 个 double 原样保留；Save 在 docVer ≥4
 //!    分支写 this−0x14 缓冲 count×8 字节——Load 门「版本 ≥2」与 Save 门
-//!    「docVer ≥4」不对称，按各自反编译实现）。
+//!    「docVer ≥4」不对称。旧版本每个子渐变的权重初始化为 1.0；该数组
+//!    参与 CreateRamp 的子渐变颜色数量分配，见 `docs/mxd-terra-host-color.md`）。
 //!
 //! **PresetColorRamp::Load `0x6eb3ae20`**（`2 < (short)ver` 拒绝；Save 恒写
 //! 版本 1，常量 `DAT_6ec0b320`=1）：
@@ -84,7 +86,7 @@
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::display_symbol::{DisplaySlotKind10_1, SymbolStop10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
-use crate::stream::native_string::read_string_10_1;
+use crate::stream::native_string::read_bstr_string_10_1;
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
 
@@ -187,15 +189,22 @@ pub struct RandomColorRampBody10_1 {
     pub version: u16,
     /// String → this−0x30（名称候选）。
     pub name: String,
-    /// int32 → this−0x34（Load 读入后内存槽置 0——读取即弃形态；流内值原样
-    /// 保留）。
+    /// 流内请求 Size；Load 读入局部变量后将对应的对象槽清零，原值在此保留。
     pub raw_int32: i32,
-    /// 2 字节 short（低字节 → bool this−0x28；原样保留 2 字节）。
+    /// UseSeed 的原始 short，加载时按非零解释。
     pub bool_short: u16,
-    /// int32 → this−0x2c。
+    /// Seed 的原始 int32。
     pub seed_int32: i32,
-    /// short ×6 → this−0x26(=−0x24)/−0x22/−0x20/−0x1e/−0x1c/−0x1a。
+    /// 六个有符号 short 的原值，线序为 MinValue、MaxValue、MinSaturation、
+    /// MaxSaturation、StartHue、EndHue。公开 getter 将它们符号扩展为 int32。
     pub shorts: [u16; 6],
+}
+
+impl RandomColorRampBody10_1 {
+    /// 原生 Load 对 UseSeed 作整字非零判断。
+    pub fn loaded_flag(&self) -> bool {
+        self.bool_short != 0
+    }
 }
 
 /// 从对象头之后的位置读取 10.1 RandomColorRamp 体，失败时不推进游标、不修改
@@ -215,7 +224,7 @@ pub fn read_random_color_ramp_body_10_1(
         "RandomColorRamp",
         entry_offset,
     )?;
-    let name = read_string_10_1(&mut trial, max_bytes)?;
+    let name = read_bstr_string_10_1(&mut trial, max_bytes)?;
     let raw_int32 = read_i32_le(&mut trial)?;
     let bool_short = trial.read_u16_le()?;
     let seed_int32 = read_i32_le(&mut trial)?;
@@ -249,10 +258,25 @@ pub struct MultiPartColorRampBody10_1 {
     /// count × IColorRamp 子梯度槽（经 [`read_color_ramp_slot_10_1`] 分派；
     /// 嵌套停止经各槽 `stop` 上抛）。
     pub ramps: Vec<ColorRampSlot10_1>,
-    /// 版本 ≥2：count × 8 字节 double 原样保留（尺寸候选）。
+    /// 版本 ≥2：每个子渐变的权重，按 double 位模式原样保留。
     pub tail_doubles: Option<Vec<u64>>,
     /// 嵌套停止（子梯度槽出现未闭合实现类时非 None；游标停在内层停止点）。
     pub stop: Option<SymbolStop10_1>,
+}
+
+impl MultiPartColorRampBody10_1 {
+    /// 成功读取完整体后，返回指定子渐变的原生初始权重位模式。
+    /// 旧版本无权重数组，原生为每个子渐变初始化 1.0。
+    pub fn loaded_weight_bits(&self, index: usize) -> Option<u64> {
+        if self.stop.is_some() || index >= self.ramps.len() {
+            return None;
+        }
+        match &self.tail_doubles {
+            Some(values) => values.get(index).copied(),
+            None if self.version < 2 => Some(1.0_f64.to_bits()),
+            None => None,
+        }
+    }
 }
 
 /// 从对象头之后的位置读取 10.1 MultiPartColorRamp 体。
@@ -277,7 +301,7 @@ pub fn read_multi_part_color_ramp_body_10_1(
         "MultiPartColorRamp",
         entry_offset,
     )?;
-    let name = read_string_10_1(&mut trial, max_bytes)?;
+    let name = read_bstr_string_10_1(&mut trial, max_bytes)?;
     let ramp_count = read_loop_count(&mut trial, max_bytes, "MultiPartColorRamp", entry_offset)?;
     let mut ramps = Vec::with_capacity((ramp_count as usize).min(4096));
     let mut stop = None;
@@ -362,7 +386,7 @@ pub fn read_preset_color_ramp_body_10_1(
         "PresetColorRamp",
         entry_offset,
     )?;
-    let name = read_string_10_1(&mut trial, max_bytes)?;
+    let name = read_bstr_string_10_1(&mut trial, max_bytes)?;
     let raw_int32 = read_i32_le(&mut trial)?;
     let color_count = read_loop_count(&mut trial, max_bytes, "PresetColorRamp", entry_offset)?;
     let mut colors = Vec::with_capacity((color_count as usize).min(4096));
@@ -430,7 +454,7 @@ pub fn read_algorithmic_color_ramp_body_10_1(
         "AlgorithmicColorRamp",
         entry_offset,
     )?;
-    let name = read_string_10_1(&mut trial, max_bytes)?;
+    let name = read_bstr_string_10_1(&mut trial, max_bytes)?;
     let raw_int32 = read_i32_le(&mut trial)?;
     let mut colors = [None, None];
     let mut stop = None;
@@ -517,28 +541,14 @@ pub fn read_color_ramp_slot_10_1(
                     ),
                 ));
             }
-            let slot = if class_id == RANDOM_COLOR_RAMP_CLASS_ID {
-                let body = read_random_color_ramp_body_10_1(&mut forward, max_bytes, staged, key)?;
-                Some(ColorRampSlot10_1::Random(Box::new(body)))
-            } else if class_id == MULTI_PART_COLOR_RAMP_CLASS_ID {
-                let body = read_multi_part_color_ramp_body_10_1(
-                    &mut forward,
-                    max_bytes,
-                    staged,
-                    key,
-                    depth - 1,
-                )?;
-                Some(ColorRampSlot10_1::MultiPart(Box::new(body)))
-            } else if class_id == PRESET_COLOR_RAMP_CLASS_ID {
-                let body = read_preset_color_ramp_body_10_1(&mut forward, max_bytes, staged, key)?;
-                Some(ColorRampSlot10_1::Preset(Box::new(body)))
-            } else if class_id == ALGORITHMIC_COLOR_RAMP_CLASS_ID {
-                let body =
-                    read_algorithmic_color_ramp_body_10_1(&mut forward, max_bytes, staged, key)?;
-                Some(ColorRampSlot10_1::Algorithmic(Box::new(body)))
-            } else {
-                None
-            };
+            let slot = read_color_ramp_body_for_class_10_1(
+                &mut forward,
+                max_bytes,
+                staged,
+                depth,
+                class_id,
+                key,
+            )?;
             match slot {
                 Some(slot) => {
                     let stop = nested_ramp_stop(&slot);
@@ -562,15 +572,49 @@ pub fn read_color_ramp_slot_10_1(
     }
 }
 
-/// 归约 MultiPart 子梯度槽的嵌套停止为外层嵌套未完整（与装饰槽分派同型）。
-fn nested_ramp_stop(slot: &ColorRampSlot10_1) -> Option<SymbolStop10_1> {
-    match slot {
-        ColorRampSlot10_1::MultiPart(body) => body.stop.map(|_| SymbolStop10_1::NestedIncomplete {
-            class_id: MULTI_PART_COLOR_RAMP_CLASS_ID,
-            key: body.key,
-        }),
-        _ => None,
-    }
+/// 已消费对象类标识时的颜色梯度体分派。调用者负责事务和层数检查。
+pub(crate) fn read_color_ramp_body_for_class_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    depth: usize,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<Option<ColorRampSlot10_1>> {
+    Ok(if class_id == RANDOM_COLOR_RAMP_CLASS_ID {
+        let body = read_random_color_ramp_body_10_1(reader, max_bytes, table, key)?;
+        Some(ColorRampSlot10_1::Random(Box::new(body)))
+    } else if class_id == MULTI_PART_COLOR_RAMP_CLASS_ID {
+        let body = read_multi_part_color_ramp_body_10_1(
+            reader,
+            max_bytes,
+            table,
+            key,
+            depth.saturating_sub(1),
+        )?;
+        Some(ColorRampSlot10_1::MultiPart(Box::new(body)))
+    } else if class_id == PRESET_COLOR_RAMP_CLASS_ID {
+        let body = read_preset_color_ramp_body_10_1(reader, max_bytes, table, key)?;
+        Some(ColorRampSlot10_1::Preset(Box::new(body)))
+    } else if class_id == ALGORITHMIC_COLOR_RAMP_CLASS_ID {
+        let body = read_algorithmic_color_ramp_body_10_1(reader, max_bytes, table, key)?;
+        Some(ColorRampSlot10_1::Algorithmic(Box::new(body)))
+    } else {
+        None
+    })
+}
+
+/// 将子梯度或颜色槽的停止归约为外层对象体未完整。
+pub(crate) fn nested_ramp_stop(slot: &ColorRampSlot10_1) -> Option<SymbolStop10_1> {
+    let (stop, class_id, key) = match slot {
+        ColorRampSlot10_1::MultiPart(body) => (body.stop, MULTI_PART_COLOR_RAMP_CLASS_ID, body.key),
+        ColorRampSlot10_1::Preset(body) => (body.stop, PRESET_COLOR_RAMP_CLASS_ID, body.key),
+        ColorRampSlot10_1::Algorithmic(body) => {
+            (body.stop, ALGORITHMIC_COLOR_RAMP_CLASS_ID, body.key)
+        }
+        _ => return None,
+    };
+    stop.map(|_| SymbolStop10_1::NestedIncomplete { class_id, key })
 }
 
 #[cfg(test)]
@@ -585,15 +629,15 @@ mod tests {
         bytes
     }
 
-    /// 构造字符串（AfCore String：u32 字节数 + UTF-16LE + 终止零）。
+    /// 构造 AfCore BSTR 字符串：u32 码元数，非空另有终止零。
     fn string_bytes(text: &str) -> Vec<u8> {
-        let mut bytes = ((text.encode_utf16().count() * 2 + 2) as u32)
-            .to_le_bytes()
-            .to_vec();
+        let mut bytes = (text.encode_utf16().count() as u32).to_le_bytes().to_vec();
         for unit in text.encode_utf16() {
             bytes.extend(unit.to_le_bytes());
         }
-        bytes.extend(0_u16.to_le_bytes());
+        if !text.is_empty() {
+            bytes.extend(0_u16.to_le_bytes());
+        }
         bytes
     }
 
@@ -637,6 +681,28 @@ mod tests {
     }
 
     #[test]
+    fn random_color_ramp_flag_compares_the_full_word() {
+        let mut bytes = random_body_bytes();
+        let offset = 2 + string_bytes("梯度").len() + 4;
+        for (raw, expected) in [(0_u16, false), (1, true), (0x0100, true), (0xffff, true)] {
+            bytes[offset..offset + 2].copy_from_slice(&raw.to_le_bytes());
+            let mut reader = Reader::new(&bytes);
+            let body =
+                read_random_color_ramp_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 9)
+                    .unwrap();
+            assert_eq!(body.bool_short, raw);
+            assert_eq!(body.loaded_flag(), expected);
+            assert_eq!(reader.remaining(), 0);
+        }
+        let mut reader = Reader::new(&bytes[..offset + 1]);
+        assert!(
+            read_random_color_ramp_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 9,)
+                .is_err()
+        );
+        assert_eq!(reader.position(), 0);
+    }
+
+    #[test]
     fn random_color_ramp_rejects_version_and_negative_patterns() {
         let mut bytes = 2_u16.to_le_bytes().to_vec();
         bytes.extend([0u8; 32]);
@@ -670,7 +736,7 @@ mod tests {
         bytes.extend(1_i32.to_le_bytes());
         bytes.extend(entry(&RANDOM_COLOR_RAMP_CLASS_ID, 5));
         bytes.extend(random_body_bytes());
-        bytes.extend(1.0_f64.to_le_bytes()); // count=1 → 尾段 1 个 double
+        bytes.extend(2.5_f64.to_le_bytes()); // count=1 → 尾段 1 个 double
         let mut reader = Reader::new(&bytes);
         let mut table = RefTable10_1::new();
         let body = read_multi_part_color_ramp_body_10_1(&mut reader, 1024, &mut table, 3, 8)
@@ -679,9 +745,30 @@ mod tests {
         assert_eq!(body.ramp_count, 1);
         assert_eq!(body.ramps.len(), 1);
         assert!(matches!(body.ramps[0], ColorRampSlot10_1::Random(_)));
-        assert_eq!(body.tail_doubles, Some(vec![1.0_f64.to_bits()]));
+        assert_eq!(body.tail_doubles, Some(vec![2.5_f64.to_bits()]));
+        assert_eq!(body.loaded_weight_bits(0), Some(2.5_f64.to_bits()));
+        assert_eq!(body.loaded_weight_bits(1), None);
         assert!(body.stop.is_none());
         assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn multi_part_old_version_defaults_weights_without_consuming_tail() {
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        bytes.extend(string_bytes(""));
+        bytes.extend(2_i32.to_le_bytes());
+        bytes.extend([0_u8; 16]);
+        bytes.extend([0_u8; 16]);
+        bytes.push(0xa5);
+        let mut reader = Reader::new(&bytes);
+        let mut table = RefTable10_1::new();
+        let body = read_multi_part_color_ramp_body_10_1(&mut reader, 1024, &mut table, 3, 8)
+            .expect("旧版渐变体应读取成功");
+        assert_eq!(body.tail_doubles, None);
+        assert_eq!(body.loaded_weight_bits(0), Some(1.0_f64.to_bits()));
+        assert_eq!(body.loaded_weight_bits(1), Some(1.0_f64.to_bits()));
+        assert_eq!(body.loaded_weight_bits(2), None);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
     }
 
     #[test]
@@ -698,6 +785,7 @@ mod tests {
             .expect("嵌套停止属于成功返回（带停止原因）");
         assert!(body.ramps.is_empty());
         assert!(body.tail_doubles.is_none());
+        assert_eq!(body.loaded_weight_bits(0), None);
         match body.stop.expect("应携带停止原因") {
             SymbolStop10_1::Slot { class_id, key, .. } => {
                 assert_eq!(class_id, unknown);

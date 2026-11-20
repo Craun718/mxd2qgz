@@ -5,6 +5,7 @@
 //! 测试只覆盖代码自身契约（合成正常/异常输入），不代表格式已验证，未在
 //! 目标软件或样本中核对。
 
+use mxd2qgz::maps::map_object::MAP_CLASS_ID;
 use mxd2qgz::maps::map_surround::{
     AOI_BOOKMARK_CLASS_ID, BookmarkEnvelopeEntry10_1, BookmarkNameEntry10_1,
     FEATURE_BOOKMARK_CLASS_ID, LEGEND_CLASS_ID, LEGEND_FORMAT_CLASS_ID, LegendFormatEntry10_1,
@@ -54,13 +55,13 @@ fn common_prefix_bytes(version: u16, name: &str, map_key: Option<u32>) -> Vec<u8
     let mut bytes = version.to_le_bytes().to_vec();
     bytes.extend(string_bytes(name));
     match map_key {
-        Some(key) => push_entry_header(&mut bytes, &LEGEND_CLASS_ID, key),
+        Some(key) => push_entry_header(&mut bytes, &MAP_CLASS_ID, key),
         None => push_null_marker(&mut bytes),
     }
-    if version >= 2 {
+    if (version as i16) >= 2 {
         bytes.extend(0x1234_u16.to_le_bytes());
     }
-    if version >= 3 {
+    if (version as i16) >= 3 {
         bytes.extend([0xAB_u8; 32]);
     }
     bytes
@@ -262,22 +263,26 @@ fn common_prefix_version_gates() {
         assert_eq!(prefix.name, "装饰物");
         assert_eq!(prefix.map_entry, None);
         assert_eq!(prefix.extra_short, None);
+        assert_eq!(prefix.fixed_aspect_ratio(), None);
         assert_eq!(prefix.raw_envelope, None);
     }
     // 版本 2：仅追加 short。
-    let bytes = common_prefix_bytes(2, "比例尺", Some(9));
+    let mut bytes = common_prefix_bytes(2, "比例尺", Some(9));
+    let short_offset = bytes.len() - 2;
+    bytes[short_offset..].copy_from_slice(&0_u16.to_le_bytes());
     let prefix = read_map_surround_common_prefix_10_1(
         &mut Reader::new(&bytes),
         usize::MAX,
         &mut table_with_keys(&[9]),
     )
     .unwrap();
-    assert_eq!(prefix.extra_short, Some(0x1234));
+    assert_eq!(prefix.extra_short, Some(0));
+    assert_eq!(prefix.fixed_aspect_ratio(), Some(false));
     assert_eq!(prefix.raw_envelope, None);
     assert_eq!(
         prefix.map_entry,
         Some(MapBackReference10_1 {
-            class_id: LEGEND_CLASS_ID,
+            class_id: MAP_CLASS_ID,
             key: 9
         })
     );
@@ -290,20 +295,28 @@ fn common_prefix_version_gates() {
     )
     .unwrap();
     assert_eq!(prefix.extra_short, Some(0x1234));
+    assert_eq!(prefix.fixed_aspect_ratio(), Some(true));
     assert_eq!(prefix.raw_envelope, Some([0xAB_u8; 32]));
 }
 
 #[test]
-fn common_prefix_rejects_unverified_versions() {
-    for version in [4_u16, 0x8000, 0xFFFF] {
-        let bytes = common_prefix_bytes(version, "", None);
-        let error = read_map_surround_common_prefix_10_1(
-            &mut Reader::new(&bytes),
-            usize::MAX,
-            &mut RefTable10_1::new(),
-        )
-        .unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::InvalidData, "版本 {version:#x}");
+fn common_prefix_signed_version_preserves_successor() {
+    for (version, has_tail) in [
+        (4_u16, true),
+        (0x7fff, true),
+        (0x8000, false),
+        (0xffff, false),
+    ] {
+        let mut bytes = common_prefix_bytes(version, "", None);
+        bytes.push(0xac);
+        let mut reader = Reader::new(&bytes);
+        let prefix =
+            read_map_surround_common_prefix_10_1(&mut reader, usize::MAX, &mut RefTable10_1::new())
+                .unwrap();
+        assert_eq!(prefix.version, version);
+        assert_eq!(prefix.extra_short.is_some(), has_tail);
+        assert_eq!(prefix.raw_envelope.is_some(), has_tail);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xac]);
     }
 }
 
@@ -353,7 +366,7 @@ fn legend_reads_full_version_five_body() {
     assert_eq!(
         legend.common.map_entry,
         Some(MapBackReference10_1 {
-            class_id: LEGEND_CLASS_ID,
+            class_id: MAP_CLASS_ID,
             key: 9
         })
     );
@@ -634,14 +647,14 @@ fn class_id_constants_match_documented_clsids() {
     assert_eq!(
         AOI_BOOKMARK_CLASS_ID,
         [
-            0x73, 0xae, 0xb1, 0xbb, 0x41, 0xe3, 0x11, 0xd2, 0xae, 0x1e, 0x08, 0x00, 0x09, 0xec,
+            0x73, 0xae, 0xb1, 0xbb, 0xe3, 0x41, 0xd2, 0x11, 0xae, 0x1e, 0x08, 0x00, 0x09, 0xec,
             0x73, 0x2a
         ]
     );
     assert_eq!(
         FEATURE_BOOKMARK_CLASS_ID,
         [
-            0x5b, 0xb3, 0x65, 0xec, 0x42, 0x43, 0x11, 0xd2, 0xae, 0x22, 0x08, 0x00, 0x09, 0xec,
+            0x5b, 0xb3, 0x65, 0xec, 0x42, 0x43, 0xd2, 0x11, 0xae, 0x22, 0x08, 0x00, 0x09, 0xec,
             0x73, 0x2a
         ]
     );

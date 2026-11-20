@@ -25,14 +25,12 @@
 //!    `AfStreamGetSaveVersion(docVer, 5, DAT_6f77c02c)`，版本表
 //!    `[0xFFFF,0xFFFF,0xFFFF,0xFFFF,2]`：docVer=83..92 时 Save 直接返回
 //!    不写任何字节；10.0（docVer=4）与 10.1（docVer=5）恒写 **2**；
-//! 2. String ×2（AfCore String::Read 布局 → obj+0x08/obj+0x0c）：模板
-//!    名称候选 / 第二字符串候选（样本见下）；
-//! 3. 16 字节原始 GUID（→ obj+0x18，原样保留）：关联要素类/表标识候选
-//!    （同一数据源的多模板样本值相同）；
+//! 2. String ×2（持久化接口 this+0x08/0x0c）：Name、Description；
+//! 3. 16 字节原始 GUID（持久化接口 this+0x18）：Tool，原样保留；
 //! 4. int32 计数 + 循环：每项 [String 键][`Variant::Read` 值]——键为
 //!    字段名、值为该字段模板默认值（样本 12 项 = 字段默认值表候选）；
 //!    原生负数/零计数跳过循环，本读取器拒绝负数（较原生更严）；
-//! 5. 版本 ≥2：String（→ obj+0x10，第三字符串候选）。Save 侧该项在
+//! 5. 版本 ≥2：String（持久化接口 this+0x10，Tags）。Save 侧该项在
 //!    迭代器耗尽后恒写（无版本门），与读侧版本 ≥2 门在 10.1 一致
 //!    （Save 恒写版本 2）。
 //!
@@ -83,10 +81,9 @@
 //! 字节数」预检（`usize::MAX` 不设限）。本读取器不递归解析其他对象体，
 //! 不产生停止点（对象分支直接报不支持）。
 //!
-//! 未解决问题（详见研究记录「开放项」）：String B/GUID/第三 String 的
-//! 业务语义为候选（名称/数据源标识/几何类型提示等）；[String,Variant]
-//! 键值对的插入容器与重复键行为未逐项定性；宿主（FeatureLayer 后继字段
-//! 链的哪个槽）未闭合；VT_EMPTY/NULL 带数组标志的原生改道路径未展开；
+//! 访问器对位见 `docs/mxd-terra-host-label.md`。未解决问题：
+//! [String,Variant] 键值对的重复键行为未逐项定性；VT_EMPTY/NULL 带
+//! 数组标志的原生改道路径未展开；
 //! 全部结论为静态观察与样本辅助对位，未经目标软件运行验证。
 
 use crate::storage::object_refs::RefTable10_1;
@@ -159,22 +156,8 @@ pub enum VariantClassValue10_1 {
     Array(ClassVariantArray10_1),
 }
 
-/// 数组变体的元素序列。
-#[derive(Debug, Clone, PartialEq)]
-pub enum ClassVariantArray10_1 {
-    /// 固定宽度元素：去 0x2000 后的 VARTYPE、元素字节数与整块原始字节
-    /// （原生为一次 `IStream::Read(count × 元素字节数)`）。
-    Fixed {
-        /// 去 0x2000 标志后的 VARTYPE。
-        vartype: u16,
-        /// 单元素字节数。
-        element_bytes: usize,
-        /// count × 元素字节数的原始字节。
-        raw: Vec<u8>,
-    },
-    /// VT_BSTR|VT_ARRAY：每元素 `ReadString`（n*2+2 布局）。
-    Strings(Vec<String>),
-}
+pub use crate::stream::variant_array::ClassVariantArray10_1;
+use crate::stream::variant_array::read_class_variant_array_10_1;
 
 /// 从当前位置读取一个 AfCore `Variant::Read`（bool=true 路径）值，失败时
 /// 不推进游标。
@@ -213,93 +196,9 @@ pub fn read_variant_class_value_10_1(
     };
 
     if is_array {
-        match vt {
-            8 => {
-                // BSTR 数组：int32 计数 + 每元素 ReadString（n*2+2）。
-                let count_offset = trial.position();
-                let count = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-                if count < 0 {
-                    return Err(invalid(format!(
-                        "BSTR 数组计数 offset 0x{count_offset:x}: 计数为负数（{count}）；\
-                         原生负计数使 SafeArrayCreate 失败返回 0x80004005"
-                    )));
-                }
-                let count_usize = usize::try_from(count).expect("计数已确认为非负");
-                let min_total = count_usize
-                    .checked_mul(6) // 每元素最小 4 字节 n + 2 字节载荷
-                    .ok_or_else(|| invalid("BSTR 数组计数 × 最小元素字节数溢出".to_string()))?;
-                if min_total > max_bytes {
-                    return Err(invalid(format!(
-                        "BSTR 数组计数 {count} 超过资源限额 {max_bytes}"
-                    )));
-                }
-                let mut items = Vec::new();
-                for _ in 0..count_usize {
-                    items.push(read_variant_bstr_array_element_10_8(&mut trial, max_bytes)?);
-                }
-                let value = VariantClassValue10_1::Array(ClassVariantArray10_1::Strings(items));
-                *reader = trial;
-                return Ok(value);
-            }
-            // EMPTY/NULL 带数组标志：原生改道 BSTR 数组路径，语义未定，
-            // 本读取器拒绝（较原生更严，无字节佐证）。
-            0 | 1 => {
-                return Err(io::Error::new(
-                    ErrorKind::Unsupported,
-                    format!(
-                        "Variant::Read 值 offset 0x{start:x}: VT_EMPTY/NULL 带 VT_ARRAY 标志 \
-                         （原生改道 BSTR 数组路径，SafeArrayCreate(VT_EMPTY) 语义未定），不支持"
-                    ),
-                ));
-            }
-            // 对象类型不允许数组（原生 switch 无 9/13 的数组路径）。
-            9 | 13 => {
-                return Err(io::Error::new(
-                    ErrorKind::Unsupported,
-                    format!(
-                        "Variant::Read 值 offset 0x{start:x}: VT_DISPATCH/UNKNOWN（0x{raw_vt:04x}）\
-                         为对象分支，原生经全局 LoadObject 走 16 字节类 GUID/零 GUID 的 COM \
-                         上下文（非对象流对象头），未闭合，显式拒绝"
-                    ),
-                ));
-            }
-            w => {
-                let element_bytes = match fixed_width {
-                    Some(n) => n,
-                    None => {
-                        return Err(invalid(format!(
-                            "数组 VARTYPE {w}（原始 0x{raw_vt:04x}）无对应载荷分支（原生 \
-                             default → 0x80004005）"
-                        )));
-                    }
-                };
-                let count_offset = trial.position();
-                let count = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-                if count < 0 {
-                    return Err(invalid(format!(
-                        "数组计数 offset 0x{count_offset:x}: 计数为负数（{count}）；原生负计数\
-                         使 SafeArrayCreate 失败返回 0x80004005"
-                    )));
-                }
-                let count_usize = usize::try_from(count).expect("计数已确认为非负");
-                let total = count_usize
-                    .checked_mul(element_bytes)
-                    .ok_or_else(|| invalid("数组计数 × 元素字节数溢出".to_string()))?;
-                if total > max_bytes {
-                    return Err(invalid(format!(
-                        "数组计数 {count} × 元素字节数 {element_bytes} 超过资源限额 {max_bytes}"
-                    )));
-                }
-                let raw = trial.read_bytes(total)?.to_vec();
-                let value = VariantClassValue10_1::Array(ClassVariantArray10_1::Fixed {
-                    vartype: vt,
-                    element_bytes,
-                    raw,
-                });
-                *reader = trial;
-                return Ok(value);
-            }
-        }
+        let array = read_class_variant_array_10_1(&mut trial, vt, max_bytes)?;
+        *reader = trial;
+        return Ok(VariantClassValue10_1::Array(array));
     }
 
     // 非数组分支。
@@ -358,52 +257,6 @@ pub fn read_variant_class_value_10_1(
     Ok(value)
 }
 
-/// 读取 `ReadString`（VariantStream/OLE 风格）布局的一个字符串元素：
-/// 4 字节 UTF-16LE 码元数 `n`；`n == 0` 时无载荷（空串），否则读
-/// `n*2+2` 字节并要求末尾 UTF-16LE 终止零。这是 `native_string`
-/// 布局（n 为含终止零的字节长度）之外的另一种原生字符串布局，
-/// 仅用于 [`ClassVariantArray10_1::Strings`] 元素。
-///
-/// `max_bytes` 约束 `n*2+2` 载荷（`usize::MAX` 不设限）；失败时不推进
-/// 游标。
-fn read_variant_bstr_array_element_10_8(
-    reader: &mut Reader<'_>,
-    max_bytes: usize,
-) -> io::Result<String> {
-    let start = reader.position();
-    let invalid = |reason: String| {
-        io::Error::new(
-            ErrorKind::InvalidData,
-            format!("ReadString 元素 offset 0x{start:x}: {reason}"),
-        )
-    };
-    let mut trial = reader.clone();
-    let units = trial.read_u32_le()?;
-    if units == 0 {
-        *reader = trial;
-        return Ok(String::new());
-    }
-    let payload_length = units
-        .checked_mul(2)
-        .and_then(|length| length.checked_add(2))
-        .and_then(|length| usize::try_from(length).ok())
-        .ok_or_else(|| invalid("码元数 × 2 + 2 溢出".to_string()))?;
-    if payload_length > max_bytes {
-        return Err(invalid(format!(
-            "声明载荷 {payload_length} 字节超过资源限额 {max_bytes}"
-        )));
-    }
-    let payload = trial.read_bytes(payload_length)?;
-    if payload[payload_length - 2..] != [0, 0] {
-        return Err(invalid("载荷末尾不是 UTF-16LE 终止零".to_string()));
-    }
-    let value = Reader::new(&payload[..payload_length - 2])
-        .read_utf16_le(payload_length - 2)
-        .map_err(|error| invalid(format!("非法 UTF-16LE 编码：{error}")))?;
-    *reader = trial;
-    Ok(value)
-}
-
 /// EditTemplate 字段默认值表的一项：[String 键][Variant 值]。
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditTemplateField10_1 {
@@ -422,22 +275,38 @@ pub struct EditTemplateBody10_1 {
     pub key: u32,
     /// 体首 int16 版本的无符号位模式（有符号 >2 拒绝；10.1 Save 恒写 2）。
     pub version: u16,
-    /// 第 2 字段 String（→ obj+0x08；样本为模板名称，如「JZD1」）。
+    /// 第一 String：IEditTemplate::Name（持久化接口 this+0x08）。
     pub name: String,
-    /// 第 2 字段第二个 String（→ obj+0x0c；样本为空串，语义未定）。
+    /// 第二 String：IEditTemplate::Description（持久化接口 this+0x0c）。
     pub string_b: String,
-    /// 第 3 字段 16 字节原始 GUID（→ obj+0x18，原样保留；样本同一数据源
-    /// 多模板共享同值，关联要素类/表标识候选）。
+    /// 16 字节原始 GUID：IEditTemplate::Tool（持久化接口 this+0x18），原样保留。
     pub raw_guid: [u8; 16],
     /// 第 4 字段 int32 计数原始值（负数拒绝，较原生更严）。
     pub field_count: i32,
     /// 已消费的 [String 键][Variant 值] 项。
     pub fields: Vec<EditTemplateField10_1>,
-    /// 版本 ≥2 的第三 String（→ obj+0x10；样本为「点」，语义候选：几何
-    /// 类型提示）；版本 <2 时原生不读流，为 `None`。
+    /// 版本 ≥2 的第三 String：IEditTemplate::Tags（持久化接口 this+0x10）；
+    /// 版本 <2 时原生不读流，为 `None`。
     pub tail_string: Option<String>,
     /// 体之后的剩余字节数（体无外部长度；正常输入应为 0）。
     pub remaining_bytes: usize,
+}
+
+impl EditTemplateBody10_1 {
+    /// 返回 IEditTemplate::Description 对应的持久化字符串。
+    pub fn description(&self) -> &str {
+        &self.string_b
+    }
+
+    /// 返回 IEditTemplate::Tool 的原始 GUID 字节，顺序与流一致。
+    pub fn tool_guid_bytes(&self) -> &[u8; 16] {
+        &self.raw_guid
+    }
+
+    /// 返回 IEditTemplate::Tags；旧版本未写入时为 `None`。
+    pub fn tags(&self) -> Option<&str> {
+        self.tail_string.as_deref()
+    }
 }
 
 /// 从对象头之后的位置读取 10.1 EditTemplate 对象体，失败时不推进游标、

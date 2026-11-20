@@ -4,7 +4,7 @@
 
 ## 来源与可复核方法
 
-本机 `README.md` 所列 Desktop 介质中，`setup.msi` 的 SHA-256 为 `55813a637950acbe397b896485fc293dc71d65acf9d27a58ec393deee5b1f775`，`Setup1.cab` 为 `6833035af901b4b46fe508485cdd5d26534bc27630c512f8bf87c5db417ddfe3`。`Setup.ini` 声明产品版本 `10.1.3035`；这是安装配置，不是下表 DLL 自身的版本证据。未检查 MSI File/Media 表，故下表仅确认 CAB 条目及其解压结果，不声称已核实安装目录或 MSI 组件映射。
+本机 `README.md` 所列 Desktop 介质中，`setup.msi` 的 SHA-256 为 `55813a637950acbe397b896485fc293dc71d65acf9d27a58ec393deee5b1f775`，`Setup1.cab` 为 `6833035af901b4b46fe508485cdd5d26534bc27630c512f8bf87c5db417ddfe3`。`Setup.ini` 声明产品版本 `10.1.3035`；这是安装配置，不是下表 DLL 自身的版本证据。下表记录 CAB 取证；另见后续的 MSI 表映射。
 
 使用 `cabextract -l Desktop/Setup1.cab` 列出以下条目；同样检查 `Setup2.cab` 的目标名称未命中。对 `Setup1.cab` 使用 `cabextract -F '*Core*.dll.*'` 和 `cabextract -F 'PageLayout.dll.*'` 分别提取到两个独立临时目录；逐文件 SHA-256 均一致，文件大小均与 CAB 列表一致。使用 Python pefile 2024.8.26 读取 PE 标头和版本资源：五个文件均为 PE x86（Machine `0x14c`），固定文件版本为 `10.1.0.3035`；版本字符串中的 FileVersion 和 ProductVersion 也为 `10.1.0.3035`，CompanyName 为 Esri、ProductName 为 ArcGIS。各文件的 InternalName 与下表模块名一致，OriginalFilename 为对应模块的 DLL 文件名。这是资源内的身份声明及字节身份，并非签名真实性验证。
 
@@ -18,9 +18,23 @@
 
 完整 CAB 条目名为模块名加 `.` 和表中后缀。原文件和安装介质未纳入仓库；本机临时提取位置为 `/tmp/mxd-arcgis101` 和 `/tmp/mxd-arcgis101-recheck`，可能被系统清理。
 
-## REA 入口与证据
+### MSI 组件和默认安装目录（2026-11-18）
 
-REA 6.8.0 的 `inspect_native_exports` 对上述五个已核对文件的 PE 导出表覆盖均为 complete，依表格顺序证据 ID 为 `ev_f4c633d630f11595222bc5b5740eb493a0518c3f5a8ae101a8ac076fcb659f6e`、`ev_f217002ad0a532cebdf52a50a64ed4b54d099458dc028405f6ae2c710d0096a4`、`ev_698bbaf2463e636c2a63ccba64b4a1c5b8bd110683a74751f0d7d6de39fd78bc`、`ev_6933687f93119067692ae6e9aa50aa2411f54f76dd7dfc025aea9bf367060069`、`ev_a2d4f52f4c26296aa31ee1bbd989e70bc373240a40e4457959632a981f2c92ca`。地址是各 PE 的静态映像虚拟地址，绑定上述文件摘要，不是运行时地址。
+重新核对上述 Desktop MSI 的摘要。使用 libgsf 1.14.60 只读提取 OLE 流：由 `_Columns` 复核表列顺序，以 `_StringPool` 和 `_StringData` 解码字符串引用。用 `File.Component_` 连接 `Component.Component`，再沿 `Component.Directory_` 和 `Directory.Directory_Parent` 解析 `DefaultDir` 的目标名称。按 `File.Sequence` 落入的 `Media.LastSequence` 区间确定 CAB：1–11179 为 `setup1.cab`，11180–12821 为 `setup2.cab`。
+
+| 基线模块 | ComponentId | File.Sequence |
+| --- | --- | ---: |
+| AfCore.dll | `{23D48AA3-3602-45C8-9B00-0CAD480C86A0}` | 673 |
+| SystemCore.dll | `{8FFAAF82-584D-4544-9304-1214DC578A1B}` | 681 |
+| PageLayout.dll | `{48F0F19F-D07B-48B2-9AD5-3E6E1146A78E}` | 7574 |
+| MappingCore.dll | `{6A872562-5DFA-471C-B03A-98829FCAC0AB}` | 8710 |
+| MappingCoreLib.dll | `{20BF5736-9AEC-49BD-AEBB-B56DA591D093}` | 8711 |
+
+五项 `File` 主键与上表的完整 CAB 条目名相同，且都是相应组件的 `KeyPath`。同法复核本机研究目录清单中的另外十个模块，合计十五项的 CAB 成员名、MSI 声明大小和本机原生文件摘要均与清单吻合。去掉 `DefaultDir` 为 `.` 的节点后，默认目标目录为 `ProgramFilesFolder\ArcGIS\Desktop10.1\bin`（ArcMap.exe、MxTools.dll 的末级大小写为 `Bin`）。这是 MSI 声明的默认目录，未安装软件，没有观察到目标主机上的实际路径或组件注册。原始取证记录和脚本位于忽略目录 `temp/luna-20261118/`。
+
+## Ghidra 桥接工具 入口与证据
+
+Ghidra 桥接工具 6.8.0 的 `inspect_native_exports` 对上述五个已核对文件的 PE 导出表覆盖均为 complete，依表格顺序证据 ID 为 `ev_f4c633d630f11595222bc5b5740eb493a0518c3f5a8ae101a8ac076fcb659f6e`、`ev_f217002ad0a532cebdf52a50a64ed4b54d099458dc028405f6ae2c710d0096a4`、`ev_698bbaf2463e636c2a63ccba64b4a1c5b8bd110683a74751f0d7d6de39fd78bc`、`ev_6933687f93119067692ae6e9aa50aa2411f54f76dd7dfc025aea9bf367060069`、`ev_a2d4f52f4c26296aa31ee1bbd989e70bc373240a40e4457959632a981f2c92ca`。地址是各 PE 的静态映像虚拟地址，绑定上述文件摘要，不是运行时地址。
 
 - PageLayout `DllGetClassObject` 在 `0x7b698800`，SystemCore 在 `0x800413b0`，MappingCore 在 `0x799fdf80`；这些是后续查找 COM 类工厂的入口，不证明具体类的实现归属。
 - AfCore 导出 `AfStreamGetDocumentVersion`（`0x68a84760`）、`AfStreamGetSaveVersion`（`0x68a847f0`）、`CreateMemoryStream`（`0x68a7bad0`）以及 VariantStream 的 `get_DocumentVersion`（`0x68a7bd00`）和 `put_DocumentVersion`（`0x68a7bc90`）。名称和签名提供版本与对象流调查入口，尚未关联 OLE `/Version`。
@@ -28,7 +42,7 @@ REA 6.8.0 的 `inspect_native_exports` 对上述五个已核对文件的 PE 导�
 - Ghidra 12.1.4 对 PageLayout 的字符串清单中有 `MapDocument`、`ClassFactory<MapDocument>`、`IMapDocument` 等名称（`ev_5957d65dc4cef64677352bb634946a8588e7bdd5f4c38d9382696ccddf2d9e2d`），以及 `Version`、`Mx Document Version Info` 和 `IDocumentVersion` 等名称（`ev_d2dedda45f9fd98b62bf6c1000af959ac256f1c2ab868eb285fb4a215283b87c`）。这些是候选线索，不单独证明调用关系。
 - 静态引用把 `Version` 字符串 `0x7b721234` 指向函数 `0x7b70a8e0` 内的 `0x7b70aaa0`（`ev_78ec5a5525050cb275475bd13672d2c099fba79e7a871ec3a94cc966278256d1`、`ev_9f14cb274251c77b6c7612b8ffb600afbd0a2ff644f5bbea85774e8c163559ba`）；`Mx Document Version Info` 的 `0x7b71dc38` 被函数 `0x7b6a53e0` 和 `0x7b708650` 引用（`ev_8701839e4854bd95c0191dd66a4871d30e71ad9636c5106921c79e2e451d73ff`）。后续须检查具体代码和调用上下文，不能仅凭字符串断言读写行为。
 
-证据包在本机忽略目录 `temp/arcgis/arcmap101-baseline-evidence.json`，包含本机路径，分享前应检查脱敏；REA 已关闭会话。Ghidra 只覆盖已定义的字符串及已恢复的函数，间接调用可能遗漏，PDB 加载状态未知。这些观察不代表执行过目标软件。
+证据包在本机忽略目录 `temp/arcgis/arcmap101-baseline-evidence.json`，包含本机路径，分享前应检查脱敏；Ghidra 桥接工具 已关闭会话。Ghidra 只覆盖已定义的字符串及已恢复的函数，间接调用可能遗漏，PDB 加载状态未知。这些观察不代表执行过目标软件。
 
 ## 未解决事项
 
@@ -36,7 +50,7 @@ REA 6.8.0 的 `inspect_native_exports` 对上述五个已核对文件的 PE 导�
 
 ## 10.1 Version 局部读取和构建号（2026-11-13）
 
-再次核对 PageLayout.dll 的 SHA-256 与上表一致。以下为 REA 6.8.0、Ghidra 12.1.4 静态反编译，分析配置摘要为 `e763201e522a4b123fb330eede09834c44ddf2bb90702e50eea219801be95539`；地址绑定上述文件，不是运行时地址。证据包保存在忽略目录 `temp/arcgis/arcmap101-version-local-evidence.json`，含本机路径，分享前需脱敏。PDB 加载状态未知，虚函数类型和原始名称可能不完整。
+再次核对 PageLayout.dll 的 SHA-256 与上表一致。以下为 Ghidra 桥接工具 6.8.0、Ghidra 12.1.4 静态反编译，分析配置摘要为 `e763201e522a4b123fb330eede09834c44ddf2bb90702e50eea219801be95539`；地址绑定上述文件，不是运行时地址。证据包保存在忽略目录 `temp/arcgis/arcmap101-version-local-evidence.json`，含本机路径，分享前需脱敏。PDB 加载状态未知，虚函数类型和原始名称可能不完整。
 
 - `0x7b70a8e0`（`ev_7ff48670ca2f323b29dd5a989d0667c687994ef8d4d95e9f3fd73a00f8769566`）在状态允许时将输出初始化为 `5`，获得已有存储或调用 `StgOpenStorage`。取得相关接口后，通过存储虚表 `+0x10` 打开 `Version`，连接一个流对象，调用 `String::Read`，随后从底层流调用 `AfStreamRead` 读取 2 字节到初始化为零的 short。该有符号 short 小于 `0x12` 时输出变为 `3`；之后调用接口 `+0x28(0x12)`。两个读取调用的返回值在此处未被检查。未打开 Version 或未取得接口时不能据此推断其内容。
 - 静态直接调用者 `0x7b69f6b0`（调用关系 `ev_57a7348949d6962ee9bd1dc996cfa1939921e96137f010b4c74a9b1786288a7a`、伪代码 `ev_ddbfede90d4badb17f0f9688fef19cd6b550b1c3a35d3228072824d7f03da5e6`）在一个分支调用 `0x7b7098b0` 成功后，按另一虚调用的结果条件性调用该读取函数，并据其输出是否小于 4 决定后续虚调用。它没有检查此读取函数的返回值；该调用者的完整类身份和文档打开入口尚未闭合。静态调用者列表不覆盖未解析的间接调用。
@@ -48,7 +62,7 @@ REA 6.8.0 的 `inspect_native_exports` 对上述五个已核对文件的 PE 导�
 
 ## 10.1 AfCore 字符串函数（2026-11-13）
 
-后续复核 AfCore.dll 的 SHA-256 与上表一致；REA 6.8.0 / Ghidra 12.1.4。导出表 `ev_f4c633d630f11595222bc5b5740eb493a0518c3f5a8ae101a8ac076fcb659f6e` 将 `String::Read` 和 `String::Write` 分别定位到 `0x68ab46f0` 和 `0x68ab4680`。证据包位于忽略目录 `temp/arcgis/arcmap101-afcore-strings-evidence.json`，包含本机路径，分享前需脱敏。
+后续复核 AfCore.dll 的 SHA-256 与上表一致；Ghidra 桥接工具 6.8.0 / Ghidra 12.1.4。导出表 `ev_f4c633d630f11595222bc5b5740eb493a0518c3f5a8ae101a8ac076fcb659f6e` 将 `String::Read` 和 `String::Write` 分别定位到 `0x68ab46f0` 和 `0x68ab4680`。证据包位于忽略目录 `temp/arcgis/arcmap101-afcore-strings-evidence.json`，包含本机路径，分享前需脱敏。
 
 - `String::Read`（`ev_09d2a18062449c0bafef450a9fad8523558c7387560e0f26ac74ef561334f01f`）先请求 4 字节作为长度；返回值非负且读取量与长度均非零时按长度分配，再读同样字节数，返回值非负且读取量非零时赋值。它未检查两次读取是否完成请求，也未显式检查长度偶数或末尾零。PageLayout 上节的 Version 分支调用了此导出，但中间流对象的读行为仍需确认。
 - `String::Write`（`ev_0fece9ecedc0df634a797a98e560cfb96cfc5a063ce911573357779071bedb1b`）计算 `cb = n * 2 + 2`，写入 4 字节 `cb & 0x7fffffff`，再写 `cb` 字节；普通输出包含两字节终止零。算术溢出及掩码不应作为安全读取规则。
@@ -60,13 +74,13 @@ REA 6.8.0 的 `inspect_native_exports` 对上述五个已核对文件的 PE 导�
 
 ## 10.1 SystemCore 接口候选（2026-11-13）
 
-复核 SystemCore.dll 的 SHA-256 与上表一致。REA 6.8.0 / Ghidra 12.1.4 搜索 10.8 研究记录中的接口 GUID `18a45ba7-1266-11d1-86ad-0000f8751720` 的内存字节，在已加载块找到 `0x80070fb0` 和 `0x8007123c` 两处（`ev_712f93100d5351914d87edbed5ae74d2b31b3dee650382be3b65875b4cd0e22c`）。静态引用分别指向 `0x7ffcef90` 和 `0x7ffcf3f7`（`ev_9a6535d653026afef9108d944ad6981796d5706292b49f3888a8b7e6c9307fab`、`ev_2ae2363dfa066dc275fe3a1384eb403b281f37d1f890f3ada28d64259564ab3b`）。
+复核 SystemCore.dll 的 SHA-256 与上表一致。Ghidra 桥接工具 6.8.0 / Ghidra 12.1.4 搜索 10.8 研究记录中的接口 GUID `18a45ba7-1266-11d1-86ad-0000f8751720` 的内存字节，在已加载块找到 `0x80070fb0` 和 `0x8007123c` 两处（`ev_712f93100d5351914d87edbed5ae74d2b31b3dee650382be3b65875b4cd0e22c`）。静态引用分别指向 `0x7ffcef90` 和 `0x7ffcf3f7`（`ev_9a6535d653026afef9108d944ad6981796d5706292b49f3888a8b7e6c9307fab`、`ev_2ae2363dfa066dc275fe3a1384eb403b281f37d1f890f3ada28d64259564ab3b`）。
 
 反编译 `ev_9f7b307745651c16e84d3acce94d1db216033768f5e8bf496b45d2999c3e2e28` 显示前者所在函数创建实例并用该 GUID 查询接口；`ev_6c3bc7a592db323f0f4a39001ab7e65f95f1d2871297c61897bb3e36c5556fc5` 显示后者所在函数对该 GUID 的匹配分支返回对象基址 `+0x10` 的指针。仅凭这两处尚不能确定对象身份、构造后的实际虚表、SetStream、读取转发或持久化规则；还需追踪类工厂和构造过程。静态引用可能遗漏间接访问。证据包在忽略目录 `temp/arcgis/arcmap101-systemcore-guid-evidence.json`，包含本机路径，分享前需脱敏。
 
 ## 10.1 ObjectStream 构造、转发和局部对象头（2026-11-13）
 
-再次核对五个文件 SHA-256 均与上表一致。以下为 REA 6.8.0 / Ghidra 静态分析，地址和结论仅绑定上表 10.1.0.3035 文件；证据包为忽略目录 `temp/arcgis/arcmap101-systemcore-followup.json` 和 `temp/arcgis/arcmap101-pagelayout-followup.json`，含本机路径。无目标软件运行观察，PDB 加载状态未知。
+再次核对五个文件 SHA-256 均与上表一致。以下为 Ghidra 桥接工具 6.8.0 / Ghidra 静态分析，地址和结论仅绑定上表 10.1.0.3035 文件；证据包为忽略目录 `temp/arcgis/arcmap101-systemcore-followup.json` 和 `temp/arcgis/arcmap101-pagelayout-followup.json`，含本机路径。无目标软件运行观察，PDB 加载状态未知。
 
 - SystemCore `0x80047930` 分配对象并调用 `0x7ffcf030` 构造（`ev_9bc60c6f4ec67af8bb83aa60f0c84497fc7c9d972d26646171497ee9711e1d93`、`ev_1c033973c9ad90c7195b2bfcb5c9b3e5c7ec2271ae350ed0f452e7f96d68d972`）。构造函数在基址 `+0x10` 写入虚表 `0x800710dc`，在 `+0x14` 写入 `0x80071140`，并把基址 `+0x54` 初始化为 5。此前 GUID 匹配分支返回基址 `+0x10`。`DllGetClassObject` 跳至 `0x80054220`，后者遍历类表并间接调用工厂；尚未把该类表项与构造入口完全闭合。
 - 静态映像中 `0x800710dc + 0x0c` 指向 `0x7ffcf520`：该函数对接口指针 `+0x10` 的底层流调用 `AfStreamRead`，流为空时返回错误（`ev_c92caa49d5ae7b26e9b882b07f09ee7343cef079bbbfb9136bf30a2f8ad24084`）。`0x80071140` 的 `+0x0c` 和 `+0x10` 分别指向 `0x7ffd0610`、`0x7ffd0630`，写入和读取接口指针 `+0x40`，即基址 `+0x54`；这只是内存属性，不证明磁盘版本映射（`ev_9bdf4e90472f1cab336dd2150f277f949c61b3a9df84b37aba2848585c22d2f6`、`ev_2d3a8eb592c8597a227bfe3e74c588d52da6a754ee6c7d649de00977fa09e059`）。
@@ -77,7 +91,7 @@ REA 6.8.0 的 `inspect_native_exports` 对上述五个已核对文件的 PE 导�
 
 ## 10.1 版本 IID 和写入候选（2026-11-13）
 
-再次核对 AfCore、SystemCore、PageLayout 三个 DLL 的 SHA-256 与基线一致。以下是 REA 6.8.0 / Ghidra 12.1.4 的静态观察，地址只适用于上表 10.1.0.3035 文件。三个证据包分别保存在忽略目录 `temp/arcgis/arcmap101-version-iid-afcore.json`、`arcmap101-version-iid-systemcore.json` 和 `arcmap101-version-write-candidates.json`；含本机路径，分享前须脱敏。PDB 加载状态未知，间接调用和实际运行情况未覆盖。
+再次核对 AfCore、SystemCore、PageLayout 三个 DLL 的 SHA-256 与基线一致。以下是 Ghidra 桥接工具 6.8.0 / Ghidra 12.1.4 的静态观察，地址只适用于上表 10.1.0.3035 文件。三个证据包分别保存在忽略目录 `temp/arcgis/arcmap101-version-iid-afcore.json`、`arcmap101-version-iid-systemcore.json` 和 `arcmap101-version-write-candidates.json`；含本机路径，分享前须脱敏。PDB 加载状态未知，间接调用和实际运行情况未覆盖。
 
 - AfCore `AfStreamGetDocumentVersion`（`0x68a84760`）先将结果初始化为 5，对非空输入调用 `0x68a7c1d0`；取得接口后调用其虚表 `+0x10`，最后返回结果。汇编显示 `0x68a7c1d0` 用 `0x68c6dcb8` 处的 IID 查询输入接口（`ev_ab79989d80acf259ea479e4f00b6b62b5c87ebc7eda573976e3e5d343ef1d909`、`ev_2a16cd07d8b4514456cf763585d21960a60d01ac86c9dc8df1fd36e36c87cf4e`）。该处 16 字节为 `55 3c c4 ec 48 01 c1 4e bf 87 b9 a1 83 c5 dc 98`，即 `ecc43c55-0148-4ec1-bf87-b9a183c5dc98`（`ev_ae3a6b672b96a8b912de6ceb924a6782b515f4ae3afc49a98e39c125008f23cb`）。
 - SystemCore 对同一字节的加载块搜索命中 `0x8006db38` 和 `0x80074b58`（`ev_4d910cf97bc32c6b91e2be2b5a67c832a32c5f33fdef4461488d037251e9050f`）。前者的四个静态引用均在 GUID 比较分支中：`0x7ffcf3f0` 匹配后返回对象基址 `+0x14`，与上节 ObjectStream 构造后的 `0x80071140` 属性虚表相连（`ev_823f560dec0dda3aba675063d6346d30dc5f5799e30dafcb1edc7c6d97a49b71`）；`0x7ffc5a90`、`0x7ffcbb50`、`0x7fff9ee0` 均返回各自对象基址 `+0x18`（`ev_12f86a8317173f4f4591575e033c1a6d97217fd5ba5c6b56cd0cda978d8983f9`、`ev_6d11a5edfe85f142b68b6b9d8bf9c316d6c47269ce99dc4059886b359b722345`、`ev_e663ad7bc7fb9e5f802185bcd2c18a96806af44b592959a863fb38d42c6de1b2`）。后三者的类名、构造后虚表和实际实例尚未闭合，不能认为只有 ObjectStream 实现此接口。第二处引用 `0x7fffb920` 是接口查询，不是实现证据（`ev_528986a60a4753e48cc01803d4367d878a080e57785cc9185296bc0c92149fbb`）。静态引用不构成全安装包实现者清单。
@@ -87,7 +101,7 @@ REA 6.8.0 的 `inspect_native_exports` 对上述五个已核对文件的 PE 导�
 
 ## 10.1 ArcMap Version 头部读取与写入（2026-11-13）
 
-从 README 所列 Desktop `Setup1.cab` 提取 `ArcMap.exe.E97001B0_1E76_4BE8_B51F_269775FE0A80`。PE 机器类型为 x86，版本资源声明 FileVersion/ProductVersion `10.1.0.3035`、InternalName `ArcMap`、OriginalFilename `ArcMap.exe`、CompanyName `Esri`；SHA-256 为 `1fb79eee6b442bd61c44dd3d0864ddfff06b1df882ddc59fb87380bb3ec5af97`。这是文件身份声明和摘要，不是签名真实性或运行验证。REA 6.8.0 / Ghidra 12.1.4，地址为该静态映像虚拟地址；证据包 `temp/arcgis/arcmap101-arcmap-version.json`、`arcmap101-arcmap-version-followup.json`、`arcmap101-save-version-table.json`、`arcmap101-objectstream-count.json` 位于忽略目录，包含本机路径，分享前须脱敏。
+从 README 所列 Desktop `Setup1.cab` 提取 `ArcMap.exe.E97001B0_1E76_4BE8_B51F_269775FE0A80`。PE 机器类型为 x86，版本资源声明 FileVersion/ProductVersion `10.1.0.3035`、InternalName `ArcMap`、OriginalFilename `ArcMap.exe`、CompanyName `Esri`；SHA-256 为 `1fb79eee6b442bd61c44dd3d0864ddfff06b1df882ddc59fb87380bb3ec5af97`。这是文件身份声明和摘要，不是签名真实性或运行验证。Ghidra 桥接工具 6.8.0 / Ghidra 12.1.4，地址为该静态映像虚拟地址；证据包 `temp/arcgis/arcmap101-arcmap-version.json`、`arcmap101-arcmap-version-followup.json`、`arcmap101-save-version-table.json`、`arcmap101-objectstream-count.json` 位于忽略目录，包含本机路径，分享前须脱敏。
 
 - ArcMap 保存入口 `0x466fb0` 创建 `Version` 流，向连接的对象流调用 `String::Write`，再向底层流写 2 字节 short。版本索引由虚调用提供，初值为 5；文本由资源 ID 根据索引选择：0、1、2、3、4、其他分别为 `0x14d`、`0x173`、`0x186`、`0x11a`、`0xe804`、`0x193`（`ev_0eed88af68bd8247c1b0dd3ff7b9746c42b71db0706a30785bed8d3b3b7af7b3`）。资源句柄由 `ESRILocale::LoadLocalizedRes` 获取，失败时使用传入模块句柄（`ev_b02d3d1104e69ced5a723bf7805378401b5ef0b5ddb831d9f49dec8bae88b944`）；不能仅根据一个文件的资源表假定所有运行环境的具体文本。输入索引大于 0 时，保存代码记住当前位置并先写 4 字节零，后续回到该位置，用对象流 `+0x5c(0, &value)` 的结果回填。反编译把长函数的跳转拆成多个函数，回填汇编位于 `0x46bfe4..0x46c07c`；原保存函数和后续片段分别见 `ev_0eed88af68bd8247c1b0dd3ff7b9746c42b71db0706a30785bed8d3b3b7af7b3`、`ev_9c07a62fc7e28a0869a85e543734a3d5277d7dfe49a6962bc8a07fa4600d0a15`。
 - short 来自 `AfStreamGetSaveVersion(index, 6, table)`；ArcMap 静态表 `0x54bfb4` 的六个小端 short 为 `[10, 13, 14, 16, 18, 19]`。10.1 AfCore `0x68a847f0` 在表非空且长度非零时，对超过末项的索引使用最后一项，否则索引表；空表或零长度返回 -1（`ev_abca4692ee1d98e672132f9cf11684cb698e485cbb2b938f5559ffc66a2b4b0c`）。原生分支没有检查负索引；Rust 写入器支持非负 i32 索引并按原生规则截到最后一项，拒绝可能导致越界访问的负索引。索引大于 5 时的回退行为不表明它是已知版本。
@@ -99,9 +113,22 @@ Rust 的 `read_arcmap_header_10_1` 和 `write_arcmap_header_10_1` 实现上述�
 
 SystemCore 其他 IID 匹配分支的构造与虚表复核见下节。保存版本索引 3 的运行时资源解析、Version 在所有旧版分支及失败情况下的流边界和目标软件运行行为仍需进一步验证。ArcMap 10.1 与 QGIS 的人工目视检查未进行。
 
+### 10.1 Version 写入结束位置
+
+以基线表中的 ArcMap.exe 和 PageLayout.dll 10.1.0.3035 为输入，用 `objdump -d` 复核保存例程与跨模块的流切换。下列地址均为对应 PE 的静态虚拟地址。
+
+| 模块和调用地址 | 流生命周期 |
+| --- | --- |
+| ArcMap.exe `0x4674bb`、`0x4674cf`、`0x4674f6` | 以 `0x55506c` 的 UTF-16LE 名称创建 `Version`，另存一份 IStream 引用到 `[ebp-0x15c]`，并用 ObjectStream `+0x38` 绑定该流。 |
+| ArcMap.exe `0x4675ec`、`0x46769d`、`0x46776b`、`0x467788` | 依次写字符串和 short。索引至少为 1 时先记下当前位置，再写四字节计数占位。随后 AfDoc 的保存调用接收 IStorage。 |
+| ArcMap.exe `0x467b3d`、PageLayout.dll `0x7b691bc1`、`0x7b691bf6` | ArcMap 把同一个 ObjectStream 交给 DocumentInfo 保存槽。PageLayout 创建 `Metadata`（UTF-16LE 字符串位于 `0x7b71c878`），并在分流旧版与新版格式前绑定它。创建失败则经负 HRESULT 返回，ArcMap 退出保存。后续 ArcMap 可再切到 `Templates`，因此 `0x467e59` 对当前对象流的四字节写入发生在离开 `Version` 之后。 |
+| ArcMap.exe `0x46c039`、`0x46c062`、`0x46c076` | 索引至少为 1 时，使用保留的 IStream 引用寻回占位位置，读取对象流写表计数并覆盖原四字节。其余对保留引用的访问用于释放。 |
+
+因此该 10.1 原生保存路径的 `/Version` 在 short 后结束（索引 0），或在四字节对象键计数后结束（索引至少为 1）。反汇编确定了写入边界。对两套安装介质提取的 134 个流再按字符串字节数和有符号 short 独立核对，全部在已知字段处结束，去重后有 56 份不同的 `/Version` 字节序列。将来如果输入中确有剩余字节，解析器继续将其保留为未知。ArcMap 10.1 中的实际保存和回读仍待人工验证。
+
 ## 10.1 版本接口实现及保存分支复核（2026-11-13）
 
-以下继续使用上文 SystemCore 和 ArcMap 可执行文件的摘要；REA 6.8.0 / Ghidra 12.1.4，静态证据包为忽略目录 `temp/arcgis/arcmap101-version-iid-constructors.json` 与 `arcmap101-version-followup-2.json`，含本机路径。类名取自 Ghidra 的类型信息，构造后的具体虚表和访问方法另以地址复核；不表示已运行这些对象。
+以下继续使用上文 SystemCore 和 ArcMap 可执行文件的摘要；Ghidra 桥接工具 6.8.0 / Ghidra 12.1.4，静态证据包为忽略目录 `temp/arcgis/arcmap101-version-iid-constructors.json` 与 `arcmap101-version-followup-2.json`，含本机路径。类名取自 Ghidra 的类型信息，构造后的具体虚表和访问方法另以地址复核；不表示已运行这些对象。
 
 - 四个构造函数将 `IDocumentVersion` 子对象放在对象基址 `+0x18`，最终虚表依次为：`BufferedFileStream` `0x8006db14`、`FileStream` `0x8006fb1c`、`MemoryBlobStream` `0x800709ac`、`VariantStreamIO` `0x80074708`（`ev_ee2865fbaf435c709273fb7349c590dfa454b763949541c0d1a78678be0742e8`、`ev_68052f8df22606836258cb02bfabde30358aac22ffd9af74b7193560ac52b69a`、`ev_ce0e6f3a9865cdda7140735305b96e7f090e49c89fbf0c557a094e8c13c76758`、`ev_d2211dca6de4067c3ae228deff3d6879e306241c8eb7d525637623d1d4e7a718`；汇编 `ev_ac354ed65929904eeba0b1fb1ed200bcad6ccc6c7c244813576a57655ad36717`、`ev_7771a6828258c43acb786d5ecc8af66579b0b2e0bcb188aa0067f987001cc59c`、`ev_615ae2f39a8488a1de0cbdddfdd17ef08ca79a04d2b33958a4eb4488495cc750`、`ev_e09a1e01853e1d272eb34323fe7865a7e17472be57768d825244f0c5c4dde9d4`）。前两类共享查询分支 `0x7ffc5a90`，另两类分别使用 `0x7ffcbb50` 和 `0x7fff9ee0`；这些分支都将该 IID 映射到 `+0x18`。连同上文 ObjectStream，这是本次在 SystemCore 中确认的五个类，并非整个安装包的穷举。
 - 前两类的虚表 `+0x0c/+0x10` 分别指向 `0x7ffb7ae0/0x7ffc1e10`，读写接口指针 `+0x14`（对象基址 `+0x2c`）；MemoryBlobStream 指向 `0x7ffcc460/0x7ffcc480`，读写接口指针 `+0x1c`（对象基址 `+0x34`）。三个构造函数均将对应字段初始化为 5；getter 的空输出指针返回 `0x80004003`。VariantStreamIO 的 `0x7fffa060/0x7fffa090` 在内部对象为空时返回 `0x80004005`，否则分别转发到内部接口的 `+0x0c/+0x10`（函数证据依次为 `ev_6bd88102d0f40d3b26e78cc9e75e7365a309016d72a0e63ba2a6bf11c69bb85c`、`ev_bec5abff7e42b02ef4d1a026e7554847e30c89a064e1b82e2a1d043e6647ed9a`、`ev_9b8aa90e5ca10ebbd7f979cf8d0dc83d7a32ef81c6fc317097df544089c72f26`、`ev_1d58fabfbf88ab57ce009b0c6c59854c1daf07a9932e801ef0639c4cb9ca0f7b`、`ev_859624aef0f636f9e2d93cd4795ace60dbcf6d42129139a67935ecc9d907bb9c`、`ev_c816ca7c8111acbf5fbb1d4ab5cae63b65ae27949684de3ff60c95d7f19e8b42`）。这些方法操作内存属性或转发，不是 Version 磁盘字段的读写方法。
@@ -112,7 +139,7 @@ SystemCore 其他 IID 匹配分支的构造与虚表复核见下节。保存版�
 
 ## 10.1 SystemCore 类工厂与虚表闭合（2026-11-14）
 
-复核 SystemCore.dll 的 SHA-256 与基线一致；REA / Ghidra 12.2 静态分析，证据包为忽略目录 `temp/arcgis/arcmap101-systemcore-factory-followup.json`，含本机路径，分享前须脱敏。会话期间出现分析实例切换到其他 DLL 的情况，以下仅引用 subject 与摘要核对为本文件的证据；未运行目标软件。
+复核 SystemCore.dll 的 SHA-256 与基线一致；Ghidra 桥接工具 / Ghidra 12.2 静态分析，证据包为忽略目录 `temp/arcgis/arcmap101-systemcore-factory-followup.json`，含本机路径，分享前须脱敏。会话期间出现分析实例切换到其他 DLL 的情况，以下仅引用 subject 与摘要核对为本文件的证据；未运行目标软件。
 
 - `DllGetClassObject` 导出（0x800413b0）为对 0x80054220 的尾跳转（`ev_72cc5e294270d5f702c819cb619a4400ec321c0cf5ec8c6fd8777ebe24ef5793`）。后者按步长 0x34 遍历 0x800a4280 类表：每项 `+0x00` 为 CLSID 指针、`+0x08` 为工厂对象指针，以 CLSID 指针为零终止，命中时调用工厂虚表槽 0，未命中返回 `0x80040111`（`ev_82318213f921ead5f6a4a34f0e960ccd2eb51a156b9188edd3ef806dcac04c51`、`ev_ed7580eb757e6973147f02cc2da794f5cc6bfdf01f5ca0c86ce43b40116a5582`）。静态映像中工厂槽全为零（`ev_1c68cada82430b3ebc0571cb7c98419461ee0c3bbab1a8d98dba4e6a3361ea5c`），故静态可见条目只有项 0（CLSID `4287b5d9-32d2-11d2-a29a-080009b6f22b`，`ev_f9223e805d39b112622311e47d9985e295d145a8a28d1cfd324b077f0150b7f3`），激活工厂由运行时登记填充；登记扫描代码 0x80054290..0x800545fb 的寄存器全局恢复不完整，写入者未闭合。
 - CLSID `043731d0-a7cf-11d1-8bd1-080009ee4e41` 全库唯一命中于 0x80070f80，创建调用点 0x7ffcef40 经 AfCore 导入 `AfCreateInstance`（导入槽 0x8006b070，导入名经 PE 导入表核对）以 ctx 0x17、IID_IUnknown 创建对象，成功后 OleRun 并查询 `18a45ba7-...`（`ev_63a255855bc517caa6aca0414c58e0782b538375acf5029784cdaf7edfd56b43`）。该 CLSID 不出现在 0x800a4280 类表；构造入口 0x80047930 的唯一静态引用是 0x8007d7a0 类描述表条目 0 的 `+0x18` 槽（`ev_9b240b7855fa0f93fed236c94ab124cd27214d1c56f384d3e9b7cbe69a1f51be`、`ev_a7b9e608902d71acae08c230b7c7d88fa53ddb59c68e7a55cb7ffd25c3c7810e`）。AfCreateInstance 如何到达该表属 AfCore 内部，本轮未闭合，不能据此断言完整工厂分发链。
@@ -125,18 +152,18 @@ SystemCore 其他 IID 匹配分支的构造与虚表复核见下节。保存版�
 
 ## 10.1 Version 流对象身份与文档打开链（2026-11-14）
 
-再次核对 PageLayout.dll 与 AfCore.dll 的 SHA-256 与基线表一致。REA 6.8.0 / Ghidra 12.2 静态分析，地址仅绑定上述 10.1.0.3035 文件；证据包为忽略目录 `temp/arcgis/arcmap101-version-stream-identity.json`，含本机路径，分享前须脱敏。PDB 加载状态未知，间接调用未覆盖，未运行目标软件。
+再次核对 PageLayout.dll 与 AfCore.dll 的 SHA-256 与基线表一致。Ghidra 桥接工具 6.8.0 / Ghidra 12.2 静态分析，地址仅绑定上述 10.1.0.3035 文件；证据包为忽略目录 `temp/arcgis/arcmap101-version-stream-identity.json`，含本机路径，分享前须脱敏。PDB 加载状态未知，间接调用未覆盖，未运行目标软件。
 
 - PageLayout `0x7b70a8e0` 使用的类 GUID `043731d0-a7cf-11d1-8bd1-080009ee4e41` 在 AfCore 中只有一处数据 0x68c6bde4，唯一静态引用来自 `0x68a7c040`：该函数执行 `AfCreateInstance(CLSID, NULL, 0x17, IID_IUnknown)`、OleRun、再以 `18a45ba7-1266-11d1-86ad-0000f8751720` 查询接口——与 PageLayout `0x7b6a7030` 请求的 IID 相同（`ev_1133e1222d4a92fd290ed66b770f5fdd2f48a2a5ea9a94c680e4e355969d2f54`、`ev_a2ef8f1e…`、`ev_8bd46eea…`）。`AfCreateInstance`（`0x68a77660`）经 FactoryCache 或 `CoCreateInstance` 取得类工厂后调用其 CreateInstance（`ev_e82e11d6…`、`ev_9f3477cc…`、`ev_e847d5ae…`）。PageLayout 侧据此可在不依赖 SystemCore 类表的情况下到达该对象；SystemCore 类表项映射仍未闭合。
 - AfCore `CreateMemoryStream`（`0x68a7bad0`）在 `CreateStreamOnHGlobal` 后用同一创建函数取得该对象并以接口 +0x38 连接新 IStream，确认 +0x38 为底层流连接槽位（`ev_b7b16c04…`）；PageLayout 的 Version 读取经该对象转发到底层流并调用导出 `String::Read`。字符串 `MapDocumentPackager` 在 AfCore 中仅为 Ghidra 符号字符串候选，未建立与该 CLSID 的绑定。
-- PageLayout `0x7b7098b0` 调用 `StgOpenStorage` 后进入 `0x7b708d00`。本次取得完整伪代码（`ev_8207418e…`），此前「反编译截断」的记录不再成立。主干为：打开 `Mx Document`，首个 4 字节 int 大于 1 时返回错误 `-0x7fffbffb`；第二个 4 字节写入输出参数；对象流 +0x38 连接后按 4 字节计数循环以 IID_IUnknown 调用 +0x44 加载对象；随后按 GUID `dd94d76a-6d83-11d0-87ec-080009ec732a` 重连、读字符串、按 `dd94d76b-6d83-11d0-87ec-080009ec732a` 读 2 字节 short，为 0 时结束。short 非零分支继续按 `387bc1d1-543f-11d1-885e-0000f87808ee` 与 `2ab49820-9406-11d0-87ef-080009ec732a` 读取，并创建 CLSID `558c4e63-3f11-11d1-885e-0000f87808ee` 查询到前者。`Maps` 存储按 map 循环加载对象，随后打开 `PageLayout` 存储，同样按 dd94d76a/b 处理，其中 2 字节计数大于 2 时拒绝。这些 GUID 的接口语义与对象身份仍未闭合，不能据 GUID 名称推断字段含义。
+- PageLayout `0x7b7098b0` 调用 `StgOpenStorage` 后进入 `0x7b708d00`。本次取得完整伪代码（`ev_8207418e…`），此前「反编译截断」的记录不再成立。主干为：打开 `Mx Document`，首个 4 字节 int 大于 1 时返回错误 `-0x7fffbffb`；第二个 4 字节写入输出参数；对象流 +0x38 连接后按 4 字节计数循环以 IID_IUnknown 调用 +0x44 加载对象；随后按 GUID `dd94d76a-6d83-11d0-87ec-080009ec732a` 重连、读字符串、按 `dd94d76b-6d83-11d0-87ec-080009ec732a` 读 2 字节 short，为 0 时结束。short 非零分支继续按 `387bc1d1-3f54-11d1-885e-0000f87808ee` 与 `2ab49820-9406-11d0-87ef-080009ec732a` 读取，并创建 CLSID `e28c4e63-3f55-11d1-885e-0000f87808ee` 查询到前者。`Maps` 存储按 map 循环加载对象，随后打开 `PageLayout` 存储，同样按 dd94d76a/b 处理，其中 2 字节计数大于 2 时拒绝。这些 GUID 的接口语义与对象身份仍未闭合，不能据 GUID 名称推断字段含义。
 - AfCore `0x68a7c1d0` 以 `ecc43c55-0148-4ec1-bf87-b9a183c5dc98` 查询输入接口，与既有 IDocumentVersion 判定一致，此处为汇编复核（`ev_0f8f2ce3…`）。
 
 上述闭合仅是静态身份与调用链，不证明 Version 全部字节规则；`Mx Document` 前两个 4 字节字段、对象错误恢复、Version 写入路径仍未闭合。ArcMap 10.1 与 QGIS 的人工目视检查未进行。
 
 ## 10.1 AfCore String 流转发与写入调用者（2026-11-14）
 
-证据来源：REA（Ghidra 12.2）对 ArcMap 10.1.0.3035 提取文件的静态汇编/伪代码分析；输入哈希 AfCore `031858c4…cc47c17`、PageLayout `ba9e71f4…8de9d69f` 与「适配目标」登记一致。证据包：`temp/arcgis/arcmap101-afcore-string-forwarding.json`。以下均为静态结论，未经软件内人工验证。
+证据来源：Ghidra 桥接工具（Ghidra 12.2）对 ArcMap 10.1.0.3035 提取文件的静态汇编/伪代码分析；输入哈希 AfCore `031858c4…cc47c17`、PageLayout `ba9e71f4…8de9d69f` 与「适配目标」登记一致。证据包：`temp/arcgis/arcmap101-afcore-string-forwarding.json`。以下均为静态结论，未经软件内人工验证。
 
 ### String::Read / String::Write 的流转发
 - `String::Read`（0x68ab46f0）与 `String::Write`（0x68ab4680）的 stream 参数即调用方传入的 IStream COM 对象：读走 vtbl+0x0c、写走 vtbl+0x10（`ev_76ae0975fe419888dda3be7cdc4c54f8a8f41712f1ef1a19adb991a755dbb9d9`、`ev_99c7d298b3dfb63012a9da350b69078b53f82ba9f4670af3bdba995f384083cf`）。二者内部不调用 AfStreamRead/AfStreamWrite；到磁盘/命名流的跳转发生在 IStream 实现对象内部。
@@ -165,7 +192,7 @@ SystemCore 其他 IID 匹配分支的构造与虚表复核见下节。保存版�
 
 ## 10.1 Version 写入路径与写入调用者（2026-11-14）
 
-证据来源：REA 6.8.0 / Ghidra 12.2 对 ArcMap 10.1.0.3035（SHA-256 `1fb79eee…c5af97`，与「适配目标」登记一致）的静态反编译/调用关系分析；会话期间多次出现分析实例切换到其他 DLL 的情况，以下仅引用 subject 核对为 ArcMap.exe 的证据。全部为静态结论，未运行 ArcMap 10.1，未做人工目视验收。地址为该静态映像虚拟地址。
+证据来源：Ghidra 桥接工具 6.8.0 / Ghidra 12.2 对 ArcMap 10.1.0.3035（SHA-256 `1fb79eee…c5af97`，与「适配目标」登记一致）的静态反编译/调用关系分析；会话期间多次出现分析实例切换到其他 DLL 的情况，以下仅引用 subject 核对为 ArcMap.exe 的证据。全部为静态结论，未运行 ArcMap 10.1，未做人工目视验收。地址为该静态映像虚拟地址。
 
 ### 触发时机与调用链（逐级 xrefs）
 - 写入器为既有记录的保存入口 `0x466fb0`。Ghidra `procedure_callers`（关系覆盖 complete，仅限已解析直接调用）显示其唯一直接调用者为 MFC 序列化函数 `0x47a740`（`ev_bbb3c9e9572240c6a4301294c8632d3cfb190b76ac26702e48bdbc0036c60fd5`）；`xrefs` 对 `0x466fb0` 返回同一调用点 `0x47a7c9`（`ev_92d139616b6002cd01209eff8f89fb1d121a5d53cf4768e98651bbef530db428`）。
@@ -191,7 +218,7 @@ SystemCore 其他 IID 匹配分支的构造与虚表复核见下节。保存版�
 
 ## 10.1 SystemCore 类描述表运行时消费者（2026-11-14）
 
-复核 SystemCore.dll 的 SHA-256 与基线一致（`f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a`，文件 `/tmp/mxd-arcgis101-align2/SystemCore.dll.017F52BF_20D0_487A_A583_436DA6406CFF`）；REA / Ghidra 12.2 静态分析。地址只绑定该文件。会话多次出现分析实例切换到其他 DLL（PageLayout、ArcMap.exe）的情况，与既往记录一致；每次调用均核对 subject 摘要，非本文件的输出不作为证据引用。未运行目标软件。
+复核 SystemCore.dll 的 SHA-256 与基线一致（`f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a`，文件 `/tmp/mxd-arcgis101-align2/SystemCore.dll.017F52BF_20D0_487A_A583_436DA6406CFF`）；Ghidra 桥接工具 / Ghidra 12.2 静态分析。地址只绑定该文件。会话多次出现分析实例切换到其他 DLL（PageLayout、ArcMap.exe）的情况，与既往记录一致；每次调用均核对 subject 摘要，非本文件的输出不作为证据引用。未运行目标软件。
 
 ### 0x800a4280 表的全部已解析访问者（xrefs 反查）
 
@@ -246,16 +273,16 @@ SystemCore 其他 IID 匹配分支的构造与虚表复核见下节。保存版�
 
 本节闭合「10.1 Version 流对象身份与文档打开链（2026-11-14）」遗留的 GUID 语义问题：主干
 `0x7b708d00` 读取的四个接口 GUID、Version 流对象创建/QI 涉及的各 CLSID/IID 分别对应什么
-类型。证据分两路：REA（Ghidra 12.2）对 PageLayout.dll（SHA-256 `ba9e71f4…8de9d69f`，
+类型。证据分两路：Ghidra 桥接工具（Ghidra 12.2）对 PageLayout.dll（SHA-256 `ba9e71f4…8de9d69f`，
 与基线一致）的反编译与常量读取；以及 10.1 安装介质（Setup1.cab，SHA-256
 `6833035af901b4b46fe508485cdd5d26534bc27630c512f8bf87c5db417ddfe3`）内 `.olb` 类型库
 的确定性解析。适用版本仅 10.1.0.3035。
 
 ### 工具与文件身份（偏离记录）
 
-- 类型库名称解析未走 REA：用 wine 11.21（`winegcc -b i386-windows` 编译的自写小工具
+- 类型库名称解析未走 Ghidra 桥接工具：用 wine 11.21（`winegcc -b i386-windows` 编译的自写小工具
   `tlbdump.c`，调用 `LoadTypeLibEx` 枚举类型名/GUID/typekind）解析从 `.olb` PE 资源中
-  提取的 TYPELIB 数据。这属于普通工具观察，不是 REA 证据；名称↔GUID 绑定来自文件内
+  提取的 TYPELIB 数据。这属于普通工具观察，不是 Ghidra 桥接工具 证据；名称↔GUID 绑定来自文件内
   静态数据，解析是确定性的，但 wine 的 OLE 实现与 Windows 原生可能有差异。工具与
   dump 输出在 `/tmp/mxd-arcgis101-guiddocs/wine/`（含本机路径，分享前须脱敏）。
 - 类型库文件 SHA-256（`.olb` 为 PE 原文件，`.big.tlb` 为提取的 TYPELIB 资源数据）：
@@ -283,9 +310,9 @@ typekind：3 = TKIND_INTERFACE（接口 IID），5 = TKIND_COCLASS（组件类 C
 | `ecc43c55-0148-4ec1-bf87-b9a183c5dc98` | esriSystem **IDocumentVersion**（3） | 文档版本接口：AfCore `get_DocumentVersion` 内部 QI 此 IID（既有行为证据）；与 2026-11-14 节 AfCore `0x68a7c1d0` 汇编复核一致 | ArcMap.exe `0x15349c/0x153e54` | 确认（类型库 + 行为证据双重） |
 | `dd94d76a-6d83-11d0-87ec-080009ec732a` | esriCarto **IPageLayout**（3） | 布局接口：对象流 +0x44 按此 IID 加载页面对象（`Mx Document` 分支与 `PageLayout` 存储两处），随后 `FUN_7b6c4490` 读名字符串 | `0x7b71fed4`（`ev_33debe16c2b062a953e9f6400489d74616ad8247d72a8beab7f907ca4ff99219`） | 确认（类型库 + 主干反编译，`ev_2740f60e…`） |
 | `dd94d76b-6d83-11d0-87ec-080009ec732a` | esriCarto **IActiveView**（3） | 活动视图接口：读 2 字节 short 后按此 IID 加载活动视图对象（`FUN_7b6a7850` 存入输出） | `0x7b71fec4`（`ev_895a36f00837edfca2a3f6877d00bf3ef17240b0c858805ec9a772862a530cc3`） | 确认（同上） |
-| `387bc1d1-543f-11d1-885e-0000f87808ee` | esriOutput **IPaper**（3） | 纸张设置接口：short 非零的打印设置分支按此 IID 加载纸张对象；`FUN_7b70e800`（0x7b70e800）创建 558c4e63 后 QI 的目标也是此 IID（`DAT_7b721678`） | `0x7b7207cc`（`ev_c41b61c86a1e342d216d51365351dcec6c8e69964752a70da7c9683a21d9af50`）、`0x7b721678`（`ev_9354fbde58dcce79e1d28c392f7de363d46610d5f4fdcf67834363aaf71d8f0d`） | 确认（类型库 + `FUN_7b70e800` 反编译 `ev_a4b557cf…`） |
+| `387bc1d1-3f54-11d1-885e-0000f87808ee` | esriOutput **IPaper**（3） | 纸张设置接口：short 非零的打印设置分支按此 IID 加载纸张对象；`FUN_7b70e800`（0x7b70e800）创建 Paper 后 QI 的目标也是此 IID（`DAT_7b721678`） | `0x7b7207cc`（`ev_c41b61c86a1e342d216d51365351dcec6c8e69964752a70da7c9683a21d9af50`）、`0x7b721678`（`ev_9354fbde58dcce79e1d28c392f7de363d46610d5f4fdcf67834363aaf71d8f0d`） | 确认（类型库 + `FUN_7b70e800` 反编译 `ev_a4b557cf…`） |
 | `2ab49820-9406-11d0-87ef-080009ec732a` | esriOutput **IPrinter**（3） | 打印机接口：同一打印设置分支按此 IID 加载打印机对象（`FUN_7b70ea70` 存入输出）。定义于 esriOutput，另被 7 个类型库引用（esriArcGlobe/ArcMapUI/ArcScene/Carto/Controls/OutputExtensions/OutputUI） | `0x7b7207dc`（`ev_b2564889019cce52c2a2b99601445564b688630f28e59922a4a3b366fd237d95`）；PageLayout.dll 数据 `0x8f3dc`、ArcMap.exe `0x153b18/0x153cd8` | 确认（类型库 + 主干反编译） |
-| `558c4e63-3f11-11d1-885e-0000f87808ee` | **不在任何类型库**（79 个 .olb 全部 wine 解析均无） | `FUN_7b70e800`：`AfCreateInstance(0x7b7207ec=558c4e63, NULL, 0x17, IID_IUnknown)` → `OleRun` → QI `387bc1d1`（IPaper）。即一个未登记于类型库、对外提供 IPaper 的内部组件类（候选：打印纸张设置的内部实现类；与 esriOutput 已登记 coclass `Paper`（`e28c4e63-3f55-11d1-885e-0000f87808ee`）同属 `885e-0000f87808ee` GUID 家族，疑为同族内部/早期变体） | `0x7b7207ec`（`ev_704691ce4b0cd1e75bd0b9fde03acfc638f9489dbd57b056d28ee21a12fae5b9`）；PageLayout.dll `0x8f3ec`、ArcMap.exe `0x153b28`（紧邻 2ab49820/IPrinter） | **候选**（创建与 QI 行为已证；类名/ProgID 未闭合） |
+| `e28c4e63-3f55-11d1-885e-0000f87808ee` | esriOutput **Paper**（5） | `FUN_7b70e800`：`AfCreateInstance(0x7b7207ec=Paper, NULL, 0x17, IID_IUnknown)` → `OleRun` → QI `387bc1d1`（IPaper）。 | `0x7b7207ec`；PrintOut.dll GetClassID `0x7bcd63f0` 的常量 `0x7bce0c88`。 | 确认（PE 原始字节 + 类型库 + GetClassID），见[打印设置复核](mxd-page-layout-tail-20261118.md#非空打印设置) |
 | `8f2b6061-ab00-11d2-87f4-0000f8751720` | esriSystem **Array**（5） | 数组组件类 CLSID：主干开头 `FUN_7b6a6f10(&local_30, 0x7b71df1c=8f2b6061, 0, 0x17)` 创建；`Mx Document` 循环内对每个按 IID_IUnknown 加载的对象调用其虚表 +0x14（按 COM 惯例推断为 IArray::Add，槽位名是推断）。语义：加载对象的收集容器（对象引用表载体候选） | `0x7b71df1c`（`ev_bb04b4bb7acd4f32477001ac38123945ba122a290e713da2f85ca029a66df26d`） | 确认（类型库）；+0x14 槽位语义为推断 |
 | `00000000-0000-0000-c000-000000000046` | （标准 IID_IUnknown） | `Mx Document`/`Maps` 对象循环中 +0x44 加载对象所用的 IID（`DAT_7b71c76c`）；`FUN_7b70e800` 的 AfCreateInstance 输出接口 | `0x7b71c76c`（`ev_c9e321bca2c23df23c84cadd42fa553b6be3ea64113b4ad3eb7e834272785ee3`）、`0x7b71d15c`（`ev_f3d25eac162952237f698fd1650c42cad852e6050158acea0f02ac4a93f5e155`） | 确认 |
 
@@ -306,9 +333,9 @@ typekind：3 = TKIND_INTERFACE（接口 IID），5 = TKIND_COCLASS（组件类 C
 
 ### 未解决事项
 
-- `558c4e63` 的类名/ProgID/注册表登记内容（不在类型库；需安装介质外证据或运行时观察）。
-- IPaper/IPrinter/IPageLayout/IActiveView 对象体的持久化字段（对象流 +0x44 加载后的
-  字节布局）未展开；本节只闭合 IID 语义，不证明任何字段布局。
+- Paper 的 ProgID 和实际注册表登记内容尚未运行验证。
+- 分流文档的直接 Paper 体及三类 IPrinter 对象体已补查。旧纸张有非空 DEVMODE 时的边界仍待实档复核。[打印设置复核](mxd-page-layout-tail-20261118.md#非空打印设置)
+- 本节未展开 IPageLayout/IActiveView 的持久化字段。分流宿主中已解析的布局字段见[布局尾段复核](mxd-page-layout-tail-20261118.md)。
 - Array 虚表 +0x14 槽位（Add 推断）与对象引用表的运行时行为未验证。
 - 类型库解析经 wine 11.21 OLE 实现完成，未在 Windows 原生 `LoadTypeLibEx` 下复核；
   名称↔GUID 绑定为文件内静态数据，风险低但非零。
@@ -316,7 +343,7 @@ typekind：3 = TKIND_INTERFACE（接口 IID），5 = TKIND_COCLASS（组件类 C
 
 ## 10.1 磁盘版本映射、属性来源与回填取值（2026-11-14）
 
-本节闭合此前开放的三项：六项 short 与实际版本的对应（磁盘版本映射）、保存版本索引（CMxDoc vtable `+0x14c`）的运行时来源、写入路径 4 字节回填的取值来源；并给出资源文本映射和 PageLayout 默认输出差异的静态解释。方法：REA（MCP 会话，Ghidra 12.2）对 ArcMap.exe 与 AfCore.dll 的静态反编译、字节读取与字节模式搜索；类型库枚举解析用 wine（`LoadTypeLibEx`，自写 `enumdump.c`，winegcc `-b i386-windows` 编译）——后者是普通工具观察，不是 REA 证据；枚举成员名与值的绑定来自文件内静态数据，wine OLE 实现与 Windows 原生可能有差异。本轮从介质重新提取 `ArcMap.exe.E97001B0_1E76_4BE8_B51F_269775FE0A80` 到本机 `temp/arcgis101-bin/arcmapexe/`，SHA-256 `1fb79eee6b442bd61c44dd3d0864ddfff06b1df882ddc59fb87380bb3ec5af97`、PE x86、版本资源 10.1.0.3035，与「适配目标」一致；AfCore.dll（`031858c4…cc47c17`）复核一致。地址为静态映像虚拟地址，只绑定上述摘要。证据包 `temp/arcgis/arcmap101-version-mapping-evidence.json`（89 条记录，含本机路径，分享前须脱敏）。全部为静态结论，未运行目标软件，未做人工目视验收。
+本节闭合此前开放的三项：六项 short 与实际版本的对应（磁盘版本映射）、保存版本索引（CMxDoc vtable `+0x14c`）的运行时来源、写入路径 4 字节回填的取值来源；并给出资源文本映射和 PageLayout 默认输出差异的静态解释。方法：Ghidra 桥接工具（MCP 会话，Ghidra 12.2）对 ArcMap.exe 与 AfCore.dll 的静态反编译、字节读取与字节模式搜索；类型库枚举解析用 wine（`LoadTypeLibEx`，自写 `enumdump.c`，winegcc `-b i386-windows` 编译）——后者是普通工具观察，不是 Ghidra 桥接工具 证据；枚举成员名与值的绑定来自文件内静态数据，wine OLE 实现与 Windows 原生可能有差异。本轮从介质重新提取 `ArcMap.exe.E97001B0_1E76_4BE8_B51F_269775FE0A80` 到本机 `temp/arcgis101-bin/arcmapexe/`，SHA-256 `1fb79eee6b442bd61c44dd3d0864ddfff06b1df882ddc59fb87380bb3ec5af97`、PE x86、版本资源 10.1.0.3035，与「适配目标」一致；AfCore.dll（`031858c4…cc47c17`）复核一致。地址为静态映像虚拟地址，只绑定上述摘要。证据包 `temp/arcgis/arcmap101-version-mapping-evidence.json`（89 条记录，含本机路径，分享前须脱敏）。全部为静态结论，未运行目标软件，未做人工目视验收。
 
 ### esriArcGISVersion 枚举与磁盘版本映射（闭合）
 
@@ -359,6 +386,70 @@ esriSystem 类型库中的枚举 `esriArcGISVersion`（GUID `73ABEA55-3BC9-47D4-
 - SaveAs 版本选择 UI 到 `IDocumentVersion::put_DocumentVersion`（`0x42b120`）的间接调用路径未追踪（虚调用不在静态覆盖内）。
 - 打开旧版本文档后 `AfDoc+0x14c` 是否被改写、再次保存的实际版本取值未验证（静态候选：保持初值 5）。
 - 索引 3 的 `0x11a` 文本在本地化安装（含 ResArcMap.dll 语言包）中的实际值未验证；英文回退文本为打印错误文本（资源异常候选）。
+
+### 10.1 Version 保存片段运行验证
+
+复核 x86 10.1.0.3035 的 ArcMap.exe、AfCore.dll 和 SystemCore.dll，SHA-256 与本页 [原生运行库基线](#101-arcmap-version-头部读取与写入2026-11-13)一致。以 `pefile` 取原始机器码与只读数据，`objdump` 校核跳转和调用边界，以 32 位 ELF 按 PE 虚拟地址映射片段，在 `qemu-i386` 执行。
+
+- 对受控 AfDoc 对象调用 put（`0x42b120`），经 CMxDoc getter（`0x47f580`）调用原虚表 `0x545e40` 的 getter（`0x42b140`）。返回值作为保存片段的索引入参。
+- 执行 ArcMap.exe `0x467508..0x467802`，保留资源 ID 选择以及调用原生 AfCore `String::Write`（`0x68ab4680`）、`AfStreamGetSaveVersion`（`0x68a847f0`，原表 `0x54bfb4`）和 `AfStreamWrite`（`0x68a84850`）。资源加载替身从 ArcMap.exe 的 `RT_STRING` 语言 `0x0409` 按实际请求 ID 提供文本；BSTR 分配和 IStream 写入、定位由测试提供。
+- 跳至 ArcMap.exe `0x46bfe4..0x46c07e` 执行回填。为受控 ObjectStream 读、写表计数字段设置不同值，由原生 SystemCore 虚表 `+0x5c` 实现（`0x7ffd05d0`）取数。索引 0 无定位调用或计数；索引 1～6 各有两次定位，最终计数均为写表预置值 `0x12340000 + 索引`。
+
+| 保存入参 | 资源 ID | 文本 | short | 字节数 | Rust 候选保存索引 |
+| --- | --- | --- | --- | --- | --- |
+| 0 | `0x014d` | `8.3` | 10 | 14 | 0 |
+| 1 | `0x0173` | `9.0` | 13 | 18 | 1 |
+| 2 | `0x0186` | `9.2` | 14 | 18 | 2 |
+| 3 | `0x011a` | `An unexpected error occured while printing the document.` | 16 | 124 | 无 |
+| 4 | `0xe804` | `10.0` | 18 | 20 | 4 |
+| 5 | `0x0193` | `10.1` | 19 | 20 | 5 |
+| 6（越界对照） | `0x0193` | `10.1` | 19 | 20 | 5 |
+
+七组字节均可由 Rust 的 `read_arcmap_header_10_1` 完整读取，与 `write_arcmap_header_10_1` 逐字节一致。脚本、探针与输出位于忽略目录 `temp/mxd-version-native/`；`result.bin` 含每组索引、资源 ID、测试计数、长度及原生输出，SHA-256 为 `d207ac8f8b6aa4bcc10577f7f51e89605a8993f5d77e7eb5103ec4dcbc7c1352`。
+
+本次执行覆盖属性存取、头部保存和条件回填片段。ArcMap 的实际语言模块选择、完整 OLE 保存和打开、旧文档重存及 ArcMap/QGIS 人工验证仍开放。读取分类见下一节。
+
+### 10.1 Version 读取分类运行验证
+
+使用 `pefile` 提取并按 PE 原地址映射 x86 10.1.0.3035 指令，以 `objdump` 复核调用边界，在 `qemu-i386` 执行。ArcMap.exe 和 AfCore.dll 的摘要同上，PageLayout.dll 的 SHA-256 为 `ba9e71f42e00d06a2311a1492fc3d1aeca544c96d9ebd3926140a11b8de9d69f`。
+
+- ArcMap 执行完整分类函数 `0x47a3f0`、两个内部流访问函数 `0x4052b0` 和 `0x406780`，以及 Build Number 分词和取整调用所在函数 `0x47a600`。测试提供 IStorage/IStream、对象工厂及属性读取回调，以及 OLE/CRT 字符串和数字操作所需的替身。原生代码实际请求 `Mx Document` 和 `Mx Document Version Info`；后者经一次 4 字节读取后才调用 ObjectStream 的对象读取虚槽，再访问 `Build Number` 属性。
+- PageLayout 执行 `0x7b70aa96..0x7b70ab11` 的流打开、连接、文本和 short 读取及分类。在片段入口按原函数设置默认输出 5、short 初值 0；流和对象壳由测试提供。AfCore 的 `String::Read`（`0x68ab46f0`）和 `AfStreamRead`（`0x68a84830`）均运行原生指令。测试核对了文本内容和流光标。
+
+| 输入 | ArcMap 分类 | PageLayout 分类 |
+| --- | --- | --- |
+| short 为 `-1、10、13、14、16、17`（ArcMap 的 `Mx Document` 打开失败） | 3 | 3 |
+| short 为 `18、19`（ArcMap 的 `Mx Document` 打开失败） | 5 | 5 |
+| `Mx Document` 打开成功，Build Number 为 `9.4.0.2036` | 3，short 10 和 19 相同 | — |
+| `Mx Document` 打开成功，Build Number 为 `9.4.0.2037`、`10.1.0.3035`、`9.5.0.2036` 或 `10.0.0.2036` | 5，short 10 和 19 相同 | — |
+| `Mx Document` 打开成功，属性读取返回错误 | 5，short 10 和 19 相同 | — |
+| `Version` 打开失败 | — | 5 |
+| `Version` 已读到完整文本，short 读取失败且输出缓冲保持初值 | — | 3 |
+
+两组 short 对照分别写入 `10.1` 和 `8.3`，PageLayout 各项结果一致。ArcMap 在测试中收到空存储参数时直接返回 5。Build Number 三个独立上界对应主版本 ≤ 9、次版本 ≤ 4、构建号 < 2037，在这些路径上不会再次比较 short。整个 `Mx Document Version Info` 缺失的测试没有获得分类输出；其边界不同于成功取得属性集后查询属性失败。
+
+Rust `read_layout_10_1` 的 16 组完整前缀分类与原生 short 分支一致，缺 short 则返回错误。该 Rust 入口只接收 `/Version` 字节，未进行 ArcMap 的独立构建号检查。复现探针和交叉检查位于忽略目录 `temp/mxd-version-classify/`，二进制结果 SHA-256 为 `321d1710d2b30c49cb1fd85b9b8b0f9f634e86285ad05332ade4ef568c70d3ac`。本次未在 ArcMap/QGIS 中人工打开工程，未验证打开旧文档后保存版本属性的变化。
+
+### 10.1 版本文本与读取分支
+
+使用现有 Ghidra 导出和 objdump 复核 ArcMap.exe、SystemCore.dll 10.1.0.3035。
+ArcMap.exe 的 SHA-256 为 `1fb79eee6b442bd61c44dd3d0864ddfff06b1df882ddc59fb87380bb3ec5af97`，
+SystemCore.dll 为 `f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a`。
+
+- ArcMap 读取入口 `0x4764d0` 在 `0x476a62` 调 IObjectStream2 虚表 `+0x4c` 传入读到的文本。
+  SystemCore 虚表 `0x800710dc` 的该槽为 `0x7ffd0530`，只赋值给接口指针 `+0x40` 的
+  String 后返回成功。配对槽 `+0x50`（`0x7ffd0500`）从同一成员生成 BSTR。
+- ArcMap 读取器用 short 决定上限检查和对象计数字段，随后把存储和 short 交给
+  `0x47a3f0`。该分类器依据独立的 Build Number 或 short 返回 3/5。
+  PageLayout `0x7b70a8e0` 同样读取文本后按 short 分类。这些局部判定不比较版本文本。
+  对象流仍保留字符串，后续对象的间接使用路径未穷尽。
+- 本机 `DesktopChinese_CN.msi` 提取的 `resArcMap.dll` 的 PE 固定版本为 10.8.0.12790。
+  用 pefile 比较同版本 English（`0x0409`）与简中（`0x0804`）的 RT_STRING，
+  六个共用 ID 里五个数字文本相同，`0x11a` 在简中对应“打印文档时发生异常错误。”。
+  [完整的 10.8 资源对照](mxd-10.8-version-write-boundary.md#简体中文资源对照)。
+  10.1 非英语资源和 ArcMap 内实际另存行为仍待验证。
+- Rust 头部解析保留非 ASCII 文本、short、对象计数和剩余字节。对未知文本不生成候选保存索引。
+  回归用例采用 10.8 简中资源字符串加合成的 10.1 布局，验证读取边界与候选逻辑。
 - `AfDoc+0x150` 之后与保存无直接关系的字段、`IStateVersion`（`+0x128`）语义未展开。
 - 10.8 侧结论（枚举 6..11、Current=0xB）仅绑定从 10.8 安装包提取的 esriSystem.olb（10.8.0.12790），未复核 10.8 ArcMap.exe/PageLayout 代码；类型库解析经 wine，未在 Windows 原生复核。
 - 全部结论为静态观察，未运行 ArcMap 10.1/10.8，未做人工目视验收。

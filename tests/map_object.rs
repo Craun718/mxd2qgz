@@ -1,9 +1,11 @@
 use mxd2qgz::layers::layer_list::{
     BodyBoundBasis, COMPOSITE_GRAPHICS_LAYER_CLASS_ID, FEATURE_LAYER_CLASS_ID,
-    GROUP_LAYER_CLASS_ID, LayerEntryObject, LayerListStop, read_layer_list_10_1,
+    GROUP_LAYER_CLASS_ID, LayerBodyPrefix10_1, LayerEntryObject, LayerListStop,
+    read_layer_list_10_1,
 };
 use mxd2qgz::maps::map_object::{
-    MAP_CLASS_ID, MapSuffixStop, read_map_prefix_10_1, read_map_suffix_10_1,
+    ILLUMINATION_PROPS_CLASS_ID, MAP_CLASS_ID, MapSuffixStop, read_map_prefix_10_1,
+    read_map_suffix_10_1,
 };
 use mxd2qgz::objects::spatial_reference::{
     PROJECTED_COORDINATE_SYSTEM_CLASS_ID, ProjectedCoordinateSystem10_1,
@@ -572,6 +574,76 @@ fn layer_list_reads_flags_prefixes_backref_empty_and_active_index() {
 }
 
 #[test]
+fn raster_prefix_reads_within_its_extra_safe_bound() {
+    let raster_class = [
+        0xc9, 0x71, 0x23, 0xd0, 0xf7, 0x35, 0xd2, 0x11, 0xb1, 0xf2, 0x00, 0xc0, 0x4f, 0x8e, 0xde,
+        0xff,
+    ];
+    for case in 0..3 {
+        let mut body = 17_i32.to_le_bytes().to_vec();
+        if case != 0 {
+            body.extend(encoded("栅格"));
+            if case == 1 {
+                // 续段字符串声明完整，不能从下个字段借用终止零。
+                body.extend(4_u32.to_le_bytes());
+                body.extend(b"A\0");
+            } else {
+                body.extend(encoded("."));
+                body.extend([0; 6]);
+                body.extend(1_i32.to_le_bytes());
+                body.extend(object_header(&[0x7a; 16], 19));
+                body.extend([0xa5; 3]); // IName 对象体的未知字节
+            }
+        } else {
+            // 字符串长度完整，但数据只有 2 字节；读取器不得借用活动索引中的 0。
+            body.extend(4_u32.to_le_bytes());
+            body.extend(b"A\0");
+        }
+
+        let mut data = 1_i32.to_le_bytes().to_vec();
+        data.extend(2_u16.to_le_bytes());
+        data.extend((20 + body.len() as u32).to_le_bytes());
+        data.extend(0_u32.to_le_bytes());
+        data.extend(object_header(&raster_class, 18));
+        data.extend(&body);
+        data.extend(0_i32.to_le_bytes());
+
+        let mut reader = Reader::new(&data);
+        let list = read_layer_list_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+        let entry = &list.entries[0];
+        assert_eq!(list.active_index, Some(0));
+        assert_eq!(reader.remaining(), 0);
+        if case != 0 {
+            let Some(LayerBodyPrefix10_1::RasterLayer(raster)) = &entry.parsed else {
+                panic!("有界体应读取栅格前缀");
+            };
+            assert_eq!(raster.version, 17);
+            if case == 1 {
+                assert!(raster.continuation.is_none());
+                assert_eq!(entry.body.unwrap().len, 6);
+            } else {
+                let continuation = raster.continuation.as_ref().unwrap();
+                assert_eq!(continuation.second_string, ".");
+                assert_eq!(
+                    continuation.first_object_header,
+                    Some(ObjectHeader::Object {
+                        class_id: [0x7a; 16],
+                        key: 19
+                    }),
+                );
+                assert!(raster.names_stop.is_some());
+                assert_eq!(entry.body.unwrap().len, 23); // 保留整个未知名称条目。
+            }
+            assert!(entry.parse_note.is_none());
+        } else {
+            assert!(entry.parsed.is_none());
+            assert_eq!(entry.body.unwrap().len, body.len());
+            assert!(entry.parse_note.is_some());
+        }
+    }
+}
+
+#[test]
 fn layer_list_b_prefix_seeks_natively_and_rejects_backward_sync() {
     let class_id = [0x77_u8; 16];
     // B=30：跳到「前缀后位置 + 30」（原生 Seek，确定行为）；头 20 + 体 10。
@@ -727,6 +799,108 @@ fn map_body_with_full_suffix(wkt: &str) -> (Vec<u8>, usize) {
     bytes.extend([0_u8; 16]); // IEnvelope：空标记
     bytes.extend(0_i32.to_le_bytes()); // 书签计数（样本 0）
     (bytes, extent_offset)
+}
+
+#[test]
+fn post_bookmark_prefix_keeps_the_next_object_and_rolls_back_if_incomplete() {
+    let (mut bytes, _) = map_body_with_full_suffix("PROJCS[\"x\"]");
+    let start = bytes.len();
+    bytes.extend(0xffff_u16.to_le_bytes());
+    bytes.extend(7_u16.to_le_bytes());
+    bytes.extend(5537_f64.to_le_bytes());
+    bytes.extend(0x8000_u16.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    let end = bytes.len();
+    let following = object_header(&[0x93; 16], 777);
+    bytes.extend(&following);
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut table).unwrap();
+    let prefix = suffix.post_bookmark.unwrap();
+    assert_eq!(prefix.offset, start);
+    assert_eq!(prefix.short_19c, 7);
+    assert_eq!(prefix.double_200, 5537.0);
+    assert_eq!(prefix.short_264, 0x8000);
+    assert_eq!(
+        suffix.stop,
+        MapSuffixStop::AfterPostBookmarkPrefix {
+            standalone_table_count: 0
+        }
+    );
+    assert_eq!(reader.position(), end);
+    assert_eq!(reader.read_bytes(following.len()).unwrap(), following);
+    assert!(!table.contains(777));
+
+    for length in start..end {
+        let mut reader = Reader::new(&bytes[..length]);
+        let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+        assert_eq!(suffix.post_bookmark, None);
+        assert_eq!(reader.position(), start);
+    }
+    for count in [-1_i32, i32::MAX] {
+        let mut invalid = bytes.clone();
+        invalid[end - 4..end].copy_from_slice(&count.to_le_bytes());
+        let mut reader = Reader::new(&invalid);
+        let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+        assert_eq!(suffix.post_bookmark, None);
+        assert_eq!(reader.position(), start);
+    }
+}
+
+#[test]
+fn map_suffix_consumes_illumination_only_at_complete_supported_slot() {
+    let (mut bytes, _) = map_body_with_full_suffix("PROJCS[\"x\"]");
+    bytes.extend(0xffff_u16.to_le_bytes());
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(5000_f64.to_le_bytes());
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    let start = bytes.len();
+    bytes.extend(object_header(&ILLUMINATION_PROPS_CLASS_ID, 2178));
+    bytes.extend(1_u16.to_le_bytes());
+    for n in [-0.5_f64, 0.5, 1.0, 3.0] {
+        bytes.extend(n.to_le_bytes());
+    }
+    let end = bytes.len();
+    let after = [0xaa; 11];
+    bytes.extend(after);
+
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let result = read_map_suffix_10_1(&mut reader, 1024, &mut table).unwrap();
+    let slot = result.illumination.unwrap();
+    let body = slot.body.unwrap();
+    assert_eq!(slot.object.offset, start);
+    assert_eq!(
+        (body.version, body.point, body.value),
+        (1, [-0.5, 0.5, 1.0], 3.0)
+    );
+    assert_eq!(result.stop, MapSuffixStop::AfterIllumination);
+    assert!(result.post_illumination.is_none());
+    assert!(table.contains(2178));
+    assert_eq!(reader.position(), end);
+    assert_eq!(reader.read_bytes(after.len()).unwrap(), &after);
+
+    for len in start..end {
+        let mut reader = Reader::new(&bytes[..len]);
+        let mut table = RefTable10_1::new();
+        let result = read_map_suffix_10_1(&mut reader, 1024, &mut table).unwrap();
+        assert_eq!(result.illumination, None, "截断位置 {len}");
+        assert_eq!(reader.position(), start);
+        assert!(!table.contains(2178));
+    }
+    let mut unsupported = bytes;
+    unsupported[start + 20] = 2;
+    let mut reader = Reader::new(&unsupported);
+    let mut table = RefTable10_1::new();
+    assert!(
+        read_map_suffix_10_1(&mut reader, 1024, &mut table)
+            .unwrap()
+            .illumination
+            .is_none()
+    );
+    assert_eq!(reader.position(), start);
+    assert!(!table.contains(2178));
 }
 
 #[test]
@@ -1021,4 +1195,51 @@ fn map_suffix_prechecks_loop_counts_against_limit() {
     assert_eq!(error.kind(), ErrorKind::InvalidData);
     assert!(error.to_string().contains("限额"), "{error}");
     assert_eq!(reader.position(), 0);
+}
+
+#[test]
+fn ordinary_raster_entries_in_reference_map_leave_the_map_suffix_at_its_boundary() {
+    use mxd2qgz::maps::map_object::MapSuffixStop;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+    use std::io::Read;
+
+    let mut maps = Vec::new();
+    cfb::open("samples/测试底图.mxd")
+        .unwrap()
+        .open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut maps)
+        .unwrap();
+    // 使用参考工程中完整的两个 v17 对象体，保留原键并改用普通 LoadObject。
+    for offset in [0x145a3, 0x4fbc] {
+        assert_eq!(&maps[offset..offset + 2], &[2, 0]);
+        maps[offset..offset + 2].copy_from_slice(&1_u16.to_le_bytes());
+        maps.drain(offset + 2..offset + 10);
+    }
+
+    let mut reader = Reader::new(&maps);
+    let mut refs = RefTable10_1::new();
+    assert_eq!(reader.read_u32_le().unwrap(), 1);
+    read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+    let suffix = read_map_suffix_10_1(&mut reader, 1 << 20, &mut refs).unwrap();
+    assert_eq!(
+        suffix.stop,
+        MapSuffixStop::Complete,
+        "{:?}",
+        suffix.layer_list.stop
+    );
+    assert_eq!(suffix.layer_list.active_index, Some(-1));
+    for entry in &suffix.layer_list.entries[4..] {
+        assert_eq!(entry.flag, 1);
+        assert!(
+            matches!(&entry.parsed, Some(LayerBodyPrefix10_1::RasterLayer(body))
+                if body.version == 17 && body.tail.is_some()),
+            "{:?}",
+            entry.parse_note
+        );
+    }
+    assert!(refs.contains(259) && refs.contains(1544));
+    assert_eq!(reader.position(), 0x25569 - 16);
+    assert_eq!(reader.read_u32_le().unwrap(), 1);
+    assert!(reader.remaining() == 0);
 }

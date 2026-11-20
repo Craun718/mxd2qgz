@@ -14,7 +14,7 @@
 //!    `{1D5849F2-…}`=IAnnotateLayerPropertiesCollection）：
 //!    ① int16 版本（`2 < (short)ver` 有符号拒绝；样本 2）→ ② int32 计数 →
 //!    ③ 循环 [LoadObject（IAnnotateLayerProperties `{01004142-…}`）+
-//!    （版本 ≥2）int32 条目键] → ④ 版本 ≥2：int32 尾 int32。样本：版本 2、
+//!    （版本 ≥2 且对象非空）int32 条目 ID] → ④ 版本 ≥2：int32 尾值。样本：版本 2、
 //!    计数 1、条目 = LELP 新对象（键 60）+ 条目键 int32 + 尾 int32。
 //! 2. **LabelEngineLayerProperties**（LabelPlacement.dll，实现 Load
 //!    `0x785468c0`，GetClassID 常量拷贝形、CLSID `{01004145-…}` 数据常量
@@ -34,7 +34,7 @@
 //!    类名候选）、串 3 空，槽数据依次为 TextSymbol 新对象（键 61，接线轮起
 //!    经 [`read_text_symbol_body_10_1`] 整体解析，体内停止经
 //!    [`LelpStop10_1::TextSymbolBody`] 透传）、其后槽位在样本停止点之后未
-//!    达。⑤-⑬/⑳-㉓ 各标量业务语义未定，原样保留。
+//!    达。成员按 10.1 接口对位，标量原始值保留。
 //! 3. **EditTemplateManager**（FeatureLayer.dll，Load `0x6f6d0a80`、Save
 //!    `0x6f6d0bc0` 对称，GetClassID `0x6f6d0a50` 写出 CLSID
 //!    `{A0162E85-E170-4B10-A370-CEE08D8D4B8C}`；esri.clsid 声明；样本经
@@ -66,14 +66,25 @@
 //!   三个嵌套槽实现类；BOLP 自身 Load 未唯一定位，字段序为样本结构+局部
 //!   反编译佐证，见 `BolpBody10_1` 文档）；⑱ AnnotationVBScriptEngine 体
 //!   第十轮闭合（`0x785361d0`）；⑲ Envelope 体为对象层已闭合读取器；
-//!   ㉔ IGraphicsContainer 实现类体未闭合（样本空标记）；
-//! - ALPC/ETM/LELP 各标量与字符串的业务语义为候选（表达式、标注类名、
-//!   可见性等），未经目标软件行为验证；
-//! - ETM ④ 的 1 字节（样本 0x01）语义未定；
+//!   ㉔ IGraphicsContainer 槽分派六类可持久化内置对象（样本空标记）；
+//! - LELP 属性与原生访问器对位见 `docs/mxd-terra-nextpass-expression.md` 与
+//!   `docs/mxd-10.1-label-transformation-fields.md`；
+//! - ETM ④ 的 1 字节控制 EditTools 的模板候选收集，见
+//!   `docs/mxd-10.1-label-transformation-fields.md`；
 //! - 全部结论为静态反编译观察与样本辅助对位，未运行 ArcMap 10.1，未人工
 //!   目视验收。
 
+use crate::layers::composite_graphics::COMPOSITE_GRAPHICS_LAYER_CLASS_ID;
 use crate::layers::edit_template::{EDIT_TEMPLATE_CLASS_ID, read_edit_template_body_10_1};
+use crate::layers::fdo_graphics_layer::FDO_GRAPHICS_LAYER_CLASS_ID;
+use crate::layers::graphics_3d::{GLOBE_GRAPHICS_LAYER_CLASS_ID, GRAPHICS_LAYER_3D_CLASS_ID};
+use crate::layers::layer_list::{LayerBodyPrefix10_1, read_complete_layer_body_10_1};
+use crate::maps::map_object::{
+    MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSuffixStop, read_map_with_suffix_10_1,
+};
+use crate::maps::page_layout_prefix::{
+    PAGE_LAYOUT_CLASS_ID, PageLayoutElements10_1, read_page_layout_object_10_1,
+};
 use crate::objects::element_body::{
     ElementBodyStop10_1, TEXT_SYMBOL_CLASS_ID, TextSymbolBody10_1, read_text_symbol_body_10_1,
 };
@@ -158,6 +169,54 @@ fn read_version_short(
     Ok(version)
 }
 
+/// LELP ㉔ 槽中新建的图形容器。
+#[derive(Debug, Clone, PartialEq)]
+pub enum LelpContainerBody10_1 {
+    Layer(Box<LayerBodyPrefix10_1>),
+    Map {
+        prefix: Box<MapPrefix10_1>,
+        suffix: Box<MapSuffix10_1>,
+    },
+    PageLayout(Box<PageLayoutElements10_1>),
+}
+
+fn read_label_container_body(
+    class_id: [u8; 16],
+    key: u32,
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<LelpContainerBody10_1> {
+    match class_id {
+        MAP_CLASS_ID => table.with_nested_graphics(|table| {
+            let version = reader.clone().read_u16_le()?;
+            if !(23..=51).contains(&version) {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("图形容器 Map 对象体的版本 {version} 未支持"),
+                ));
+            }
+            table.mark_map(key);
+            let (prefix, suffix) = read_map_with_suffix_10_1(reader, max_bytes, table)?;
+            if suffix.stop != MapSuffixStop::Complete {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    suffix.stop.describe(),
+                ));
+            }
+            Ok(LelpContainerBody10_1::Map {
+                prefix: Box::new(prefix),
+                suffix: Box::new(suffix),
+            })
+        }),
+        PAGE_LAYOUT_CLASS_ID => table
+            .with_nested_graphics(|table| read_page_layout_object_10_1(reader, max_bytes, table))
+            .map(|layout| LelpContainerBody10_1::PageLayout(Box::new(layout))),
+        _ => read_complete_layer_body_10_1(reader, class_id, max_bytes, table)
+            .map(|layer| LelpContainerBody10_1::Layer(Box::new(layer))),
+    }
+}
+
 /// LELP 体读取的停止原因（全部为「成功停止」：游标停在停止点）。
 ///
 /// 接线轮起 TextSymbol 体会经类分派整体解析，其体内停止透传为本枚举新变
@@ -182,6 +241,12 @@ pub enum LelpStop10_1 {
     EnvelopeSlotUnsupported { class_id: [u8; 16], key: u32 },
     /// ㉔ IGraphicsContainer 槽（版本 >2）的新对象类标识未闭合。
     ContainerSlotUnsupported { class_id: [u8; 16], key: u32 },
+    /// ㉔ 已知图形容器包含未知嵌套体，回退到容器对象头。
+    ContainerBodyUnsupported {
+        class_id: [u8; 16],
+        key: u32,
+        reason: String,
+    },
     /// ⑰ BOLP 体内部停止（原因透传，游标停在其停止点；槽键按「登记先于
     /// 持久化」保留）。
     OverposterBody(BolpStop10_1),
@@ -237,7 +302,7 @@ pub enum EditTemplateManagerStop10_1 {
 pub struct AlpcEntry10_1 {
     /// 对象分类（空引用 / 回引 / 新 LELP 对象）。前置停止时为 `Null`。
     pub slot: AlpcEntrySlot10_1,
-    /// 版本 ≥2 的 int32 条目键（样本 0）。`None` = 版本 ≤1 或前置停止。
+    /// 版本 ≥2 的集合条目 ID（样本 0）；空引用、旧版本或前置停止时为 None。
     pub entry_key: Option<i32>,
 }
 
@@ -265,7 +330,7 @@ pub struct AnnotatePropsBody10_1 {
     pub count: i32,
     /// 已消费的循环条目（按流内顺序）。
     pub entries: Vec<AlpcEntry10_1>,
-    /// 版本 ≥2 的尾 int32（→ -0x10 下一个条目键计数候选；样本 0）。
+    /// 版本 ≥2 的尾 int32（原生 Add 使用的下一条目 ID 计数器）。
     /// `None` = 版本 ≤1 或前置停止。
     pub trailing_int32: Option<i32>,
     /// 停止原因；`None` = 体已完整消费。
@@ -280,33 +345,33 @@ pub struct LelpBody10_1 {
     pub key: u32,
     /// 体首 short 版本（样本 7）；有符号比较 >7 拒绝。
     pub version: u16,
-    /// ② String（样本 `[JZDH]`；标注表达式候选）。
+    /// ② String：`ILabelEngineLayerProperties::Expression`（样本 `[JZDH]`）。
     pub expression: String,
-    /// ③ short → -0x74（样本 -1），语义未定。
+    /// ③ short → -0x74：`IsExpressionSimple` 的原始 BOOL（样本 -1）。
     pub short_74: i16,
-    /// ④ 版本 ≤1 的 short。`None` = 版本 ≥2（原生不读流；样本即此形态）。
+    /// ④ 版本 ≤1 的旧 short；10.1 Load 读进栈临时量后丢弃。`None` = 版本 ≥2。
     pub short_ver1: Option<i16>,
-    /// ⑤ double → -0x54（样本 0.0），语义未定（比例上限候选）。
+    /// ⑤ double → -0x54：`ILabelEngineLayerProperties::Offset`（样本 0.0）。
     pub double_54: f64,
-    /// ⑥ int32 → -0x60（样本 0），语义未定。
+    /// ⑥ int32 → -0x60：`LabelWhichFeatures` 原始枚举值（样本 0）。
     pub int32_60: i32,
-    /// ⑦ short → -0x5c（样本 -1），语义未定。
+    /// ⑦ short → -0x5c：`CreateUnplacedElements` 原始 BOOL（样本 -1）。
     pub short_5c: i16,
-    /// ⑧ short → -0x4c（样本 0），语义未定。
+    /// ⑧ short → -0x4c：`FeatureLinked` 原始 BOOL（样本 0）。
     pub short_4c: i16,
-    /// ⑨ short → -0x4a（样本 -1），语义未定。
+    /// ⑨ short → -0x4a：`UseOutput` 原始 BOOL（样本 -1）。
     pub short_4a: i16,
-    /// ⑩ int32 → -0x80（样本 0），语义未定。
+    /// ⑩ int32 → -0x80：`SymbolID`（样本 0）。
     pub int32_80: i32,
-    /// ⑪ double → -0x34（样本 0.0），语义未定。
+    /// ⑪ double → -0x34：`AnnotationMinimumScale`（样本 0.0）。
     pub double_34: f64,
-    /// ⑫ double → -0x3c（样本 0.0），语义未定。
+    /// ⑫ double → -0x3c：`AnnotationMaximumScale`（样本 0.0）。
     pub double_3c: f64,
-    /// ⑬ short → -0x48（样本 -1），语义未定。
+    /// ⑬ short → -0x48：`DisplayAnnotation` 原始 BOOL（样本 -1）。
     pub short_48: i16,
-    /// ⑭ String（样本 `默认`；标注类名候选）。
+    /// ⑭ String：`IAnnotateLayerProperties::Class`（样本 `默认`）。
     pub name: String,
-    /// ⑮ String（样本空串）。
+    /// ⑮ String：`IAnnotateLayerProperties::WhereClause`（样本空串）。
     pub string_b: String,
     /// ⑯ ITextSymbol 槽的分类（接线轮起 TextSymbol 新对象整体解析，见
     /// [`LelpTextSymbolSlot10_1`]；体内停止经 `stop` 透传）。
@@ -320,21 +385,27 @@ pub struct LelpBody10_1 {
     /// ⑲ 槽分类（第十轮起 Envelope 新对象经对象层读取器整体解析，体内含
     /// 嵌套空间参考，见 [`EnvelopeSlot10_1`]）。
     pub envelope: EnvelopeSlot10_1,
-    /// ⑳ double → -0x24（样本未达），语义未定。前置停止时 `None`。
-    pub double_24: Option<f64>,
-    /// ㉑ double → -0x1c。前置停止时 `None`。
-    pub double_1c: Option<f64>,
-    /// ㉒ int32 → -0x14。前置停止时 `None`。
-    pub int32_14: Option<i32>,
-    /// ㉓ int32 → -0x2c。前置停止时 `None`。
+    /// ⑳ double → -0x24：`IAnnotateLayerTransformationProperties::ScaleRatio`。
+    /// 前置停止时 `None`。
+    pub scale_ratio: Option<f64>,
+    /// ㉑ double → -0x1c：`ReferenceScale`。前置停止时 `None`。
+    pub reference_scale: Option<f64>,
+    /// ㉒ int32 → -0x14：`Units` 的原始枚举值。前置停止时 `None`。
+    pub units: Option<i32>,
+    /// ㉓ int32 → -0x2c：`Priority`。前置停止时 `None`。
     pub int32_2c: Option<i32>,
     /// ㉔ 版本 >2 的 IGraphicsContainer 槽分类。`None` = 版本 ≤2 或前置停止。
     pub container_slot: Option<ObjectEntry10_1>,
-    /// ㉕ 版本 ≥4 的 short → -0x46。`None` = 版本 ≤3 或前置停止。
+    /// ㉔ 已完整读取的新容器对象。
+    pub container_body: Option<LelpContainerBody10_1>,
+    /// ㉕ 版本 ≥4 的 short → -0x46：`AddUnplacedToGraphicsContainer` 原始 BOOL。
+    /// `None` = 版本 ≤3 或前置停止。
     pub short_46: Option<i16>,
-    /// ㉖ 版本 ≥5 的 int32 → -0x7c。`None` = 版本 ≤4 或前置停止。
-    pub int32_7c: Option<i32>,
-    /// ㉗ 版本 ==6 的 short。`None` = 版本 ≠6 或前置停止。
+    /// ㉖ 版本 ≥5 的 int32 → -0x7c：`ILabelEngineLayerProperties2::AnnotationClassID`。
+    /// `None` = 版本 ≤4 或前置停止；与 SymbolID、集合条目 ID 和要素 OID 独立。
+    pub annotation_class_id: Option<i32>,
+    /// ㉗ 版本 ==6 的旧 short；10.1 Load 读到栈上后丢弃。
+    /// `None` = 版本 ≠6 或前置停止。
     pub short_ver6: Option<i16>,
     /// 停止原因；`None` = 体已完整消费（10.1 写侧版本 ≤7 全部字段）。
     pub stop: Option<LelpStop10_1>,
@@ -344,8 +415,8 @@ pub struct LelpBody10_1 {
 /// 不推进游标、不修改登记表。
 ///
 /// 起点约定：调用者已读取对象头、比对 [`LABEL_ENGINE_PROPS_CLASS_ID`] 并
-/// 取得键 `key`。四个固定槽与版本 >2 的容器槽的新对象仅空标记/回引可消费，
-/// 其余类为成功停止（游标回退到该槽位起点、该键不保留）。
+/// 取得键 `key`。已支持的新对象按类消费；未知类为成功停止，游标回退到槽位起点，
+/// 不保留该键。
 pub fn read_label_engine_props_body_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -469,6 +540,18 @@ pub fn read_label_engine_props_body_10_1(
                 )?;
                 engine = ExpressionEngineSlot10_1::VbscriptEngine(Box::new(body));
             }
+            ObjectEntry10_1::NewObject { class_id, key }
+                if AnnotationExpressionEngineKind10_1::from_class_id(class_id).is_some() =>
+            {
+                let body = read_annotation_expression_engine_body_10_1(
+                    &mut trial,
+                    max_bytes,
+                    &mut staged_table,
+                    key,
+                    class_id,
+                )?;
+                engine = ExpressionEngineSlot10_1::OtherEngine(Box::new(body));
+            }
             ObjectEntry10_1::NewObject { class_id, key } => {
                 stop = Some(LelpStop10_1::ExpressionSlotUnsupported { class_id, key });
                 trial = reposition_to(reader, slot_offset);
@@ -505,24 +588,59 @@ pub fn read_label_engine_props_body_10_1(
     }
 
     // ⑳-㉓ 标量段（前置停止时不读取）。
-    let mut double_24 = None;
-    let mut double_1c = None;
-    let mut int32_14 = None;
+    let mut scale_ratio = None;
+    let mut reference_scale = None;
+    let mut units = None;
     let mut int32_2c = None;
     let mut container_slot = None;
+    let mut container_body = None;
     let mut short_46 = None;
-    let mut int32_7c = None;
+    let mut annotation_class_id = None;
     let mut short_ver6 = None;
     if stop.is_none() {
-        double_24 = Some(trial.read_f64_le()?);
-        double_1c = Some(trial.read_f64_le()?);
-        int32_14 = Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
+        scale_ratio = Some(trial.read_f64_le()?);
+        reference_scale = Some(trial.read_f64_le()?);
+        units = Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
         int32_2c = Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
         // ㉔ 版本 >2：IGraphicsContainer 槽。
         if (version as i16) > 2 {
             let slot_offset = trial.position();
             let pre_slot_table = staged_table.clone();
             match read_object_entry_10_1(&mut trial, &mut staged_table)? {
+                entry @ ObjectEntry10_1::NewObject { class_id, key }
+                    if matches!(
+                        class_id,
+                        GRAPHICS_LAYER_3D_CLASS_ID
+                            | GLOBE_GRAPHICS_LAYER_CLASS_ID
+                            | COMPOSITE_GRAPHICS_LAYER_CLASS_ID
+                            | FDO_GRAPHICS_LAYER_CLASS_ID
+                            | MAP_CLASS_ID
+                            | PAGE_LAYOUT_CLASS_ID
+                    ) =>
+                {
+                    match read_label_container_body(
+                        class_id,
+                        key,
+                        &mut trial,
+                        max_bytes,
+                        &mut staged_table,
+                    ) {
+                        Ok(body) => {
+                            container_slot = Some(entry);
+                            container_body = Some(body);
+                        }
+                        Err(error) if error.kind() == ErrorKind::Unsupported => {
+                            stop = Some(LelpStop10_1::ContainerBodyUnsupported {
+                                class_id,
+                                key,
+                                reason: error.to_string(),
+                            });
+                            trial = reposition_to(reader, slot_offset);
+                            staged_table = pre_slot_table;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
                 ObjectEntry10_1::NewObject { class_id, key } => {
                     stop = Some(LelpStop10_1::ContainerSlotUnsupported { class_id, key });
                     trial = reposition_to(reader, slot_offset);
@@ -536,7 +654,8 @@ pub fn read_label_engine_props_body_10_1(
             short_46 = Some(trial.read_u16_le()? as i16);
         }
         if stop.is_none() && (version as i16) >= 5 {
-            int32_7c = Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
+            annotation_class_id =
+                Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
         }
         if stop.is_none() && (version as i16) == 6 {
             short_ver6 = Some(trial.read_u16_le()? as i16);
@@ -564,13 +683,14 @@ pub fn read_label_engine_props_body_10_1(
         overposter,
         engine,
         envelope,
-        double_24,
-        double_1c,
-        int32_14,
+        scale_ratio,
+        reference_scale,
+        units,
         int32_2c,
         container_slot,
+        container_body,
         short_46,
-        int32_7c,
+        annotation_class_id,
         short_ver6,
         stop,
     };
@@ -645,8 +765,8 @@ pub fn read_annotate_props_collection_body_10_1(
                 staged_table = pre_item_table;
             }
         }
-        // 版本 ≥2 的条目键 int32（前置停止时不读取）。
-        if stop.is_none() && (version as i16) >= 2 {
+        // 原生 Load 只为成功读取的非空对象消费集合 ID。
+        if stop.is_none() && version >= 2 && !matches!(entry.slot, AlpcEntrySlot10_1::Null) {
             entry.entry_key = Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
         }
         entries.push(entry);
@@ -697,11 +817,20 @@ pub struct EditTemplateManagerBody10_1 {
     pub count: i32,
     /// 已消费的循环条目（按流内顺序）。
     pub entries: Vec<EtmEntry10_1>,
-    /// 版本 ≥2 的 1 字节（样本 0x00；布尔候选，语义未定），原样保留。
+    /// 版本 ≥2 的 1 字节（样本 0x01），原样保留。增删模板将它置 1，
+    /// EditTools 在非零时跳过该图层的模板候选收集。
     /// `None` = 版本 ≤1 或前置停止。
     pub tail_byte: Option<u8>,
     /// 停止原因；`None` = 体已完整消费。
     pub stop: Option<EditTemplateManagerStop10_1>,
+}
+
+impl EditTemplateManagerBody10_1 {
+    /// 原生管理接口返回的布尔标志，非零会使 EditTools 跳过该图层的模板候选收集。
+    /// 流内字段缺席或未到达时返回 `None`，不模拟原生构造与 Load 的状态变化。
+    pub fn persisted_flag_is_set(&self) -> Option<bool> {
+        self.tail_byte.map(|value| value != 0)
+    }
 }
 
 /// 从对象头之后的位置读取 10.1 EditTemplateManager 对象体，失败时不推进
@@ -850,6 +979,46 @@ pub const ANNOTATION_VBSCRIPT_ENGINE_CLASS_ID: [u8; 16] = [
     0x07, 0x72, 0x15, 0xaa, 0x79, 0xe0, 0xd2, 0x11, 0x9f, 0x48, 0x00, 0xc0, 0x4f, 0x6b, 0xc6, 0xa5,
 ];
 
+/// AnnotationJScriptEngine 的 CLSID，来自 10.1 注册声明及 GetClassID。
+pub const ANNOTATION_JSCRIPT_ENGINE_CLASS_ID: [u8; 16] = [
+    0x08, 0x72, 0x15, 0xaa, 0x79, 0xe0, 0xd2, 0x11, 0x9f, 0x48, 0x00, 0xc0, 0x4f, 0x6b, 0xc6, 0xa5,
+];
+
+/// AnnotationPythonEngine 的 CLSID，来自 10.1 注册声明及 GetClassID。
+pub const ANNOTATION_PYTHON_ENGINE_CLASS_ID: [u8; 16] = [
+    0xa2, 0x21, 0x67, 0xbb, 0x1a, 0xd8, 0xe3, 0x45, 0x7f, 0xef, 0x88, 0x4d, 0xb2, 0xb2, 0xa9, 0x05,
+];
+
+/// HotLinkVBScriptEngine 的 CLSID，来自 10.1 注册声明及 GetClassID。
+pub const HOT_LINK_VBSCRIPT_ENGINE_CLASS_ID: [u8; 16] = [
+    0x65, 0x00, 0xef, 0x55, 0xff, 0xfd, 0x9b, 0x46, 0xb6, 0x93, 0x8e, 0xbf, 0xc5, 0x6b, 0x3b, 0x3b,
+];
+
+/// HotLinkJScriptEngine 的 CLSID，来自 10.1 注册声明及 GetClassID。
+pub const HOT_LINK_JSCRIPT_ENGINE_CLASS_ID: [u8; 16] = [
+    0x63, 0x2e, 0xe8, 0x03, 0x12, 0xa8, 0xeb, 0x49, 0xad, 0x12, 0x4d, 0x1e, 0x1c, 0x7a, 0xda, 0x7c,
+];
+
+/// HotLinkPythonEngine 的 CLSID，来自 10.1 注册声明及 GetClassID。
+pub const HOT_LINK_PYTHON_ENGINE_CLASS_ID: [u8; 16] = [
+    0xa3, 0x30, 0x7d, 0xff, 0xfa, 0x38, 0xd1, 0x67, 0x78, 0x0a, 0xbe, 0xbb, 0x61, 0xc0, 0xe5, 0x99,
+];
+
+/// HatchVBScriptEngine 的 CLSID，来自 10.1 注册声明及 GetClassID。
+pub const HATCH_VBSCRIPT_ENGINE_CLASS_ID: [u8; 16] = [
+    0xd8, 0x1f, 0x06, 0x6d, 0x45, 0xb4, 0x4a, 0x46, 0x9c, 0x57, 0xb2, 0xa5, 0xe1, 0x7f, 0x43, 0x13,
+];
+
+/// HatchJScriptEngine 的 CLSID，来自 10.1 注册声明及 GetClassID。
+pub const HATCH_JSCRIPT_ENGINE_CLASS_ID: [u8; 16] = [
+    0x59, 0x62, 0xc4, 0xc1, 0x7c, 0x35, 0xf2, 0x4f, 0x9e, 0x9e, 0x21, 0x67, 0xcf, 0x89, 0x8e, 0x55,
+];
+
+/// HatchPythonEngine 的 CLSID，来自 10.1 注册声明及 GetClassID。
+pub const HATCH_PYTHON_ENGINE_CLASS_ID: [u8; 16] = [
+    0x09, 0x64, 0xf7, 0xdd, 0xb1, 0xbe, 0xa2, 0x77, 0x30, 0x8c, 0x5d, 0xbe, 0x9a, 0x6e, 0x00, 0xb3,
+];
+
 /// HotLinkExpressionProperties 类标识(CLSID)的 16 字节内存序。
 ///
 /// GUID `{1B848B0F-5E87-4948-841A-86201FACD925}`。证据:esri.clsid 声明;
@@ -947,25 +1116,82 @@ pub struct AnnotationVbscriptEngineBody10_1 {
     pub short: Option<i16>,
 }
 
-/// HotLinkExpressionProperties 体(实现函数未定位)的样本结构字段。
-///
-/// 证据:样本结构(样本 `/Maps:0x15ec..0x1606` 逐字节)+ 构造函数
-/// `0x78540560` 成员形状(String、short 0xffff、int)旁证;Load 未定位
-/// (QI `0x785406d0` 仅两个接口,无 IPersistStream 形 vtable,负证据见研究
-/// 记录)。字段序:① int16 版本(样本 1)→ ② String(样本空串)→
-/// ③ int16(样本 -1)→ ④ 16 字节原样块(样本全零;GUID 候选)。
+/// 按对象头 CLSID 区分的 10.1 IAnnotationExpressionEngine 实现。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnnotationExpressionEngineKind10_1 {
+    /// VBScript 引擎。
+    Vbscript,
+    /// JScript 引擎。
+    Jscript,
+    /// Python 引擎。
+    Python,
+    /// HotLinkVBScriptEngine。
+    HotLinkVbscript,
+    /// HotLinkJScriptEngine。
+    HotLinkJscript,
+    /// HotLinkPythonEngine。
+    HotLinkPython,
+    /// HatchVBScriptEngine。
+    HatchVbscript,
+    /// HatchJScriptEngine。
+    HatchJscript,
+    /// HatchPythonEngine。
+    HatchPython,
+}
+
+impl AnnotationExpressionEngineKind10_1 {
+    fn from_class_id(class_id: [u8; 16]) -> Option<Self> {
+        match class_id {
+            ANNOTATION_VBSCRIPT_ENGINE_CLASS_ID => Some(Self::Vbscript),
+            ANNOTATION_JSCRIPT_ENGINE_CLASS_ID => Some(Self::Jscript),
+            ANNOTATION_PYTHON_ENGINE_CLASS_ID => Some(Self::Python),
+            HOT_LINK_VBSCRIPT_ENGINE_CLASS_ID => Some(Self::HotLinkVbscript),
+            HOT_LINK_JSCRIPT_ENGINE_CLASS_ID => Some(Self::HotLinkJscript),
+            HOT_LINK_PYTHON_ENGINE_CLASS_ID => Some(Self::HotLinkPython),
+            HATCH_VBSCRIPT_ENGINE_CLASS_ID => Some(Self::HatchVbscript),
+            HATCH_JSCRIPT_ENGINE_CLASS_ID => Some(Self::HatchJscript),
+            HATCH_PYTHON_ENGINE_CLASS_ID => Some(Self::HatchPython),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn class_name(self) -> &'static str {
+        match self {
+            Self::Vbscript => "AnnotationVBScriptEngine",
+            Self::Jscript => "AnnotationJScriptEngine",
+            Self::Python => "AnnotationPythonEngine",
+            Self::HotLinkVbscript => "HotLinkVBScriptEngine",
+            Self::HotLinkJscript => "HotLinkJScriptEngine",
+            Self::HotLinkPython => "HotLinkPythonEngine",
+            Self::HatchVbscript => "HatchVBScriptEngine",
+            Self::HatchJscript => "HatchJScriptEngine",
+            Self::HatchPython => "HatchPythonEngine",
+        }
+    }
+}
+
+/// 表达式引擎的类身份和共享持久化体。
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnnotationExpressionEngineBody10_1 {
+    /// 对象头指定的引擎类。
+    pub kind: AnnotationExpressionEngineKind10_1,
+    /// 版本与可选标量。Hatch 引擎只有版本字段；类型名称沿用旧接口。
+    pub body: AnnotationVbscriptEngineBody10_1,
+}
+
+/// HotLinkExpressionProperties 对象体，见 LabelPlacement.dll Load 0x78540850。
 #[derive(Debug, Clone, PartialEq)]
 pub struct HotLinkExpressionPropsBody10_1 {
-    /// 对象头键(样本 85)。
+    /// 对象头键。
     pub key: u32,
-    /// 体首 short 版本(样本 1);无反编译证据,不设上限。
+    /// 架构版本，原生有符号上限为 1。
     pub version: u16,
-    /// String(样本空串;热链接表达式候选)。
+    /// 热链接表达式字符串。
     pub string: String,
-    /// int16(样本 -1),语义未定。
+    /// 原样 short。
     pub short: i16,
-    /// 16 字节原样块(样本全零),语义未定。
-    pub guid_block: [u8; 16],
+    /// IAnnotationExpressionEngine 槽。
+    pub engine: ExpressionEngineSlot10_1,
 }
 
 /// BOLP 槽间 16 字节标量块(槽 2 与槽 3 之间;`0x7853d3a0` 槽间读序
@@ -982,30 +1208,24 @@ pub struct BolpBetweenBlock10_1 {
     pub short_b: i16,
 }
 
-/// BOLP 体尾段(样本 `0xe99..0xec5` 共 44 字节;`0x7853d3a0` 尾读序
-/// [int32 计数][计数 × double][double][int32][String][int32] 佐证前 24
-/// 字节,计数 0 时无 double;其后 20 字节块读序未定名,原样保留)。
-#[derive(Debug, Clone, PartialEq)]
+/// BOLP 三个对象槽之后的字段，偏移相对于 IPersistStream 视图。
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct BolpTail10_1 {
-    /// int32 计数(样本 0)。负数/零不进循环,原样保留。
+    /// 有符号计数。非正数没有对应的 double。
     pub count: i32,
-    /// 计数 × double(样本计数 0 → 空)。
     pub doubles: Vec<f64>,
-    /// double(样本 0.0)。
-    pub double: f64,
-    /// int32(样本 0)。
-    pub int_a: i32,
-    /// String(样本 cb=0 空串;BSTR 空语义,无终止零载荷)。
-    pub string: String,
-    /// int32(样本 0)。
-    pub int_b: i32,
-    /// 20 字节未定名块:int32 ×2(样本 1、2)+ double(样本 0.0)+
-    /// int16 ×2(样本 0、-1),原样保留。
-    pub block_int_a: i32,
-    pub block_int_b: i32,
-    pub block_double: f64,
-    pub block_short_a: i16,
-    pub block_short_b: i16,
+    pub double_44: f64,
+    pub int_70: i32,
+    /// v0/v1 兼容分支读取后不保存到对象内的字符串和整数。
+    pub legacy_fields: Option<(String, i32)>,
+    /// v3 起读取 -0x24 的 double。
+    pub double_24: Option<f64>,
+    /// v4 起依次读取 -0x1c 的 int32、-0x18 的字符串、-0x14 的 short。
+    pub v4_fields: Option<(i32, String, i16)>,
+    /// v5 起读取 -0x10 的 int32 和 -0x0c 的 short。
+    pub v5_fields: Option<(i32, i16)>,
+    /// v6 起存盘的 -0x5a short，旧版由原生回填。
+    pub short_5a: Option<i16>,
 }
 
 /// BOLP 体读取的停止原因(全部为「成功停止」)。
@@ -1049,22 +1269,14 @@ pub enum PlacementPrioritiesSlot10_1 {
 
 /// BasicOverposterLayerProperties 体的已确认字段。
 ///
-/// 证据:样本结构(样本键 69 体 `0xdb7..0xec5` 共 270 字节逐字节对位)+ 部分反编
-/// 译佐证(`0x7853d3a0` = LabelPlacement.dll 内唯一经 LoadObject 引用
-/// ILineLabelPosition2 `{2442958B}`/ILineLabelPlacementPriorities2
-/// `{261A4376}`/IPointPlacementPriorities2 `{261A4371}` 的函数,位于 BOLP
-/// GetClassID +0x40 邻位;其标量前缀读序 [int16][int16×3][int32×3]、槽间
-/// [int16][int32][double][int16] 与尾段读序与本读取器一致,但函数归属未
-/// 证实,且其无条件尾段(计数循环/double/int32/String/int32)与样本版本
-/// 行为不吻合——见研究记录「BOLP::Load 未定位」节)。字段序(样本逐字
-/// 节对位):① 20 字节标量前缀([int16][int16×3][int32×3],语义候选)→
-/// ② 槽 LineLabelPosition → ③ 槽 LineLabelPlacementPriorities → ④ 16 字
-/// 节标量块 → ⑤ 槽 PointPlacementPriorities → ⑥ 44 字节尾段。
+/// LabelPlacement.dll 的 IPersistStream Load `0x7853d3a0` 和 Save
+/// `0x7853d710` 经虚表对位。样本键 69 为 v6，体位于 `0xdb7..0xec5`。
+/// 版本化字段和对象槽见 docs/arcmap-10.1-featurelayer-tail.md。
 #[derive(Debug, Clone, PartialEq)]
 pub struct BolpBody10_1 {
     /// 对象头键(样本 69)。
     pub key: u32,
-    /// 前缀首 int16(样本 0;版本候选,原样保留,无门)。
+    /// 前缀首 int16（样本 6，按原始位模式保留）。
     pub version: u16,
     /// 前缀 int16 ×3(样本 0、0、0),语义未定。
     pub shorts: [i16; 3],
@@ -1078,7 +1290,7 @@ pub struct BolpBody10_1 {
     pub between: BolpBetweenBlock10_1,
     /// 槽 3 PointPlacementPriorities 分类(样本键 72)。
     pub priorities_point: PlacementPrioritiesSlot10_1,
-    /// 尾段 44 字节(样本值见 [`BolpTail10_1`])。
+    /// 三个对象槽之后的版本化尾段。
     pub tail: BolpTail10_1,
     /// 停止原因;`None` = 体已完整消费(样本形态)。
     pub stop: Option<BolpStop10_1>,
@@ -1088,8 +1300,7 @@ pub struct BolpBody10_1 {
 ///
 /// 与 [`crate::stream::native_string::read_string_10_1`](写方向 String::
 /// Write 布局,恒含终止零,cb≥2)不同:UID/BOLP 尾段/表达式属性等调用
-/// 点经 OleAut BSTR 语义写入,空 BSTR 的流内 cb=0、无载荷(样本
-/// `/Maps:0x14d0` 与 BOLP 尾段 cb=0 佐证)。cb 奇数为错误;cb≥2 时仍要求
+/// 点经 OleAut BSTR 语义写入,空 BSTR 的流内 cb=0、无载荷。cb 奇数为错误;cb≥2 时仍要求
 /// 终止零。
 pub(crate) fn read_stream_string_10_1(
     reader: &mut Reader<'_>,
@@ -1202,9 +1413,23 @@ pub fn read_annotation_vbscript_engine_body_10_1(
     _table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<AnnotationVbscriptEngineBody10_1> {
+    read_expression_engine_fields(reader, key, AnnotationExpressionEngineKind10_1::Vbscript)
+}
+
+fn read_expression_engine_fields(
+    reader: &mut Reader<'_>,
+    key: u32,
+    kind: AnnotationExpressionEngineKind10_1,
+) -> io::Result<AnnotationVbscriptEngineBody10_1> {
+    let max_version = match kind {
+        AnnotationExpressionEngineKind10_1::HatchVbscript
+        | AnnotationExpressionEngineKind10_1::HatchJscript
+        | AnnotationExpressionEngineKind10_1::HatchPython => 1,
+        _ => 2,
+    };
     let mut trial = reader.clone();
     let entry_offset = trial.position();
-    let version = read_version_short(&mut trial, 2, "AnnotationVBScriptEngine", entry_offset)?;
+    let version = read_version_short(&mut trial, max_version, kind.class_name(), entry_offset)?;
     let short = if version >= 2 {
         Some(trial.read_u16_le()? as i16)
     } else {
@@ -1218,27 +1443,47 @@ pub fn read_annotation_vbscript_engine_body_10_1(
     })
 }
 
-/// 从对象头之后的位置读取 10.1 HotLinkExpressionProperties 体(证据:样
-/// 本结构,见结构体文档)。失败时不推进游标、不修改登记表。
+/// 在已确认对象头后读取 10.1 标注表达式引擎体。
+///
+/// 未知 CLSID 或无效体返回错误，游标和登记表均不变。静态证据与
+/// 未覆盖的槽位接线见 `docs/mxd-terra-depth-label.md`。
+pub fn read_annotation_expression_engine_body_10_1(
+    reader: &mut Reader<'_>,
+    _max_bytes: usize,
+    _table: &mut RefTable10_1,
+    key: u32,
+    class_id: [u8; 16],
+) -> io::Result<AnnotationExpressionEngineBody10_1> {
+    let kind = AnnotationExpressionEngineKind10_1::from_class_id(class_id)
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "未知标注表达式引擎类"))?;
+    let body = read_expression_engine_fields(reader, key, kind)?;
+    Ok(AnnotationExpressionEngineBody10_1 { kind, body })
+}
+
+/// 读取热链接属性体。遇到未知引擎类时停在引擎对象头起点。
 pub fn read_hot_link_expression_props_body_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
-    _table: &mut RefTable10_1,
+    table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<HotLinkExpressionPropsBody10_1> {
     let mut trial = reader.clone();
-    let version = trial.read_u16_le()?;
-    let string = read_stream_string_10_1(&mut trial, max_bytes)?;
+    let version = read_version_short(
+        &mut trial,
+        1,
+        "HotLinkExpressionProperties",
+        reader.position(),
+    )?;
+    let string = read_string_10_1(&mut trial, max_bytes)?;
     let short = trial.read_u16_le()? as i16;
-    let mut guid_block = [0u8; 16];
-    guid_block.copy_from_slice(trial.read_bytes(16)?);
+    let engine = read_expression_engine_slot(&mut trial, max_bytes, table)?;
     *reader = trial;
     Ok(HotLinkExpressionPropsBody10_1 {
         key,
         version,
         string,
         short,
-        guid_block,
+        engine,
     })
 }
 
@@ -1276,6 +1521,8 @@ pub enum ExpressionEngineSlot10_1 {
     BackReference { class_id: [u8; 16], key: u32 },
     /// 新 AnnotationVBScriptEngine 对象:已解析体。
     VbscriptEngine(Box<AnnotationVbscriptEngineBody10_1>),
+    /// 新 JScript 或 Python 引擎对象：保留类身份和已解析体。
+    OtherEngine(Box<AnnotationExpressionEngineBody10_1>),
     /// 新对象但类标识未闭合:停止点,游标已回退到槽位起点、键不保留。
     Unsupported { class_id: [u8; 16], key: u32 },
 }
@@ -1290,7 +1537,7 @@ pub enum ExpressionEngineSlot10_1 {
 pub struct DisplayExpressionPropsPrefix10_1 {
     /// 对象头键(样本 83)。
     pub key: u32,
-    /// 体首 short 版本(样本 1);无反编译证据,不设上限。
+    /// 体首 short 版本（样本 1），原生按有符号比较拒绝大于 1。
     pub version: u16,
     /// String(样本 `[BSM]`)。
     pub string: String,
@@ -1311,30 +1558,18 @@ pub fn read_display_expression_props_prefix_10_1(
 ) -> io::Result<DisplayExpressionPropsPrefix10_1> {
     let mut trial = reader.clone();
     let version = trial.read_u16_le()?;
+    if (version as i16) > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!(
+                "DisplayExpressionProperties 对象体 offset 0x{:x}: 版本 {version} 大于 1",
+                reader.position()
+            ),
+        ));
+    }
     let string = read_stream_string_10_1(&mut trial, max_bytes)?;
     let short = trial.read_u16_le()? as i16;
-    let mut staged = table.clone();
-    let slot_offset = trial.position();
-    let mut engine = ExpressionEngineSlot10_1::Null;
-    match read_object_entry_10_1(&mut trial, &mut staged)? {
-        ObjectEntry10_1::Null => {}
-        ObjectEntry10_1::BackReference { class_id, key } => {
-            engine = ExpressionEngineSlot10_1::BackReference { class_id, key };
-        }
-        ObjectEntry10_1::NewObject { class_id, key }
-            if class_id == ANNOTATION_VBSCRIPT_ENGINE_CLASS_ID =>
-        {
-            let body =
-                read_annotation_vbscript_engine_body_10_1(&mut trial, max_bytes, &mut staged, key)?;
-            engine = ExpressionEngineSlot10_1::VbscriptEngine(Box::new(body));
-        }
-        ObjectEntry10_1::NewObject { class_id, key } => {
-            engine = ExpressionEngineSlot10_1::Unsupported { class_id, key };
-            trial = reposition_to(reader, slot_offset);
-            staged = table.clone();
-        }
-    }
-    *table = staged;
+    let engine = read_expression_engine_slot(&mut trial, max_bytes, table)?;
     *reader = trial;
     Ok(DisplayExpressionPropsPrefix10_1 {
         key,
@@ -1343,6 +1578,46 @@ pub fn read_display_expression_props_prefix_10_1(
         short,
         engine,
     })
+}
+
+fn read_expression_engine_slot(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<ExpressionEngineSlot10_1> {
+    let mut trial = reader.clone();
+    let mut staged = table.clone();
+    let slot = match read_object_entry_10_1(&mut trial, &mut staged)? {
+        ObjectEntry10_1::Null => ExpressionEngineSlot10_1::Null,
+        ObjectEntry10_1::BackReference { class_id, key } => {
+            ExpressionEngineSlot10_1::BackReference { class_id, key }
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: ANNOTATION_VBSCRIPT_ENGINE_CLASS_ID,
+            key,
+        } => ExpressionEngineSlot10_1::VbscriptEngine(Box::new(
+            read_annotation_vbscript_engine_body_10_1(&mut trial, max_bytes, &mut staged, key)?,
+        )),
+        ObjectEntry10_1::NewObject { class_id, key }
+            if AnnotationExpressionEngineKind10_1::from_class_id(class_id).is_some() =>
+        {
+            ExpressionEngineSlot10_1::OtherEngine(Box::new(
+                read_annotation_expression_engine_body_10_1(
+                    &mut trial,
+                    max_bytes,
+                    &mut staged,
+                    key,
+                    class_id,
+                )?,
+            ))
+        }
+        ObjectEntry10_1::NewObject { class_id, key } => {
+            return Ok(ExpressionEngineSlot10_1::Unsupported { class_id, key });
+        }
+    };
+    *table = staged;
+    *reader = trial;
+    Ok(slot)
 }
 
 /// 从对象头之后的位置读取 10.1 BasicOverposterLayerProperties 体,失败时
@@ -1360,9 +1635,17 @@ pub fn read_bolp_body_10_1(
     key: u32,
 ) -> io::Result<BolpBody10_1> {
     let mut trial = reader.clone();
-    // ① 20 字节标量前缀(读序按 0x7853d3a0:[int16][int16 ×3][int32 ×3];
-    //   语义候选,原样保留,无版本门——函数归属未证实)。
+    // ① 版本门为有符号比较，随后固定读取三个 short 和三个 int32。
     let version = trial.read_u16_le()? as i16;
+    if version > 6 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!(
+                "BOLP 对象体 offset 0x{:x}: 版本 {version} 大于 6",
+                reader.position()
+            ),
+        ));
+    }
     let mut shorts = [0i16; 3];
     for slot in &mut shorts {
         *slot = trial.read_u16_le()? as i16;
@@ -1482,49 +1765,44 @@ pub fn read_bolp_body_10_1(
         }
     }
 
-    // ⑥ 尾段 44 字节([int32 计数][计数 × double][double][int32][String]
-    //   [int32] + 20 字节未定名块;String 经 BSTR 空语义,cb=0 无载荷)。
-    let mut tail = BolpTail10_1 {
-        count: 0,
-        doubles: Vec::new(),
-        double: 0.0,
-        int_a: 0,
-        string: String::new(),
-        int_b: 0,
-        block_int_a: 0,
-        block_int_b: 0,
-        block_double: 0.0,
-        block_short_a: 0,
-        block_short_b: 0,
-    };
+    // ⑥ 公共尾段及四个引入后继字段的版本门。
+    let mut tail = BolpTail10_1::default();
     if stop.is_none() {
-        let count = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-        let mut doubles = Vec::new();
-        for _ in 0..count.max(0) {
-            doubles.push(trial.read_f64_le()?);
+        tail.count = trial.read_u32_le()? as i32;
+        let count = tail.count.max(0) as usize;
+        if count > trial.remaining().min(max_bytes) / 8 {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "BOLP 尾段 double 数量超限",
+            ));
         }
-        let double = trial.read_f64_le()?;
-        let int_a = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-        let string = read_stream_string_10_1(&mut trial, max_bytes)?;
-        let int_b = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-        let block_int_a = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-        let block_int_b = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-        let block_double = trial.read_f64_le()?;
-        let block_short_a = trial.read_u16_le()? as i16;
-        let block_short_b = trial.read_u16_le()? as i16;
-        tail = BolpTail10_1 {
-            count,
-            doubles,
-            double,
-            int_a,
-            string,
-            int_b,
-            block_int_a,
-            block_int_b,
-            block_double,
-            block_short_a,
-            block_short_b,
-        };
+        tail.doubles = (0..count)
+            .map(|_| trial.read_f64_le())
+            .collect::<io::Result<_>>()?;
+        tail.double_44 = trial.read_f64_le()?;
+        tail.int_70 = trial.read_u32_le()? as i32;
+        if version <= 1 {
+            tail.legacy_fields = Some((
+                read_stream_string_10_1(&mut trial, max_bytes)?,
+                trial.read_u32_le()? as i32,
+            ));
+        }
+        if version >= 3 {
+            tail.double_24 = Some(trial.read_f64_le()?);
+        }
+        if version >= 4 {
+            tail.v4_fields = Some((
+                trial.read_u32_le()? as i32,
+                read_stream_string_10_1(&mut trial, max_bytes)?,
+                trial.read_u16_le()? as i16,
+            ));
+        }
+        if version >= 5 {
+            tail.v5_fields = Some((trial.read_u32_le()? as i32, trial.read_u16_le()? as i16));
+        }
+        if version >= 6 {
+            tail.short_5a = Some(trial.read_u16_le()? as i16);
+        }
     }
 
     let result = BolpBody10_1 {

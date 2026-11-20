@@ -184,10 +184,18 @@ fn rgb_color_body_bytes() -> Vec<u8> {
     bytes
 }
 
+fn encoded_bstr(value: &str) -> Vec<u8> {
+    let mut bytes = (value.encode_utf16().count() as u32).to_le_bytes().to_vec();
+    if !value.is_empty() {
+        bytes.extend(value.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    bytes
+}
+
 /// 最小 RandomColorRamp 体（版本 1）。
 fn random_color_ramp_body_bytes() -> Vec<u8> {
     let mut bytes = 1_u16.to_le_bytes().to_vec();
-    bytes.extend(encoded("梯度"));
+    bytes.extend(encoded_bstr("梯度"));
     bytes.extend(7_i32.to_le_bytes());
     bytes.extend([0x01, 0x00]);
     bytes.extend(42_i32.to_le_bytes());
@@ -715,8 +723,8 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
         }
         ReaderKind::CompositeGraphicsPrefix10_1 => {
             // 版本 6：元素组计数 0 + 名称 + short ×3 + double ×2 + int32 ×3 +
-            // 空标记嵌套对象 + 版本 >1 的 double+int32 + 子图层计数 0 → 尾段
-            // 停止点恰在样本末尾。
+            // 空标记嵌套对象 + 版本 >1 的 double+int32 + 子图层计数 0 +
+            // 循环后尾段（int32、两个空对象槽、空字符串、两个 double）。
             let mut bytes = 6_u16.to_le_bytes().to_vec();
             bytes.extend(0_i32.to_le_bytes()); // 元素组计数 0
             bytes.extend(encoded("G"));
@@ -732,6 +740,10 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
             bytes.extend(0_f64.to_le_bytes()); // 版本 >1：double
             bytes.extend(0_i32.to_le_bytes()); // 版本 >1：int32
             bytes.extend(0_i32.to_le_bytes()); // 子图层计数 0
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend([0_u8; 32]);
+            bytes.extend(encoded(""));
+            bytes.extend([0_u8; 16]);
             bytes
         }
         ReaderKind::Envelope10_1 => {
@@ -1578,10 +1590,8 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
         }
         // —— 整合接线轮：F 轮 BOLP 族 / 引擎 / UID / HLEP / DEP 前缀 ——
         ReaderKind::BolpBody10_1 => {
-            // 三槽全空标记的最小完整体：20B 标量前缀 + 槽 1/2 空 + 槽间 16B
-            // + 槽 3 空 + 44B 尾段（count 0 / double / int / String cb=0 /
-            // int / 20B 未定名块）。
-            let mut bytes = 0_i16.to_le_bytes().to_vec();
+            // 三个空对象槽和完整 v6 尾段。
+            let mut bytes = 6_i16.to_le_bytes().to_vec();
             for _ in 0..3 {
                 bytes.extend(0_i16.to_le_bytes());
             }
@@ -1598,11 +1608,11 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
             bytes.extend(0_i32.to_le_bytes()); // 尾段 count 0
             bytes.extend(0_f64.to_le_bytes());
             bytes.extend(0_i32.to_le_bytes());
-            bytes.extend(0_u32.to_le_bytes()); // String cb=0（空 BSTR）
-            bytes.extend(0_i32.to_le_bytes());
-            bytes.extend(1_i32.to_le_bytes()); // 20B 未定名块
-            bytes.extend(2_i32.to_le_bytes());
             bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend([2, 0, 0, 0, 0, 0]); // 空 AfCore String。
+            bytes.extend(0_i16.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
             bytes.extend(0_i16.to_le_bytes());
             bytes.extend((-1_i16).to_le_bytes());
             bytes
@@ -1640,10 +1650,11 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
             bytes
         }
         ReaderKind::UidBody10_1 => {
-            // 样本形态 A：版本 1 + 标志 1 + GUID。
+            // 样本形态 A：版本 1 + 标志 1 + GUID + int32。
             let mut bytes = 1_u16.to_le_bytes().to_vec();
             bytes.push(1);
             bytes.extend([0xa5_u8; 16]);
+            bytes.extend(0_i32.to_le_bytes());
             bytes
         }
         ReaderKind::HotLinkExpressionPropsBody10_1 => {
@@ -1734,29 +1745,16 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
             bytes
         }
         ReaderKind::TimeZoneInfoBody10_1 => {
-            // 版本 2 满形态（无 bias 段）：3 串 + int32 + 20 字节规则块 +
-            // 计数 1 + 一条规则条目。
+            // 版本 2：3 串、int32、基本规则及一条年度规则。
             let mut bytes = 2_u16.to_le_bytes().to_vec();
             bytes.extend(encoded("中国标准时间"));
             bytes.extend(encoded("中国夏令时间"));
             bytes.extend(encoded("(UTC+08:00)"));
             bytes.extend(480_i32.to_le_bytes());
-            bytes.extend(0_i32.to_le_bytes());
-            bytes.extend(3_i16.to_le_bytes());
-            bytes.extend(5_i16.to_le_bytes());
-            bytes.extend(0_i32.to_le_bytes());
-            bytes.extend(10_i16.to_le_bytes());
-            bytes.extend(5_i16.to_le_bytes());
-            bytes.extend(60_i32.to_le_bytes());
+            bytes.extend([0; 172]);
             bytes.extend(1_i16.to_le_bytes());
             bytes.extend(1_i32.to_le_bytes());
-            bytes.extend(9_i32.to_le_bytes());
-            bytes.extend(4_i16.to_le_bytes());
-            bytes.extend(1_i16.to_le_bytes());
-            bytes.extend(0_i32.to_le_bytes());
-            bytes.extend(11_i16.to_le_bytes());
-            bytes.extend(1_i16.to_le_bytes());
-            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend([0; 172]);
             bytes
         }
         ReaderKind::TimeReferenceBody10_1 => {
@@ -2083,8 +2081,8 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
             bytes
         }
         ReaderKind::GeographicCoordinateSystem10_1 => {
-            // 保存版本 2（仅 WKT 块）。
-            let mut bytes = 2_u16.to_le_bytes().to_vec();
+            // 保存版本 1（仅 WKT 块）。
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
             bytes.extend((b"GEOGCS[x]".len() as u32).to_le_bytes());
             bytes.extend_from_slice(b"GEOGCS[x]");
             bytes
@@ -2102,7 +2100,7 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
         ReaderKind::MultiPartColorRampBody10_1 => {
             // 版本 2 + 1 个 Random 子色带 + 尾段 1 个 double。
             let mut bytes = 2_u16.to_le_bytes().to_vec();
-            bytes.extend(encoded("mp"));
+            bytes.extend(encoded_bstr("mp"));
             bytes.extend(1_i32.to_le_bytes());
             bytes.extend(mxd2qgz::objects::color_ramp::RANDOM_COLOR_RAMP_CLASS_ID);
             bytes.extend(5_u32.to_le_bytes());
@@ -2113,7 +2111,7 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
         ReaderKind::PresetColorRampBody10_1 => {
             // 版本 1 + 1 个 RgbColor 颜色（raw_int32=0、color_count=1）。
             let mut bytes = 1_u16.to_le_bytes().to_vec();
-            bytes.extend(encoded("preset"));
+            bytes.extend(encoded_bstr("preset"));
             bytes.extend(0_i32.to_le_bytes());
             bytes.extend(1_i32.to_le_bytes());
             bytes.extend(RGB_COLOR_CLASS_ID);
@@ -2124,7 +2122,7 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
         ReaderKind::AlgorithmicColorRampBody10_1 => {
             // 版本 1 + 起止两个 RgbColor。
             let mut bytes = 1_u16.to_le_bytes().to_vec();
-            bytes.extend(encoded("algo"));
+            bytes.extend(encoded_bstr("algo"));
             bytes.extend(3_i32.to_le_bytes());
             bytes.extend(RGB_COLOR_CLASS_ID);
             bytes.extend(10_u32.to_le_bytes());
@@ -2190,13 +2188,10 @@ fn sample(kind: ReaderKind) -> Vec<u8> {
             bytes
         }
         ReaderKind::MarkerBackgroundSlot10_1 => {
-            // 槽分派入口：MarkerTextBackground 新对象（头 + 体，符号槽空标记）。
-            let mut bytes =
-                mxd2qgz::objects::callout_background::MARKER_TEXT_BACKGROUND_CLASS_ID.to_vec();
+            // IMarkerBackground 槽中的 LineCallout 新对象。
+            let mut bytes = mxd2qgz::objects::callout_background::LINE_CALLOUT_CLASS_ID.to_vec();
             bytes.extend(55_u32.to_le_bytes());
-            bytes.extend(1_u16.to_le_bytes());
-            bytes.extend(3_u16.to_le_bytes());
-            bytes.extend([0_u8; 16]);
+            bytes.extend(sample(ReaderKind::LineCalloutBody10_1));
             bytes
         }
         ReaderKind::PictureFillSymbolBody10_1 => {

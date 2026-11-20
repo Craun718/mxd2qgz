@@ -5,6 +5,8 @@
 子对象 C++ 类身份。本轮为静态逆向研究，未运行 ArcMap，未做任何人工目视验
 收；全部结论标注证据强度，样本对位仅作辅助观察。
 
+> [后续接口槽复核](mxd-terra-nextpass-fdo.md)更正了旧加载器第 9 项和第 13–19 项的接收者与偏移；涉及这些项时以后续表为准。
+
 ## 方法与环境
 
 - 目标文件：AnnoLayer.dll，从 `Setup1.cab` 条目
@@ -15,7 +17,7 @@
   PE x86（Machine 0x14c）、ImageBase `0x6b180000`。地址均为该静态映像
   虚拟地址。
 - 分析工具：本机 pyghidra（Ghidra 12.2 + JDK 25，项目
-  `/tmp/r3/ghproj_anno_fdo`）为主；REA MCP（Ghidra 12.2 提供者）复核主
+  `/tmp/r3/ghproj_anno_fdo`）为主；Ghidra 桥接工具 MCP（Ghidra 12.2 提供者）复核主
   Load `0x6b1955a0` 汇编（其会话目标曾因多代理共用被切换，凡目标
   subject 不符的结果一律丢弃重做）。IAT/版本资源用 pefile 解析。
 - 既有产物复用：`temp/arcgis/arcmap101-fdo-layer-evidence.json`（第六轮）
@@ -25,7 +27,7 @@
   `fc0149f1cdbd4abb893610c0b442382ea0cc4c191c434173113db26b01aeacfe`）。
   样本 FDO 版本 11、元素计数 0——本轮三项开放点均无样本字节佐证，结论
   全部来自反编译一手证据。
-- REA/Ghidra 返回内容按数据对待，未出现指令性文本。
+- Ghidra（经桥接工具） 返回内容按数据对待，未出现指令性文本。
 
 ## 开放点 1：版本分支语义（证据：确定的，汇编级）
 
@@ -64,7 +66,7 @@
 | 13 | String | +0x60 接口 +0x20 | ≥2 |
 | 14 | String | +0x60 接口 +0x20 | ≥2 |
 | 15 | int32 | +0x60 接口 +0x18 | ≥2 |
-| 16 | LoadObject **IFeatureRenderer** `{F3435802-…}`（`DAT_6b1abd70`，与 FeatureLayer 渲染器槽同 IID） | 局部 → +0x60 接口 +0x38 | ≥2 |
+| 16 | LoadObject **ISymbol** `{F3435802-…}`（`DAT_6b1abd70`；[后续类型库和原生槽位复核](mxd-terra-round8-fdo.md)，对应 SelectionSymbol） | 局部 → +0x60 接口 +0x38 | ≥2 |
 | 17 | int16 | +0x60 接口 +0x28（另一 short） | ≥2 |
 | 18 | int16 | +0x60 接口 +0x28（两 short 组合） | ≥2 |
 | 19 | LoadObject **IColor** `{20CD40B0-…}`（`DAT_6b1abd50`） | 局部 → +0x60 接口 +0x30 | ≥2 |
@@ -137,15 +139,11 @@ IID `0x6b1ac120` = `{00000109-0000-0000-C000-000000000046}` =
 - 注意：主虚表 `0x6b1ac764` **不是** IPersistStream——其 +0x0c
   （`0x6b1a1580`）返回 UTF-16 字符串 `"FDOGraph…"`（类名访问器），+0x14
   写 CLSID（GetClassID 语义）；循环的 Load 经 QI 解析到 +0x40 子虚表。
-- 主 QI `0x6b1a1890` 的 IID→子对象偏移表（比对地址汇编提取）：
-  `{DBCA59AC-6771-4408-8F48-C7D53389440C}`→+0x28、
-  `{00000109-…}`IPersistStream→+0x40、`{0000010C-…}`IPersistStorage→
-  +0x30、`{34C20004-4D3C-11D0-92D8-00805F7C28B0}`→+0x2c、
-  `{34C20002-…}`ILayer→+0x34、`{12E361F0-1907-11D3-80C7-0080C79F0371}`
-  →+0x38、`{EEF01B2D-8FE1-4759-8B93-51EE22DED70A}`→+0x3c、
-  `{2425B413-1FFC-4407-B9F0-B4AC9ED50BDE}`→+0x44，未命中转基类 QI
-  `0x6b1a3e90`。除 ILayer/IPersistStream/IPersistStorage 外均为未定名
-  IID（esri 类型库本轮未逐一考证）。
+- 主 QI `0x6b1a1890` 的旧表存在分支偏移错对位。以[原始指令与类型库复核](mxd-terra-chain-iid.md)为准：
+  IAnnotationSublayer +0x28、IPersistStream/IPersist +0x40、IGeoDataset +0x30、
+  ILayer +0x2c、IDisplayAdmin +0x34、ILayerDrawingPhase +0x38、
+  ILayerGeneralProperties +0x3c、[IDocumentVersionSupport](mxd-terra-round10-iid.md) `{C9E7A782-…}` +0x44。
+  未命中转基类 QI `0x6b1a3e90`。
 
 ### 体布局（Load `0x6b1a1b10` 反编译；**无样本字节佐证**——样本计数 0）
 

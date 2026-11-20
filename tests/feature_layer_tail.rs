@@ -241,22 +241,14 @@ fn rgb_color_reads_cmyk_branch() {
 
 #[test]
 fn rgb_color_rejects_out_of_range_versions() {
-    // 外层/内层版本 >1 与负值位模式（有符号比较）都拒绝。
-    for version in [2_u16, 0x8000, 0xFFFF] {
-        let mut bytes = Vec::new();
-        bytes.extend(version.to_le_bytes());
-        bytes.extend(1_u16.to_le_bytes());
-        bytes.push(0);
-        bytes.extend(0.0_f64.to_le_bytes());
+    for version in [2_u16, 0x7fff] {
+        let mut bytes = rgb_color_body(0);
+        bytes[..2].copy_from_slice(&version.to_le_bytes());
         let mut reader = Reader::new(&bytes);
-        let position = reader.position();
         let mut table = table_with_keys(&[9]);
-        assert!(
-            read_rgb_color_body_10_1(&mut reader, &mut table, 5).is_err(),
-            "版本 {version:#x} 应拒绝"
-        );
-        assert_eq!(reader.position(), position, "失败不得推进游标");
-        assert!(table.contains(9), "失败不得修改登记表");
+        assert!(read_rgb_color_body_10_1(&mut reader, &mut table, 5).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(table.contains(9));
     }
     // 内层版本超限同样拒绝。
     let mut bytes = Vec::new();
@@ -1269,6 +1261,47 @@ fn successor_minimal() -> Vec<u8> {
 }
 
 #[test]
+fn successor_loads_explicit_aoi_and_preserves_following_range_ids() {
+    let mut bytes = successor_minimal();
+    push_null_marker(&mut bytes); // 标注集合。
+    bytes.extend(0_i16.to_le_bytes());
+    push_null_marker(&mut bytes); // FeatureIDSet。
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i16.to_le_bytes());
+    push_null_marker(&mut bytes); // IDisplayFilter。
+    bytes.extend([0; 6]); // 三个 short。
+    push_null_marker(&mut bytes); // IName。
+    bytes.extend(0_i32.to_le_bytes()); // 关系类条数。
+    bytes.extend(string_bytes(""));
+    let aoi_at = bytes.len();
+    push_entry_header(&mut bytes, &ENVELOPE_CLASS_ID, 72);
+    bytes.extend(1_u16.to_le_bytes());
+    let coords = [1.0_f64, 2.0, 3.0, 4.0];
+    for coord in coords {
+        bytes.extend(coord.to_le_bytes());
+    }
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(42_i32.to_le_bytes());
+    let end = bytes.len();
+    bytes.push(0xa5);
+
+    let mut table = RefTable10_1::new();
+    for cut in aoi_at..end {
+        let mut truncated = Reader::new(&bytes[..cut]);
+        assert!(read_feature_layer_successor_10_1(&mut truncated, 10, 1024, &mut table).is_err());
+        assert_eq!(truncated.position(), 0);
+        assert!(table.is_empty());
+    }
+    let mut reader = Reader::new(&bytes);
+    let tail = read_feature_layer_successor_10_1(&mut reader, 10, 1024, &mut table).unwrap();
+    assert_eq!(tail.stop, SuccessorStop10_1::TailCompleted);
+    assert_eq!(tail.explicit_area_of_interest.unwrap().coords, coords);
+    assert_eq!(tail.range_ids, [42]);
+    assert!(table.contains(72));
+    assert_eq!(reader.position(), end);
+}
+
+#[test]
 fn successor_reads_minimal_segment_and_completes_field_info_loop() {
     let bytes = successor_minimal();
     let mut reader = Reader::new(&bytes);
@@ -1397,41 +1430,49 @@ fn successor_stops_at_hyperlink_new_object() {
 }
 
 #[test]
-fn successor_hyperlink_loop_parses_hyperlink_bodies_inline() {
-    // 接线轮：IHyperlink 循环条目 Hyperlink（{3036D35E-…}）新对象经
-    // objects::hyperlink 体读取器整体解析（证据：docs/arcmap-10.1-hyperlink.md
-    // 「接线建议」）；样本计数恒 0，本测试为合成输入契约。两个条目
-    // （新对象 + 空标记）后循环继续，IColor/FieldInfo 段照常可达。
+fn successor_hyperlink_loop_parses_new_null_and_repeated_key_in_order() {
+    // 构造新对象、空标记和同一键回引，验证循环之后仍能读取 IColor 与 FieldInfo。
     use mxd2qgz::objects::hyperlink::HYPERLINK_CLASS_ID;
 
     let mut entries = Vec::new();
     push_entry_header(&mut entries, &HYPERLINK_CLASS_ID, 80);
     entries.extend(1_u16.to_le_bytes()); // Hyperlink 版本 1
-    entries.extend(0_i32.to_le_bytes()); // ② type（语义未定）
-    entries.extend(string_bytes("https://example.invalid/a")); // ③ 链接候选
-    entries.extend(0_i32.to_le_bytes()); // ④ 尾 int32
-    push_null_marker(&mut entries); // 第二条目：空标记
+    entries.extend(17_i32.to_le_bytes()); // FeatureId
+    entries.extend(string_bytes("https://example.invalid/a"));
+    entries.extend(0_i32.to_le_bytes()); // LinkType
+    push_null_marker(&mut entries);
+    push_entry_header(&mut entries, &HYPERLINK_CLASS_ID, 80);
 
-    let mut bytes = successor_prefix(2, &entries, &[0_u8; 16]);
+    let mut bytes = successor_prefix(3, &entries, &[0_u8; 16]);
     // 之后只有 FieldInfo 计数 0、无延续段字节：循环完成、ALPC 槽头不可读。
     bytes.extend(0_i32.to_le_bytes());
     let mut reader = Reader::new(&bytes);
     let mut table = RefTable10_1::new();
     let result = read_feature_layer_successor_10_1(&mut reader, 34, 1024, &mut table).unwrap();
     assert_eq!(result.stop, SuccessorStop10_1::FieldInfoLoopCompleted);
-    assert_eq!(result.hyperlink_count, 2);
-    assert_eq!(result.hyperlinks.len(), 2);
+    assert_eq!(result.hyperlink_count, 3);
+    assert_eq!(result.hyperlinks.len(), 3);
     match &result.hyperlinks[0] {
         HyperlinkSlot10_1::Hyperlink(body) => {
             assert_eq!(body.key, 80);
             assert_eq!(body.version, 1);
+            assert_eq!(body.type_04, 17);
             assert_eq!(body.link, "https://example.invalid/a");
         }
         other => panic!("条目 0 应为 Hyperlink 体：{other:?}"),
     }
     assert!(matches!(result.hyperlinks[1], HyperlinkSlot10_1::Null));
+    assert_eq!(
+        result.hyperlinks[2],
+        HyperlinkSlot10_1::BackReference {
+            class_id: HYPERLINK_CLASS_ID,
+            key: 80,
+        }
+    );
     assert!(table.contains(80));
+    assert_eq!(table.len(), 1);
     assert!(matches!(result.color, ColorSlot10_1::Null));
+    assert_eq!(reader.remaining(), 0);
 }
 
 #[test]
@@ -2099,10 +2140,10 @@ mod tail_continuation {
         }
     }
 
-    #[test]
-    fn successor_tail_full_path_through_edit_template_extension_to_completion() {
-        // 合成完整链：ALPC 空条目 → short → FIDSet → 选择集 → IDisplayFilter
-        // → … → 扩展段（ETM+EditTemplate）→ … → TimeData 族 → 终段 short。
+    fn successor_through_short_300() -> Vec<u8> {
+        use mxd2qgz::objects::property_set::PROPERTY_SET_CLASS_ID;
+
+        // 合成含多种扩展及其嵌套键的后继段前缀。
         let mut b = successor_prefix();
         // ALPC：版本 2、计数 0、尾 int32。
         push_entry_header(&mut b, &ANNOTATE_PROPS_COLLECTION_CLASS_ID, 59);
@@ -2126,13 +2167,73 @@ mod tail_continuation {
         b.extend(string_bytes("")); // String +0x18c
         push_null_marker(&mut b); // Envelope 槽 1
         b.extend(0_i32.to_le_bytes()); // 范围计数 0
-        // 扩展段：1 条 ETM（第十轮格式：尺寸 = 体字节数，条目 = [CLSID][体]，
-        // 无对象键）。
-        b.extend(1_i32.to_le_bytes());
+        // 旧式扩展的体长之后写 CLSID 和对象体，无外层对象键。
+        b.extend(11_i32.to_le_bytes());
         let etm_body = edit_template_manager_body(77);
         b.extend((etm_body.len() as i64).to_le_bytes());
         b.extend_from_slice(&EDIT_TEMPLATE_MANAGER_CLASS_ID);
         b.extend_from_slice(&etm_body);
+        b.extend(2_i64.to_le_bytes());
+        b.extend(mxd2qgz::layers::feature_layer_tail::REPRESENTATION_LAYER_EXTENSION_CLASS_ID);
+        b.extend(1_i16.to_le_bytes());
+        let mut route = 1_i16.to_le_bytes().to_vec();
+        route.extend(string_bytes("路线编号"));
+        push_null_marker(&mut route);
+        push_null_marker(&mut route);
+        b.extend((route.len() as i64).to_le_bytes());
+        b.extend(mxd2qgz::layers::feature_layer_tail::ROUTE_LAYER_EXTENSION_CLASS_ID);
+        b.extend(route);
+        b.extend(7_i64.to_le_bytes());
+        b.extend(mxd2qgz::layers::feature_layer_tail::HATCH_LAYER_EXTENSION_CLASS_ID);
+        b.extend(1_i16.to_le_bytes());
+        b.push(1);
+        b.extend(0_i32.to_le_bytes());
+        let mut tracking = 1_f64.to_le_bytes().to_vec();
+        tracking.extend(0_i32.to_le_bytes());
+        for _ in 0..2 {
+            tracking.extend(13_u16.to_le_bytes());
+            push_null_marker(&mut tracking);
+        }
+        tracking.extend([0; 8]); // 两个空 ATL BSTR 指针。
+        b.extend((tracking.len() as i64).to_le_bytes());
+        b.extend(mxd2qgz::layers::feature_layer_tail::TRACKING_FILTER_LAYER_EXTENSION_CLASS_ID);
+        b.extend(tracking);
+        b.extend(19_i64.to_le_bytes());
+        b.extend(mxd2qgz::layers::feature_layer_tail::E2_LAYER_EXTENSION_VALUES_CLASS_ID);
+        b.extend(1_i16.to_le_bytes());
+        push_null_marker(&mut b);
+        b.push(1);
+        b.extend(38_i64.to_le_bytes());
+        b.extend(
+            mxd2qgz::layers::feature_layer_tail::FEATURE_SERVICE_LAYER_EDIT_EXTENSION_CLASS_ID,
+        );
+        b.extend(1_i16.to_le_bytes());
+        push_null_marker(&mut b);
+        push_null_marker(&mut b);
+        b.extend(0_u32.to_le_bytes()); // 空 BSTR。
+        b.extend(22_i64.to_le_bytes());
+        b.extend(mxd2qgz::layers::feature_layer_tail::TIME_LAYER_TRACK_EXTENSION_CLASS_ID);
+        b.extend(1_u16.to_le_bytes());
+        push_null_marker(&mut b);
+        b.extend(0_u32.to_le_bytes()); // 空时间窗口列表。
+        b.extend(6_i64.to_le_bytes());
+        b.extend(PROPERTY_SET_CLASS_ID);
+        b.extend(1_u16.to_le_bytes());
+        b.extend(0_u32.to_le_bytes());
+        let server = [
+            0xc9, 0x0e, 0xfd, 0xf7, 0x15, 0xf2, 0x7f, 0x4e, 0xb1, 0xf8, 0x94, 0xba, 0x0e, 0xb6,
+            0x03, 0xb9,
+        ];
+        for is_new in [true, false] {
+            b.extend((if is_new { 28_i64 } else { 22 }).to_le_bytes());
+            b.extend(server);
+            b.extend(1_u16.to_le_bytes());
+            push_entry_header(&mut b, &PROPERTY_SET_CLASS_ID, 93);
+            if is_new {
+                b.extend(1_u16.to_le_bytes());
+                b.extend(0_u32.to_le_bytes());
+            }
+        }
         b.extend(1.5_f64.to_le_bytes()); // double +0x1e8
         // ISymbol 槽：SMS 新对象（键 90，全闭合符号族整体解析）。
         push_entry_header(&mut b, &SIMPLE_MARKER_SYMBOL_CLASS_ID, 90);
@@ -2145,11 +2246,12 @@ mod tail_continuation {
         for value in [1.0_f64, 2.0, 3.0, 4.0] {
             b.extend(value.to_le_bytes());
         }
-        // IUID 槽：UID 新对象（键 92，体 19 字节）。
+        // IUID 槽：UID 新对象（键 92，体 23 字节）。
         push_entry_header(&mut b, &UID_CLASS_ID, 92);
         b.extend(1_i16.to_le_bytes());
         b.push(1);
         b.extend_from_slice(&LABEL_ENGINE_PROPS_CLASS_ID);
+        b.extend(42_i32.to_le_bytes()); // UID GUID 后的 int32
         b.extend(string_bytes("")); // String +0x28c
         b.extend(0_i16.to_le_bytes()); // short +0x1d8
         b.extend(0_f64.to_le_bytes()); // double +0x290
@@ -2157,8 +2259,9 @@ mod tail_continuation {
         b.extend(0_i16.to_le_bytes()); // short +0x1da
         b.extend(0_i32.to_le_bytes()); // int32 +0x244
         b.extend(0_i16.to_le_bytes()); // short +0x1be
-        b.extend(0_i32.to_le_bytes()); // PreJoin 计数 0
-        b.extend_from_slice(&[0u8; 6]); // 保留头 6 字节(第十轮样本修正)
+        b.extend(1_i32.to_le_bytes()); // PreJoin 计数；紧接一对 String
+        b.extend(string_bytes("左表达式"));
+        b.extend(string_bytes("右表达式"));
         b.extend(0_i32.to_le_bytes()); // int32 +0x2c0
         b.extend(0_i16.to_le_bytes());
         b.extend(0_i16.to_le_bytes());
@@ -2171,6 +2274,192 @@ mod tail_continuation {
         for _ in 0..3 {
             b.extend(string_bytes(""));
         }
+        b
+    }
+
+    #[test]
+    fn successor_display_expression_stops_at_unknown_engine() {
+        use mxd2qgz::layers::annotate_props::{
+            DISPLAY_EXPRESSION_PROPS_CLASS_ID, ExpressionEngineSlot10_1,
+        };
+
+        let bytes = successor_through_short_300();
+        let slot_offset = bytes.len() - (16 + 2 + 3 * 6);
+        let mut data = bytes[..slot_offset].to_vec();
+        push_entry_header(&mut data, &DISPLAY_EXPRESSION_PROPS_CLASS_ID, 124);
+        let version_offset = data.len();
+        data.extend(1_u16.to_le_bytes());
+        data.extend(string_bytes("[NAME]"));
+        data.extend((-1_i16).to_le_bytes());
+        let engine_offset = data.len();
+        // 首 6 字节也能按 short 与空字符串读取，便于捕捉误读后继字段。
+        let mut unknown = [0xa5; 16];
+        unknown[..8].copy_from_slice(&[0, 0, 2, 0, 0, 0, 0, 0]);
+        push_entry_header(&mut data, &unknown, 125);
+        data.extend_from_slice(&bytes[slot_offset + 16..]);
+
+        let mut reader = Reader::new(&data);
+        let mut refs = RefTable10_1::new();
+        let layer = read_feature_layer_successor_10_1(&mut reader, 0x1b, 4096, &mut refs).unwrap();
+        assert_eq!(
+            layer.stop,
+            SuccessorStop10_1::ExpressionPropsUnsupported {
+                class_id: unknown,
+                key: 125,
+            },
+        );
+        assert!(layer.short_300.is_none());
+        assert!(matches!(
+            layer.expression_props,
+            Some(mxd2qgz::layers::feature_layer_tail::ExpressionPropsSlot10_1::Display(body))
+                if matches!(body.engine, ExpressionEngineSlot10_1::Unsupported { key: 125, .. })
+        ));
+        assert_eq!(reader.position(), engine_offset);
+        assert!(refs.contains(124) && !refs.contains(125));
+
+        data[version_offset..version_offset + 2].copy_from_slice(&2_u16.to_le_bytes());
+        let mut reader = Reader::new(&data);
+        let mut refs = table_with_keys(&[7]);
+        let before = refs.clone();
+        assert!(read_feature_layer_successor_10_1(&mut reader, 0x1b, 4096, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs, before);
+    }
+
+    #[test]
+    fn successor_legacy_time_slots_follow_each_version_gate() {
+        use mxd2qgz::layers::annotate_props::{
+            ANNOTATION_VBSCRIPT_ENGINE_CLASS_ID, ExpressionEngineSlot10_1,
+            HOT_LINK_EXPRESSION_PROPS_CLASS_ID,
+        };
+        use mxd2qgz::layers::dep_tail::{
+            TIME_EXTENT_CLASS_ID, TIME_REFERENCE_CLASS_ID, TimeExtentSlot10_1,
+            TimeReferenceSlot10_1,
+        };
+        use mxd2qgz::layers::feature_layer_tail::HotLinkSlot10_1;
+
+        let mut prefix = successor_through_short_300();
+        let legacy_offset = prefix.len();
+        prefix.extend(7_i16.to_le_bytes());
+        for value in ["起点", "终点", "", "时间"] {
+            prefix.extend(string_bytes(value));
+        }
+        prefix.extend((-2_i16).to_le_bytes());
+        prefix.extend(2.5_f64.to_le_bytes());
+        prefix.extend(23_i32.to_le_bytes());
+
+        let mut bytes = prefix;
+        for version in 0x1c..=0x1f {
+            match version {
+                0x1d => {
+                    push_entry_header(&mut bytes, &TIME_REFERENCE_CLASS_ID, 120);
+                    bytes.extend(1_u16.to_le_bytes());
+                    push_null_marker(&mut bytes);
+                    bytes.extend([1, 0, 2, 0]);
+                }
+                0x1e => {
+                    push_entry_header(&mut bytes, &TIME_EXTENT_CLASS_ID, 121);
+                    bytes.extend(2_u16.to_le_bytes());
+                    push_null_marker(&mut bytes);
+                    push_null_marker(&mut bytes);
+                    push_entry_header(&mut bytes, &TIME_REFERENCE_CLASS_ID, 120);
+                    bytes.push(1);
+                }
+                0x1f => {
+                    push_entry_header(&mut bytes, &HOT_LINK_EXPRESSION_PROPS_CLASS_ID, 122);
+                    bytes.extend(1_u16.to_le_bytes());
+                    bytes.extend(string_bytes("[URL]"));
+                    bytes.extend((-1_i16).to_le_bytes());
+                    push_entry_header(&mut bytes, &ANNOTATION_VBSCRIPT_ENGINE_CLASS_ID, 123);
+                    bytes.extend(2_u16.to_le_bytes());
+                    bytes.extend((-1_i16).to_le_bytes());
+                }
+                _ => {}
+            }
+            let body_end = bytes.len();
+            bytes.extend([0xa5; 20]);
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let layer =
+                read_feature_layer_successor_10_1(&mut reader, version, 4096, &mut refs).unwrap();
+            assert_eq!(layer.stop, SuccessorStop10_1::TailCompleted);
+            assert_eq!(reader.position(), body_end, "版本 {version:#x}");
+            let scalars = layer.legacy_scalars.unwrap();
+            assert_eq!(scalars.strings, ["起点", "终点", "", "时间"]);
+            assert_eq!(
+                (
+                    scalars.short_62,
+                    scalars.short_44,
+                    scalars.double_40,
+                    scalars.int32_38
+                ),
+                (7, -2, 2.5, 23)
+            );
+            assert!(layer.time_data.is_none() && layer.short_2ca.is_none());
+            let slots = layer.legacy_time_slots.unwrap();
+            assert_eq!(
+                matches!(slots.time_reference, Some(TimeReferenceSlot10_1::Body(_))),
+                version >= 0x1d
+            );
+            assert_eq!(
+                matches!(slots.time_extent,
+                Some(TimeExtentSlot10_1::Body(value)) if matches!(value.reference,
+                    TimeReferenceSlot10_1::BackReference { key: 120, .. }) && value.tail_byte == Some(1)),
+                version >= 0x1e
+            );
+            assert_eq!(
+                matches!(layer.hot_link_expression_props,
+                Some(HotLinkSlot10_1::Body(value)) if value.string == "[URL]" &&
+                    matches!(&value.engine, ExpressionEngineSlot10_1::VbscriptEngine(engine) if engine.key == 123)),
+                version == 0x1f
+            );
+            assert_eq!(refs.contains(123), version == 0x1f);
+            bytes.truncate(body_end);
+            for end in legacy_offset..body_end {
+                let mut reader = Reader::new(&bytes[..end]);
+                let mut table = table_with_keys(&[7]);
+                assert!(
+                    read_feature_layer_successor_10_1(&mut reader, version, 4096, &mut table)
+                        .is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert_eq!(table.len(), 1);
+            }
+        }
+
+        let mut reader = Reader::new(&bytes[..bytes.len() - 4]);
+        let mut table = table_with_keys(&[123]);
+        let layer = read_feature_layer_successor_10_1(&mut reader, 0x1f, 4096, &mut table).unwrap();
+        assert_eq!(layer.stop, SuccessorStop10_1::TailCompleted);
+        assert_eq!(reader.remaining(), 0);
+        assert!(matches!(
+            layer.hot_link_expression_props,
+            Some(HotLinkSlot10_1::Body(value))
+                if matches!(value.engine, ExpressionEngineSlot10_1::BackReference { key: 123, .. })
+        ));
+
+        // 非空热链接对象内的新未知引擎应保留外层键，并在内层对象头处停止。
+        let inner_offset = bytes.len() - 24;
+        let unsupported = [0xa5; 16];
+        bytes[inner_offset..inner_offset + 16].copy_from_slice(&unsupported);
+        let mut reader = Reader::new(&bytes);
+        let mut table = RefTable10_1::new();
+        let layer = read_feature_layer_successor_10_1(&mut reader, 0x1f, 4096, &mut table).unwrap();
+        assert_eq!(
+            layer.stop,
+            SuccessorStop10_1::ExpressionPropsUnsupported {
+                class_id: unsupported,
+                key: 123,
+            }
+        );
+        assert_eq!(reader.position(), inner_offset);
+        assert!(table.contains(122));
+        assert!(!table.contains(123));
+    }
+
+    #[test]
+    fn successor_tail_full_path_through_edit_template_extension_to_completion() {
+        let mut b = successor_through_short_300();
         // TimeData（版本 2）：short、空槽、尾 short。
         b.extend(2_i16.to_le_bytes());
         b.extend(0_i16.to_le_bytes());
@@ -2201,6 +2490,23 @@ mod tail_continuation {
         let result = read_feature_layer_successor_10_1(&mut reader, 34, 4096, &mut table).unwrap();
         assert_eq!(result.stop, SuccessorStop10_1::TailCompleted);
         assert_eq!(reader.remaining(), 0);
+        let left_pair = string_bytes("左表达式");
+        let pair_at = b
+            .windows(left_pair.len())
+            .position(|window| window == left_pair)
+            .unwrap();
+        let pre_join_at = pair_at - 4;
+        for cut in pre_join_at..b.len() {
+            let mut truncated = Reader::new(&b[..cut]);
+            let mut refs = table_with_keys(&[7]);
+            assert!(
+                read_feature_layer_successor_10_1(&mut truncated, 34, 4096, &mut refs).is_err(),
+                "PreJoin 至后继尾部在偏移 {cut} 截断应失败"
+            );
+            assert_eq!(truncated.position(), 0, "截断不得推进游标（cut={cut}）");
+            assert_eq!(refs.len(), 1, "截断不得提交引用表（cut={cut}）");
+            assert!(refs.contains(7));
+        }
         assert!(table.contains(59));
         assert!(table.contains(75));
         // 扩展段 ETM 无 ObjectStream 键（第十轮）：仅其 EditTemplate 条目
@@ -2211,9 +2517,69 @@ mod tail_continuation {
             &result.feature_id_set,
             Some(FeatureIdSetSlot10_1::FeatureIdSet(body)) if body.count == 0
         ));
-        assert!(matches!(result.display_filter, Some(RefSlot10_1::Null)));
+        assert!(matches!(
+            result.display_filter,
+            Some(
+                mxd2qgz::layers::feature_layer_tail::DisplayFilterSlot10_1::Reference(
+                    RefSlot10_1::Null
+                )
+            )
+        ));
         assert_eq!(result.shorts_21c_220_21e, Some([0, 0, 0]));
-        assert_eq!(result.extension_count, Some(1));
+        assert_eq!(
+            result.pre_join.as_ref().map(|block| block.pairs.as_slice()),
+            Some(&[("左表达式".to_owned(), "右表达式".to_owned())][..])
+        );
+        assert_eq!(result.int32_2c0, Some(0));
+        assert_eq!(result.extension_count, Some(11));
+        assert!(matches!(
+            &result.extensions[8],
+            LayerExtension10_1::PropertySet(Some(properties)) if properties.count == 0
+        ));
+        assert!(matches!(
+            &result.extensions[9],
+            LayerExtension10_1::ServerLayerExtension(Some(server))
+                if server.properties.body.as_ref().is_some_and(|body| body.count == 0)
+        ));
+        assert!(matches!(
+            &result.extensions[10],
+            LayerExtension10_1::ServerLayerExtension(Some(server))
+                if matches!(server.properties.entry,
+                    mxd2qgz::storage::object_refs::ObjectEntry10_1::BackReference { key: 93, .. })
+        ));
+        assert!(table.contains(93));
+        assert_eq!(
+            result.extensions[1],
+            LayerExtension10_1::RepresentationLayerExtension(Some(1))
+        );
+        let LayerExtension10_1::RouteLayerExtension(Some(route)) = &result.extensions[2] else {
+            panic!("预期 RouteLayerExtension");
+        };
+        assert_eq!(route.string, "路线编号");
+        assert!(route.anomaly.body.is_none());
+        assert!(route.identify.body.is_none());
+        let LayerExtension10_1::HatchLayerExtension(Some(hatch)) = &result.extensions[3] else {
+            panic!("预期 HatchLayerExtension");
+        };
+        assert_eq!(hatch.flag, 1);
+        assert!(hatch.classes.is_empty());
+        let LayerExtension10_1::TrackingFilterLayerExtension(Some(tracking)) =
+            &result.extensions[4]
+        else {
+            panic!("预期 TrackingFilterLayerExtension");
+        };
+        assert_eq!(tracking.properties, [None, None]);
+        assert_eq!(tracking.strings, [None, None]);
+        let LayerExtension10_1::E2LayerExtensionValues(Some(e2)) = &result.extensions[5] else {
+            panic!("预期 E2LayerExtensionValues");
+        };
+        assert_eq!(e2.flag, 1);
+        assert!(
+            matches!(&result.extensions[6], LayerExtension10_1::FeatureServiceLayerEditExtension(Some(edit)) if edit.text.is_empty())
+        );
+        assert!(
+            matches!(&result.extensions[7], LayerExtension10_1::TimeLayerTrackExtension(Some(track)) if track.windows.is_empty())
+        );
         match &result.extensions[0] {
             LayerExtension10_1::EditTemplateManager(etm) => {
                 // 扩展段条目无 ObjectStream 键：body.key 恒 0（第十轮）。
@@ -2231,6 +2597,7 @@ mod tail_continuation {
                     other => panic!("EditTemplate 条目分类不符：{other:?}"),
                 }
             }
+            other => panic!("扩展条目分类不符：{other:?}"),
         }
         // 第十轮接线断言：㉖ SMS 体、㉘ Envelope 体、㉙ UID 体。
         assert!(matches!(
@@ -2238,7 +2605,7 @@ mod tail_continuation {
             Some(mxd2qgz::layers::feature_layer_tail::SymbolSlotFull10_1::SimpleMarkerSymbol(_))
         ));
         assert_eq!(result.stop, SuccessorStop10_1::TailCompleted);
-        match &result.envelope_2 {
+        match result.cached_dataset_extent() {
             Some(EnvelopeSlot10_1::Envelope(env)) => {
                 assert_eq!(env.version, 1);
                 assert_eq!(env.coords, [1.0, 2.0, 3.0, 4.0]);
@@ -2325,9 +2692,32 @@ mod tail_continuation {
         assert_eq!(body.version, 7);
         assert_eq!(body.expression, "[JZDH]");
         assert_eq!(body.name, "默认");
+        assert_eq!(body.annotation_class_id, Some(0));
         assert!(body.short_ver1.is_none()); // 版本 7 不读 ④
         assert!(body.short_ver6.is_none()); // 版本 ≠6
         assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn lelp_legacy_short_and_annotation_class_id_have_separate_version_gates() {
+        let mut v4 = lelp_body_v7(None);
+        v4[..2].copy_from_slice(&4_u16.to_le_bytes());
+        v4.truncate(v4.len() - 4);
+        let mut v6 = lelp_body_v7(None);
+        v6[..2].copy_from_slice(&6_u16.to_le_bytes());
+        let id_offset = v6.len() - 4;
+        v6[id_offset..].copy_from_slice(&31_i32.to_le_bytes());
+        v6.extend(123_i16.to_le_bytes());
+        for (mut bytes, id, legacy_short) in [(v4, None, None), (v6, Some(31), Some(123))] {
+            bytes.push(0x9a);
+            let mut reader = Reader::new(&bytes);
+            let body =
+                read_label_engine_props_body_10_1(&mut reader, 64, &mut RefTable10_1::new(), 60)
+                    .unwrap();
+            assert_eq!(body.annotation_class_id, id);
+            assert_eq!(body.short_ver6, legacy_short);
+            assert_eq!(reader.read_bytes(1).unwrap(), [0x9a]);
+        }
     }
 
     #[test]
@@ -2478,8 +2868,8 @@ mod tail_continuation {
         /// BOLP 体(样本形态,键 69):20B 前缀 + 三槽 + 槽间块 + 44B 尾段。
         fn bolp_body_sample() -> Vec<u8> {
             let mut b = Vec::new();
-            // ① 前缀:ver 0、short ×3 = 0、int ×3 = 0/3/1。
-            b.extend(0_i16.to_le_bytes());
+            // ① 前缀:ver 6、short ×3 = 0、int ×3 = 0/3/1。
+            b.extend(6_i16.to_le_bytes());
             for _ in 0..3 {
                 b.extend(0_i16.to_le_bytes());
             }
@@ -2511,16 +2901,15 @@ mod tail_continuation {
             for value in [2_i32, 2, 1, 2, 2, 3, 3, 3] {
                 b.extend(value.to_le_bytes());
             }
-            // ⑥ 尾段:count 0、double 0.0、int 0、String cb=0、int 0、
-            //    块 int 1/int 2/double 0.0/short 0/short -1。
+            // ⑥ 公共尾段和 v3/v4/v5/v6 的附加字段。
             b.extend(0_i32.to_le_bytes());
             b.extend(0.0_f64.to_le_bytes());
             b.extend(0_i32.to_le_bytes());
-            b.extend(0_u32.to_le_bytes()); // String cb=0(空 BSTR)
-            b.extend(0_i32.to_le_bytes());
+            b.extend(0.0_f64.to_le_bytes());
             b.extend(1_i32.to_le_bytes());
-            b.extend(2_i32.to_le_bytes());
-            b.extend(0.0_f64.to_le_bytes());
+            b.extend(string_bytes(""));
+            b.extend(0_i16.to_le_bytes());
+            b.extend(0_i32.to_le_bytes());
             b.extend(0_i16.to_le_bytes());
             b.extend((-1_i16).to_le_bytes());
             b
@@ -2534,7 +2923,7 @@ mod tail_continuation {
             let mut table = RefTable10_1::new();
             let body = read_bolp_body_10_1(&mut reader, 1024, &mut table, 69).unwrap();
             assert_eq!(body.key, 69);
-            assert_eq!(body.version, 0);
+            assert_eq!(body.version, 6);
             assert_eq!(body.shorts, [0, 0, 0]);
             assert_eq!(body.ints, [0, 3, 1]);
             assert_eq!(body.stop, None);
@@ -2566,16 +2955,81 @@ mod tail_continuation {
             }
             assert_eq!(body.tail.count, 0);
             assert!(body.tail.doubles.is_empty());
-            assert_eq!(body.tail.string, "");
-            assert_eq!(body.tail.block_int_a, 1);
-            assert_eq!(body.tail.block_int_b, 2);
-            assert_eq!(body.tail.block_short_b, -1);
+            assert_eq!(body.tail.double_24, Some(0.0));
+            assert_eq!(body.tail.v4_fields, Some((1, String::new(), 0)));
+            assert_eq!(body.tail.v5_fields, Some((0, 0)));
+            assert_eq!(body.tail.short_5a, Some(-1));
             // 哨兵未消费:BOLP 体完整结束。
             assert_eq!(reader.remaining(), 20);
             // 键已登记(登记先于持久化)。
             assert!(table.contains(70));
             assert!(table.contains(71));
             assert!(table.contains(72));
+        }
+
+        #[test]
+        fn bolp_tail_follows_native_version_gates() {
+            let sample = bolp_body_sample();
+            for version in [-1_i16, 0, 1, 2, 3, 4, 5, 6] {
+                let mut bytes = sample[..sample.len() - 44].to_vec();
+                bytes[..2].copy_from_slice(&version.to_le_bytes());
+                bytes.extend(2_i32.to_le_bytes());
+                bytes.extend(1.5_f64.to_le_bytes());
+                bytes.extend((-2.5_f64).to_le_bytes());
+                bytes.extend(8.0_f64.to_le_bytes());
+                bytes.extend(9_i32.to_le_bytes());
+                if version <= 1 {
+                    bytes.extend(string_bytes("旧"));
+                    bytes.extend((-10_i32).to_le_bytes());
+                }
+                if version >= 3 {
+                    bytes.extend(11.5_f64.to_le_bytes());
+                }
+                if version >= 4 {
+                    bytes.extend(12_i32.to_le_bytes());
+                    bytes.extend(string_bytes("标注"));
+                    bytes.extend((-13_i16).to_le_bytes());
+                }
+                if version >= 5 {
+                    bytes.extend(14_i32.to_le_bytes());
+                    bytes.extend((-15_i16).to_le_bytes());
+                }
+                if version >= 6 {
+                    bytes.extend((-16_i16).to_le_bytes());
+                }
+
+                let end = bytes.len();
+                bytes.push(0xa5);
+                let mut reader = Reader::new(&bytes);
+                let mut refs = RefTable10_1::new();
+                let body = read_bolp_body_10_1(&mut reader, 1024, &mut refs, 69).unwrap();
+                assert_eq!(body.version as i16, version);
+                assert_eq!(body.tail.doubles, [1.5, -2.5]);
+                assert_eq!((body.tail.double_44, body.tail.int_70), (8.0, 9));
+                assert_eq!(
+                    body.tail.legacy_fields,
+                    (version <= 1).then(|| ("旧".into(), -10))
+                );
+                assert_eq!(body.tail.double_24, (version >= 3).then_some(11.5));
+                assert_eq!(
+                    body.tail.v4_fields,
+                    (version >= 4).then(|| (12, "标注".into(), -13))
+                );
+                assert_eq!(body.tail.v5_fields, (version >= 5).then_some((14, -15)));
+                assert_eq!(body.tail.short_5a, (version >= 6).then_some(-16));
+                assert_eq!(reader.position(), end);
+                for cut in sample.len() - 44..end {
+                    let mut reader = Reader::new(&bytes[..cut]);
+                    let mut refs = RefTable10_1::new();
+                    assert!(read_bolp_body_10_1(&mut reader, 1024, &mut refs, 69).is_err());
+                    assert_eq!(reader.position(), 0);
+                    assert!(refs.is_empty());
+                }
+            }
+            let invalid = 7_i16.to_le_bytes();
+            let mut reader = Reader::new(&invalid);
+            assert!(read_bolp_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 69).is_err());
+            assert_eq!(reader.position(), 0);
         }
 
         #[test]
@@ -2658,8 +3112,19 @@ mod tail_continuation {
             assert_eq!(body.version, 1);
             assert_eq!(body.string, "");
             assert_eq!(body.short, -1);
-            assert_eq!(body.guid_block, [0u8; 16]);
+            assert!(matches!(
+                body.engine,
+                mxd2qgz::layers::annotate_props::ExpressionEngineSlot10_1::Null
+            ));
             assert_eq!(reader.remaining(), 0);
+
+            b[..2].copy_from_slice(&2_u16.to_le_bytes());
+            let mut reader = Reader::new(&b);
+            assert!(
+                read_hot_link_expression_props_body_10_1(&mut reader, 1024, &mut table, 85)
+                    .is_err()
+            );
+            assert_eq!(reader.position(), 0);
         }
 
         #[test]
@@ -2668,6 +3133,7 @@ mod tail_continuation {
             let mut a = 1_i16.to_le_bytes().to_vec();
             a.push(1);
             a.extend_from_slice(&LABEL_ENGINE_PROPS_CLASS_ID);
+            a.extend(42_i32.to_le_bytes());
             let mut reader = Reader::new(&a);
             let _table = RefTable10_1::new();
             let body = read_uid_body_10_1(&mut reader, 82).unwrap();
@@ -2675,16 +3141,49 @@ mod tail_continuation {
             assert_eq!(body.version, 1);
             assert_eq!(body.flag, 1);
             assert_eq!(body.guid, LABEL_ENGINE_PROPS_CLASS_ID);
+            assert_eq!(body.value_18, 42);
             assert_eq!(reader.remaining(), 0);
             // 形态 B:ver 2、flag 0、零 GUID(样本键 82 的零值实例)。
             let mut zero = 2_i16.to_le_bytes().to_vec();
             zero.push(0);
             zero.extend_from_slice(&[0u8; 16]);
+            zero.extend((-7_i32).to_le_bytes());
             let mut reader2 = Reader::new(&zero);
             let body2 = read_uid_body_10_1(&mut reader2, 82).unwrap();
             assert_eq!(body2.version, 2);
             assert_eq!(body2.flag, 0);
             assert_eq!(body2.guid, [0u8; 16]);
+            assert_eq!(body2.value_18, -7);
+            for cut in 0..zero.len() {
+                let mut truncated = Reader::new(&zero[..cut]);
+                assert!(read_uid_body_10_1(&mut truncated, 82).is_err());
+                assert_eq!(truncated.position(), 0);
+            }
+        }
+
+        #[test]
+        fn reference_sample_uid_ends_before_feature_layer_string() {
+            use std::io::Read;
+
+            let path =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/测试底图.mxd");
+            let mut compound = cfb::open(path).unwrap();
+            let mut maps = Vec::new();
+            compound
+                .open_stream("/Maps")
+                .unwrap()
+                .read_to_end(&mut maps)
+                .unwrap();
+            assert_eq!(&maps[0x14a9..0x14b9], &UID_CLASS_ID);
+            assert_eq!(&maps[0x14b9..0x14bd], &82_u32.to_le_bytes());
+            let mut reader = Reader::new(&maps[0x14bd..0x14da]);
+            let body = read_uid_body_10_1(&mut reader, 82).unwrap();
+            assert_eq!(body.version, 1);
+            assert_eq!(body.flag, 1);
+            assert_eq!(body.guid, LABEL_ENGINE_PROPS_CLASS_ID);
+            assert_eq!(body.value_18, 0);
+            assert_eq!(reader.position(), 0x17);
+            assert_eq!(reader.read_bytes(6).unwrap(), [2, 0, 0, 0, 0, 0]);
         }
 
         #[test]
@@ -2787,10 +3286,10 @@ mod tail_continuation {
                 other => panic!("⑱ 槽分类不符：{other:?}"),
             }
             assert!(matches!(body.envelope, EnvelopeSlot10_1::Null));
-            assert_eq!(body.double_24, Some(0.0));
+            assert_eq!(body.scale_ratio, Some(0.0));
             assert_eq!(body.int32_2c, Some(1));
             assert_eq!(body.short_46, Some(-1));
-            assert_eq!(body.int32_7c, Some(2));
+            assert_eq!(body.annotation_class_id, Some(2));
             assert_eq!(reader.remaining(), 0);
             assert!(table.contains(69));
             assert!(table.contains(70));
@@ -2855,7 +3354,7 @@ mod tail_continuation {
         }
 
         #[test]
-        fn extension_section_sample_shape_parses_without_key() {
+        fn extension_section_and_chart_symbol_leave_the_rest_of_the_tail_aligned() {
             // 样本形态扩展段(层 32):计数 1、尺寸 387(仅体)、CLSID、ETM 体
             // (ver 2、count 1、ET 条目、尾字节 0x01)。
             let mut b = successor_prefix();
@@ -2893,9 +3392,16 @@ mod tail_continuation {
             etm.push(0x01);
             assert_eq!(etm.len(), etm_body.len()); // 尺寸一致性(合成体同长)
             b.extend_from_slice(&etm);
-            // ㉕ double + ㉖ ISymbol 空标记 + ㉗ + ㉘ + ㉙ + ㉚(String cb=0!)…
-            b.extend(98.0_f64.to_le_bytes());
-            push_null_marker(&mut b);
+            // ㉖ 统计图符号之后继续读取 ㉗–㊸。
+            use mxd2qgz::objects::display_symbol::{PIE_CHART_SYMBOL_CLASS_ID, SymbolSlotFull10_1};
+            b.extend(98.0_f64.to_le_bytes()); // ㉕ double
+            push_entry_header(&mut b, &PIE_CHART_SYMBOL_CLASS_ID, 78);
+            b.extend(1_u16.to_le_bytes());
+            b.extend([0; 4 * 8 + 1 + 8 + 4 + 2]); // 饼图首段字段
+            push_null_marker(&mut b); // ILineSymbol
+            b.extend(2_u16.to_le_bytes());
+            b.extend([0; 4 + 4 + 8 + 4]); // 公共标量段和空填充数组
+            push_null_marker(&mut b); // IMarkerBackground
             b.extend((-1_i16).to_le_bytes());
             b.extend(1_i32.to_le_bytes());
             push_null_marker(&mut b); // Envelope 槽 2
@@ -2907,8 +3413,7 @@ mod tail_continuation {
             b.extend(0_i16.to_le_bytes());
             b.extend(0_i32.to_le_bytes());
             b.extend((-1_i16).to_le_bytes());
-            b.extend(0_i32.to_le_bytes()); // PreJoin 计数
-            b.extend_from_slice(&[0u8; 6]); // 保留头 6 字节
+            b.extend(0_i32.to_le_bytes()); // PreJoin 计数；后接 +0x2c0
             b.extend(0_i32.to_le_bytes());
             for _ in 0..3 {
                 b.extend(0_i16.to_le_bytes());
@@ -2948,10 +3453,15 @@ mod tail_continuation {
             let result =
                 read_feature_layer_successor_10_1(&mut reader, 34, 4096, &mut table).unwrap();
             assert_eq!(result.stop, SuccessorStop10_1::TailCompleted);
+            assert!(
+                matches!(result.symbol, Some(SymbolSlotFull10_1::ChartSymbol(body)) if body.key == 78)
+            );
+            assert!(table.contains(78));
             assert_eq!(reader.remaining(), 0);
             assert_eq!(result.extension_count, Some(1));
-            // LayerExtension10_1 当前仅 EditTemplateManager 一个变体，单变体枚举可无条件解构。
-            let LayerExtension10_1::EditTemplateManager(etm) = &result.extensions[0];
+            let LayerExtension10_1::EditTemplateManager(etm) = &result.extensions[0] else {
+                panic!("预期 EditTemplateManager");
+            };
             assert_eq!(etm.key, 0); // 扩展段无键
             assert_eq!(etm.version, 2);
             assert_eq!(etm.tail_byte, Some(1)); // 样本 0x01

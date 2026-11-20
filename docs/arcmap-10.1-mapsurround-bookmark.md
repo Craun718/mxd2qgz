@@ -12,7 +12,7 @@ MapSurround 循环计数（`/Maps:0x24f60`）与书签循环计数（`0x24f9c`�
 
 ## 方法与文件身份
 
-- REA MCP（Ghidra 12.2 提供者，用户级配置 JDK 25，本轮未发生 JAVA_HOME
+- Ghidra 桥接工具 MCP（Ghidra 12.2 提供者，用户级配置 JDK 25，本轮未发生 JAVA_HOME
   错误）。共享服务器与其他 agent 并发使用，多次出现打开目标被切走的情况，
   均以「open + 操作同批」重试恢复；结束已调用 `close_binary`。
 - 本轮从 `/home/gxrs/下载/arcmap10.1/ar10.1/Desktop/Setup1.cab` 条目
@@ -110,8 +110,8 @@ Load `FUN_794413d0` 字段序（汇编复核 `0x7944147a`/`0x794414b5`）：
 | 1 | int16 版本 | 无上限拒绝（原生） | 门为有符号 `≥2`/`≥3`；负值位模式原生通过 |
 | 2 | String（名称 → this−0xa0） | 恒有 | AfCore String::Read |
 | 3 | LoadObject（IMap `{E6BDAA75-…}`） | 恒有 | 关联地图；真实流中为对 Map 的键回引头（20 字节，无体）；空标记亦合法 |
-| 4 | int16（this−0x8c） | 版本 ≥2 | 原样保留 |
-| 5 | 32 字节原始（WKSEnvelope 候选） | 版本 ≥3 | **原生读入栈后丢弃**（无存储指令）；写侧取 `this−0x84` 恒写，字段语义开放 |
+| 4 | FixedAspectRatio（int16，this−0x8c） | 版本 ≥2 | 0 为假，非零为真；保留原始位模式 |
+| 5 | WKSEnvelope（32 字节） | 版本 ≥3 | Load 读入栈后丢弃；Save 写 `this−0x84`，该包络由 FitToBounds 更新 |
 
 Save `FUN_79441510` 对称：`AfStreamGetSaveVersion(docVer, 5, DAT_79480d58)`
 → String::Write → SaveObject(IMap) → int16（**恒写**，无版本门）→
@@ -124,6 +124,36 @@ Save `FUN_79441510` 对称：`AfStreamGetSaveVersion(docVer, 5, DAT_79480d58)`
 - 共同前缀版本表 `DAT_79480d58` = `[2,2,2,2,3]`（N=5）→ 10.1（docVer=5）
   恒写**版本 3**（含第 4/5 字段）；docVer 83..10 写 2（无 32 字节段）。
 - Legend 版本表 `DAT_79480dc4` = `[3,4,4,4,4,5]`（N=6）→ 10.1 恒写 **5**。
+
+### 固定纵横比（2026-11-18）
+
+Map.dll 为 PE x86、文件版本 10.1.0.3035，SHA-256 为
+`1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8`。
+复用研究目录的 `Map/7943fd10.c`、`Map/794413d0.c`、`Map/79441510.c`、
+`Map/79441940.c`、`Map/79441970.c` 与 `Map/79441130.c`，以 `objdump -d -Mintel`
+复核以下静态地址：
+
+- 介质 `esriCarto` 10.1 类型库（SHA-256
+  `8a70f4094c85b966ce0b0129ad7fa3d9562269c73f87e4f70cbc78c75775b578`）的
+  TypeInfo 162 对应 `IBoundsProperties {7AD72C5D-EB8A-11D3-9314-00600802E603}`。
+  直接读取 MSFT 类型库的名称表和成员记录（`memoffset=0xf0d38`）确认 x86
+  `+0x0c/+0x10` 分别是 `FixedAspectRatio` 的 get/put；第三槽 `+0x14` 是
+  `FixedSize` 的 get，另外一个属性。
+- 构造器 `0x7943fd96..0x7943fdb2` 在完整对象 `+0x24` 安装
+  `IBoundsProperties` 虚表 `0x7948a49c`（RTTI 同一位移），并在
+  `0x7943fe1a` 初始化完整对象的 `+0x50` 为 0。该虚表的属性设置器
+  `0x79441970` 写 `(接口 this + 0x2c)`，即完整对象 `+0x50`。取值器
+  `0x79441940` 转发到完整对象的内部虚表 `+0x48`，基类实现
+  `0x793a1170` 取同一 short。持久化视图位于 `+0xdc`，其读写的
+  `this−0x8c` 同样落在 `+0x50`。
+- TypeInfo 178 把 `IMapSurround +0x20` 定名为 `QueryBounds`；该槽
+  `0x79441130` 从接口视图 `+0x2c` 检查同一 short。`0x794411ce..0x794411d3`
+  在非零时使用当前显示变换提供的包络路径，跳过普通边界重新计算。这是一个
+  以零/非零区分的标志，禁止只识别 `0xffff` 或把它误作 FixedSize。
+
+Rust 保留原始位模式，`fixed_aspect_ratio()` 在版本 0/1 返回 `None`，
+版本 2/3 根据已存值取布尔值；此接口仅报告持久化属性，不重做 ArcMap 布局。
+合成测试覆盖字段缺省、0 与非零。本轮未运行 ArcMap 或 QGIS。
 
 ## 四、AOIBookmark（空间书签，体完全闭合；证据：确定的）
 
@@ -172,7 +202,7 @@ Load `FUN_793da250` 字段序（汇编逐门复核）：
 | 8 | int32 计数 + 循环 LoadObject（ILegendItem `{52AA5BC0-…}`） | 恒有 | 每项经集合接口 `+0xa4` 入集 |
 | 9 | int16（−0xe8） | 版本 ≥3 | `0x794414e8` 同型门 `0x793da4e8` |
 | 10 | int16（−0xe6） | 版本 ≥4 | `0x793da51b` |
-| 11 | int16 ×3 + double（−0x9c..−0x94） | 版本 ≥5 | `0x793da545`；<5 原生写默认（含 4.5）不读流 |
+| 11 | int16 ×3 + double（−0x9c..−0x94） | 版本 ≥5 | `0x793da545`；<5 原生写默认（含 4.0）不读流 |
 
 Save `FUN_793da650` 对称（含恒写 `0xFFFF` short、int32 计数 + 循环
 SaveObject 条目、恒写 −0xe8、docVersion≠0 写 −0xe6、docVersion≥5 写尾组；
@@ -205,8 +235,7 @@ Load ver=5 读全部尾段，读写一致（ver/docVersion 桥接经版本表闭
 3. Scalebar/ScaleText/MarkerNorthArrow/MapTitle 及四个 Scalebar 子类的
    尾段未逐类反编译（共同前缀已由调用者集合证实为其 Load 首段）；本轮
    仅列清单。
-4. 共同前缀第 5 段 32 字节读入即丢（无存储）与写侧恒写的语义、第 4 段
-   short、Legend 各 short/int32 的业务语义均未定性。
+4. 本轮未定性的共同前缀字段已由上节与[拟合包络复核](mxd-map-tail-cross-stream-20261118.md#书签与装饰物)定名；Legend 自身标量需按类体核对。
 5. FeatureBookmark 名称对象（IName）的实现类分布未观察；其 `+0x14`
    直调与接线（`FUN_793acdc0`）的语义未展开。
 6. 共同前缀原生无版本上限、Legend 原生接受负版本（有符号 JLE）：读取器
@@ -226,3 +255,30 @@ HorizontalLegendItem 体（`legend_format` 读取器，新增
 `LegendItemBodyIncomplete` 停止变体透传嵌套停止）。样本两循环计数均为 0，
 样本层面仍无字节佐证；开放项 2/3/5 状态不变（开放项 5 的 IName 槽已列入
 TODO 体未闭合类族清单）。模块测试现为 22 项（接线新增 2 项）。
+
+## Legend 主体 v0/v1 原生读取
+
+2026-11-19 核对研究目录中 Map.dll 10.1.0.3035（PE32，SHA-256
+`1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8`）。
+按原址映射 Legend Load `0x793da250`、MapSurround 共同前缀
+`0x794413d0`、子对象指针清理助手，以及 AfCore 10.1 的
+`String::Read` 和 `AfStreamRead`，在 QEMU i386 中运行。IStream、
+LoadObject、内存分配、图例集合和地图关联虚表由测试提供，状态守卫
+`0x793d1470 / 0x793d14e0` 及读取完成后的布局更新 `0x793d3a70`
+以不读流的替身返回。这覆盖持久化字段的消费和条目派发，
+图例布局刷新未纳入试验。
+
+构造两个主体，均含 MapSurround v3（名称、空 IMap、FixedAspectRatio、
+32 字节包络）、空 ILegendFormat、标题 `图例`、四个可区分的 short、
+计数 1 和一个 ILegendItem 回引。v1 在标题后写入 `-9.5` 和
+`123.25`，原生从 `0x793da38b`、`0x793da3a7` 读取到同一临时位置。
+共同前缀和图例在两个版本中都调用设定关联地图、清空条目和追加一个
+条目的虚表，各消费 120、136 字节。哨兵仍在对象结束位置，
+v5 才写入流的尾字段由原生在这两个版本中设为 `0 / 0xffff / 0xffff / 4.0`。
+
+Rust 使用相同对象体与已登记的回引键，复核标题、两个 double 的版本门、
+四个 short、回引起点以及结尾。两个主体共 256 个截断前缀均报错，
+游标与键表保持不动。测试文件在忽略目录 `temp/mxd-legend-v0/`，
+两条带长度记录的原始输出 SHA-256 为
+`fd29a7fce5772897e7058e3a9e50810f8ad2aff33cae844d1d5d9e80e66649b9`。
+尚未找到真实旧 MXD 的 Legend 主体 v0/v1，也未进行 ArcMap/QGIS 人工验收。

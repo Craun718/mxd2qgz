@@ -22,7 +22,7 @@ maps-analysis.md）。本文只记录静态反编译观察，未运行 ArcMap，
 
 ## 对象头加载分支 0x7ffcff70（2026-11-13）
 
-再次核对五个文件 SHA-256 均与上表一致。本轮 REA 6.9.0 CLI（npm 缓存
+再次核对五个文件 SHA-256 均与上表一致。本轮 Ghidra 桥接工具 6.9.0 CLI（npm 缓存
 `9b9809298fe40d2c`）+ Ghidra 12.2 静态反编译；MCP 服务器注册的
 `JAVA_HOME` 仍指向 JDK 21，Ghidra 12.2 拒绝启动，故本轮全部经 CLI 以
 `JAVA_HOME=/usr/lib/jvm/java-25-openjdk` 运行，目标与摘要不变。首次
@@ -189,8 +189,7 @@ maps-analysis.md）。本文只记录静态反编译观察，未运行 ArcMap，
   一致，自引用/祖先引用静态可行。
 - **键重复替换分支**：`0x7ffd0950` 存在显式替换（节点值直接覆盖，
   返回 1，函数内不释放旧对象引用）。读分支因先查表只在未命中时登记，
-  正常读不会触发替换；写入侧若对同一对象重复保存（键已存在）则会走
-  替换。旧对象引用是否在此泄漏/转移须由调用方核对——未闭合。
+  正常读不会触发替换；同一对象重复保存时走写表命中分支，见下文的调用点补查。
 - **缺失引用 vs 新对象**：查表未命中一律按新对象创建处理
   （`0x7ffd0a50` 返回 0 → `AfCreateInstance`），没有独立的「坏引用」
   错误分支；与 10.8 一致。
@@ -335,7 +334,7 @@ digest、limitations）已汇总至忽略目录
 
 研究目标：闭合读取失败（短读、未知类、Load 返回错误 HRESULT）时
 ObjectStream 与文档打开主读取器 `0x7b708d00` 的恢复/清理行为、引用表
-回滚情况、错误向上传播路径及文档打开是否整体失败。证据为 REA 6.8.0 /
+回滚情况、错误向上传播路径及文档打开是否整体失败。证据为 Ghidra 桥接工具 6.8.0 /
 Ghidra 12.2 静态反编译与指令级观察，输入文件 SHA-256 复核为
 PageLayout `ba9e71f4…8de9d69f`、SystemCore `f63cf949…3f7de3ad1a`
 （与基线一致）；地址绑定 10.1.0.3035 静态映像。引用的 Evidence 记录：
@@ -438,7 +437,7 @@ EH 处理器字节与指令级证据 `ev_6bb004f2b30f7bbd67ec77ec48e0950464f5861
 智能指针析构后透传、无登记键删除。本节新增的是其上层（PageLayout
 主读取器）对相同 HRESULT 的处理：不重试、不部分提交、整体失败。
 SystemCore 侧本轮另做了一次字节读取交叉核对（`ev_40b32b…` 返回
-0 字节，`ev_3ba37f…` 同）：该次读空是 REA 会话绑定到
+0 字节，`ev_3ba37f…` 同）：该次读空是 Ghidra 桥接工具 会话绑定到
 `/tmp/mxd-arcgis101-align2` 目录副本（SHA-256 与基线一致）导致的
 会话路由差异，不是文件缺失；SystemCore 结论仍以上节
 `temp/arcgis` 目标的证据为准。
@@ -469,7 +468,7 @@ EH 处理器调用的两个辅助函数身份与展开的动态验证；
 ## 10.1 对象键分配与回引写侧闭合（2026-11-14 第五轮）
 
 研究目标：闭合 TODO 开放的「对象键的分配规则」「回引在流中的表示」「能否从流本身区分回引与新对象」
-「循环引用编码」。证据来源分两路：AfCore.dll 经 REA 6.9.0 / Ghidra 12.2 共享会话分析（subject=
+「循环引用编码」。证据来源分两路：AfCore.dll 经 Ghidra 桥接工具 6.9.0 / Ghidra 12.2 共享会话分析（subject=
 `temp/arcgis101-bin/AfCore.dll.017F52BF_20D0_487A_A583_436DA6406CFF`，SHA-256 `031858c4…cc47c17`
 开工前与基线一致；证据 `ev_c67bc79f…`（SaveObject 伪代码）、`ev_30b78320…`（SimpleSaveObject 伪代码）、
 `ev_3ba50a88…`（SimpleSaveObject 全指令），证据包导出为
@@ -483,19 +482,11 @@ SystemCore.dll 与 ArcMap.exe 用本机 pyghidra（Ghidra 12.2 + JDK 25，复用
 
 ### AfCore 导出 SaveObject / LoadObject（证据：确定的）
 
-- `SaveObject(IUnknown*, IStream*, int)` 导出 1844 @`0x68a7b640`：薄包装，SEH 安装后调
-  `StrmUtil::SimpleSaveObject(param_1, param_2, param_3, 1)`（`ev_c67bc79f…`）。
-- `LoadObject(IUnknown**, const GUID&, IStream*, IUnknown*)` 导出 1545 @`0x68a7b6d0`：调
-  `0x68a7b490`（既有记录的「16 字节 GUID 读取+AfCreateInstance」内核辅助）后若输出非空再调
-  `0x68a7b530`（本地反编译 `/tmp/r5/af_work/f68a7b6d0.c`；后一函数语义未展开，开放）。
-- `StrmUtil::SimpleSaveObject(IUnknown* obj, IStream* stm, int fClearDirty, int writeHeader)`
-  （`0x68a7af70`，`ev_30b78320…`/`ev_3ba50a88…`）通用保存器：`obj==0` 时直接
-  `IStream::Write(stm, 16 字节零, 16)`（终止/空标记）；普通 IPersistStream 路径
-  （汇编 `0x68a7b43f..0x68a7b476`）为 `GetClassID` → **`IStream::Write(stm, &clsid, 16, 0)`**
-  （`writeHeader!=0` 时）→ **`pPersistStream->Save(stm, fClearDirty)`**（虚表 `+0x18`，
-  `stm` 原样传入）——该分支**不写键**。IPersistVariant 路径按变体类型 0xd/9 递归并以
-  0x1c 字节 VariantStream 包装分派。辅助 `0x68a7c1d0/0x7c240/0x7c0f0/0x7c160/0x7c320/0x7c390`
-  为 fastcall QI 包装，所查 IID 与分支间的槽位链未逐条闭合（开放，见文末）。
+- `SaveObject 0x68a7b640` 和 `LoadObject 0x68a7b6d0` 先对流查询 IObjectStream，命中分别调
+  `+0x40/+0x44`。未命中才走普通流：保存调 `SimpleSaveObject 0x68a7af70`，读取调
+  `0x68a7b490`（16 字节 GUID 后按需创建对象）及 `0x68a7b530`（委派对象 Load）。
+- 普通流不附加对象键，读写均优先选 IPersistVariant；版本转换递归由两个文档版本支持接口触发。
+  详细 IID、版本分支和返回状态见[后续指令复核](mxd-simple-object-dispatch-20261118.md)。
 
 ### ObjectStream 写出器（虚表 `+0x40` = `0x7ffcf7e0`）逐分支闭合（证据：确定的）
 
@@ -552,12 +543,11 @@ FDOGraphicsLayer=31、FeatureLayer=32 等）与 /Version 尾部计数 2267（见
 使祖先/自身引用天然表示为键回引；Rust 侧解析器必须维护「已见键集合」状态机。
 新对象与回引写出的 GUID 均为对象 ClassID，与请求 IID 无关（写侧取 `GetClassID`）。
 
-### SimpleSaveObject 与写出器的委派关系（开放）
+### SimpleSaveObject 与写出器的委派关系（闭合）
 
-顶层对象经 AfCore `SaveObject` 保存时键必然被写出（样本首对象 GUID 后即键 29），而
-SimpleSaveObject 的普通分支不写键——委派必经其对 ObjectStream 目标流的专用分支
-（`FUN_68a7c1d0` QI 成功后的 `0x68a7b01b..` 路径），但该路径各 QI 的 IID 与最终到达
-`+0x40` 的槽位链未逐条闭合；普通分支与 ObjectStream 场景的互斥关系属静态推断。
+由外层 `SaveObject` 对输入流查询 IObjectStream，命中才调用 `+0x40` 写共享对象键；
+`SimpleSaveObject` 是未命中时的回退，内部 `0x68a7c1d0` 查询的是 IDocumentVersion。
+两条路径的分界与错误返回见[读写委派记录](mxd-simple-object-dispatch-20261118.md)。
 
 ### /Maps 尾部 4 字节（指令级闭合；对既有结论的精化）
 
@@ -574,12 +564,55 @@ SystemCore 的 `+0x54` 槽（`0x7ffd0550`）是 EnsureCapacity：**恒返回 0�
 
 ## 未解决事项（第五轮新增）
 
-- SimpleSaveObject 对 ObjectStream 目标流的委派链：`FUN_68a7c1d0` 等 6 个 fastcall QI 包装
-  所查 IID、ObjectStream 分支（`0x68a7b01b..`）各槽位语义、到 `+0x40` 的确切到达路径。
 - `+0x2c` 键计数器的构造初始化已于 2026-11-16 闭合为 0，依据与接口位移见上文；不再列作开放缺口。
 - `+0x190` 处保存侧流对象的类身份与其 `+0x54` 槽在运行时的实际行为（栈残留 -1 的来源）。
-- `LoadObject` 导出的第二辅助 `0x68a7b530` 语义；`FUN_7ffd0850` 的表指针来源寄存器（ESI）
+- `FUN_7ffd0850` 的表指针来源寄存器（ESI）
   在写者内的设置指令未逐条核对（伪代码层级）。
 - 写表按对象指针哈希：同一对象跨 SetStream 后保存必然命中（键回引），跨文档不适用；
-  替换分支（`FUN_7ffdab10` 返回 1）在写侧的触发场景未核。
+  替换分支（`FUN_7ffdab10` 返回 1）在写侧的触发场景见下文的调用点补查。
 - 全部结论为静态观察；ArcMap 10.1 与 QGIS 的人工打开与目视核对均未进行，不声称已验证。
+
+## 重复键与替换调用点补查
+
+复用 x86 SystemCore.dll `10.1.0.3035` 的源码导出，以 objdump 复核调用点，SHA-256 `f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a`。
+
+- 读侧 `0x7ffd0063` 先以磁盘键查询 `ObjectStream+0x20`。命中只对原对象调用 QI，然后退出当前条目的读取。只有未命中且创建成功才会到 `0x7ffd0236 → 0x7ffd0950`。重复写下同一个磁盘键会触发回引，无额外对象体；更换流内 CLSID 也不改变先按键查表的顺序。
+- 写侧 `0x7ffcfd50` 取 `ObjectStream+0x14`，`0x7ffcfd56` 按对象指针查表。命中后直接写原键。未命中才由 `0x7ffcfdf7` 调用 `0x7ffdab10` 并写入新分配的键。重复保存同一对象走回引分支。
+- `0x7ffdab10` 的另一处直接调用在 `0x7ffda92e`，它所属的虚表 `0x800725e4` 由 RTTI `Set`（描述符 `0x800a6af0`）标识。该入口以同一非空指针同时作键和值，只有插入新项才 AddRef。向该集合重复添加同一指针可以到达表内的覆盖分支，操作的是 Set 自己的表。
+
+上述静态结论针对已确认的同步、无重入控制流。构造的重复 Hyperlink 键用于验证 Rust 的回引路径。[Hyperlink 宿主复核](arcmap-10.1-hyperlink.md#空标记与回引的宿主复核)
+
+### 重复键替换的原生指令验证
+
+后续在 QEMU i386 中按 PE 原始地址布置 SystemCore.dll 10.1.0.3035 的
+`0x7ffd0950`、`0x7ffdab10`、`0x7ffcff70`、查表函数
+`0x7ffd0a50`、Set 插入入口 `0x7ffda910` 及它们运行所需的指令和常量。
+流读取使用同版 AfCore.dll `AfStreamRead 0x68a84830`，其 SHA-256 为
+`031858c414c0105b3b978c754f3d0f31ba1d98f15d44ff15b1589c9adcc47c17`。
+程序按 IObjectStream2 接口指针的 `+0x14` 和 `+0x20` 初始化写表及读表，
+并提供一个桶、可追踪的节点分配、内存 IStream 和测试 IUnknown。
+
+| 执行入口 | 输入和观察 |
+| --- | --- |
+| 读表 `0x7ffd0950` | 先登记两个落在同一桶的不同键，对非首节点键 7 重复插入另一对象。返回 1，原节点地址、链和条目数不变，无新分配，无 AddRef 或 Release。 |
+| 读对象 `0x7ffcff70` | 替换之前，多次送入带键 7 的 20 字节对象头，其中一次更换了类标识。每次均只消费 20 字节并查询原对象。直接调用读表插入器替换后，同一入口查询新对象，仍只消费 20 字节。 |
+| 写表 `0x7ffdab10` | 两个不同对象指针同桶，重复登记其中一个指针，将键值由 13 改为 37。返回 1，哈希与条目数不变，外层下一键仍为 41，无新分配或接口生命周期调用。 |
+| Set `0x7ffda910` | 同一指针添加两次均返回成功，其独立表只分配一个节点，AddRef 仅调用一次。 |
+
+私有表替换由测试驱动直接调用两个插入器触发。正常的原生读对象入口
+已验证按键先查表，重复磁盘键仍走回引。写对象入口的先查表规则来自上节
+的静态指令顺序。实验未涉及 ArcMap 打开或保存 MXD，也未覆盖并发或重入。
+
+## AfCore 反编译产物（2026-11-17）
+
+本轮用 Ghidra 桥接工具 6.9.0 CLI `decompile-all`（Ghidra 12.2）导出上述 AfCore.dll
+`031858c4…cc47c17` 的全部已恢复函数伪代码。Ghidra 桥接工具 选择 7851 项；7119 个本地
+函数写成函数级 C 伪代码，731 个外部导入无函数体并标记为 `external`，唯一
+失败项是 `0x68af2130`（Ghidra 反编译响应超过 50 MiB 负载上限）。仓库内完整
+产物为 `temp/rea-decompile-20261117/AfCore/`，另已复制到本机研究目录。
+产物索引记录输入 SHA-256、
+分析配置摘要、函数地址、函数体范围、输出 SHA-256 和逐项限制：
+`decompile-index.json`；逐次尝试记录在 `decompile-journal.jsonl`；副本
+README 在 `temp/rea-decompile-20261117/README.md`。目录中的 `.c` 是
+Ghidra 伪代码，不是原始源码；导出不改变上述静态结论的证据范围，也没有
+运行 ArcMap 或做人工目视验收。
