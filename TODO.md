@@ -115,6 +115,9 @@
 
 - [x] 2026-11-18 介质续查：接入 UniqueValueRenderer、CoordinateFrameTransformation、TransparencyDisplayFilter 和 ParagraphTextElement；纠正四类色带名称的 AfCore BSTR 长度单位。66 份 10.1 安装介质 MXD/MXT 均读完了布局元素列表，见[原生调用与实档复核](docs/mxd-us-media-renderer-paragraph-20261118.md)。
 
+- [x] 接入 FeatureLayer `IFeatureRenderer` 槽的 ClassBreaksRenderer v1–v8 对象体，覆盖断点数组、版本门、四类图例项、NumberFormat、DataExclusion、RotationRenderer、SizeRenderer、ColorRamp、最终 Symbol 及嵌套停止点，见[原生布局](docs/mxd-10.1-class-breaks-renderer.md)。
+- [x] 2026-11-21 ClassBreaksRenderer 自动验证：`cargo fmt --check`、`cargo test` 和参考样本 `parse` 通过；参考工程结束位置不变。尚未进行 ArcMap/QGIS 人工目视验收。
+
 - [x] 2026-11-18 Basemap 续查：读通空图层列表的内嵌 Map、正式子图层回引、空扩展尾部和已确认类型的逐层遮罩。10.1 候选工程中新有 10 份到达布局，9 份读完元素列表，见[原生复核与介质统计](docs/mxd-basemap-continuation-20261118.md)。
 
 - [x] 2026-11-18 布局续查：读通 Graticule、DMSGridLabel、SimpleMapGridBorder 和 LocatorRectangle；接通 SimpleFillSymbol 的多图层线轮廓。10.1 介质中进入页面元素集合的 48 份均读完集合，见[网格与定位框复核](docs/mxd-page-layout-grid-20261118.md)。
@@ -316,6 +319,49 @@
   - [x] 定性 Map 坐标变换条目的方向字段及 v12/v13 的缺省规则。[方向取证](docs/mxd-terra-chain-map.md#map-变换条目的存盘方向)
   - [ ] 定位额外组件提供的 Map 坐标变换持久化类。GEOCONTransformation 与 NADCON5Transformation 在 10.1 Desktop 介质中仅见注册声明。[实现清点](docs/mxd-terra-host-geo.md#101-安装介质的接口实现清点)
   - [ ] 补齐地图级标注属性后尚未支持的逐图层遮罩分支。剩余未确认图层类的接口分派及集合内尚不能读取的新对象体。
+  - [x] 读取 NALayer 中定义的嵌套对象并登记其键，以解析 SanFrancisco SDK 工程的后续回引。[实档停点与原生证据](docs/mxd-luna-deep-layer-masking-20261118.md#sanfrancisco-组图层的跨图层-uid-回引)
+  - [x] 读取 SanFrancisco 底图正式子层集合中新建的 GroupLayer（键 5148）。
+  - [x] 核对 BasemapLayer 遮罩遍历时是否枚举正式子层，解决 SanFrancisco 键 5148 的遮罩错位。
+  - [x] 接入 Map v38 与 v44 的 ITimeValue TimeInstant 实现，读完 SanFrancisco 的 Map 尾段。
+  - [x] 读取 NetworkLayer 前缀及 NetworkDatasetName 对象槽。
+  - [x] 读取 NetworkLayer 的空间参考、显示属性和渲染器计数。
+  - [x] 读取 NetworkLayer 渲染器循环项及 NetworkDirtyAreaRenderer 对象体。
+  - [x] 读取 SimpleNetworkRenderer 的共用体、来源列表和图例。
+  - [x] 读取 NetworkTrafficRenderer 的分级值和 v2 尾段。
+  - [x] 读取 NetworkLayer 网络名称之后的对象槽和尾段。
+  - [x] 接入 NALayer 的 NAContext、NetworkAnalysisWorkspace 三字符串和 IPropertySet 前缀，两份 SanFrancisco 实档的体停点由 `0x370` 推进到 `0x512`。[上下文与工作空间前缀](docs/mxd-luna-deep-layer-masking-20261118.md#nalayer-的上下文与工作空间前缀)
+  - [x] 读取 NARouteSolver 的层级列表与属性集。[层级与属性取证](docs/mxd-luna-deep-layer-masking-20261118.md#naroutesolver-的层级列表与属性集)
+  - [x] 读取 NARouteSolver 的版本尾段及空参数数组。[版本尾段取证](docs/mxd-luna-deep-layer-masking-20261118.md#naroutesolver-的版本尾段)
+  - [x] 读取 NAContext 求解器后的空槽、回引及紧随的属性集。[上下文对象槽取证](docs/mxd-luna-deep-layer-masking-20261118.md#nacontext-求解器后的对象槽)
+  - [x] 读取 NAContext 求解器后的 NATraversalResult 对象体及已支持的子槽。
+  - [x] 读取 NATraversalResult 中新建的来源对象。
+  - [x] 读取 NALocator 的版本、固定字段、空空间参考槽和代理计数。[定位器取证](docs/mxd-luna-deep-layer-masking-20261118.md#nalocator-的代理记录前缀)
+  - [x] 读取 NALocatorFeatureAgent 及 NALocator 代理循环与版本尾字段。[代理取证](docs/mxd-luna-deep-layer-masking-20261118.md#nalocator-的要素代理与版本尾段)
+  - [x] 读取 NALocatorLocationFieldsAgent 的版本化位置字段。
+  - [x] 读取 NALocator ExtraSafe 槽内的已支持空间参考对象。
+  - [x] 读取 NAContext 中 NamedSet 的集合头和 NAClass 条目。[命名集合取证](docs/mxd-luna-deep-layer-masking-20261118.md#nacontext-的-namedset-集合)
+  - [x] 读取 NAContext 第二个 NamedSet 的方向代理条目。[方向代理取证](docs/mxd-luna-deep-layer-masking-20261118.md#第二个-namedset-的方向代理)
+  - [x] 接入 NALayer 首个普通 ILayer 子图层循环的计数和 FeatureLayer 分派。[子图层循环取证](docs/mxd-luna-deep-layer-masking-20261118.md#nalayer-的首个子图层循环)
+  - [x] 读取 NALayer 首个 FeatureLayer 内的 NAStopRenderer 对象体。[渲染器取证](docs/mxd-luna-deep-layer-masking-20261118.md#nastoprenderer-的图例与分类数组)
+  - [x] 从已完整读取的 LegendGroup 回引恢复 NAStopRenderer 分类数组长度。[回引取证](docs/mxd-luna-deep-layer-masking-20261118.md#nastoprenderer-的图例组回引)
+  - [x] 读取 Route NALayer 的子图层后字段及版本位集尾段。[尾段取证](docs/mxd-luna-deep-layer-masking-20261118.md#nalayer-的版本尾段)
+  - [x] 读取 NALayer 尾部 IEnvelope 槽中的新 Envelope 对象。
+  - [x] 接入 NALayer 尾部已支持的非空 LayerLib 扩展。
+  - [x] 接入普通 LoadObject 中可完整读取的 NALayer。
+  - [x] 组图层的有界网络子层完整读取时保留嵌套对象键。
+  - [x] 读取 NAClosestFacilitySolver 的共用字段和 v4 专有尾段。[最近设施求解器取证](docs/mxd-luna-deep-layer-masking-20261118.md#最近设施求解器)
+  - [x] 读取 NAServiceAreaSolver 的共用字段和版本尾段。[服务区求解器取证](docs/mxd-luna-deep-layer-masking-20261118.md#服务区求解器)
+  - [x] 读取 NAODCostMatrixSolver 的版本映射及专有尾段。[OD 成本矩阵取证](docs/mxd-luna-deep-layer-masking-20261118.md#od-成本矩阵求解器)
+  - [x] 读取 NAVRPSolver 的版本尾段及 ExtraSafe 方向代理。[车辆路径求解器取证](docs/mxd-luna-deep-layer-masking-20261118.md#车辆路径求解器)
+  - [x] 读取 NALocationAllocationSolver 的外层版本映射和专有尾段。[位置分配取证](docs/mxd-luna-deep-layer-masking-20261118.md#位置分配求解器)
+  - [x] 接入 NALayer 尾部的 IStandaloneTable 集合。[独立表集合取证](docs/mxd-luna-deep-layer-masking-20261118.md#nalayer-的独立表集合)
+  - [x] 读取非空 NAAttributeParameterValueArray 的逐项对象体。
+  - [x] 读取 NARouteSolver 的 ExtraSafe IStringArray 槽及对象键。[对象槽取证](docs/mxd-luna-deep-layer-masking-20261118.md#naroutesolver-的-extrasafe-字符串数组)
+  - [x] 读取 NARouteSolver 两个内联 StrArray 集合及其存在条件。[集合取证](docs/mxd-luna-deep-layer-masking-20261118.md#naroutesolver-的内联字符串集合)
+  - [x] 读取 NARouteSolver 的版本、属性名与集合标志。[求解器取证](docs/mxd-luna-deep-layer-masking-20261118.md#naroutesolver-的版本与属性名前缀)
+  - [x] 读取网络分析工作空间的命名项、已确认 NAClass 记录边界及定义体。[原生取证](docs/mxd-luna-deep-layer-masking-20261118.md#网络分析工作空间命名项与-naclass)
+  - [x] 接入 NALayer 首个 IName 槽的 NetworkDatasetName 及两个名称子槽。[名称体取证](docs/mxd-luna-deep-layer-masking-20261118.md#nalayer-首个-iname-槽)
+  - [x] 接入有界 NALayer 的版本、名称和标量前缀。[原生读侧取证](docs/mxd-luna-deep-layer-masking-20261118.md#nalayer-的有界对象体前缀)
   - [x] 确认 NALayer 不消费逐图层遮罩，推进两份 SanFrancisco SDK 工程的停点。[接口分派取证](docs/mxd-luna-deep-layer-masking-20261118.md#nalayer-的接口分派)
   - [x] 保留逐图层遮罩循环首个失败原因及可识别的图层身份。[停点与回退取证](docs/mxd-luna-deep-layer-masking-20261118.md#grouplayer-子层遍历)
   - [x] 确认 WMSGroupLayer 和 WMSMapLayer 不消费逐图层遮罩，接入有界层和回引。[接口分派取证](docs/mxd-luna-deep-layer-masking-20261118.md#wms-子图层)
@@ -438,6 +484,8 @@
       - [x] 闭合 IDatasetName 槽其余实现类（GdbCore 范围）：MemoryRelationshipClassName `{6DBA211B}`/QueryTableName `{793873DE}`（版本门无符号，0 被原生拒绝）/RelQueryTableName `{DAB3EE10}`/DBTableName `{4C9307B2}`（无版本字段）四类体闭合；方法学修正：RTTI BCDD 数组会产生伪 COL，候选虚表必须以 GetClassID 反编译写出 CLSID 收尾；FeatureQueryName/TableQueryName（独立确认的 IPersistStream 形态）与 ObjectClassName 及其他模块实现另列开放项，见 [研究记录](docs/arcmap-10.1-dataset-name-slots.md)。
       - [x] 接入 FeatureBookmark IName 槽的 FgdbFeatureClassName、FeatureQueryName 与 TableQueryName，见 [书签名称接线](docs/mxd-terra-round9-bookmark.md#filegdb-与查询名称的后续接线)。
       - [x] 接入 FeatureBookmark 的 AMSDatasetName，读取 ATL BSTR 与 OLE 内嵌 WorkspaceName，保留工作空间内部的 ObjectStream 共享键。[跟踪工作空间取证](docs/mxd-terra-round9-bookmark.md#trackingworkspace-的-amsdatasetname)
+      - [x] 接入 FeatureBookmark 的 ObjectClassName 与 QueryTableName，分别复用 FdbTableName 和查询名称读取器；未知查询描述停止时整书签回滚，见[书签续查](docs/mxd-terra-round9-bookmark.md#objectclassname-与-querytablename-的后续接线)。
+      - [x] 接入 FeatureBookmark 的 RelationshipClassName 与 MemoryRelationshipClassName，覆盖选择子、端点槽、四条尾串及未知嵌套停止时整书签回滚，见[书签续查](docs/mxd-terra-round9-bookmark.md#关系类名称的后续接线)。
       - [ ] 补齐 FeatureBookmark 中尚未核对的 IName 实现。原生先调用 IName::Open，再对返回对象查询 IFeatureClass。[书签续查](docs/mxd-terra-round9-bookmark.md)
       - [x] 在 FeatureBookmark 和 CustomOverlayGrid 中读取 RasterCatalogName 与 RelQueryTableName。[名称槽取证](docs/mxd-terra-round9-bookmark.md#栅格目录与关系查询名称)
       - [x] 闭合 FDOGraphicsLayer 版本 4 探测分支：三依赖降为两项并全部定位闭合（整流绝对 0 访问成立单独已足；IObjectStream QI 门控主流键读、分支 B 经返回接口读键且前后无条件 Seek 复位）；「不实现」结论维持，见 [研究记录](docs/arcmap-10.1-save-side.md)。

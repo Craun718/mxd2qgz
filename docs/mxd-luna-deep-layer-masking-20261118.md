@@ -173,3 +173,243 @@ Map 现在可越过完整读取的 GraphicsLayer3D 及其回引。构造 Map v28
 SDK .NET 的 `USA_Data_ClipTools` 在 `/Maps:0x1a68` 定义 ProcessLayer v1（键 113）。其 GroupLayer v11（键 114）有一个完整 FeatureLayer 子层（键 115）。独立进程流长 14,513 字节，尾 short 为零。Map v30 的逐层遮罩在 `0xbf3d` 消费一条属于键 113 的 v1 空记录，组本身没有独立记录。Map 对象于 `0xbf4d` 结束，随后四字节流尾值为 1。构造体覆盖非空进程流、全部截断位置及超过限额的体长。
 
 当前将 MdProcess 字节原样保留，支持 IGroupLayer 槽定义新 GroupLayer 的分支。委派槽回引、替代 IGroupLayer 类、非标准版本及进程运行时行为仍需取证。ArcMap 与 QGIS 的人工验收未执行。
+
+### SanFrancisco 组图层的跨图层 UID 回引
+
+两份 SDK 工程在 /Maps 同一偏移上复现。顶层 GroupLayer 键 4501 的体从 `0x72d5e` 开始，首个 ExtraSafe 子对象为 FeatureLayer v34、键 4502、体起点 `0x72dba`。其 UID 槽 `0x73b68` 的类和键 358 与较早的 `0x98e8` 完全一致。较早对象位于首个 NALayer 的有界体内，头之后可逐字段识别出 UID v1 的 23 字节体。跳过 NALayer 略过了该键的首次登记。较晚位置头后的 `02 00 00 00 00 00` 为 FeatureLayer `+0x28c` 的空字符串，与 `0x6f6e9940` 的读取顺序相符。此前推定的 UID v2 短体来自将回引后的字段当成对象版本。
+
+另从 10.8 Desktop 安装介质提取 SystemCore.dll 10.8.0.12790，SHA-256 `48cbd921972d12156119d524f9c3923225fd30795e33c22c65c87db3a6c89aca`。RTTI 对位 UID 的 IPersistStream 表 `0x101035fc`，GetClassID `0x100a1740`、Load `0x100a1f90`、Save `0x100a1ff0`。读取顺序仍为 2、1、16、4 字节，写出版本 1，与 10.1 原生入口相符。
+
+### NALayer 的有界对象体前缀
+
+上节 10.1 NetworkAnalyst.dll 的 RTTI 虚表 `0x7af9f48c` 将 GetClassID、Load、Save 绑定到 `0x7af210d0 / 0x7af1ffc0 / 0x7af20be0`。GetClassID 返回 `0x7af9b1d8` 的 NALayer CLSID。Load 在 `0x7af2000d..0x7af2002b` 读取 short，以有符号比较拒绝大于 3 的版本，随后在 `0x7af20031..0x7af200b8` 读取 AfCore String、三个 short 和两个 double。Rust 在已确认外层边界的图层条目中保留这些字段，剩余体仍按原边界保存。两份 SanFrancisco 工程均从键 31 读取名称 Route，前缀止于 `0x19a`，逐层遮罩仍停在组层键 4501。嵌套对象体及其共享键、ArcMap/QGIS 人工验收仍待验证。
+
+### NALayer 首个 IName 槽
+
+NALayer Load 在 `0x7af200da` 调到 `0x7af23830`，后者在 `0x7af2389f..0x7af238a8` 请求 IName `4BA33331-D55F-11D1-8882-0000F877762D`。两份实档首例均为 NetworkDatasetName，键 32。10.1.0.3035 GdbNetwork.dll（PE32，SHA-256 `36b1fcd7ea5951aea6c53e03855993a2fcbb2b78c3e8b068642a890c44a0995c`）的持久化虚表 `0x71196ca0` 由 GetClassID `0x71044240` 核对为 `8167FE6A-E992-4ECB-B6AE-E5DFE4655247`。Load `0x71044ff0` 读取有符号版本上限 1，在 `0x71045030 / 0x7104503a` 读两个字符串，随后在 `0x71045084 / 0x710450ae` 读 IDatasetName 和 IWorkspaceName 槽。两个 IID 来自 `0x71196700 / 0x71196d80`。
+
+本次复用 FeatureDatasetName 和 WorkspaceName 读取器。两个嵌套槽完整读取后才提交名称槽及其对象键。SanFrancisco 两份实档中键 31 的停止点由 `0x19a` 推进到 `0x370`。下一个对象和后续 UID 回引仍待接入，ArcMap/QGIS 人工验收未验证。
+
+### NALayer 的上下文与工作空间前缀
+
+继续沿 NetworkAnalyst.dll 10.1.0.3035 的 NALayer::Load `0x7af1ffc0` 和 Save `0x7af20be0` 对位，首个 IName 槽之后是普通 ObjectStream 对象槽，保存 `NAContext`。NAContext 的持久化接口虚表由主 QI `0x7af0f6c0` 的 IPersistStream IID `00000109-0000-0000-C000-000000000046` 分支返回对象 `+0x38`；GetClassID `0x7af0f350`、Load `0x7af12a10`、Save `0x7af132d0`。CLSID 为 `E322B95B-B689-4C57-997F-BDB221204738`，与 esri.clsid.xml 的 `NAContext` progID 一致。Load 先读有符号上限 0 的 short，再读 AfCore String 和首个工作空间对象。
+
+两份 SanFrancisco 实档在 NAContext 头 `0x370`（键 35）、版本 0 和名称 `Route` 之后，均出现 NetworkAnalysisWorkspace 对象头 `0x396`（键 36）。NetworkAnalyst.dll 的类 QI `0x7af7d040`、IPersistStream 虚表 `0x7afa35a0` 将 GetClassID/Load/Save 定位为 `0x7af7ebe0 / 0x7af7ec40 / 0x7af7ed20`。Load 读取有符号上限 1 的 short 后，委派 GdbCoreLib.dll 10.1.0.3035（SHA-256 `10e0af85e3e3825647733f99d573c969d69ccaf47203365e51323fce07008baa`）的 `InMemoryWorkspaceBase::LoadWorkspace 0x70d31ca0`。该函数依次读取三个 AfCore String、一个 IPropertySet 对象，再读取四个字节的命名项计数。SaveWorkspace `0x70d32220` 按同一顺序写出。
+
+实档工作空间版本 1 的三个字符串从 `0x3ac` 起，分别为 `Route`、`Route:{08932E9A-AAED-4D8A-842D-2B2B0AEC6080}` 和 `{08932E9A-AAED-4D8A-842D-2B2B0AEC6080}`。IPropertySet 对象头在 `0x46c`（键 37），其 ObjectStream 体在 `0x480` 开始，版本 1、计数 2，两个条目为 `CLSID` 和 `DATABASE`。Rust 现已读取这些已确认字段并事务性登记键 35、36、37；两份实档的首个 NALayer 体停点由 `0x370` 推进到命名项计数 `0x512`。
+
+计数之后每项是 AfCore String 加一个 NAClass 对象。第一项键 `polylinebarriers` 后的 NAClass 对象头在 `0x53c`（键 38），体起点 `0x550`。NAClass::Load `0x7aeffcb0` 先调用 GdbCoreLib `InMemoryClassBase::Load 0x70d192a0`，后者读取版本、两个字符串、16 字节 GUID、对象槽、Fields/Field 槽、记录计数及记录体，再返回 NAClass 读取自身版本和后续对象槽。两份实档中的跨层 UID 键 358 位于这些 NAClass/记录嵌套体之后，当前仍由外层有界未知区保留。因此上下文与前缀已接好，但尚未取得该 UID 的首次登记；后续回引、ArcMap/QGIS 人工验收仍未验证。
+
+### 网络分析工作空间命名项与 NAClass
+
+继续使用上述 10.1.0.3035 NetworkAnalyst.dll 和 GdbCoreLib.dll。补导出的伪代码在忽略目录 `temp/network-na/`，并与原始指令核对。GdbCoreLib 的 LoadWorkspace `0x70d31ca0` 在属性集后读取计数，依次读取每项的 AfCore String 与对象槽。实档该槽出现 NAClass `CF7AF4E6-4FBA-4FB2-A417-92B074B88C90`。其 Load `0x7aeffcb0` 委派 InMemoryClassBase `0x70d192a0`，随后读取自身 short 与 NAClassDefinition 槽。后者的 Load `0x7af022f0` 读取 BSTR、IUID、IFields、两个整数边界、两个 short 与字段类型项。
+
+InMemoryClassBase 按已解析的 Fields 确定记录布局，`0x70d20220` 按 OID、可选带长度几何及其余字段的类型标签消费字节。当前保留已识别的类和字段定义，以及原始记录计数。记录值用于确定边界，尚未建模；未知标签或未展开的字段对象会停读，避免猜测长度。构造测试验证非空命名项和 UID 登记，并逐字节截断检查回退。
+
+两份 SanFrancisco SDK 工程的首个 NALayer 从 `0x512` 推进到 `0x73d9`，跨过工作空间命名项和后续 IName 槽。该处下一个对象是 NARouteSolver（键 246）。UID 键 358 的首次定义仍未读到，逐层遮罩停在 GroupLayer 键 4501。ArcMap/QGIS 人工验收仍未验证。
+
+### NARouteSolver 的版本与属性名前缀
+
+10.1.0.3035 NetworkAnalystSolvers.dll（PE32，SHA-256 `a88f590573b8115a05921d624258214f9ea73baa7eaa720d182b7b5c2798234c`）的 NARouteSolver 类标识是 `1A8AA208-3D4A-420F-B82C-F58194A72CB0`。主 QI `0x7b0fb850` 的基类入口 `0x7b122b10` 在 `0x7b122c39..0x7b122d13` 对 IPersistStream 返回对象 `+0x2c`。RTTI 对应虚表 `0x7b202cec`，Load 为 `0x7b0fcdf0`。补导出伪代码并以 objdump 核对，Load 先读有符号上限 3 的 short，再调用 `0x7b12ba00` 读取 BSTR 属性名及一个 short。这个 short 非零时额外读取一个集合，随后进入共用的下一集合。
+
+NALayer 已沿 NAContext 的求解器槽读出两份 SanFrancisco SDK 工程的 NARouteSolver v3、属性名 TravelTime 和标志 `0xffff`，首个 NALayer 停点由 `0x73d9` 推进到 `0x740b`。集合、后续求解器字段及 UID 键 358 的首次定义仍待读取。ArcMap/QGIS 人工验收仍未验证。
+
+### NARouteSolver 的内联字符串集合
+
+同版 NetworkAnalystSolvers.dll 的求解器共用读取器 `0x7b12ba00` 在集合标志非零时，先构造并读取额外集合，随后无条件读取第二个集合。两次均经 `0x7b138cd0` 创建对象，其中 `0x7b138cf6..0x7b138cfb` 将 `0x7b1fd854` 的 CLSID 传给 AfCreateInstance。其值为 SystemCore StrArray `A7F92065-36CE-47B6-A463-4763DA947CC2`。两处均直接调用新对象的持久化 Load，因此流内只有对象体，复用 StrArray 对象体读取器。
+
+两份 SanFrancisco SDK 工程的首个求解器均从 `0x740b` 读过空的额外集合和含五个属性名的第二个集合，到达 `0x74c7` 的 ExtraSafe 槽。构造测试覆盖标志两种形态和逐字节截断。后面的 ExtraSafe 槽、剩余求解器字段和目标软件人工验收仍待验证。
+
+### NARouteSolver 的 ExtraSafe 字符串数组
+
+同版 NetworkAnalystSolvers.dll 的 `0x7b12ba00` 在两处内联集合之后调用 ExtraSafeReadObject，`0x7b12bbc4` 传入 `0x7b1fd834` 的 IStringArray IID `206216C9-7253-4A4D-92DD-60329FD9D792`。两份 SanFrancisco SDK 工程在 `0x74c7` 的该槽均给出 A=80、B=0，内含 StrArray v1，键 247，值为 Oneway 和 RestrictedTurns。
+
+读取器复用有键的 StrArray 槽，以 A 确认写出体范围，或在非零 B 时使用原生同步边界。只有解析结果与声明边界一致时才提交游标和对象键。构造测试覆盖新对象、B 同步回引、所有截断和边界过长。实档槽末端为 `0x751f`。后续求解器字段、UID 首次定义和人工验收仍待验证。
+
+### NARouteSolver 的层级列表与属性集
+
+同版 NetworkAnalystSolvers.dll 的共用读取器 `0x7b12ba00` 在 ExtraSafe 槽后读取 short、LONG、BSTR 和声明计数。原始指令 `0x7b12bccc`、`0x7b12bd9d` 分别核对两个列表计数，`0x7b12bd57`、`0x7b12bdf2` 核对各列表从 1 开始的连续索引。每项为索引与一个四字节值，最后一项也消费该值。随后 `0x7b12be36` 用 `0x7b200d08` 的 IID 请求 IPropertySet。
+
+两份 SanFrancisco SDK 工程在 `0x751f` 读到属性名 HierarchyMultiNet 和两份三项列表，再读完键 248 的 PropertySet，到达 `0x76d1`。构造数据验证重复计数、索引和截断回退。剩余版本字段、后续对象键及 ArcMap/QGIS 人工验收仍待验证。
+
+### NARouteSolver 的版本尾段
+
+NetworkAnalystSolvers.dll 10.1.0.3035 的共用读取器 `0x7b12ba00` 在属性集后读取 short，v1 起再读一个 short，v2 起读取参数数组槽，v3 再读 double 和 LONG。外层读取器 `0x7b0fcdf0` 在版本非零时另外读取 double 与 short。反编译记录见 `temp/network-na/solver-7b12ba00.c` 与 `temp/network-na/solver-7b0fcdf0.c`。
+
+同版注册表给出参数数组 CLSID `61939E6B-8011-40C5-B672-73EA1E026FEC`。持久化表 `0x7b1fe700` 的 Load `0x7b09f110` 读取 short 版本及 LONG 计数，计数为正进入逐项读取。两份 SanFrancisco SDK 工程均从 `0x76d1` 读取键 249 的空数组，经 v3 字段到求解器末端 `0x7705`。构造测试覆盖 v0 至 v3、逐字节截断和非空数组回退。非空数组、后续 NAContext 槽和 ArcMap/QGIS 人工验收待验证。
+
+### NAContext 求解器后的对象槽
+
+NetworkAnalyst.dll 10.1.0.3035（SHA-256 `8c4ebaee71aad63c25616aa806674018479829d97bc01c7ed3b8845813698532`）的 NAContext::Load `0x7af12a10` 在求解器之后连续调用两次 LoadObject，请求 IID 常量分别位于 `0x7af9e7bc` 和 `0x7af9e71c`。DLL 的 .rdata 显示后者为 IPropertySet（`F0BA6ABC-8E9F-11D0-B4AB-0000F8037368`）。对应 Save `0x7af132d0` 的两个槽依次取自对象偏移 `+0x14`（特定分支写空）和 `+0x24`。
+
+两份 SanFrancisco SDK 工程均从 `0x7705` 读过 16 字节空槽，再从 `0x7715` 读过键 250 的空 PropertySet，停在 `0x772f`。该处新键 251 的 CLSID `4319ADE1-D6E5-4818-8380-8EE389D148EA` 在 10.1 的 esri.clsid.xml 注册为 NALocator。首槽中新对象的持久化体、NALocator 及后续槽仍待读取。构造测试验证属性集截断时保留已确认前缀并回滚新键。ArcMap/QGIS 人工验收未验证。
+
+### NALocator 的代理记录前缀
+
+同版 NetworkAnalyst.dll 的 GetClassID `0x7af31e50` 读取 CLSID 常量 `0x7af9b1f8`，通过调整 thunk `0x7af365c0` 与持久化虚表对位。该虚表的 Load 槽经 `0x7af365b0` 跳到 `0x7af31e90`，Save 经 `0x7af36540` 跳到 `0x7af322d0`。Ghidra 补充导出见 `temp/network-na/7af31e90.c`。Load 依次读取有符号上限 3 的 short、两个 double、LONG、short、ExtraSafe 空间参考槽（接口常量 `0x7afa0378`）与 LONG 代理计数。正数计数每项调用一次 ExtraSafeReadObject（接口常量 `0x7afa0388`）。代理循环后 v2 以上追加 double，v3 再读 short，v1 的单位换算走内存路径。
+
+两份 SanFrancisco SDK 工程从 `0x772f` 读取键 251、v3 定位器、带 16 字节空头的空间参考槽及计数 2，到达首个代理封装 `0x7777`。该封装 A=56、B=0，内层 CLSID `22B4C9AB-32FA-4686-8F5E-8A2A370B3350` 与 10.1 注册表的 NALocatorFeatureAgent 一致。构造测试覆盖逐字节截断和键回滚。新空间参考对象体、代理循环、版本尾字段及 ArcMap/QGIS 人工验收仍待验证。
+
+### NALocator 的要素代理与版本尾段
+
+同版 NetworkAnalyst.dll 的要素代理持久化虚表 `0x7afa0764` 中 GetClassID `0x7af394c0` 引用 CLSID 常量 `0x7af9b208`，Load/Save 为 `0x7af39500 / 0x7af39760`。Ghidra 补充导出核对为 short 版本（有符号上限 2）、LONG、short、LONG、AfCore BSTR，v2 再追加一个 AfCore BSTR。代理封装在声明边界内完整消费才提交键；若代理循环或随后定位器版本尾段截断，则回到第一个代理封装之前并撤销该段新键。
+
+两份 SanFrancisco SDK 工程读取了键 252 和 253 的 v2 要素代理及 v3 定位器尾段，到达 `0x781b` 的 NamedSet 对象头。定位器空间参考的新对象、其他代理类和 NAContext 后续槽仍待读取。ArcMap/QGIS 人工验收尚未进行。
+
+### NAContext 的 NamedSet 集合
+
+同版 NetworkAnalyst.dll 的 NAContext::Load `0x7af12a10` 在定位器后两次请求位于 `0x7af9e76c` 的接口。NamedSet（CLSID `F6B4FE84-7A02-4969-9E72-11B4F8377155`）的持久化虚表 `0x7afa0ce4` 将读写定位到 `0x7af43920 / 0x7af43ba0`。Ghidra 导出显示 Load 读取 short（有符号上限 1）、LONG 计数，每项依次为 AfCore String 与请求 IUnknown 的普通对象槽（IID 常量 `0x7af98bac`）。读取器复用 NAClass 分派及共享回引表，条目截断或遇到未支持的新对象时回滚整个集合。
+
+两份 SanFrancisco SDK 工程在 `0x781b` 的首个集合键 254 中读出五个 NAClass 回引，到达 `0x791b` 的第二个集合。第二个集合键 255 的首项对象键 256 注册为 NAStreetDirectionsAgent，CLSID `C21BC9A1-B784-48F1-8FE7-DF7F12F77D72`。同版 Directions.dll（SHA-256 `5b06cec21feb2bcbe72d304f214058a1ce6902abc2391116f1c696f77857945f`）在 `0x6eadc130` 保存该 CLSID，代码引用位于 `0x6ea2d4c7` 和 `0x6ead53f7`。方向代理对象体及 ArcMap/QGIS 人工验收仍待验证。
+
+### 第二个 NamedSet 的方向代理
+
+同版 Directions.dll 的街道方向代理持久化虚表 `0x6eadc0d4` 指向 Load/Save `0x6ea2d510 / 0x6ea2d770`，紧凑街道方向代理虚表 `0x6eadb3ac` 指向 `0x6ea224a0 / 0x6ea226b0`。Ghidra 导出确认两者都使用有符号 LONG 版本。v0 起读取 LONG 和 AfCore String，街道方向类在字符串前后各多读一个 LONG。v1 起追加一个 AfCore String，v2 起追加 LONG 和 AfCore String。读取器限制到已核对的 v2，复用 NamedSet 的对象表事务。
+
+两份 SanFrancisco SDK 工程均读完第二个集合键 255 及方向代理键 256、257，停在 `0x7a73`。其后出现数值 5 及键 258 的 FeatureLayer，对应上层持久化边界仍待确认。构造测试覆盖两种代理及逐字节截断时的集合回滚。ArcMap/QGIS 人工验收尚未进行。
+
+### NALayer 的首个子图层循环
+
+同版 NetworkAnalyst.dll 的 NALayer::Load `0x7af1ffc0` 在上下文返回后读取有符号 LONG，正数逐次调用普通 LoadObject，IID 常量 `0x7af9f5e0` 为 ILayer（`34C20002-4D3C-11D0-92D8-00805F7C28B0`）。Save `0x7af20be0` 从数组 `+0xc` 写出经过过滤的计数和对象。循环没有单项长度，FeatureLayer 必须达到自身的完整停止点，才能提交对象键并进入下一项。
+
+两份 SanFrancisco SDK 工程均在 `0x7a73` 读出计数 5。首项 FeatureLayer 键 258 从 `0x7a77` 开始，读取到名为 Stops 的子图层中键 261 的渲染器槽。10.1 注册表将该类 `7CF9F6E3-376A-49B2-BAEE-C8300798AECE` 定名为 NAStopRenderer。首项未完时游标和键退回项首，外层保留剩余字节。构造测试覆盖已完成的回引、未支持的新对象和短计数区。NAStopRenderer 对象体、后续子图层与 ArcMap/QGIS 人工验收仍待验证。
+
+### NAStopRenderer 的图例与分类数组
+
+同版 NetworkAnalyst.dll 的 NAStopRenderer GetClassID `0x7af688c0` 在持久化虚表 `0x7afa2870` 对应 Load/Save `0x7af6a360 / 0x7af6a5e0`。Ghidra 导出显示 Load 先探测 16 字节：LegendGroup CLSID 表示旧版并回退到对象头，零 GUID 表示随后有版本 short。三个普通槽依次请求 ILegendGroup、IColor、ITextSymbol。版本至少 2 时，按图例组分类数读取整组可见性 short，再读整组索引 LONG。带分类数组的图例组回引需要恢复原组计数，当前仍待支持。
+
+两份 SanFrancisco SDK 工程均读完键 261 的 v2 渲染器及首个 Route NALayer 的五个子图层，停点从 `0x7a77` 推进到 `0xed73`，该 NALayer 尚余 94 字节。此前遮罩组层的 UID 回引停点随对象键登记推进到了另一个未完整的子层类。构造测试覆盖分类数组和逐字节截断回滚。ArcMap/QGIS 人工验收尚未进行。
+
+### NALayer 的版本尾段
+
+同版 NetworkAnalyst.dll 的 Load/Save `0x7af1ffc0 / 0x7af20be0` 在首组子图层之后读写 short、普通对象槽（IID 常量 `0x7af9f570`）、double、ExtensionHelper 序列、AfCore String、short 和两个 double。v1 起追加普通对象计数循环，v2 追加 short，v3 追加两个位集。位集读侧 `0x7af24900` 消费四个 LONG 和一个字节。该字节非零时按第四个 LONG 再读取对应数量的四字节字，原始指令 `0x7af249cf` 和 `0x7af24a30` 附近可核对此分支。
+
+两份 SanFrancisco SDK 工程均从 `0xed73` 完整读完 Route NALayer 尾部 94 字节，结束于 `0xedd1`，包含空扩展序列和空第二组子图层。构造测试覆盖内联位集字及逐字节截断。尾部普通槽的新对象、非空扩展序列和其他网络求解器仍有缺口。ArcMap/QGIS 人工验收尚未进行。
+
+### NAStopRenderer 的图例组回引
+
+NetworkAnalyst.dll 10.1.0.3035 的 Load `0x7af6a360` 和 Save `0x7af6a5e0` 在回引与新对象路径汇合后，均调用已取得图例组的虚表 `+0x24` 获得分类数。v2 的可见性和索引数组由该计数定界，回引后没有额外计数字段。读取器随 ObjectStream 键表保存已完整解析的 LegendGroup 分类数。内联图例组没有独立键，不登记此元数据。如果只见对象键而缺少完整定义，则保留渲染器停止边界。
+
+构造测试使用一次新图例组和随后同键回引，核对两次得到相同的数组，并验证缺少分类数时回滚。ArcMap/QGIS 人工验收尚未进行。
+
+### 最近设施求解器
+
+NetworkAnalystSolvers.dll 10.1.0.3035 的 GetClassID `0x7b0c4960` 引用 `0x7b1fed34`，与 10.1 注册表中 NAClosestFacilitySolver 的 CLSID `771F83D4-C698-4836-8222-C0B689A85827` 一致。原始指令及持久化表中的 `0x7b200c68` 将 Load 定位至 `0x7b0c6120`。该函数限制有符号版本上限为 4，依照与路径求解器相同的规则把外层版本映射到 `0x7b12ba00` 的共用版本。只有外层 v4 在共用体之后再读 double 和 LONG。
+
+两份 SanFrancisco SDK 工程从 `0x17a0f` 的键 876 读取 v3 求解器，随后均完整消费 Closest Facility 图层声明区间。构造测试检验 v3 与 v4 的边界和 v4 截断回滚。其他网络求解器及 ArcMap/QGIS 人工验收仍待完成。
+
+### 服务区求解器
+
+NetworkAnalystSolvers.dll 10.1.0.3035 的 GetClassID `0x7b111e10` 引用 CLSID 常量 `0x7b1fed24`，与注册表 NAServiceAreaSolver 一致。持久化表 Load 槽 `0x7b203408` 指向 `0x7b114870`。原始指令显示外层有符号上限为 4，调用共用读取器 `0x7b12ba00`。外层版本非零时追加三个 short、double、LONG，v2 起再读 short，v4 再读 double 和 LONG。
+
+两份 SanFrancisco SDK 工程均读取 `0x27886` 的 v3 求解器键 1514，并完整消费 Service Area 图层声明区间。构造测试覆盖 v3/v4 差异和 v4 截断回滚。其他求解器与 ArcMap/QGIS 人工验收仍待完成。
+
+### OD 成本矩阵求解器
+
+NetworkAnalystSolvers.dll 10.1.0.3035 的持久化 Load 槽 `0x7b202420` 指向 `0x7b0f2eb0`。对象 CLSID `865BE173-5D20-4F11-9016-FF27BCA167E2` 与注册表中的 NAODCostMatrixSolver 一致。原始指令显示有符号版本上限为 5。`0x7b0f2f2c–0x7b0f2f58` 将外层 v2/v3 都映射到共用 v2，v4/v5 使用共用 v3。外层 v3 起在共用体后追加 LONG 和 short，v5 再追加 double 和 LONG。
+
+两份 SanFrancisco SDK 工程均读取 `0x3662f` 的 v4 求解器键 2094，并完整消费 OD Cost Matrix 图层声明区间。构造测试覆盖 v2 至 v5 及逐字节截断回滚。其他求解器与 ArcMap/QGIS 人工验收仍待完成。
+
+### 车辆路径求解器
+
+NetworkAnalystSolvers.dll 10.1.0.3035 的 NAVRPSolver CLSID `52B62278-735F-4DA1-8A4E-2E6F4E3BCD60` 位于 `0x7b1fed64`，持久化 Load 槽 `0x7b206ed0` 指向 `0x7b14b230`。原始指令和 Ghidra 导出确认版本有符号上限为 2，外层 v0/v1 使用共用 v2，v2 使用共用 v3。共用体后读取 LONG、short、两个 LONG、double、LONG、四个 double、LONG。外层版本非零时追加 ExtraSafe 对象槽，接口常量位于 `0x7b207044`。
+
+两份 SanFrancisco SDK 工程均完整读取 `0x5061c` 的 v2 求解器键 3018 和 ExtraSafe 内的 NAStreetDirectionsAgent 键 3021，随后继续读取 NAContext 和子图层，遇到 `0x5e692` 的 StandaloneTable（`EE7C5047-E3DB-11D3-A096-00C04F6BC626`）。构造测试覆盖 v0 至 v2 和逐字节截断回滚。剩余子图层及 ArcMap/QGIS 人工验收仍待完成。
+
+### NALayer 的独立表集合
+
+同版 NetworkAnalyst.dll 的 NALayer::Load `0x7af1ffc0` 对 v1 起的第二个计数循环请求 `0x7af9f760` 的 IID，即 `FFC6B179-E3EC-11D3-A096-00C04F6BC626`（IStandaloneTable）。Save `0x7af20be0` 写出数组 `+0x20` 的普通对象。读取器复用 Map 独立表的对象体读取规则，并要求表体完整后才进入下一项。
+
+两份 SanFrancisco SDK 工程的车辆路径图层先前因整段回滚而报在尾部起点 `0x5e692`，首个 StandaloneTable 对象头实际位于 `0x5e6cc`。接入后两份工程均读完四张独立表及随后的位集，到达图层声明边界。构造测试覆盖独立表回引、空槽和逐字节截断回滚。ArcMap/QGIS 人工验收尚未进行。
+
+### 位置分配求解器
+
+同版 NetworkAnalystSolvers.dll 的持久化槽 `0x7b201b30` 指向 Load `0x7b0d2cb0`，10.1 注册表将 CLSID `659CC65B-D656-4F32-87F2-FD0D3058DDF9` 定名为 NALocationAllocationSolver。Ghidra 补充导出及原始指令确认有符号上限 4，外层 v0/v1 使用共用 v2，v2 起使用共用 v3。随后读取四个 LONG、三个 double 和 LONG。外层 v3 新增 double 和 LONG，v4 再新增 double。
+
+两份 SanFrancisco SDK 工程均从 `0x68bb2` 读取 v2 求解器键 4003，直至完整消费 Location-Allocation 图层的声明区间。构造测试覆盖 v0 至 v4 和逐字节截断回滚。遮罩组图层键 4501 的未完整子层及 ArcMap/QGIS 人工验收仍待处理。
+
+### SanFrancisco UID 回引复验
+
+在分级渲染器与网络分析图层的解析接入后，以当前命令行对 .NET 和 Java 两份 SanFrancisco SDK 工程复验。六个顶层 NALayer 和键 4501 的 Analysis Inputs 组均完整消费其声明区间。这验证了前述 UID 键 358 的共享引用路径，逐图层遮罩已越过该组。两份工程现在都在底图层键 5146 停止。底图读取器报告 `/Maps:0xd2107` 的新建 GroupLayer 键 5148，当前正式子层分派尚不能处理。该底图缺口单列于 TODO。ArcMap/QGIS 人工验收尚未进行。
+
+### SanFrancisco 底图正式子层
+
+BasemapLayer.dll 10.1.0.3035 的 Load `0x6b646260` 在 `0x6b6464eb` 对正式子层调用 ExtraSafeReadObject 并请求 ILayer。读取器以封装边界复用完整 GroupLayer 和 FeatureLayer 读侧，只在精确消费范围后登记子层及其嵌套键。构造样例验证多余字节触发游标和键回滚。
+
+两份 SanFrancisco SDK 工程均读取键 5148 的 GroupLayer 和后续 FeatureLayer，底图对象在 `/Maps:0xdb52d` 到达声明边界。逐层遮罩已进入底图分派，目前在尝试读取键 5148 的遮罩时停止。底图对遮罩遍历暴露的子层枚举仍需核对。ArcMap/QGIS 人工验收尚未进行。
+
+### 底图正式子层的遮罩分派
+
+BasemapLayer.dll 10.1.0.3035 的 `0x6b6436b0 / 0x6b6436f0` 从当前集合返回计数和图层包装接口。Load 通过集合插入路径 `0x6b64b0a0 → 0x6b644000` 装入正式子层。包装类 QI 的后备 `0x6b64ad04 → 0x6b69ebc0` 只处理固定 IID，对 ILayerMasking 在 `0x6b69ecaa` 返回 E_NOINTERFACE。Map.dll `0x79403bc0` 收到空遮罩接口后直接返回，因此底图内包装的组不消费独立遮罩记录。读取器对已完整确认的组和要素子层应用此规则，对其他正式子层保持停止。
+
+两份 SanFrancisco SDK 工程均越过键 5148 的旧错位，读取两条逐图层遮罩记录并进入后续 Map 版本段。两份目前共同停在阶段 40，未知尾部起于 `/Maps:0xdbc13`，余 86 字节。ArcMap/QGIS 人工验收尚未进行。
+
+### NetworkLayer 的数据集名称
+
+同版 NetworkLayer.dll 的持久化虚表 `0x7b2a9ed4` 将 Load/Save 定位到 `0x7b2903d0 / 0x7b2908a0`。Ghidra 补充导出与原始指令确认 Load 读取有符号上限 0 的 short、AfCore String，再经 `0x7b291140` 以 `0x7b2a9fa4` 的 IName IID 调用 LoadObject。读取器复用 NALayer 的 NetworkDatasetName 分派。构造测试覆盖名称回引和逐字节截断。
+
+两份 SanFrancisco SDK 工程的键 5053 从 `/Maps:0xd05b4` 开始读到名称 Streets_ND，消费网络名称对象及嵌套键后停于 `0xd07a6`。Map 根尾与 PageLayout 对象和打印尾部均已读取。NetworkLayer 后续对象和 ArcMap/QGIS 人工验收仍待进行。
+
+### NetworkLayer 的显示属性与渲染器计数
+
+NetworkLayer.dll 10.1.0.3035 的 Load `0x7b2903d0` 在名称之后请求 `0x7b2a9fe4` 的 ISpatialReference 和 `0x7b2aa004` 的 IDisplayFilter。其后由 Ghidra 导出和 Save `0x7b2908a0` 核对 short、String、short、两个 double、两个 short、double、ExtensionHelper 序列、String、两个 double，以及 LONG 渲染器计数。读取器复用现有空间参考、显示过滤器和扩展分派，截断时回滚这个字段段落的游标和键。
+
+两份 SanFrancisco SDK 工程从 `/Maps:0xd07a6` 读取 GCS 键 30 回引和空过滤器，读出渲染器计数 5，停于 `0xd080e` 的首项 short。随后对象键 5057 对应 NetworkDirtyAreaRenderer。渲染器循环和 ArcMap/QGIS 人工验收尚待处理。
+
+### NetworkLayer 的脏区渲染器
+
+NetworkLayer.dll 10.1.0.3035 的 Load `0x7b2903d0` 在计数之后逐项读取 short、普通对象槽（IID 位于 `0x7b2a7a20`）及 16 字节字段。NetworkDirtyAreaRenderer GetClassID `0x7b284810` 返回 `0x7b2a7a60` 的 CLSID，持久化虚表 `0x7b2a8d64` 的 Load/Save 为 `0x7b285590 / 0x7b285490`。Ghidra 补充导出确认体内只有有符号上限 1 的 short 和 ILegendGroup 槽。完整读取一项后提交它及嵌套对象键。
+
+两份 SanFrancisco SDK 工程均从 `0xd080e` 读完脏区渲染器键 5057，停于 `0xd0954` 的第二项，其渲染器键 5064。构造测试覆盖项尾及逐字节截断回滚。其余网络渲染器与 ArcMap/QGIS 人工验收仍待处理。
+
+### 简单网络渲染器
+
+NetworkLayer.dll 10.1.0.3035 的 SimpleNetworkRenderer GetClassID `0x7b29e810` 引用 `0x7b2a7a50` 的 CLSID。持久化表 `0x7b2aaab4` 的 Load/Save 为 `0x7b29e770 / 0x7b29e650`。Load 读取版本上限 2 的 short，经共用体 `0x7b298990` 读取版本上限 3 的 short、String、两个 LONG、String 和三个 ISymbol 槽。共用 v2 起有三个 short，v3 起有来源计数及逐项 String、字节、String。外层最后读取 ILegendGroup 槽。Ghidra 补充导出与共用 Save `0x7b298550` 可复核。
+
+两份 SanFrancisco SDK 工程均读过键 5064 的简单网络渲染器，解析推进至 `/Maps:0xd0d78` 的下一未支持项，键 5079。构造测试覆盖来源列表、项尾与逐字节截断回滚。ArcMap/QGIS 人工验收尚未进行。
+
+### 网络路况渲染器
+
+NetworkLayer.dll 10.1.0.3035 的 NetworkTrafficRenderer 持久化槽指向 Load/Save `0x7b29b380 / 0x7b29b070`。Ghidra 补充导出和原始指令确认版本上限 2，读共用体 `0x7b298990` 后读 String 和 ILegendGroup，并按图例虚表 `+0x24` 返回的分类数读取 double。v2 追加两 short、IDoubleArray、short、IDoubleArray、两 short 和 IColor。构造测试用已登记的图例组回引定界分级数组并核对 v2 槽位边界。
+
+两份 SanFrancisco SDK 工程均从 `/Maps:0xd0d78` 继续读完声明的五个条目，NetworkLayer 完整抵达外层声明边界。ArcMap/QGIS 人工验收尚未进行。
+
+### 非空网络属性参数数组
+
+NetworkAnalystSolvers.dll 10.1.0.3035 的数组 Load `0x7b09f110` 经虚表 `0x7b1fe6b8` 的项读取函数 `0x7b09ec60` 调用普通 LoadObject，再查询参数值接口，故新对象及回引用同一对象键表。参数值 CLSID `F8ED3FA8-0B8B-4A56-A5B1-22973B3290C9` 的持久化虚表 `0x7b200510` 经 `0x7b0befe0` 到 Load `0x7b0bd1c0`。原始指令和导入表确认它读取有符号上限 0 的 short、两个 AfCore BSTR、LONG，最后在 `0x7b0bd255` 调用 Variant::Read(false)。读取器复用该填充式 Variant 分派，逐项读取后随求解器尾段一起提交键。
+
+构造测试覆盖新参数、同键回引和逐字节截断。两份 SanFrancisco SDK 工程用于回归现有空数组路径。非空数组尚缺真实样例和 ArcMap/QGIS 人工验收。
+
+### NALocator 的空间参考对象
+
+NetworkAnalyst.dll 10.1.0.3035 的 NALocator::Load `0x7af31e90` 使用 `0x7afa0378` 的 IID `4434D680-F4DA-11D1-BCA6-0000F875BCCE` 请求 ISpatialReference。该 ExtraSafe 槽复用普通对象流的 PCS、GCS、UnknownCoordinateSystem 及回引分派，只有完整消费封装长度才提交新键。构造测试覆盖新 UnknownCoordinateSystem 及声明边界多出一字节时的回滚。两份 SanFrancisco 工程的此槽均为空，非空形态尚无真实宿主与人工验收。
+
+### NALayer 尾部的 IEnvelope
+
+NetworkAnalyst.dll 10.1.0.3035 的 Load `0x7af1ffc0` 在首组子图层及其后 short 之后，以普通 LoadObject 请求 `0x7af9f570` 的 IID `1B077914-38C5-11D0-92D2-00805F7C28B0`（IEnvelope），与 Save `0x7af20be0` 的对象槽对位。读取器复用 Envelope 体及空间参考分派，尾段完整后提交新键。构造测试覆盖非空范围和逐字节截断回滚。两份 SanFrancisco SDK 工程用于现有路径的回归验证。非空槽尚缺真实工程及 ArcMap/QGIS 人工验收。
+
+### NALayer 尾部的扩展序列
+
+NetworkAnalyst.dll 10.1.0.3035 的 Load `0x7af1ffc0` 在 IEnvelope 槽与 double 后调用 LayerLib 的 ExtensionHelper::LoadExtensions，Save `0x7af20be0` 在对应位置调用 SaveExtensions。复用同版 LayerLib `0x786c22e0` 对应的读取器，序列为 LONG 计数、每项八字节长度、CLSID 和体。已支持的扩展按声明边界解析，未知非空类保持尾段停止。构造测试覆盖 PropertySet 扩展、后续字符串边界及长度不一致时的回滚；非空 NALayer 扩展仍缺真实工程及 ArcMap/QGIS 人工验收。
+
+### 定位器的位置字段代理
+
+NetworkAnalyst.dll 10.1.0.3035 的持久化虚表 `0x7afa0bb0` 经跳板 `0x7af430b0 / 0x7af43150` 调到 Load/Save `0x7af423b0 / 0x7af425a0`。GetClassID `0x7af42370` 返回注册表中 NALocatorLocationFieldsAgent 的 CLSID。Ghidra 补充导出确认版本 short 的有符号上限为 2，随后四个 AfCore BSTR，v2 再追加一个。对象通过 NALocator 的已有 ExtraSafe 槽读取并校验完整边界。构造测试覆盖 v1/v2、后继字节和截断回滚；真实宿主与 ArcMap/QGIS 人工验收仍待验证。
+
+### NALayer 的普通对象宿主
+
+NetworkAnalyst.dll 10.1.0.3035 的持久化 Load `0x7af1ffc0` 与 Save `0x7af20be0` 按对象自身字段顺序读写。ExtraSafe 边界由外部宿主提供。普通 LoadObject 和有界图层共用同一个读取器，普通入口只有读完上下文、子图层循环和版本尾段才提交。构造测试覆盖完整对象后接其他字段以及截断时的游标和键回滚。两份 SanFrancisco SDK 工程继续用于有界入口回归，普通入口尚缺真实宿主及 ArcMap/QGIS 人工验收。
+
+### NAContext 的遍历结果
+
+NetworkAnalyst.dll 10.1.0.3035 的 NATraversalResult 主 QI `0x7af70300` 实现 NAContext 求解器后对象槽的 IID `9E92A2AD-551E-4BE0-BF57-AAC552789DAE`，并将 IPersistStream 映射到对象 `+0x20`。对应虚表 `0x7afa2f2c` 的 GetClassID、Load 和 Save 为 `0x7af72e70 / 0x7af72ed0 / 0x7af73910`。Ghidra 导出确认有符号上限 0 的 short、IPropertySet、字节、工作空间、三个表槽、计数及逐项 LONG 和来源对象槽，最后两个字节。读取器复用现有工作空间、NAClass 和属性集对象体支持。来源槽目前支持回引，新对象体仍待接入。
+
+构造测试验证空来源列表、尾部标志和截断回滚。两份 SanFrancisco SDK 工程在此槽均为空。非空实例与 ArcMap/QGIS 人工验收尚未验证。
+
+### 遍历结果的来源对象
+
+NetworkAnalyst.dll 10.1.0.3035 的 NATraversalResultSource 持久化虚表 `0x7afa3358` 将 Load/Save 对位到 `0x7af7ca20 / 0x7af7cc00`。Ghidra 导出确认有符号上限 0 的 short、AfCore String、三个四字节整数和普通对象槽。槽请求 `0x7afa33b4` 的 IDatasetName，复用既有名称体分派，未知或部分解析的名称对象使整个遍历结果回滚。构造测试在同一个结果中放入新来源、同键回引和后继标志，并逐字节验证截断不会登记新键。真实非空来源宿主及 ArcMap/QGIS 人工验收尚未验证。
+
+### 组图层内的有界网络子层
+
+FeatureLayer.dll 10.1.0.3035 的 GroupLayer::Load `0x6f711270` 在 v11 起通过 ExtraSafeReadObject 装入子层。NetworkLayer 与 NALayer 不消费遮罩记录，但其持久化对象体可以定义供后续对象引用的键。完整组读取器现在尝试在声明范围内消费这两类子层，只有确认体完整且到达边界才提交内部键。仍可按原规则同步未支持的分支。构造测试验证组内 NetworkLayer 的 NetworkDatasetName 键登记，既有测试继续覆盖有界未知网络体及回引。真实嵌套工程及 ArcMap/QGIS 人工验收尚未验证。
