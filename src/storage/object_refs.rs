@@ -17,6 +17,16 @@ use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
 use crate::stream::reader::Reader;
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::sync::Arc;
+
+/// 从已确认的数据集名称体提取的路径与名称原文。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetSource10_1 {
+    pub name: Arc<str>,
+    pub path: Option<Arc<str>>,
+    pub band_name: Option<Arc<str>>,
+    pub band_indices: Option<Arc<[i32]>>,
+}
 
 /// 跨流共享的已见键登记表（对应原生 ObjectStream 读表）。
 ///
@@ -28,6 +38,10 @@ use std::io;
 pub struct RefTable10_1 {
     seen: HashMap<u32, u32>,
     map_keys: HashSet<u32>,
+    workspace_paths: HashMap<u32, Arc<str>>,
+    feature_dataset_paths: HashMap<u32, Arc<str>>,
+    dataset_sources: HashMap<([u8; 16], u32), DatasetSource10_1>,
+    long_arrays: HashMap<u32, (u16, Arc<[i32]>)>,
     legend_group_counts: HashMap<u32, usize>,
     // 共享键表的试读副本也继承跨类图形对象的当前递归深度。
     graphics_nesting: u8,
@@ -144,6 +158,91 @@ impl RefTable10_1 {
 
     pub(crate) fn legend_group_count(&self, key: u32) -> Option<usize> {
         self.legend_group_counts.get(&key).copied()
+    }
+
+    /// 只缓存完整读取且已登记的 WorkspaceName 路径。
+    pub(crate) fn mark_workspace_path(&mut self, key: u32, path: &str) {
+        if self.contains(key) {
+            self.workspace_paths.insert(key, Arc::from(path));
+        }
+    }
+
+    pub(crate) fn workspace_path(&self, key: u32) -> Option<&str> {
+        self.workspace_paths.get(&key).map(AsRef::as_ref)
+    }
+
+    pub(crate) fn mark_feature_dataset_path(&mut self, key: u32, path: &str) {
+        if self.contains(key) {
+            self.feature_dataset_paths.insert(key, Arc::from(path));
+        }
+    }
+
+    pub(crate) fn feature_dataset_path(&self, key: u32) -> Option<&str> {
+        self.feature_dataset_paths.get(&key).map(AsRef::as_ref)
+    }
+
+    pub(crate) fn mark_dataset_source(
+        &mut self,
+        class_id: [u8; 16],
+        key: u32,
+        name: &str,
+        path: Option<&str>,
+        band_name: Option<&str>,
+    ) {
+        if self.contains(key) {
+            self.dataset_sources.insert(
+                (class_id, key),
+                DatasetSource10_1 {
+                    name: Arc::from(name),
+                    path: path.map(Arc::from),
+                    band_name: band_name.map(Arc::from),
+                    band_indices: None,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn mark_band_collection_source(
+        &mut self,
+        class_id: [u8; 16],
+        key: u32,
+        parent: Option<DatasetSource10_1>,
+        indices: Option<&[i32]>,
+    ) {
+        if self.contains(key) {
+            self.dataset_sources.insert(
+                (class_id, key),
+                DatasetSource10_1 {
+                    name: parent
+                        .as_ref()
+                        .map(|source| source.name.clone())
+                        .unwrap_or_default(),
+                    path: parent.and_then(|source| source.path),
+                    band_name: None,
+                    band_indices: indices.map(Arc::from),
+                },
+            );
+        }
+    }
+
+    pub(crate) fn dataset_source(
+        &self,
+        class_id: [u8; 16],
+        key: u32,
+    ) -> Option<&DatasetSource10_1> {
+        self.dataset_sources.get(&(class_id, key))
+    }
+
+    pub(crate) fn mark_long_array(&mut self, key: u32, version: u16, values: &[i32]) {
+        if self.contains(key) {
+            self.long_arrays.insert(key, (version, Arc::from(values)));
+        }
+    }
+
+    pub(crate) fn long_array(&self, key: u32) -> Option<(u16, &[i32])> {
+        self.long_arrays
+            .get(&key)
+            .map(|(version, values)| (*version, values.as_ref()))
     }
 
     /// 键是否已在本会话登记过；命中即回引。

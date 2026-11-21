@@ -49,6 +49,8 @@ pub struct RasterLayerPrefix10_1 {
 pub struct RasterLayerName10_1 {
     pub entry: ObjectEntry10_1,
     pub body: Option<RasterDatasetNameEntryBody10_1>,
+    /// 已确认的路径、数据集名和波段名。
+    pub source_reference: Option<crate::storage::object_refs::DatasetSource10_1>,
     pub suffix: Option<String>,
     /// v5–v8 的 int32 选择子，非零时带一个 int32。
     pub legacy: Option<(i32, Option<i32>)>,
@@ -203,9 +205,17 @@ fn read_raster_layer_names(
                     Ok((selector, index))
                 })
                 .transpose()?;
+            let source_reference = match &entry {
+                ObjectEntry10_1::NewObject { class_id, key }
+                | ObjectEntry10_1::BackReference { class_id, key } => {
+                    staged.dataset_source(*class_id, *key).cloned()
+                }
+                _ => None,
+            };
             Ok(RasterLayerName10_1 {
                 entry,
                 body: name,
+                source_reference,
                 suffix,
                 legacy,
             })
@@ -880,8 +890,16 @@ mod tests {
                 }
             }
             pair.extend([0; 16]); // 空投影变换。
-            pair.extend(0_i32.to_le_bytes());
-            pair.extend(0_i32.to_le_bytes());
+            let points = (version == 17).then_some([[1.0_f64, 2.0], [3.0, 4.0]]);
+            let point_count = i32::from(points.is_some());
+            pair.extend(point_count.to_le_bytes());
+            pair.extend(point_count.to_le_bytes());
+            if let Some(points) = points {
+                for coordinate in points.into_iter().flatten() {
+                    pair.extend(coordinate.to_le_bytes());
+                }
+            }
+            let point_end = transform_offset + pair.len();
             pair.extend(ENVELOPE_CLASS_ID);
             pair.extend(73_u32.to_le_bytes());
             pair.extend(1_u16.to_le_bytes());
@@ -905,16 +923,24 @@ mod tests {
                 legacy.then_some(ObjectEntry10_1::Null)
             );
             assert_eq!(projective.geometry.body.is_some(), geometry);
-            assert_eq!(projective.point_count, 0);
+            assert_eq!(projective.point_count, point_count as usize);
+            assert_eq!(
+                projective.point_arrays,
+                points.map(|points| points.map(|point| vec![point]))
+            );
             assert!(tail.envelope_v13.is_some());
             assert!(refs.contains(60) && refs.contains(71) && refs.contains(73));
             assert_eq!(refs.contains(72), geometry);
 
-            let mut reader = Reader::new(&bytes[..missing_byte]);
-            let mut refs = RefTable10_1::new();
-            assert!(read_complete_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).is_err());
-            assert_eq!(reader.position(), 0);
-            assert!(refs.is_empty());
+            for end in [point_end - 1, missing_byte] {
+                let mut reader = Reader::new(&bytes[..end]);
+                let mut refs = RefTable10_1::new();
+                assert!(
+                    read_complete_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
         }
     }
 
@@ -1280,6 +1306,13 @@ mod tests {
                 key: 60
             }
         );
+        assert_eq!(
+            result.names[2]
+                .source_reference
+                .as_ref()
+                .map(|source| source.name.as_ref()),
+            Some("data"),
+        );
         assert_eq!(result.names[2].suffix.as_deref(), Some("回引后缀"));
         assert!(matches!(
             result.renderer.unwrap().body,
@@ -1433,7 +1466,7 @@ mod tests {
         bytes.extend(RASTER_BAND_NAME_CLASS_ID);
         bytes.extend(71_u32.to_le_bytes());
         bytes.extend(1_u32.to_le_bytes());
-        for value in ["首波段", "", ""] {
+        for value in ["目录\\首波段", "", ""] {
             bytes.extend(encoded_string(value));
         }
         bytes.extend(1_u16.to_le_bytes());
@@ -1492,6 +1525,7 @@ mod tests {
             panic!("预期 RasterBandName");
         };
         assert!(band.has_version_marker);
+        assert_eq!(band.band_lookup_name(), "首波段");
         let RasterBandNameSource10_1::Dataset(dataset) = &band.source else {
             panic!("预期 IDatasetName");
         };
@@ -1503,6 +1537,11 @@ mod tests {
             panic!("预期内嵌 RasterBandName");
         };
         assert!(!legacy_band.has_version_marker);
+        assert_eq!(legacy_band.band_lookup_name(), "旧名称");
+        let legacy_source = refs.dataset_source(RASTER_BAND_NAME_CLASS_ID, 73).unwrap();
+        assert_eq!(legacy_source.path.as_deref(), Some("栅格目录"));
+        assert_eq!(legacy_source.band_name.as_deref(), Some("旧名称"));
+        assert!(legacy_source.name.is_empty());
         assert!(matches!(
             legacy_band.source,
             RasterBandNameSource10_1::Workspace(RasterDatasetWorkspaceSlot10_1::WorkspaceName(_))

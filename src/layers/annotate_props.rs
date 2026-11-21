@@ -250,6 +250,10 @@ pub enum LelpStop10_1 {
     /// ⑰ BOLP 体内部停止（原因透传，游标停在其停止点；槽键按「登记先于
     /// 持久化」保留）。
     OverposterBody(BolpStop10_1),
+    /// Maplex 放置属性槽的新对象体尚未确认。
+    MaplexOverposterSlotUnsupported { class_id: [u8; 16], key: u32 },
+    /// Maplex 放置属性体在未知子对象处停止。
+    MaplexPlacementBody(super::maplex_placement::MaplexPlacementStop10_1),
     /// ⑲ Envelope 体内部错误不属于本枚举（嵌套空间参考非投影坐标系为
     /// 硬错误，向上传播）；本变体保留供未来扩展。
     #[allow(dead_code)]
@@ -273,8 +277,8 @@ pub enum LelpTextSymbolSlot10_1 {
 /// AnnotateLayerPropertiesCollection 体读取的停止原因。
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnnotatePropsStop10_1 {
-    /// ③ 循环第 `index` 条（0 起）的新对象类标识不是
-    /// LabelEngineLayerProperties：游标回退到该条目对象头起点，条目键与
+    /// ③ 循环第 `index` 条（0 起）的新对象类标识未支持。
+    /// 游标回退到该条目对象头起点，条目键与
     /// 尾 int32 不可达。
     EntryUnsupported {
         class_id: [u8; 16],
@@ -306,6 +310,11 @@ pub struct AlpcEntry10_1 {
     pub entry_key: Option<i32>,
 }
 
+/// ArcMap 10.1 MaplexLabelEngineLayerProperties CLSID。
+pub const MAPLEX_LABEL_ENGINE_PROPS_CLASS_ID: [u8; 16] = [
+    0x08, 0x48, 0x66, 0x20, 0x1c, 0x0d, 0xd2, 0x11, 0xa2, 0x6f, 0x08, 0x00, 0x09, 0xb6, 0xf2, 0x2b,
+];
+
 /// ALPC 条目的对象分类。
 #[derive(Debug, Clone, PartialEq)]
 pub enum AlpcEntrySlot10_1 {
@@ -316,6 +325,8 @@ pub enum AlpcEntrySlot10_1 {
     /// 新 LabelEngineLayerProperties 对象：已解析体（体内停止经
     /// [`AnnotatePropsStop10_1::LelpBody`] 传播）。
     LabelEngineProps(Box<LelpBody10_1>),
+    /// Maplex 标注类，共用标准标注类的前缀表示。
+    MaplexLabelEngineProps(Box<LelpBody10_1>),
 }
 
 /// AnnotateLayerPropertiesCollection（LabelPlacement.dll `0x78531be0`）体的
@@ -407,7 +418,12 @@ pub struct LelpBody10_1 {
     /// ㉗ 版本 ==6 的旧 short；10.1 Load 读到栈上后丢弃。
     /// `None` = 版本 ≠6 或前置停止。
     pub short_ver6: Option<i16>,
-    /// 停止原因；`None` = 体已完整消费（10.1 写侧版本 ≤7 全部字段）。
+    /// Maplex v5 起的放置属性槽。
+    pub maplex_overposter_slot: Option<ObjectEntry10_1>,
+    pub maplex_placement: Option<Box<super::maplex_placement::MaplexPlacement10_1>>,
+    /// Maplex v6 专有 LONG、v9 专有 short，原生读后丢弃。
+    pub maplex_legacy_fields: (Option<i32>, Option<i16>),
+    /// 停止原因；`None` 表示该版本的对象体已完整消费。
     pub stop: Option<LelpStop10_1>,
 }
 
@@ -423,11 +439,22 @@ pub fn read_label_engine_props_body_10_1(
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<LelpBody10_1> {
+    read_label_engine_body(reader, max_bytes, table, key, false)
+}
+
+fn read_label_engine_body(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: u32,
+    maplex: bool,
+) -> io::Result<LelpBody10_1> {
     let mut trial = reader.clone();
     let entry_offset = trial.position();
 
     // ① 版本 short（有符号 >7 拒绝）。
-    let version = read_version_short(&mut trial, MAX_LELP_VERSION, "LELP", entry_offset)?;
+    let max_version = if maplex { 11 } else { MAX_LELP_VERSION };
+    let version = read_version_short(&mut trial, max_version, "LELP", entry_offset)?;
     // ②③ String + short。
     let expression = read_string_10_1(&mut trial, max_bytes)?;
     let short_74 = trial.read_u16_le()? as i16;
@@ -495,8 +522,8 @@ pub fn read_label_engine_props_body_10_1(
             }
         }
     }
-    // ⑰ BOLP 槽。
-    if stop.is_none() {
+    // Maplex v11 不再写入旧 BOLP 槽。
+    if stop.is_none() && (!maplex || (version as i16) < 11) {
         let slot_offset = trial.position();
         let pre_slot_table = staged_table.clone();
         match read_object_entry_10_1(&mut trial, &mut staged_table)? {
@@ -597,6 +624,9 @@ pub fn read_label_engine_props_body_10_1(
     let mut short_46 = None;
     let mut annotation_class_id = None;
     let mut short_ver6 = None;
+    let mut maplex_overposter_slot = None;
+    let mut maplex_placement = None;
+    let mut maplex_legacy_fields = (None, None);
     if stop.is_none() {
         scale_ratio = Some(trial.read_f64_le()?);
         reference_scale = Some(trial.read_f64_le()?);
@@ -653,11 +683,51 @@ pub fn read_label_engine_props_body_10_1(
         if stop.is_none() && (version as i16) >= 4 {
             short_46 = Some(trial.read_u16_le()? as i16);
         }
-        if stop.is_none() && (version as i16) >= 5 {
+        if maplex && stop.is_none() && (version as i16) >= 5 {
+            let mut slot_reader = trial.clone();
+            let mut slot_table = staged_table.clone();
+            match read_object_entry_10_1(&mut slot_reader, &mut slot_table)? {
+                entry @ ObjectEntry10_1::NewObject {
+                    class_id: super::maplex_placement::MAPLEX_OVERPOSTER_LAYER_PROPS_CLASS_ID,
+                    ..
+                } => {
+                    let placement = super::maplex_placement::read_maplex_placement(
+                        &mut slot_reader,
+                        max_bytes,
+                        &mut slot_table,
+                    )?;
+                    stop = placement
+                        .stop
+                        .clone()
+                        .map(LelpStop10_1::MaplexPlacementBody);
+                    maplex_placement = Some(Box::new(placement));
+                    maplex_overposter_slot = Some(entry);
+                    trial = slot_reader;
+                    staged_table = slot_table;
+                }
+                ObjectEntry10_1::NewObject { class_id, key } => {
+                    stop = Some(LelpStop10_1::MaplexOverposterSlotUnsupported { class_id, key });
+                }
+                entry => {
+                    maplex_overposter_slot = Some(entry);
+                    trial = slot_reader;
+                    staged_table = slot_table;
+                }
+            }
+        }
+        if stop.is_none() && maplex && version == 6 {
+            maplex_legacy_fields.0 =
+                Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
+        }
+        let class_id_version = if maplex { 8 } else { 5 };
+        if stop.is_none() && (version as i16) >= class_id_version {
             annotation_class_id =
                 Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
         }
-        if stop.is_none() && (version as i16) == 6 {
+        if stop.is_none() && maplex && version == 9 {
+            maplex_legacy_fields.1 = Some(trial.read_u16_le()? as i16);
+        }
+        if stop.is_none() && !maplex && version == 6 {
             short_ver6 = Some(trial.read_u16_le()? as i16);
         }
     }
@@ -692,6 +762,9 @@ pub fn read_label_engine_props_body_10_1(
         short_46,
         annotation_class_id,
         short_ver6,
+        maplex_overposter_slot,
+        maplex_placement,
+        maplex_legacy_fields,
         stop,
     };
     *table = staged_table;
@@ -704,7 +777,7 @@ pub fn read_label_engine_props_body_10_1(
 ///
 /// 起点约定：调用者已读取对象头、比对
 /// [`ANNOTATE_PROPS_COLLECTION_CLASS_ID`] 并取得键 `key`。循环条目的新对象
-/// 仅支持 LabelEngineLayerProperties（其余为成功停止，回退到该条目对象头
+/// 支持标准和 Maplex 标注类（其余为成功停止，回退到该条目对象头
 /// 起点、不保留该键）；LELP 体内停止传播为
 /// [`AnnotatePropsStop10_1::LelpBody`]。截断与版本超限为错误。
 pub fn read_annotate_props_collection_body_10_1(
@@ -742,18 +815,22 @@ pub fn read_annotate_props_collection_body_10_1(
                 entry.slot = AlpcEntrySlot10_1::BackReference { class_id, key };
             }
             ObjectEntry10_1::NewObject { class_id, key }
-                if class_id == LABEL_ENGINE_PROPS_CLASS_ID =>
+                if matches!(
+                    class_id,
+                    LABEL_ENGINE_PROPS_CLASS_ID | MAPLEX_LABEL_ENGINE_PROPS_CLASS_ID
+                ) =>
             {
-                let body = read_label_engine_props_body_10_1(
-                    &mut trial,
-                    max_bytes,
-                    &mut staged_table,
-                    key,
-                )?;
+                let maplex = class_id == MAPLEX_LABEL_ENGINE_PROPS_CLASS_ID;
+                let body =
+                    read_label_engine_body(&mut trial, max_bytes, &mut staged_table, key, maplex)?;
                 if let Some(inner) = body.stop.clone() {
                     stop = Some(AnnotatePropsStop10_1::LelpBody(inner));
                 }
-                entry.slot = AlpcEntrySlot10_1::LabelEngineProps(Box::new(body));
+                entry.slot = if maplex {
+                    AlpcEntrySlot10_1::MaplexLabelEngineProps(Box::new(body))
+                } else {
+                    AlpcEntrySlot10_1::LabelEngineProps(Box::new(body))
+                };
             }
             ObjectEntry10_1::NewObject { class_id, key } => {
                 stop = Some(AnnotatePropsStop10_1::EntryUnsupported {
@@ -943,8 +1020,8 @@ pub const BASIC_OVERPOSTER_LAYER_PROPS_CLASS_ID: [u8; 16] = [
     0x89, 0x52, 0x53, 0xee, 0xc9, 0x41, 0xd1, 0x11, 0x88, 0x0a, 0x08, 0x00, 0x09, 0xec, 0x73, 0x2a,
 ];
 
-/// LineLabelPosition 类标识(CLSID,与 ILineLabelPosition IID 同值)的 16
-/// 字节内存序。
+/// LineLabelPosition CLSID 的 16 字节内存序。
+/// ILineLabelPosition 的 IID 首段为 `2442958B`。
 ///
 /// GUID `{2442958C-D711-11D2-9F41-00C04F6BC6A5}`。证据:esri.clsid 声明;
 /// GetClassID `0x7855afb0`(常量拷贝形,常量 `0x7857b02c`);样本
@@ -1049,22 +1126,23 @@ pub const DISPLAY_EXPRESSION_PROPS_CLASS_ID: [u8; 16] = [
 ///
 /// 证据:确定的。定位链:GetClassID `0x7855afb0`(常量拷贝)→ 名字 getter
 /// `0x7855afa0`(`L"LineLabelPosition"`)→ IPersistStream 适配虚表
-/// `0x7857d0f0` 槽 +0x14 = 转发调整器 `0x7855b7b0` → Load `0x7855b4e0`;
+/// `0x7857d0f4` 槽 +0x14 = 转发调整器 `0x7855b7b0` → Load `0x7855b4e0`;
 /// Save `0x7855b650`(槽 +0x18 经 `0x7855b810`)逐字段对称互证。字段序:
 /// ① int16 版本(`2 < ver` 有符号拒绝 `0x7fffbffb`;样本 2)→ ② int16 ×11
 /// → ③ double → ④ 版本 ≥2:int16。样本 11 个 short =
-/// [-1,0,0,0,0,-1,0,0,-1,0,0]、double 0.0、尾 short 0(布尔开关候选)。
+/// [-1,0,0,0,0,-1,0,0,-1,0,0]、double 0.0、尾 short 0。
 #[derive(Debug, Clone, PartialEq)]
 pub struct LineLabelPositionBody10_1 {
     /// 对象头键(样本 70)。
     pub key: u32,
     /// 体首 short 版本(样本 2);有符号 >2 拒绝(较原生更严:负值一并拒绝)。
     pub version: u16,
-    /// 11 个 int16(位置开关候选;样本 -1/0 混合,原样保留)。
+    /// 顺序为 Above、Below、OnTop、Left、Right、InLine、AtStart、AtEnd、
+    /// Parallel、Perpendicular、Horizontal。保留原始 BOOL 值。
     pub shorts: [i16; 11],
-    /// double(样本 0.0),语义未定。
+    /// ILineLabelPosition::Offset。
     pub double: f64,
-    /// 版本 ≥2 的尾 int16(样本 0)。`None` = 版本 ≤1。
+    /// 版本 ≥2 的 ProduceCurvedLabels 原始 BOOL。`None` = 版本 ≤1。
     pub tail_short: Option<i16>,
 }
 

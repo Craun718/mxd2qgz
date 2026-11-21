@@ -15,9 +15,65 @@
 ## GCS 守卫与槽位
 
 - `0x719beca5` 在第一个 `AfStreamRead` (`0x719bece0` 附近) **之前**检查持久化接口 this+`0x98`，非零走错误 `0x80004005`/`0x1ca`。构造器 `0x719c345c` 在完整对象 +`0x2c` 安装持久化虚表，因此该成员是完整对象 **+`0xc4`**，并非旧记录的 +`0xac`；旧表格把守卫置于读 WKT 之后的顺序亦不准确。此处不推断失败后流和对象的其他行为。
-- 构造器 `0x719c3091` 将 EBX 清零，`0x719c32a7` 写到对象 +`0xc4`；析构路径 `0x719c3985..0x719c3995` 非零时仅清零这一成员。QI `0x719bc4b7..0x719bc4e3` 对 IID `{3B219F24-D3FF-11D1-BC9B-0000F875BCCE}` 检查同一成员，非零返回 `0x80004002` 和空接口。它与接口暴露及 Load 门相关，但成员类型、产生非零状态的路径和 IID 业务名称仍未知；不能把它命名为某种锁或状态。
+- 构造器 `0x719c3091` 将 EBX 清零，`0x719c32a7` 写到对象 +`0xc4`；析构路径 `0x719c3985..0x719c3995` 非零时仅清零这一成员。QI `0x719bc4b7..0x719bc4e3` 对 IID `{3B219F24-D3FF-11D1-BC9B-0000F875BCCE}` 检查同一成员，非零返回 `0x80004002` 和空接口。同介质 esriGeometry.olb（SHA-256 `d45fb2105c869cda034fa80101cf2d0b932e08ea6f31eca8d4322fe7f7cd3e8e`）的 MSFT 类型记录将此 IID 定名为 IGeographicCoordinateSystemEdit，GeographicCoordinateSystem coclass 也直接声明该接口。由此确认非零成员同时拒绝持久化 Load 和对地理坐标系编辑接口的查询。成员类型及产生非零状态的路径仍待取证。
 - slot 8 `0x719bf440` 取第二个栈参数并直接写入 `0x38`，返回 0，未见空指针检查；静态引用仅发现 GCS/PCS 两虚表项 `0x71a26838`/`0x71a29cec`。这不证明无间接调用，也不足以确定接口成员名或调用协议。
 
 ## 验证范围与剩余工作
 
 定向合成测试检查 PCS/GCS v2 四串边界、GCS v2 无范围、PCS 非零垂向段后精度对齐、逐字节截断回滚和限额；仅验证 Rust 读取器，不是原生运行结果。Unknown 四串业务名称、slot 8 名称、守卫置位来源及含义仍待进一步取证；GCS/Unknown 未在参考 MXD 中确认实例。ArcMap 10.1 和 QGIS 人工目视检查均未执行。
+
+### PCS 与 GCS 域串的属性映射
+
+用 objdump 复核同一份 x86 Geometry.dll 10.1.0.3035。Load 辅助函数
+`0x719babf0` 按序装入独立结构的 `+0x04/+0x08/+0x0c/+0x10`，
+Save `0x719bad00` 按相同顺序取值。PCS 从持久化接口 `+0x20`
+传入该结构（`0x719d344e`），GCS 从持久化接口 `+0x8c`
+传入（`0x719beede`）。
+
+两类的 ISpatialReferenceInfo 都位于完整对象 `+0x18`，分别由
+QI `0x719d0967` 与 `0x719bc485` 的 IID 比对确认。按同版
+esriGeometry.olb TypeInfo 4 对位，PCS 使用虚表 `0x71a297ac`，
+GCS 使用 `0x71a26614`。以下 getter 均取同一结构中的 BSTR。
+
+| 流序号 | 结构偏移 | 属性 | PCS getter | GCS getter |
+| --- | --- | --- | --- | --- |
+| 1 | `+0x04` | Alias | `0x719d39b0` | `0x719bf520` |
+| 2 | `+0x08` | Abbreviation | `0x719d3a00` | `0x719bf570` |
+| 3 | `+0x0c` | Remarks | `0x719d3a30` | `0x719bf5b0` |
+| 4 | `+0x10` | Usage（类型库参数拼写为 `useage`） | | |
+
+辅助结构构造器 `0x719baaa0` 与 `0x719bab40` 用 AfCore
+BString 构造器初始化四个空串。PCS 复制入口中的 `0x719d053d–0x719d0574`
+将四个槽逐项复制。
+
+同版类型库 TypeInfo 75 和 108 的 `+0x0c` 槽分别是
+`IGeographicCoordinateSystemEdit::Define` 与
+`IProjectedCoordinateSystemEdit::Define`。二者的前五个显式参数均为 BSTR，
+依次是 Name、Alias、Abbreviation、Remarks、`useage`。
+
+- GCS 主 QI 在 `0x719bc4b7` 比对编辑 IID，成功路径在
+  `0x719bc530` 返回完整对象 `+0x28`。虚表 `0x71a26800` 的 Define
+  为 `0x719c02d0`。其 `0x719c04db–0x719c0525` 路径采用 AfCore
+  BString 赋值（IAT `0x71a102fc`），将四个非空指针参数分别写到
+  `+0x04/+0x08/+0x0c/+0x10`。最后一个参数从 `[ebp+0x1c]`
+  经局部变量 `[ebp-0x78]` 转入第四槽。
+- PCS 主 QI 在 `0x719d08f9` 比对编辑 IID，成功路径在
+  `0x719d0953` 返回完整对象 `+0x30`。虚表 `0x71a29c28` 的 Define
+  为 `0x719d5d50`。其 `0x719d60a2–0x719d60e6` 以同一顺序赋值，
+  最后一个参数从 `[ebp+0x1c]` 经 `[ebp-0x78]` 转入第四槽。
+
+这两条 Define 路径确认第四串为 Usage，并确认四串可由编辑接口填充。
+其他赋值入口仍待核查。ArcMap 10.1 和 QGIS 尚未人工验证。
+
+### DefineEx 的域串写入路径
+
+复核 Geometry.dll 10.1.0.3035 的同一组编辑虚表。TypeInfo 75 和
+108 将编辑接口 `+0x10` 槽定名为 DefineEx，五个字符串参数使用 VARIANT
+指针。GCS 的入口为 `0x719c0580`，PCS 为 `0x719d6140`。
+
+两者先将临时字符串指针初始化为空，对字符串参数进行类型转换，
+目标类型为 VT_BSTR。以 Usage 为例，GCS 从 `0x719c0703` 开始
+检查参数，PCS 的对应入口为 `0x719d62d1`。转换及其他参数
+准备成功后，GCS 在 `0x719c0b2d–0x719c0b30`，PCS 在
+`0x719d670e–0x719d6711`，调用各自编辑虚表的 `+0x0c` 槽。
+所以 DefineEx 通过 Define 写入同样的四条持久化字符串。空参数、转换失败后的对象状态及保存结果仍待运行验证。

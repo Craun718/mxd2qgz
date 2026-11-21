@@ -48,9 +48,23 @@ pub struct Layer {
     pub name: String,
     pub visible: bool,
     pub source: Option<DataSource>,
+    /// Ordered saved names used to build a composite raster.
+    pub raster_band_sources: Vec<RasterBandSource>,
     pub crs: Option<CoordinateSystem>,
     pub extent: Option<Extent>,
     pub unknown_fields: Vec<UnknownField>,
+}
+
+/// A saved raster name and the source fields resolved from that entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RasterBandSource {
+    pub class_id: [u8; 16],
+    pub object_key: u32,
+    /// Band name as used for lookup within the dataset, when known.
+    pub band_name: Option<String>,
+    /// Ordered zero-based indices from a saved band collection, when available.
+    pub band_indices: Option<Vec<i32>>,
+    pub source: Option<DataSource>,
 }
 
 /// Source details as recorded; paths are not resolved or normalized here.

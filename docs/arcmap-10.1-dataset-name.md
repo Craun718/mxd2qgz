@@ -243,3 +243,35 @@ v1、v0 两组 103 字节对象体的 SHA-256 分别为
 `a80860074d0b3857612d723606dbd1dfb5349d8c94ddb762d0614d3720d46b1f`。
 此试验覆盖原生对象体及指定的子槽形态。真实旧 MXD 中的 v0 实例、
 FCN 的非零 TopologyName 选择子实档及 ArcMap/QGIS 人工验收仍待取得。
+
+## FeatureLayer 工作空间路径回引
+
+按 [10.1 ObjectStream 的对象键证据](arcmap-10.1-object-body.md#101-对象键分配与回引写侧闭合2026-11-14-第五轮)，
+回引和新定义的头同形，只有当前会话已登记的键可识别为回引。
+现有 WorkspaceName 读取器完整消费且该键已登记时，将路径原文放入
+同一会话的键表。试读副本继承该表，失败时随原有对象键一起回滚。
+无键的 OLE 包装、解析中途停止的 WorkspaceName 或未知类都不会写入路径缓存。
+
+FeatureClassName 直接工作空间槽及其内联 FeatureDatasetName 的工作空间
+槽只在回引 CLSID 与 WorkspaceName 一致时查询该键，将命中路径传到图层模型。
+构造回归覆盖两种槽的首次定义后回引以及错误 CLSID，原始回引分类仍保留。
+独立数据源类的路径回引另待处理。
+ArcMap 和 QGIS 人工验收尚未进行。
+
+
+FeatureDatasetName 完整读取且解析到工作空间路径时，以自身已登记的键
+缓存路径。该路径可来自新 WorkspaceName 或已确认回引。FeatureClassName
+的 IDatasetName 槽如果回引整个 FeatureDatasetName，会按其 CLSID 和键
+查询缓存并传到图层模型。内联 CoverageName 沿用字段读取器，其外层键不
+登记为 FeatureDatasetName。构造回归覆盖整个数据集的回引及 CLSID 不匹配，
+尚未在 ArcMap 或 QGIS 中人工验收。
+
+### 整个要素类名称的回引
+
+按同一 ObjectStream 证据，GdbCore FeatureClassName 或 FileGDB
+FgdbFeatureClassName 完整读取后，以实际外层 CLSID 与对象键登记要素类名
+和已确认的路径。FileGDB 委派体与 Coverage 内联体不额外登记为 GdbCore
+FeatureClassName。FeatureLayer 的数据源槽遇到整个名称对象的回引时，
+按类标识和键恢复模型原文，原始回引仍保留。构造回归覆盖常规
+FeatureClassName 的首次定义及回引，也验证误标类不返回路径。
+ArcMap 与 QGIS 人工验收尚未进行。

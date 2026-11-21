@@ -2777,3 +2777,498 @@ fn url_picture_marker_preserves_strings_and_reads_the_embedded_marker() {
     assert_eq!(reader.position(), slot_start);
     assert!(!refs.contains(70));
 }
+
+#[test]
+fn symbol_mimic_reads_empty_rule_and_rolls_back_on_unknown_rule() {
+    use mxd2qgz::objects::display_symbol::{
+        SYMBOL_MIMIC_CLASS_ID, SymbolSlotFull10_1, read_symbol_slot_full_10_1,
+    };
+
+    let mut bytes = Vec::new();
+    push_entry(&mut bytes, &SYMBOL_MIMIC_CLASS_ID, 11);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend((-23_i32).to_le_bytes());
+    let rule_start = bytes.len();
+    bytes.extend([0; 16]);
+    bytes.extend(19_i32.to_le_bytes());
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    assert_eq!(
+        read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 2).unwrap(),
+        SymbolSlotFull10_1::SymbolMimic {
+            key: 11,
+            version: 1,
+            leading_value: -23,
+            rule: mxd2qgz::storage::object_refs::ObjectEntry10_1::Null,
+            rule_body: None,
+            trailing_value: 19,
+        }
+    );
+    assert_eq!(reader.remaining(), 0);
+    assert!(refs.contains(11));
+    for end in 0..bytes.len() {
+        let mut reader = Reader::new(&bytes[..end]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 2).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(!refs.contains(11));
+    }
+
+    bytes.truncate(rule_start);
+    push_entry(&mut bytes, &[0xff; 16], 12);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    assert_eq!(
+        read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 2).unwrap(),
+        SymbolSlotFull10_1::Unsupported {
+            class_id: SYMBOL_MIMIC_CLASS_ID,
+            key: 11,
+        }
+    );
+    assert_eq!(reader.position(), 0);
+    assert!(!refs.contains(11));
+    assert!(!refs.contains(12));
+}
+
+#[test]
+fn symbol_mimic_preserves_rule_body_and_reuses_rule_key() {
+    use mxd2qgz::objects::display_symbol::{
+        REPRESENTATION_RULE_CLASS_ID, RepresentationRuleBody10_1, RepresentationRuleOverride10_1,
+        SYMBOL_MIMIC_CLASS_ID, SymbolSlotFull10_1, read_symbol_slot_full_10_1,
+    };
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    let mut bytes = Vec::new();
+    push_entry(&mut bytes, &SYMBOL_MIMIC_CLASS_ID, 21);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    push_entry(&mut bytes, &REPRESENTATION_RULE_CLASS_ID, 22);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    let counts_start = bytes.len();
+    for value in [-1_i32, 81, 0, 1, -2, 3] {
+        bytes.extend(value.to_le_bytes());
+    }
+    push_string(&mut bytes, "覆盖值");
+    for value in [2_i32, -2, 3, 82, 9] {
+        bytes.extend(value.to_le_bytes());
+    }
+    let first_end = bytes.len();
+    push_entry(&mut bytes, &SYMBOL_MIMIC_CLASS_ID, 23);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    push_entry(&mut bytes, &REPRESENTATION_RULE_CLASS_ID, 22);
+    bytes.extend(10_i32.to_le_bytes());
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let SymbolSlotFull10_1::SymbolMimic {
+        rule_body: Some(body),
+        trailing_value: 9,
+        ..
+    } = read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 2).unwrap()
+    else {
+        panic!("未读出 RepresentationRule");
+    };
+    assert_eq!(
+        body,
+        RepresentationRuleBody10_1 {
+            version: 1,
+            effect_list_version: 2,
+            effect_count: -1,
+            effects: Vec::new(),
+            leading_value: 81,
+            layer_count: 0,
+            layers: Vec::new(),
+            override_count: 1,
+            overrides: vec![RepresentationRuleOverride10_1 {
+                ids: [-2, 3],
+                value: "覆盖值".into(),
+            }],
+            order_count: 2,
+            order_ids: vec![-2, 3],
+            trailing_value: 82,
+        }
+    );
+    assert_eq!(reader.position(), first_end);
+    assert!(refs.contains(22));
+    assert!(matches!(
+        read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 2).unwrap(),
+        SymbolSlotFull10_1::SymbolMimic {
+            rule: ObjectEntry10_1::BackReference { key: 22, .. },
+            rule_body: None,
+            trailing_value: 10,
+            ..
+        }
+    ));
+    assert_eq!(reader.remaining(), 0);
+    for end in counts_start..first_end {
+        let mut reader = Reader::new(&bytes[..end]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 2).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(!refs.contains(22));
+    }
+    for count_index in [2] {
+        let mut unsupported = bytes[..first_end].to_vec();
+        let start = counts_start + 4 * count_index;
+        unsupported[start..start + 4].copy_from_slice(&1_i32.to_le_bytes());
+        let mut reader = Reader::new(&unsupported);
+        let mut refs = RefTable10_1::new();
+        assert!(matches!(
+            read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 2).unwrap(),
+            SymbolSlotFull10_1::Unsupported { key: 21, .. }
+        ));
+        assert_eq!(reader.position(), 0);
+        assert!(!refs.contains(21));
+        assert!(!refs.contains(22));
+    }
+}
+
+#[test]
+fn representation_rule_reads_fill_and_line_attribute_lists_and_keys() {
+    use mxd2qgz::objects::display_symbol::{
+        BASIC_FILL_SYMBOL_CLASS_ID, BASIC_LINE_SYMBOL_CLASS_ID, GRADIENT_PATTERN_CLASS_ID,
+        LINE_PATTERN_CLASS_ID, LINE_STROKE_CLASS_ID, REPRESENTATION_RULE_CLASS_ID,
+        SOLID_COLOR_PATTERN_CLASS_ID, SYMBOL_MIMIC_CLASS_ID, SymbolSlotFull10_1,
+        read_symbol_slot_full_10_1,
+    };
+    use mxd2qgz::objects::property_set::{PropertyValue10_1, PropertyValueObjectStream10_1};
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    for (symbol_class, style_class) in [
+        (BASIC_FILL_SYMBOL_CLASS_ID, SOLID_COLOR_PATTERN_CLASS_ID),
+        (BASIC_FILL_SYMBOL_CLASS_ID, LINE_PATTERN_CLASS_ID),
+        (BASIC_FILL_SYMBOL_CLASS_ID, GRADIENT_PATTERN_CLASS_ID),
+        (BASIC_LINE_SYMBOL_CLASS_ID, LINE_STROKE_CLASS_ID),
+    ] {
+        let mut bytes = Vec::new();
+        push_entry(&mut bytes, &SYMBOL_MIMIC_CLASS_ID, 11);
+        bytes.extend([1, 0, 0, 0, 0, 0]);
+        push_entry(&mut bytes, &REPRESENTATION_RULE_CLASS_ID, 12);
+        bytes.extend([1, 0, 2, 0]);
+        for value in [0_i32, 0, 3] {
+            bytes.extend(value.to_le_bytes());
+        }
+
+        push_entry(&mut bytes, &symbol_class, 13);
+        bytes.extend([1, 0, 2, 0, 0, 0, 0, 0]);
+        push_entry(&mut bytes, &style_class, 14);
+        bytes.extend(1_u16.to_le_bytes());
+        if style_class == GRADIENT_PATTERN_CLASS_ID {
+            bytes.extend(2_i32.to_le_bytes());
+            for id in [0_i32, 1] {
+                bytes.extend(id.to_le_bytes());
+                bytes.extend(13_u16.to_le_bytes());
+                bytes.extend([0; 14]);
+                push_entry(&mut bytes, &RGB_COLOR_CLASS_ID, 16);
+                if id == 0 {
+                    bytes.extend([1, 0, 1, 0, 1, 4, 3, 2, 1, 0, 255]);
+                }
+            }
+        } else {
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(7_i32.to_le_bytes());
+            bytes.extend(3_u16.to_le_bytes());
+            bytes.extend([0; 14]);
+            bytes.extend(19_i32.to_le_bytes());
+        }
+        bytes.extend(20_i32.to_le_bytes());
+
+        push_entry(&mut bytes, &symbol_class, 15);
+        bytes.extend([1, 0, 2, 0, 0, 0, 0, 0]);
+        push_entry(&mut bytes, &style_class, 14);
+        bytes.extend(21_i32.to_le_bytes());
+        push_entry(&mut bytes, &symbol_class, 13);
+        for value in [0_i32, 0, 0, 22] {
+            bytes.extend(value.to_le_bytes());
+        }
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let SymbolSlotFull10_1::SymbolMimic {
+            rule_body: Some(rule),
+            trailing_value: 22,
+            ..
+        } = read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 4).unwrap()
+        else {
+            panic!("未读出符号层");
+        };
+        let attributes = if symbol_class == BASIC_FILL_SYMBOL_CLASS_ID {
+            let first = rule.layers[0].fill.as_ref().unwrap();
+            let second = rule.layers[1].fill.as_ref().unwrap();
+            assert_eq!(first.trailing_value, 20);
+            assert_eq!(second.trailing_value, 21);
+            assert!(matches!(
+                second.pattern,
+                ObjectEntry10_1::BackReference { key: 14, .. }
+            ));
+            &first.pattern_body.as_ref().unwrap().attributes
+        } else {
+            let first = rule.layers[0].line.as_ref().unwrap();
+            let second = rule.layers[1].line.as_ref().unwrap();
+            assert_eq!(first.trailing_value, 20);
+            assert_eq!(second.trailing_value, 21);
+            assert!(matches!(
+                second.stroke,
+                ObjectEntry10_1::BackReference { key: 14, .. }
+            ));
+            &first.stroke_body.as_ref().unwrap().attributes
+        };
+        if style_class == GRADIENT_PATTERN_CLASS_ID {
+            assert_eq!(attributes.len(), 2);
+            assert!(matches!(
+                &attributes[0],
+                (0, PropertyValueObjectStream10_1::Color(color)) if color.key == 16
+            ));
+            assert_eq!(
+                attributes[1],
+                (
+                    1,
+                    PropertyValueObjectStream10_1::BackReference {
+                        class_id: RGB_COLOR_CLASS_ID,
+                        key: 16,
+                    }
+                )
+            );
+        } else {
+            assert_eq!(
+                attributes,
+                &vec![(
+                    7,
+                    PropertyValueObjectStream10_1::Inline(PropertyValue10_1::Raw4(
+                        19_i32.to_le_bytes()
+                    ))
+                )]
+            );
+        }
+        assert!(matches!(
+            rule.layers[2].entry,
+            ObjectEntry10_1::BackReference { key: 13, .. }
+        ));
+        assert_eq!(reader.remaining(), 0);
+
+        for end in 0..bytes.len() {
+            let mut reader = Reader::new(&bytes[..end]);
+            let mut refs = RefTable10_1::new();
+            assert!(read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 4).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(!refs.contains(14));
+            assert!(!refs.contains(16));
+        }
+    }
+}
+
+#[test]
+fn representation_rule_reads_basic_marker_and_bounded_placement() {
+    use mxd2qgz::objects::display_symbol::{
+        BASIC_MARKER_SYMBOL_CLASS_ID, MARKER_PLACEMENT_CLASSES_10_1, REPRESENTATION_RULE_CLASS_ID,
+        SYMBOL_MIMIC_CLASS_ID, SymbolSlotFull10_1, read_symbol_slot_full_10_1,
+    };
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    for placement_class in MARKER_PLACEMENT_CLASSES_10_1 {
+        let mut bytes = Vec::new();
+        push_entry(&mut bytes, &SYMBOL_MIMIC_CLASS_ID, 11);
+        bytes.extend([1, 0, 0, 0, 0, 0]);
+        push_entry(&mut bytes, &REPRESENTATION_RULE_CLASS_ID, 12);
+        bytes.extend([1, 0, 2, 0]);
+        for value in [0_i32, 0, 3] {
+            bytes.extend(value.to_le_bytes());
+        }
+        let mut placement_size_offset = 0;
+        for (key, version) in [(13, 1_u16), (14, 2), (15, 2)] {
+            push_entry(&mut bytes, &BASIC_MARKER_SYMBOL_CLASS_ID, key);
+            bytes.extend(version.to_le_bytes());
+            bytes.extend([2, 0, 0, 0, 0, 0]);
+            bytes.extend([1, 0, 0, 0, 0, 0]);
+            if version == 2 {
+                push_string(&mut bytes, "点上");
+            }
+            if key == 13 {
+                bytes.extend([0; 8]);
+            } else {
+                let size = if key == 14 {
+                    placement_size_offset = bytes.len();
+                    26_u32
+                } else {
+                    20
+                };
+                bytes.extend(size.to_le_bytes());
+                bytes.extend(0_u32.to_le_bytes());
+                push_entry(&mut bytes, &placement_class, 16);
+                if key == 14 {
+                    bytes.extend([1, 0, 0, 0, 0, 0]);
+                }
+            }
+            bytes.extend(33_i32.to_le_bytes());
+        }
+        for value in [0_i32, 0, 0, 44] {
+            bytes.extend(value.to_le_bytes());
+        }
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let SymbolSlotFull10_1::SymbolMimic {
+            rule_body: Some(rule),
+            trailing_value: 44,
+            ..
+        } = read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 4).unwrap()
+        else {
+            panic!("未读出标记符号层");
+        };
+        let markers: Vec<_> = rule
+            .layers
+            .iter()
+            .map(|entry| entry.marker.as_ref().unwrap())
+            .collect();
+        assert_eq!(markers[0].placement_name, None);
+        assert_eq!(markers[0].placement, ObjectEntry10_1::Null);
+        assert_eq!(markers[1].placement_name.as_deref(), Some("点上"));
+        assert_eq!(markers[1].placement_body.as_ref().unwrap().version, 1);
+        assert!(matches!(
+            markers[2].placement,
+            ObjectEntry10_1::BackReference { key: 16, .. }
+        ));
+        assert_eq!(markers[2].trailing_value, 33);
+        assert_eq!(reader.remaining(), 0);
+
+        for bad_length in [25_u32, 27] {
+            bytes[placement_size_offset..placement_size_offset + 4]
+                .copy_from_slice(&bad_length.to_le_bytes());
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            assert!(read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 4).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(!refs.contains(16));
+        }
+    }
+}
+
+#[test]
+fn representation_rule_reads_known_effects_and_shares_keys_with_marker_layers() {
+    use mxd2qgz::objects::display_symbol::{
+        BASIC_MARKER_SYMBOL_CLASS_ID, GEOMETRIC_EFFECT_CLASSES_10_1, REPRESENTATION_RULE_CLASS_ID,
+        SYMBOL_MIMIC_CLASS_ID, SymbolSlotFull10_1, read_symbol_slot_full_10_1,
+    };
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    for effect_class in GEOMETRIC_EFFECT_CLASSES_10_1 {
+        let mut bytes = Vec::new();
+        push_entry(&mut bytes, &SYMBOL_MIMIC_CLASS_ID, 11);
+        bytes.extend([1, 0, 0, 0, 0, 0]);
+        push_entry(&mut bytes, &REPRESENTATION_RULE_CLASS_ID, 12);
+        bytes.extend([1, 0, 2, 0]);
+        bytes.extend(1_i32.to_le_bytes());
+        push_string(&mut bytes, "效果");
+        let size_offset = bytes.len();
+        bytes.extend(26_u32.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        push_entry(&mut bytes, &effect_class, 13);
+        bytes.extend([1, 0, 0, 0, 0, 0]);
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes());
+        push_entry(&mut bytes, &BASIC_MARKER_SYMBOL_CLASS_ID, 14);
+        bytes.extend([1, 0, 1, 0]);
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(20_u32.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        push_entry(&mut bytes, &effect_class, 13);
+        bytes.extend([1, 0, 0, 0, 0, 0]);
+        bytes.extend([0; 8]);
+        for value in [25_i32, 0, 0, 0, 44] {
+            bytes.extend(value.to_le_bytes());
+        }
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let SymbolSlotFull10_1::SymbolMimic {
+            rule_body: Some(rule),
+            trailing_value: 44,
+            ..
+        } = read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 4).unwrap()
+        else {
+            panic!("未读出几何效果");
+        };
+        assert_eq!(rule.effects[0].name.as_deref(), Some("效果"));
+        assert_eq!(rule.effects[0].body.as_ref().unwrap().declared_count, 0);
+        let marker = rule.layers[0].marker.as_ref().unwrap();
+        assert_eq!(marker.effects[0].name, None);
+        assert_eq!(
+            marker.effects[0].entry,
+            ObjectEntry10_1::BackReference {
+                class_id: effect_class,
+                key: 13
+            }
+        );
+        assert_eq!(marker.trailing_value, 25);
+        assert_eq!(reader.remaining(), 0);
+
+        bytes[size_offset..size_offset + 4].copy_from_slice(&27_u32.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        assert!(read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 4).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(!refs.contains(13));
+    }
+}
+
+#[test]
+fn geometric_effect_slots_read_bounded_rules_and_symbol_layers() {
+    use mxd2qgz::objects::display_symbol::{
+        BASIC_MARKER_SYMBOL_CLASS_ID, REPRESENTATION_RULE_CLASS_ID, SYMBOL_MIMIC_CLASS_ID,
+        SymbolSlotFull10_1, read_symbol_slot_full_10_1,
+    };
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    let mut bytes = Vec::new();
+    push_entry(&mut bytes, &SYMBOL_MIMIC_CLASS_ID, 11);
+    bytes.extend([1, 0, 0, 0, 0, 0]);
+    push_entry(&mut bytes, &REPRESENTATION_RULE_CLASS_ID, 12);
+    bytes.extend([1, 0, 1, 0]);
+    bytes.extend(3_i32.to_le_bytes());
+    for (class, key, body) in [
+        (REPRESENTATION_RULE_CLASS_ID, 13, &[0; 28][..]),
+        (BASIC_MARKER_SYMBOL_CLASS_ID, 14, &[0; 26][..]),
+    ] {
+        bytes.extend((20_u32 + body.len() as u32).to_le_bytes());
+        bytes.extend([0; 4]);
+        push_entry(&mut bytes, &class, key);
+        bytes.extend(body);
+    }
+    bytes.extend(20_u32.to_le_bytes());
+    bytes.extend([0; 4]);
+    push_entry(&mut bytes, &REPRESENTATION_RULE_CLASS_ID, 13);
+    for value in [0_i32, 0, 0, 0, 41, 42] {
+        bytes.extend(value.to_le_bytes());
+    }
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let SymbolSlotFull10_1::SymbolMimic {
+        rule_body: Some(rule),
+        trailing_value: 42,
+        ..
+    } = read_symbol_slot_full_10_1(&mut reader, 2048, &mut refs, 3).unwrap()
+    else {
+        panic!("未读出嵌套几何效果");
+    };
+    assert!(rule.effects[0].rule.is_some());
+    assert!(rule.effects[1].layer.as_ref().unwrap().marker.is_some());
+    assert!(matches!(
+        rule.effects[2].entry,
+        ObjectEntry10_1::BackReference { key: 13, .. }
+    ));
+    assert_eq!(rule.trailing_value, 41);
+    assert_eq!(reader.remaining(), 0);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    assert!(matches!(
+        read_symbol_slot_full_10_1(&mut reader, 2048, &mut refs, 2).unwrap(),
+        SymbolSlotFull10_1::Unsupported { key: 11, .. }
+    ));
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), 0);
+}

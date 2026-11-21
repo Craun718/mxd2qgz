@@ -466,3 +466,60 @@ IAMSWorkspace 虚表 `0x80ad1d44` 的 `0x80a64010`，在
 合成 Map v7 验证新名称对象、后续回引和内嵌 WorkspaceName 的带键属性集，
 也验证截断后回滚整个条目及两个新键。真实旧 Map 中的该名称尚无样本，
 原生 Open 及 ArcMap/QGIS 人工验收尚未执行。
+
+### SdeRasterTableName 的持久化入口
+
+检查 Desktop 10.1.0.3035 的 RasterSDE8x.dll（SHA-256 `085aa62b32a0fac60a8f02b9244c9d1940ada727603f4ca3a79b4758246c482c`）。RTTI 标识 SdeRasterTableName，构造路径 `0x7c9e28e7` 安装持久化虚表 `0x7c9e8928`。GetClassID `0x7c9e2e20` 返回 `0x7c9e8588` 的 `942AC1C0-FEC4-11D3-8D6F-00C04F5B87B2`，与同版注册表一致。该表的 Load 和 Save 槽分别是 `0x7c9e2e70` 和 `0x7c9e2e60`。原始指令显示两个入口均直接返回 `E_FAIL`，无流读取、写入或委派。旧 Map 表槽继续保留该类为未知体。其他实现及历史版本未由本证据覆盖。
+
+### 旧 Map 表槽中的空 IName
+
+Map.dll 10.1.0.3035 的旧表循环 `0x793ffc30` 先清零输出指针，`0x793ffc4c` 调 LoadObject 后仅检查负 HRESULT。紧接的 `0x793ffc6b..0x793ffc73` 直接解引用该输出并定位 IName::Open，没有空指针检查，也没有跳到下一条的分支。空对象头不会产生 IName 实例，Rust 保留现有行为，在这一项起点停止并保留字节。构造回归将旧表条目替换为空标记，验证游标停在项首、未登记对象键。该异常输入未在 ArcMap 中运行。
+
+### 旧表名称注册项清点
+
+Desktop 10.1.0.3035 的 `esri.clsid.xml`（SHA-256
+`13a72c90856b258dbd065b4cbc9a2eedf744b411edfa9ccb56b64ce5074eedce`）
+按 ProgID 后缀 `TableName`、`FeatureClassName`、`ObjectClassName`、
+`TableQueryName`、`FeatureQueryName` 和 `RasterBandName` 筛选。表名称读取器已接入
+TableName、FeatureClassName、NetCDFTableName、DBTableName、
+CoverageFeatureClassName、FgdbFeatureClassName、QueryTableName、
+FgdbTableName、ObjectClassName、ReferencedTableName、RasterBandName、
+RelQueryTableName、NetCDFFeatureClassName、TableQueryName 和 FeatureQueryName。
+剩余 SdeRasterTableName 的读写入口见上一节。该筛选仅清点命名符合条件的注册项。
+原生槽请求 IName，随后以 ITable 查询 Open 的结果，因此还需按接口检查其它命名形式
+以及第三方类；本次未做目标软件运行验证。
+
+### UnknownDatasetName 在旧表槽中的 Open
+
+复核 Desktop 10.1.0.3035 的 GdbCore.dll（SHA-256
+`ba5d8f5d2a729a414bc11735a90454aca04cfda980538c96d9d69301c39ca1c4`）
+和本篇已核对的同版 Map.dll。UnknownDatasetName 主 QI `0x709ba910` 在
+`0x709ba917` 比较的 IID 常量 `0x70ab84e4` 与旧 Map LoadObject 使用的
+`0x79482c08` 同为 IName `{4BA33331-D55F-11D1-8882-0000F877762D}`。
+匹配时在 `0x709ba931` 返回对象 `+0x10`，对应虚表 `0x70ad0908`。
+Map 在 `0x793ffc73` 选用该接口的 `+0x14` 项，实际入口 `0x709baa40`
+对有效输出槽写入 `-1`，调用错误助手传入 `0x80040315` 并返回其结果。
+因此这个 10.1 GdbCore 实现只提供失败的 Open 路径，无法为旧 Map 提供
+ITable。读取器继续在该未确认对象体前停止。本结论来自指令与虚表，未在
+ArcMap 运行验证，也未推及其它 DLL 的实现。
+
+### RepresentationClassName 在旧表槽中的 Open
+
+Desktop 10.1.0.3035 的 RepresentationDB.dll（SHA-256
+`e9595cf4febf06df301eb0c1e3eeedf28f694e2d0b16526f61779d0932fe32af`）
+中，注册类 RepresentationClassName
+`4E74AA22-A1B6-47D4-9914-20F8C6C2B699` 的 QI
+`0x7cb28880` 在 `0x7cb288cb` 比较 IName，返回对象 +0x14
+的虚表 `0x7cb42590`。该表的 Open `0x7cb28e60`
+先于 `0x7cb28ed4` 打开内层名称，再通过
+RepresentationWorkspaceExtension（CLSID 位于 `0x7cb41988`）
+于 `0x7cb2902c` 另行打开表示类，并于 `0x7cb2904e` 查询其 IUnknown。
+因此旧 Map 槽的 ITable 查询落在表示类上，不能以其内层名称打开的表
+作为该槽支持此类的依据。
+
+表示类主虚表 `0x7cb41fd4` 的 QI `0x7cb20510` 及回退
+`0x7cb3a480` 未直接接受 ITable。模块唯一的 ITable IID 常量
+`0x7cb422c0` 在 `0x7cb26839` 被作为参数交给现有对象的 QI，
+属于接口消费。72 份 Desktop MSFT 类型库也未声明 RepresentationClass
+实现 ITable。旧表读取器仍沿用现有分派。这里核对的是内置表示类，
+未运行 ArcMap 或验证替代工作空间扩展的返回对象。

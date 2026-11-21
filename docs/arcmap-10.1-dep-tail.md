@@ -438,5 +438,278 @@ PictureMarkerSymbol。两字符串按原始顺序保留，解析不访问 URL。
 （`0x6eeb224c` 初值 1）、int32、对象槽、int32。对象槽请求 IID
 `2B7BE3AB-BB72-49D0-A6EE-63ACD1F9068C`（`0x6ee9ac20`），
 `esriDisplay.olb` 第 408 项定名 IRepresentationRule。
-同模块 RepresentationRule 的 QI `0x6ee73a50` 直接接受该接口。非空
-IRepresentationRule 实现和 SymbolMimic 的宿主接线仍待解析。
+同模块 RepresentationRule 的 QI `0x6ee73a50` 直接接受该接口。
+Load 在 `0x6ee7a815` 以有符号比较拒绝大于 1 的版本。规则槽返回非负
+HRESULT 时，`0x6ee7a854` 继续读取尾随 int32，包含空槽的 S_FALSE。
+
+共享 ISymbol 读取器已接入空规则的 SymbolMimic，因此 FeatureLayer 后继
+槽可按正常分派读取。合成测试覆盖两项原始值、完整边界、逐字节截断及遇到
+非空槽时回退外层对象和键。非空规则的读取范围见下节。尚无实档及
+ArcMap 10.1、QGIS 人工验证。
+
+### SymbolMimic 中的 RepresentationRule
+
+同版 DisplayRepresentation.dll 的 GetClassID `0x6ee73550` 返回
+`1079E40A-83C1-467B-B828-E5C06EF5F6B7`。主 QI
+`0x6ee73bab–0x6ee73d21` 对 IPersist 和 IPersistStream 返回完整对象
+`+0x80`。构造指令 `0x6ee736bd` 写入虚表 `0x6ee9ab7c`，
+其 Load / Save 分别为 `0x6ee73eb0` / `0x6ee74220`。
+
+Load 先读有符号 short（上限 1），再于 `0x6ee73f10` 调用内联效果
+列表读取器 `0x6ee4c300`。该列表读取 short（上限 2）、int32 计数。
+效果列表之后按序读取一个 int32、IBasicSymbol 计数及循环、覆盖值
+计数及循环、次序索引计数及循环、尾随 int32。各循环以有符号比较跳过
+非正计数。IBasicSymbol 的接口身份由 `0x6ee97f44` 的 IID 与同版
+esriDisplay 类型库对位。
+
+共享符号读取器支持同类对象键回引，并读取效果和符号层类型已知的
+RepresentationRule。覆盖值和次序列表可含成员，具体布局见下节。
+遇到未支持的效果或符号层时会回退整个 SymbolMimic。实档及
+ArcMap 10.1、QGIS 人工验证仍待完成。
+
+### RepresentationRule 的覆盖值和次序列表
+
+复用同一份 10.1.0.3035 的 DisplayRepresentation.dll。Load 在
+`0x6ee73ff4`、`0x6ee74013` 读取两项 int32，随后在
+`0x6ee74036` 调用 IAT `0x6ee94068` 对应的 AfCore `String::Read`。
+Save 在 `0x6ee7431f`、`0x6ee7433f`、`0x6ee74363` 按相同顺序
+写出，末次调用为 `String::Write`。解析器按流序保留覆盖记录中的两项
+标识和文本。两项标识的具体业务对应仍待核查。
+
+次序列表的每项由 `0x6ee740de` 读入一个 int32，写侧
+`0x6ee7444f` 对位。解析器记录原始序列，包括重复值，并在循环前核验
+计数、资源限额和剩余字节。合成测试覆盖非空覆盖值、非空次序列表、
+截断回滚和后续规则回引。尚无实际 MXD 或目标软件的验证结果。
+
+### RepresentationRule 的 IBasicSymbol 持久化分派
+
+同版 DisplayRepresentation.dll 的 CLSID、GetClassID 和持久化虚表
+按下表对位。三类均由 RepresentationRule 的 IBasicSymbol 槽承载。
+
+| 类 | CLSID | GetClassID | IPersistStream 虚表 | Load / Save |
+| --- | --- | --- | --- | --- |
+| BasicFillSymbol | `BC38C464-8B02-4B0C-81D5-8237847A46CE` | `0x6ee356d0` | `0x6ee97e7c` | `0x6ee35790 / 0x6ee358a0` |
+| BasicLineSymbol | `ED8FB823-10FA-468B-8DCD-4327C0DF0B22` | `0x6ee369d0` | `0x6ee98184` | `0x6ee36a10 / 0x6ee36b20` |
+| BasicMarkerSymbol | `1BFF73A0-D134-4E88-8BC5-788BD351B12D` | `0x6ee38e20` | `0x6ee984a0` | `0x6ee38ee0 / 0x6ee39090` |
+
+Fill 和 Line 的 Load 依次读取有符号 short（上限 1）、内联效果列表、
+普通对象槽及尾 int32。槽的 IID 分别取自 `0x6ee97f34` 和
+`0x6ee981f0`，与 10.1 类型库的 IFillPattern、ILineStroke 一致。
+Fill 在构造期间使用 `0x6ee97f84` 的 SolidColorPattern CLSID，
+Line 的 ILineStroke 在类型库中由 LineStroke 实现。
+
+Marker 的 Load 读取有符号 short（上限 2）、内联效果列表、
+GraphicAttributeList、v2 起的 AfCore String、ExtraSafe 对象槽和
+尾 int32。ExtraSafe 槽在 `0x6ee38fa2` 调用
+`ExtraSafeReadObject`，请求 `0x6ee96b90` 的 IID。
+`0x6ee38f4b` 调用 DisplayLib.dll 的 GraphicAttributeList::Load。
+同版 DisplayLib.dll（SHA-256
+`e16c4c2610f20896005cf7ae56965dd60a61530b27daa3d566682f6ac11982c6`）
+的导出表和现有反编译将入口绑定到 `0x6ed896e0`。其布局为
+有符号 short（上限 1）、int32 计数，每项为 int32 属性标识加
+`Variant::Read(stream, true)`。解码后的值按属性标识应用到预置属性表。
+
+三类的非空效果及图案、线式和标记子对象仍待接入读取器。
+本轮没有进行实档、ArcMap 10.1 或 QGIS 人工验证。
+
+
+### BasicFillSymbol 与 SolidColorPattern
+
+同版 DisplayRepresentation.dll 的 SolidColorPattern
+（`29742A05-5999-43E7-9FA1-5370C684F49E`）通过
+`0x6ee78840` 输出 CLSID。持久化虚表 `0x6ee9b124` 的 Load
+`0x6ee788a0` 和 Save `0x6ee788c0` 分别委派给 DisplayLib 的
+GraphicAttributeList::Load 和 Save。图案体直接使用属性列表布局。
+属性值复用带保留区的 AfCore Variant 对象流读取器，属性 ID 及值按流序保留。
+
+已接入无效果成员且使用 SolidColorPattern 的 BasicFillSymbol。
+规则、符号层、图案及属性值沿用同一对象键表。构造测试覆盖新填充符号、
+非空属性表、图案和符号层回引及逐字节截断回滚。其他图案类、效果成员、
+实际 MXD 和 ArcMap 10.1、QGIS 人工验证仍待完成。
+
+### BasicLineSymbol 与 LineStroke
+
+同版 DisplayRepresentation.dll 的 LineStroke
+（`BD2A7F5C-1D8B-4221-B3B0-7F40B0305503`）通过
+`0x6ee625a0` 输出 CLSID。持久化虚表 `0x6ee9a168` 的 Load
+`0x6ee62600` 与 Save `0x6ee62620` 分别经 IAT
+`0x6ee94184`、`0x6ee94188` 委派给 DisplayLib 的
+GraphicAttributeList::Load 和 Save。属性体与 SolidColorPattern
+复用同一读取器。BasicLineSymbol 的 `0x6ee36a89` 读取 ILineStroke，
+随后在 `0x6ee36acd` 读取尾 int32。
+
+已接入无效果成员且使用 LineStroke 的 BasicLineSymbol，保留属性 ID
+和 Variant 值，并沿用规则的对象键表。构造测试同时验证填充、线符号
+及各自子对象的回引、非空属性值和逐字节截断回滚。效果成员、实际 MXD
+及 ArcMap 10.1、QGIS 人工验证仍待完成。
+
+### BasicMarkerSymbol 与 MarkerPlacementOnPoint
+
+同版 DisplayRepresentation.dll 的 BasicMarkerSymbol Load
+`0x6ee38f62–0x6ee38f6c` 仅在版本 ≥2 时读取布置名称，随后
+`0x6ee38fa2` 调用 ExtraSafeReadObject，IID
+`43A0A7C4-B01C-491A-9481-BF9EE1584D42` 在同版 esriDisplay
+类型库中定名为 IMarkerPlacement。Load 在 `0x6ee39030` 读取尾 int32。
+
+MarkerPlacementOnPoint 的构造指令 `0x6ee2d475` 将
+CLSID `160C7BFF-2237-4A67-B163-89C223DB0A1D` 传给内联初始化，
+`0x6ee2d4bb` 在完整对象 `+0x30` 安装虚表 `0x6ee97334`。
+`0x6ee2d641–0x6ee2d6e4` 的 QI 确认该偏移对应 IPersistStream。
+Load `0x6ee2ff40` 通过 IAT `0x6ee94184` 委派至
+DisplayLib 的 GraphicAttributeList::Load，复用同一属性表布局。
+
+读取器接入无效果成员的 BasicMarkerSymbol，支持空布置槽、
+MarkerPlacementOnPoint 新对象及其同类键回引。ExtraSafe 有界对象必须
+读到声明终点才提交键。合成测试覆盖 v1/v2、名称、空槽、
+新对象、回引及声明长度偏小或偏大时的回滚。其余布置类、非空效果、
+实际 MXD 以及 ArcMap 10.1、QGIS 人工验证仍待完成。
+
+### 共用属性表的 11 种标记布置类
+
+从 10.1 Desktop 类型库枚举声明 IMarkerPlacement 的 11 个 coclass。
+在 DisplayRepresentation.dll 10.1.0.3035 中，逐项核对传入
+`0x6ee2fa20` 的 CLSID 与构造后完整对象 `+0x30` 的虚表。
+下列虚表的 GetClassID、Load、Save 槽均指向
+`0x6ee2fee0`、`0x6ee2ff40`、`0x6ee26520`。
+Load 和 Save 直接委派给 GraphicAttributeList 的读写入口。
+
+| MarkerPlacement 类后缀 | 构造调用点 | 持久化虚表 |
+| --- | --- | --- |
+| AlongLine | `0x6ee27ea4` | `0x6ee96b14` |
+| Decoration | `0x6ee29843` | `0x6ee96d0c` |
+| InsidePolygon | `0x6ee2a360` | `0x6ee96eec` |
+| AtExtremities | `0x6ee2c044` | `0x6ee9709c` |
+| OnLine | `0x6ee2ca64` | `0x6ee971f4` |
+| OnPoint | `0x6ee2d48f` | `0x6ee97334` |
+| OnVertices | `0x6ee2dc66` | `0x6ee974f4` |
+| PolygonCenter | `0x6ee2ecc4` | `0x6ee9762c` |
+| RandomAlongLine | `0x6ee30144` | `0x6ee978b4` |
+| RandomInPolygon | `0x6ee31d94` | `0x6ee97a44` |
+| VariableAlongLine | `0x6ee32ae0` | `0x6ee97c44` |
+
+解析器在 BasicMarkerSymbol 的 ExtraSafe 槽接入全部 11 个 CLSID，
+保留布置对象的属性 ID 和 Variant，并支持同类键回引。构造测试逐类
+验证新对象、回引及声明范围不符时的回滚。未公开布置类仍需原生证据。
+尚无真实 MXD 样本及 ArcMap 10.1、QGIS 人工验证。
+
+
+### RepresentationRule 与符号层的非空几何效果
+
+DisplayRepresentation.dll 10.1.0.3035 的效果列表 Load
+`0x6ee4c300` 与 Save `0x6ee4c4d0` 按有符号 short 版本及 int32
+计数分派。v2 起每项先通过 AfCore String 读写名称，所有版本随后通过
+ExtraSafe 读写 IGeometricEffect。读取器保留原始空槽，旧版空槽由原生
+在运行时实例化默认效果的行为留待人工核对。
+
+同版 72 份类型库列出 22 种专用几何效果类，以及 RepresentationRule 和
+三个符号层类。以下为 22 种专用类的构造 CLSID 引用及持久化虚表。
+它们的 Load / Save 一律为 `0x6ee2ff40 / 0x6ee26520`，直接委派给
+GraphicAttributeList。
+
+| GeometricEffect 类后缀 | 构造 CLSID 引用 | 持久化虚表 |
+| --- | --- | --- |
+| Radial | `0x6ee1c8d7` | `0x6ee95bbc` |
+| Dash | `0x6ee149c8` | `0x6ee94e14` |
+| AddControlPoints | `0x6ee110c7` | `0x6ee94714` |
+| Offset | `0x6ee1b0c8` | `0x6ee95924` |
+| Buffer | `0x6ee139b7` | `0x6ee94af4` |
+| Reverse | `0x6ee1e097` | `0x6ee95e94` |
+| Cut | `0x6ee13fb7` | `0x6ee94c84` |
+| Arrow | `0x6ee117fb` | `0x6ee948ec` |
+| Jog | `0x6ee1995a` | `0x6ee95674` |
+| Donut | `0x6ee16e38` | `0x6ee9517c` |
+| EnclosingPolygon | `0x6ee18378` | `0x6ee9530c` |
+| Simplify | `0x6ee1f7a7` | `0x6ee96274` |
+| Smooth | `0x6ee1fd47` | `0x6ee963dc` |
+| RegularPolygon | `0x6ee1d26a` | `0x6ee95d2c` |
+| Wave | `0x6ee247cb` | `0x6ee9687c` |
+| TaperedPolygon | `0x6ee235da` | `0x6ee9672c` |
+| Move | `0x6ee1a75a` | `0x6ee957c4` |
+| Rotate | `0x6ee1e59a` | `0x6ee95fb4` |
+| Scale | `0x6ee1ef0a` | `0x6ee96124` |
+| Extension | `0x6ee18ac8` | `0x6ee954cc` |
+| OffsetTangent | `0x6ee1becb` | `0x6ee95a74` |
+| Suppress | `0x6ee22517` | `0x6ee9658c` |
+
+规则及三种符号层共用该效果列表读取器。逐类构造测试覆盖 v2 名称、
+v1 无名称、规则与符号层之间的键回引，以及 ExtraSafe 边界回滚。
+效果槽内其他类体和属性组合仍待核查。尚无真实 MXD 或目标软件人工验证。
+
+### LinePattern 与 GradientPattern
+
+10.1 Desktop 类型库声明三种 IFillPattern。除 SolidColorPattern 外，
+复核同版 DisplayRepresentation.dll 的以下两个持久化虚表：
+
+| 类 | CLSID | GetClassID | IPersistStream 虚表 |
+| --- | --- | --- | --- |
+| LinePattern | `444F0F52-DABF-4639-B239-9A88B3C3F830` | `0x6ee60d10` | `0x6ee99ffc` |
+| GradientPattern | `00F11C2D-FCBB-4B7F-8135-E7AF481CE592` | `0x6ee4d730` | `0x6ee98b24` |
+
+两表的 Load `0x6ee4d770` 和 Save `0x6ee60d70` 直接委派给
+DisplayLib 的 GraphicAttributeList。两类已接入 BasicFillSymbol 的
+IFillPattern 槽，沿用图形属性和共享键读取。构造测试覆盖三种图案的
+非空属性、回引及截断回滚。实档上的属性对象组合和 ArcMap 10.1、
+QGIS 人工验证仍待完成。
+
+### Variant 中的图形属性对象
+
+DisplayLib.dll 10.1.0.3035 的 GraphicAttributeList::Load
+`0x6ed896e0` 对每项调用 AfCore Variant::Read(stream, true)。
+该调用的对象值分支在读取保留区后复用宿主 ObjectStream，详见
+[Variant 对象值布局](arcmap-10.1-variant-propertyset-slots.md#带保留区的-objectstream-对象值)。
+上述图案、线式、标记布置和几何效果类的 IPersistStream 已分别核对，
+其对象头之后直接进入 GraphicAttributeList。
+
+共用 Variant 分派现在可读取这些对象，保留类标识、键、对象体及其原始
+字节。递归读取继续消耗同一个 Variant 深度预算。构造测试覆盖嵌套线式、
+后续键回引、逐字节截断和深度越界时的回滚。实档中哪些属性 ID 会保存
+各类对象仍待核查，尚无 ArcMap 10.1 或 QGIS 人工验证。
+
+### GradientPattern 的颜色属性
+
+同版 DisplayRepresentation.dll 的 `0x6ee4d7f8` 和 `0x6ee4d869`
+分别以属性 ID 0、1 调用 GraphicAttributeList::GetValueAsObject。
+两处结果均交给 `0x6ee4e420`；该助手在 `0x6ee4e459` 推入
+`0x6ee9874c` 的 IColor IID `20CD40B0-8F3D-11D0-8590-0800091A2A72`。
+因此这两个属性可以承载颜色对象。构造用例通过 SymbolMimic 和
+RepresentationRule 的正常分派读取带两个颜色属性的 GradientPattern，
+验证 RgbColor 新对象、同键回引、后续符号层对位与截断回滚。
+
+附带检查了本地参考、安装介质和 SDK 语料中可打开的 186 个 MXD/MXT
+容器的可读流。SymbolMimic、RepresentationRule 和三种 BasicSymbol
+的 CLSID 字节均未命中。该检查仅用于寻找可验证对象。
+尚无实档或 ArcMap 10.1、QGIS 人工验证。
+
+### 效果槽中的嵌套规则与符号层
+
+DisplayRepresentation.dll 10.1.0.3035 的效果列表在
+`0x6ee4c3d5–0x6ee4c3e2` 将 `0x6ee9478c` 的 IGeometricEffect IID
+交给 ExtraSafeReadObject。除专用效果类外，RepresentationRule、
+BasicFillSymbol、BasicLineSymbol 和 BasicMarkerSymbol 的 QueryInterface
+也比较并接受该 IID，对应指令分别在 `0x6ee73b15`、`0x6ee34f9f`、
+`0x6ee3654f`、`0x6ee3766f`。其持久化体沿用本页已确认的布局。
+
+效果槽现可解析上述嵌套对象和回引。首次定义消耗同一符号递归预算，
+ExtraSafe 声明体内必须恰好读完，错误时回滚整个符号及其新键。
+构造测试覆盖规则、标记符号层、后续规则回引和深度不足的回滚。
+其他属性对象组合、实际 MXD 和目标软件人工验证仍待完成。
+
+### 表示规则槽的跨模块候选
+
+复查 ArcGIS Desktop 10.1 安装介质中的 72 个可解析类型库，按接口
+继承追踪 `IRepresentationRule`，声明该接口的 coclass 为
+DisplayRepresentation.dll 的 RepresentationRule。Desktop 的
+`esri.clsid.xml` 还注册了以下两个名称相近的类。按 CLSID、原生
+GetClassID 和 QueryInterface 复核了安装介质中的同版 PE：
+
+| 类 | 模块，文件版本 10.1.0.3035 | CLSID | GetClassID | QueryInterface |
+| --- | --- | --- | --- | --- |
+| BGLRepresentationRule | BGLSymbols.dll | `F506F6BF-05B2-4D27-9AB1-6CBAC3961F60` | `0x6bf1b663` | `0x6bf1b880` |
+| MERepresentationRule | MappingCore.dll | `44D3082B-E2EB-44DD-B0BE-A664DB75FCC9` | `0x799575b3` | `0x79956fb0` |
+
+objdump 指令与 PE 数据常量显示，两者均接受 IPersistStream。两个类
+入口及其通用回退（分别为 `0x6bf4d2e0` 和 `0x79a0d0b0`）均
+未将 SymbolMimic 请求的 IID `2B7BE3AB-BB72-49D0-A6EE-63ACD1F9068C`
+列为可返回的接口，对未识别 IID 返回 E_NOINTERFACE。因此该槽的
+解析保持现有分派。证据范围限于这两个候选和上述类型库，未覆盖
+第三方注册组件，也未进行 ArcMap 10.1 或 QGIS 人工验证。

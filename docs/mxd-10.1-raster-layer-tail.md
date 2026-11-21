@@ -30,6 +30,35 @@ RGB 图层为 `/Maps:0x16e8c`。
 | `0x126` | ≥17：int32 数量 + IStatsHistogram（IID `2B9062E8-…`） | 空、回引和 StatsHistogram；与 RGB 的无键 RasterIO 对象共用体读取器，此处使用 ObjectStream 键 |
 | `0x12a` | 对象体结束 | 两个条目都与外部 ExtraSafe 边界一致（`0x145a3` / `0x16fb6`） |
 
+## 两个包络槽的加载用途
+
+对上述 10.1.0.3035 DLL 用 objdump 复核。Load 在 `0x7c73c3c1` 将
+持久化接口相对偏移 `+0xf0` 的成员作为 v7 起 IEnvelope 槽的读取目标。
+后一个 IEnvelope 在 `0x7c73c73c` 读入局部变量。Load 随后检查对象
+是否存在、能否从成员 `+0xb0` 取得接口以及包络是否为空，再进入
+`0x7c73c79e–0x7c73c8ef` 的处理。这里根据接口查询结果走不同分支，
+其中一支通过 IAT `0x7c7675d0` 调用导入的
+`CopySensorXformProperties(IGeodataXform *, IUnknown *)`，将查询得到的变换接口
+和局部包络作为实参。另一支从包络取出接口后调用成员上的方法。
+局部包络在 `0x7c73c90c` 释放。
+
+构造函数 `0x7c7367c0` 将完整对象 `+0x88` 设为 IGeoDataset 子对象，
+虚表位于 `0x7c76c114`。按 10.1 类型库槽位，空间参考与范围 getter 分别
+为 `0x7c73a0d0` 和 `0x7c73a170`。两者都检查 IGeoDataset 相对
+`+0xc4`，即完整对象 `+0x14c`，与 Load 的数据集成员 `+0xb0` 对位。
+范围 getter 在该成员为空时于 `0x7c73a29c` 返回空指针和 `S_FALSE`，
+有数据集时于 `0x7c73a1d2` 调用数据集范围槽，并在后续处理里读取
+IGeoDataset 相对 `+0xe0` 的空间参考成员。ILayer2 虚表
+`0x7c76c22c` 的 AOI 槽 `+0x18` 经 `0x7c74d9b0 → 0x7c737550`
+转调同一 IGeoDataset 范围 getter。
+
+v7 持久化包络位于完整对象 `+0x18c`。这里确认的范围 getter 在数据集
+缺失时返回空值，v13 包络则参与加载期的变换属性恢复。解析器继续保留
+两个包络的原始读取结果。数据集打开后的地理变换效果仍需在 ArcMap 10.1
+及 QGIS 中人工核对。
+
+## 对象分派与读取边界
+
 IGeodataXform 也是 ImageServerLayer v20 的请求接口；RGB 的 RasterIO tag 18
 另经 `0x7c99da10` 调 QueryInterface（IID `A9D01E68-…`，
 esriDataSourcesRaster 中的 IPansharpeningFilter）。已接入的 IGeodataXform 类见[对象体记录](mxd-10.1-geodata-xform.md)；
@@ -524,6 +553,23 @@ E2LayerDescriptionValues（CLSID `FD7E95FC-F4F8-486F-A3DE-FBAF111404F5`）
 E2LayerDescriptionValues 缺少从普通 ObjectStream 读取首次定义所需的
 持久化接口，不能按该类的 XML 体推断流字节。其他实现和原生回引来源仍开放。
 
+### E2LayerPropertiesValues 候选
+
+同版 NMFDocument.dll 的类工厂记录 `0x7b3333dc` 指向注册 CLSID
+`DB77093F-1BA5-43EC-947B-5F220F0586C9`。用 RTTI 将
+`CComObject<CE2LayerPropertiesValues>` 的主虚表 `0x7b3287ac` 对到
+QI `0x7b30b260`，再以 objdump 和 PE 原始字节核对它使用的 ATL 接口表
+`0x7b32871c`。表中两条具名接口分别是私有接口
+`BF234C64-B7E6-4A7E-A968-3C20CB1F5D1D`（偏移 0）和
+IXMLSerialize `C8545045-6615-48E3-AF27-52A0E5FC35E2`（偏移 4）。
+第三条为无 IID 的回调 `0x7b30bf20`，写出原对象指针并返回成功；
+随后在 `0x7b328740` 终止。该回调没有返回独立的持久化虚表。
+
+这组虚表及接口表未提供用于两代 RasterLayer 扩展包装的 IPersistStream
+对象体，不能沿用 E2LayerExtensionValues 的二进制读法。旧式包装可以包含
+零长度条目，以上证据仅限定首次定义的对象体，不推断条目是否出现。聚合宿主
+提供的额外接口仍待取证，未在 ArcMap 中运行验证。
+
 ### FeatureServiceLayerEditExtension
 
 介质将 `{9A2BDA48-AD26-4706-BB88-F47D7B0C8F32}` 注册到
@@ -994,3 +1040,115 @@ WMTSLayer GetClassID `0x79e82370` 对位独立类标识，构造指令 `0x79e81e
 AGSServerObjectName（CLSID `6C22971C-D450-4B4D-9422-EE96A40FACC5`）取证来自 AGSClient.dll 10.1.0.3035（SHA-256 `3bebe94f58b3aed1dca1294aecaf8e080f235a92b9c6aa51376e16ae7cbe351c`）。主 QI `0x697e8480` 对 IPersistStream 返回 `+0x24`，虚表 `0x698d7a30` 的 GetClassID、Load、Save 分别是 `0x697e9880`、`0x697e9b30`、`0x697e98b0`。对象体为 short 版本（≤3）、三个 AfCore 自由函数 ReadString 的 BSTR 前缀字符串、IAGSServerConnectionName 普通槽，v2 加两个 BSTR 字符串，v3 加第三个。其连接名 CLSID 为 `CBA35C3F-EDEF-408F-8B51-510784C78EB9`，Load/Save 为 `0x697e6070 / 0x697e6170`，读取 short 版本（≤2）、IPropertySet，v2 起追加一个 AfCore 成员函数 String::Read 字段。Rust 按各自字符串编码读取，并复用 PropertySet 对象表。
 
 构造用例覆盖四类读取器的版本分支、配置中 LODInfo 首次定义与回引、TileCacheInfo v1–v3 及 TileImageInfo；内联 MapServerREST 测试覆盖 v1–v5、非空 JSON、PropertySet 新键与截断。栅格尾段测试从 RasterIO tag 30 继续读到新读取器后的 Envelope 和 tag 35–37。参考工程命令行解析输出与上一轮一致。另覆盖七类提供器、WMTS 集合和同键循环、AGS 连接名及 PropertySet 新键和截断。当前无真实新瓦片读取器样本，尚未在 ArcMap 或 QGIS 中人工验收。
+
+### 空名称与有效名称数量
+
+同版 RasterLayer.dll 的 `0x7c73b445..0x7c73b461` 只将非空 IName
+交给原生数组追加助手 `0x7c75e670`。空槽仍消费它的版本化后缀字节。
+循环后 `0x7c73b6eb..0x7c73b701` 取得数组首元素；随后
+`0x7c73b71d` 对数组中的实际名称数区分单项与多项路径。
+据此，图层模型在完整列表里恰有一条非空名称时仍提取该数据源，
+即使它前后有空槽。多条非空名称依然保留在解析结果中。多项原生分支
+也打开首项，但另走 `0x7c73b9c6` 开始的逻辑，尚不能据此推定首项
+足以表示整个图层的数据源。
+
+使用参考工程的已读栅格对象构造首尾空槽变体，验证模型仍给出同一
+数据源。再加入第二条非空名称，验证保留图层及多名称解析结果。
+未在 ArcMap 中人工打开这些变体。
+
+### 多名称栅格的波段追加
+
+复用本篇同 SHA-256 的 RasterLayer.dll。多项路径先对数组首项执行
+IName::Open（`0x7c73b9f8`），用 `0x7c74bb40` 对打开结果请求
+IID `31E6C041-EC46-11D1-8D21-0000F8780535`。成功时执行初始化，
+并以 `0x7c7145c0` 查询 `7ACA3D10-0629-11D2-8D24-0000F8780535`。
+10.1 esriDataSourcesRaster 类型库确认后者是 IRasterBandCollection，
+其 x86 虚表 `+0x14` 为 Clear，`+0x30` 为 AppendBand。
+指令 `0x7c73bb41` 清空集合，`0x7c73bb4d` 追加首个波段。
+随后 `0x7c73bb60..0x7c73bbca` 按原始顺序逐项调用剩余名称的 Open，
+对每个成功取得波段接口的结果调用 AppendBand（`0x7c73bbbe`）。
+
+因此模型中单一 DataSource 无法完整表达这条组合路径。解析保留各名称
+条目并报告原因，构造变体检查多名称诊断。集合成员在 ArcMap 中实际
+打开的结果及 QGIS 表达仍未验证。
+
+### 组合栅格的模型来源
+
+依据上一节的数组遍历和 AppendBand 顺序，完整多名称列表的非空条目
+按流序进入模型 `raster_band_sources`。每项保留外层类标识和对象键；
+已确认的直接数据集名称、整体名称回引以及新波段名称内的已读数据集名
+可提供路径和名称。缺少来源字段的项仍占对应位置，空标记跳过。
+这组条目描述保存的输入，实际能追加哪些波段取决于 ArcMap 打开结果。
+
+构造回归覆盖首尾空槽、已知来源、未恢复来源和条目顺序。波段选择器、
+其他名称体的来源提取及 QGIS 中的波段组合仍待完成。ArcMap 和 QGIS
+人工验收尚未进行。
+
+### 数据集内波段名称
+
+复核同一 RasterDB.dll 的 RasterBandName IName 虚表 `0x7c131038`，
+Open 为 `0x7c053720`。非空 IDatasetName 分支先打开父数据集，
+经 `0x7bfec230 → 0x7bfec290` 请求 IRasterBandCollection
+（IID `0x7c124d9c`）。`0x7c053803..0x7c053822` 从 IName 接口
+`+0x18` 的字符串取最后一个反斜杠后的内容，若无反斜杠则使用整串。
+该地址与 Load `0x7c053a5e` 的首字符串存储一致。随后
+`0x7c053842` 调集合虚表 `+0x20`，同版类型库确认该槽为 BandByName。
+
+Rust 保留原始名称，并在组合栅格模型中记录传给 BandByName 的名称。
+构造测试覆盖带反斜杠前缀的名称，并区分直接工作空间分支。
+数值波段索引仍需由实际数据集的 BandByName 结果确定，ArcMap/QGIS
+人工验收未进行。
+
+### 波段名称对象的回引
+
+数据集分支的 RasterBandName 完整读取后，按实际类标识和对象键保存
+BandByName 参数及已确认的父数据集来源。父对象的新定义和回引共用
+当前 ObjectStream 的数据集缓存。RasterLayer 可在引用整个波段名称时
+恢复同一组字段，继续保留原始回引条目。合成用例覆盖父数据集回引、
+外层波段名称回引、类标识不匹配和结束位置。
+
+直接工作空间分支及 ArcMap/QGIS 人工验收仍待核对。
+
+### 波段名称的直接工作空间分支
+
+同版 RasterDB.dll 的 RasterBandName::Load 在 `0x7c053abf` 把零选择子
+的 IWorkspaceName 槽读入持久化接口 `+0x34`，与 IName 视图的
+`+0x3c` 对应。Open 在 `0x7c05374e` 读取该成员，经
+`0x7bfec340` 查询 IName 并于 `0x7c05378c` 打开。
+`0x7c0537c3` 尝试取得栅格接口，成功后进入同一 BandByName 路径。
+只有工作空间名时，将路径原文和波段查找名称分别保留，数据集名字段
+保留为空。匹配的 WorkspaceName 回引沿用同一键表。
+
+构造测试覆盖直接工作空间的非空路径与存盘波段名称。实际工作空间
+是否能打开为所需接口、波段索引和 ArcMap/QGIS 人工验收仍待验证。
+
+### 波段集合的索引选择
+
+复核同版 RasterDB.dll 的 RasterBandCollectionName IName 虚表
+`0x7c130ee8`，Open 为 `0x7c052890`。该函数在 `0x7c0528d1`
+打开内含名称，有索引数组时查询 IRasterBandCollection。
+集合计数和 LongArray 数量相同，且数组内容逐项等于从 0 开始的序号时，
+可走原集合路径（`0x7c052932..0x7c052967`）。其他情况在
+`0x7c052999` 取出每个 LONG，直接传给集合虚表 `+0x28` 的 Item
+（`0x7c0529ac`），再通过 `+0x30` 的 AppendBand 追加非空结果。
+没有索引数组时走 `0x7c052a1c` 的原打开结果路径。
+
+模型保留保存顺序和索引原值，包括仅有一个 RasterBandCollectionName
+的图层。构造模型回归覆盖重排及重复索引，并验证已读父数据集名称和
+工作空间路径同时保留。数组对象回引及 ArcMap/QGIS 人工验收仍待验证。
+
+### 波段索引数组的回引
+
+LongArray 经栅格名称槽或 PropertySet 对象流首次完整读取后，
+沿宿主 ObjectStream 键表保存版本和数组。后继波段集合槽校验
+LongArray CLSID 和已登记键，再恢复索引；原始回引对象头仍保留。
+合成测试验证带重复值的非单调序列、回引结束位置及类标识不匹配。
+整个波段集合名称对象的回引、真实工程和目标软件人工验收仍待验证。
+
+### 整个波段集合名称的回引
+
+读取器按实际类标识与对象键缓存波段集合索引和已确认的直接父数据集
+来源。RasterLayer 遇到整个集合名称的回引时进入同一模型路径，包括
+唯一非空名称就是集合回引的情况。嵌套组合仍保留在原始解析对象树，
+不会把外层索引解释为根数据集的索引。合成测试覆盖父名称回引、
+集合名称回引、重排和重复索引以及读取结束位置。目标软件人工验收未做。

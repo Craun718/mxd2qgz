@@ -73,6 +73,7 @@ pub struct DomainBlock {
     ///
     /// 原生按 UTF-16 宽字符消费（长度为偶数字节、末尾补宽终止零后转 BSTR），
     /// 本读取器不做编码校验、原样保留，与投影坐标系读取器的域串策略一致。
+    /// 流内顺序为 Alias、Abbreviation、Remarks、Usage。
     pub strings: [Vec<u8>; 4],
     /// 1 字节垂向标志，原样保留、不校验。
     ///
@@ -141,9 +142,8 @@ pub struct UnknownCoordinateSystem10_1 {
     pub save_version: u16,
     /// 4 个 AfCore `String::Read` 布局字符串（流内顺序原样保留）。
     ///
-    /// 原生成员为 +0x54/+0x4c/+0x4c/+0x50：第 2、3 串写入同一成员，第 2 串
-    /// 在读取后实际被第 3 串覆盖（Load/Save 反编译逐行一致）；本读取器不做
-    /// 该合并，保留流内 4 串。
+    /// 10.1 写侧顺序为 Name、Abbreviation、Abbreviation、Remarks。
+    /// 原生读取用第三串覆盖第二串，解析结果保留流内四项。
     pub strings: [String; 4],
     /// 精度块：版本 ==1 为无标志 7 double（`flags` 恒 0），版本 >=2 为标志
     /// + 7 double；版本 0 为 `None`。

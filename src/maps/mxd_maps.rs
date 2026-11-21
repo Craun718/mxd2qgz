@@ -142,19 +142,13 @@ pub fn parse_mxd_streams_10_1_with_version(
     page_layout: Option<&[u8]>,
     version: Option<&MxdVersionReport>,
 ) -> io::Result<MapsParseReport10_1> {
-    parse_mxd_streams_10_1_with_limits(
-        maps,
-        page_layout,
-        version.and_then(|report| report.candidate_save_index),
-        MAX_MAP_COUNT,
-        MAX_FIELD_BYTES,
-    )
+    parse_mxd_streams_10_1_with_limits(maps, page_layout, version, MAX_MAP_COUNT, MAX_FIELD_BYTES)
 }
 
 fn parse_mxd_streams_10_1_with_limits(
     maps: &[u8],
     page_layout: Option<&[u8]>,
-    save_index: Option<usize>,
+    version: Option<&MxdVersionReport>,
     max_count: u32,
     max_bytes: usize,
 ) -> io::Result<MapsParseReport10_1> {
@@ -348,7 +342,7 @@ fn parse_mxd_streams_10_1_with_limits(
 
     let page_layout = page_layout.and_then(|page| {
         let result = if confirmed_tail.is_some() && map_unknown.is_empty() {
-            match read_page_layout_elements_10_1(page, max_bytes, &mut refs, save_index, |key| {
+            match read_page_layout_elements_10_1(page, max_bytes, &mut refs, version, |key| {
                 map_indices.contains_key(&key)
             }) {
                 Ok(layout) => {
@@ -634,6 +628,7 @@ fn frame_from_body(
                     name: prefix.name.clone(),
                     visible,
                     source,
+                    raster_band_sources: Vec::new(),
                     crs,
                     extent: None,
                     unknown_fields: Vec::new(),
@@ -721,6 +716,7 @@ fn frame_from_body(
                             name: associated.name.clone(),
                             visible,
                             source,
+                            raster_band_sources: Vec::new(),
                             crs,
                             extent: None,
                             unknown_fields: Vec::new(),
@@ -1318,7 +1314,11 @@ fn map_spatial_reference_to_model(
                     save_version: pcs.save_version,
                     domains: pcs.domains.as_ref().map(|domains| domains.strings.clone()),
                     vertical_flag: pcs.domains.as_ref().map(|domains| domains.vertical_flag),
-                    precision_flags: pcs.precision.as_ref().map(|p| p.flags),
+                    precision_flags: pcs
+                        .precision
+                        .as_ref()
+                        .filter(|_| pcs.save_version >= 4)
+                        .map(|p| p.flags),
                     precision_doubles: pcs.precision.as_ref().map(|p| p.doubles),
                     trailing_doubles: pcs.trailing_doubles,
                 }),
@@ -1422,6 +1422,11 @@ fn feature_layer_successor_note(
         return;
     };
     diagnostics.push(format!(
+        "条目 {}：图层标注开关（IGeoFeatureLayer::DisplayAnnotation 原始值 {}）",
+        entry_index + 1,
+        successor.short_168,
+    ));
+    diagnostics.push(format!(
         "条目 {}：渲染器槽后的后继字段段已消费至 {:?} 停止（FieldInfo 循环声明 {} 条、\
          已消费 {} 条；IHyperlink 循环声明 {} 条、已消费 {} 条；+0x154 字符串 {:?} 不解释\
          语义），其后字节保留未知",
@@ -1486,10 +1491,13 @@ fn annotate_chain_note(
         return;
     };
     for entry in &alpc.entries {
-        let crate::layers::annotate_props::AlpcEntrySlot10_1::LabelEngineProps(lelp) = &entry.slot
-        else {
-            continue;
+        use crate::layers::annotate_props::AlpcEntrySlot10_1;
+        let (lelp, kind) = match &entry.slot {
+            AlpcEntrySlot10_1::LabelEngineProps(body) => (body, "LELP"),
+            AlpcEntrySlot10_1::MaplexLabelEngineProps(body) => (body, "MaplexLELP"),
+            _ => continue,
         };
+        annotate_placement_note(lelp, kind, entry_index, diagnostics);
         let text_symbol_note = match &lelp.text_symbol {
             crate::layers::annotate_props::LelpTextSymbolSlot10_1::TextSymbol(body) => format!(
                 "ITextSymbol 槽 TextSymbol 体（版本 {}）已解析{}",
@@ -1508,6 +1516,21 @@ fn annotate_chain_note(
                 format!("ITextSymbol 槽为回引（键 {key}）")
             }
         };
+        if let crate::layers::annotate_props::LelpTextSymbolSlot10_1::TextSymbol(body) =
+            &lelp.text_symbol
+            && let crate::objects::element_body::FontSlot10_1::StdFont(font) = &body.font
+        {
+            diagnostics.push(format!(
+                "条目 {}：标注类 LELP（键 {}）字体 StdFont（名称字节 {:02x?}，字符集 {:?}，字重 {}，字号 CY {}，样式位 0x{:02x}）",
+                entry_index + 1,
+                lelp.key,
+                font.name_bytes,
+                font.charset,
+                font.weight,
+                font.size_cy_lo,
+                font.flags,
+            ));
+        }
         // LELP 体内的停止（接线轮起 typed 槽链可达 ⑰ BOLP 体等，停止原因
         // 透传；风格循 TextSymbol 体内停止的 {:?} 透传）。
         let lelp_stop_note = match &lelp.stop {
@@ -1519,8 +1542,8 @@ fn annotate_chain_note(
             .map(|id| format!("（标注类 ID {id}）"))
             .unwrap_or_default();
         diagnostics.push(format!(
-            "条目 {}：标注属性集合（键 {}）条目 LELP（键 {}，版本 {}）：表达式 {:?}、\
-             标注类名 {:?}{}；{}{}；条目键 {}",
+            "条目 {}：标注属性集合（键 {}）条目 {kind}（键 {}，版本 {}）：表达式 {:?}、\
+             标注类名 {:?}{}；标注类开关（DisplayAnnotation 原始值 {}）；{}{}；条目键 {}",
             entry_index + 1,
             alpc.key,
             lelp.key,
@@ -1528,6 +1551,7 @@ fn annotate_chain_note(
             lelp.expression,
             lelp.name,
             annotation_class_id_note,
+            lelp.short_48,
             text_symbol_note,
             lelp_stop_note,
             match entry.entry_key {
@@ -1536,6 +1560,136 @@ fn annotate_chain_note(
             }
         ));
     }
+}
+
+/// 输出标注放置对象已读取的属性，保留未定性的字段顺序和回引。
+fn annotate_placement_note(
+    lelp: &crate::layers::annotate_props::LelpBody10_1,
+    kind: &str,
+    entry_index: usize,
+    diagnostics: &mut Vec<String>,
+) {
+    use crate::layers::annotate_props::{
+        BolpSlot10_1, LineLabelPositionSlot10_1, PlacementPrioritiesSlot10_1,
+    };
+    use std::fmt::Write;
+
+    let mut note = format!(
+        "条目 {}：标注类 {kind}（键 {}）放置属性（Offset {}，Priority {:?}）",
+        entry_index + 1,
+        lelp.key,
+        lelp.double_54,
+        lelp.int32_2c,
+    );
+    match &lelp.overposter {
+        BolpSlot10_1::Bolp(body) => {
+            let _ = write!(note, "；BasicOverposterLayerProperties 键 {}", body.key);
+            if let LineLabelPositionSlot10_1::Body(position) = &body.label_position {
+                let _ = write!(note, "；LineLabelPosition（键 {}", position.key);
+                for (property, value) in [
+                    "Above",
+                    "Below",
+                    "OnTop",
+                    "Left",
+                    "Right",
+                    "InLine",
+                    "AtStart",
+                    "AtEnd",
+                    "Parallel",
+                    "Perpendicular",
+                    "Horizontal",
+                ]
+                .into_iter()
+                .zip(position.shorts)
+                {
+                    let _ = write!(note, "，{property} {value}");
+                }
+                let _ = write!(note, "，Offset {}", position.double);
+                if let Some(value) = position.tail_short {
+                    let _ = write!(note, "，ProduceCurvedLabels {value}");
+                }
+                note.push('）');
+            }
+            if let PlacementPrioritiesSlot10_1::Line(line) = &body.priorities_line {
+                let _ = write!(note, "；线放置优先级 {:?}", line.ints);
+            }
+            if let PlacementPrioritiesSlot10_1::Point(point) = &body.priorities_point {
+                let _ = write!(note, "；点放置优先级 {:?}", point.ints);
+            }
+        }
+        BolpSlot10_1::BackReference { key, .. } => {
+            let _ = write!(note, "；BasicOverposterLayerProperties 回引键 {key}");
+        }
+        BolpSlot10_1::Null => {}
+    }
+    if let Some(body) = &lelp.maplex_placement {
+        let _ = write!(note, "；MaplexOverposterLayerProperties v{}", body.version);
+        if let Some(point) = &body.point_priorities {
+            let _ = write!(note, "；点放置优先级 {:?}", point.ints);
+        }
+        if let Some(stacking) = &body.stacking {
+            let justification = stacking.stack_justification_name().unwrap_or("未知枚举值");
+            let _ = write!(
+                note,
+                "；StackJustification {} {justification}",
+                stacking.stack_justification
+            );
+            for separator in &stacking.separators {
+                let _ = write!(
+                    note,
+                    "；堆叠分隔符 {:?}（Visible {}，SplitForced {}，SplitAfter {}）",
+                    separator.text,
+                    separator.visible,
+                    separator.split_forced,
+                    separator.split_after,
+                );
+            }
+            if let Some(limits) = &stacking.line_limits {
+                let _ = write!(
+                    note,
+                    "；堆叠上限（MaximumNumberOfLines {}，MinimumNumberOfCharsPerLine {}，MaximumNumberOfCharsPerLine {}）",
+                    limits.maximum_number_of_lines,
+                    limits.minimum_number_of_chars_per_line,
+                    limits.maximum_number_of_chars_per_line,
+                );
+            }
+        }
+        if let Some(offset) = &body.offset_along_line
+            && let Some(fields) = &offset.fields
+        {
+            let method_name = fields.placement_method_name().unwrap_or("未知枚举值");
+            let anchor_name = fields.label_anchor_point_name().unwrap_or("未知枚举值");
+            let unit_name = fields.distance_unit_name().unwrap_or("未知枚举值");
+            let _ = write!(
+                note,
+                "；沿线偏移（PlacementMethod {} {method_name}，LabelAnchorPoint {} {anchor_name}，Distance {}，Tolerance {}，DistanceUnit {} {unit_name}，UseLineDirection {}）",
+                fields.placement_method,
+                fields.label_anchor_point,
+                fields.distance,
+                fields.tolerance,
+                fields.distance_unit,
+                fields.use_line_direction,
+            );
+        }
+        if let Some(rotation) = &body.rotation {
+            let rotation_type = rotation.rotation_type_name().unwrap_or("未知枚举值");
+            let _ = write!(
+                note,
+                "；旋转配置（Enable {}，RotationType {} {rotation_type}，RotationField {:?}，PerpendicularToAngle {}，AlignLabelToAngle {:?}）",
+                rotation.enable,
+                rotation.rotation_type,
+                rotation.rotation_field,
+                rotation.perpendicular_to_angle,
+                rotation.align_label_to_angle,
+            );
+        }
+    } else if let Some(crate::storage::object_refs::ObjectEntry10_1::BackReference {
+        key, ..
+    }) = &lelp.maplex_overposter_slot
+    {
+        let _ = write!(note, "；MaplexOverposterLayerProperties 回引键 {key}");
+    }
+    diagnostics.push(note);
 }
 
 /// 由 FeatureLayer 前缀构造数据源模型项与诊断（FCN 名称 → connection，
@@ -1580,8 +1734,19 @@ fn feature_layer_source(
                     );
                     (Some(ws.path.clone()), Some(note))
                 }
+                FeatureClassNameNested10_1::WorkspaceName(
+                    WorkspaceNameEntry10_1::BackReference { key, .. },
+                ) => {
+                    let path = fcn.workspace_back_reference_path.clone();
+                    let state = if path.is_some() {
+                        "已解析路径"
+                    } else {
+                        "缺少已确认的路径"
+                    };
+                    (path, Some(format!("工作空间回引键 {key}，{state}")))
+                }
                 FeatureClassNameNested10_1::WorkspaceName(_) => {
-                    (None, Some("工作空间槽为空标记/回引，无路径".to_string()))
+                    (None, Some("工作空间槽为空或未支持".to_string()))
                 }
                 FeatureClassNameNested10_1::DatasetName(DatasetNameEntry10_1::NewObject(body)) => {
                     use crate::objects::dataset_name::WorkspaceNameSlot10_1;
@@ -1597,7 +1762,7 @@ fn feature_layer_source(
                             },
                             WorkspaceNameSlot10_1::Null => "工作空间槽为空".to_string(),
                             WorkspaceNameSlot10_1::BackReference { key, .. } => {
-                                format!("工作空间槽回引键 {key}，当前条目无路径体")
+                                format!("工作空间槽回引键 {key}")
                             }
                             WorkspaceNameSlot10_1::Unsupported { class_id, key } => format!(
                                 "工作空间槽类 {}（键 {key}）未解析",
@@ -1617,6 +1782,18 @@ fn feature_layer_source(
                             Some("IDatasetName 当前类未映射工作空间路径".to_string()),
                         )
                     }
+                }
+                FeatureClassNameNested10_1::DatasetName(DatasetNameEntry10_1::BackReference {
+                    key,
+                    ..
+                }) => {
+                    let path = fcn.workspace_back_reference_path.clone();
+                    let state = if path.is_some() {
+                        "已解析路径"
+                    } else {
+                        "缺少已确认的路径"
+                    };
+                    (path, Some(format!("数据集名称回引键 {key}，{state}")))
                 }
                 FeatureClassNameNested10_1::DatasetName(_) => (
                     None,
@@ -1674,11 +1851,22 @@ fn feature_layer_source(
         }
         DataSource10_1::Null => None,
         DataSource10_1::BackReference { key, .. } => {
+            let source = prefix.data_source_reference.as_ref();
+            let state = if source.is_some() {
+                "已解析名称"
+            } else {
+                "缺少已确认的名称"
+            };
             diagnostics.push(format!(
-                "条目 {}：数据源为回引条目（键 {key}），无体可解析，source 保留为 None",
+                "条目 {}：数据源回引键 {key}，{state}",
                 entry_index + 1
             ));
-            None
+            source.map(|source| DataSource {
+                provider: None,
+                path: source.path.as_deref().map(str::to_owned),
+                connection: Some(source.name.to_string()),
+                unknown_fields: Vec::new(),
+            })
         }
     }
 }
@@ -1706,6 +1894,7 @@ fn body_prefix_node(
                 name: fl.name.clone(),
                 visible,
                 source,
+                raster_band_sources: Vec::new(),
                 crs,
                 extent: None,
                 unknown_fields: Vec::new(),
@@ -1724,6 +1913,7 @@ fn body_prefix_node(
                     name: associated.name.clone(),
                     visible,
                     source,
+                    raster_band_sources: Vec::new(),
                     crs,
                     extent: None,
                     unknown_fields: Vec::new(),
@@ -1819,6 +2009,7 @@ fn body_prefix_node(
                 name: base.name.clone(),
                 visible,
                 source: None,
+                raster_band_sources: Vec::new(),
                 crs,
                 extent: None,
                 unknown_fields: Vec::new(),
@@ -1867,6 +2058,7 @@ fn image_server_layer_node(
         name: prefix.name.clone(),
         visible,
         source: None,
+        raster_band_sources: Vec::new(),
         crs: None,
         extent: None,
         unknown_fields: Vec::new(),
@@ -1883,14 +2075,109 @@ fn raster_node(
     if let Some(note) = note {
         diagnostics.push(format!("条目 {}：{note}", entry_index + 1));
     }
+    let mut source = None;
+    let mut raster_band_sources = Vec::new();
+    if prefix.names_stop.is_none() {
+        let mut names = prefix
+            .names
+            .iter()
+            .filter(|name| name.entry != ObjectEntry10_1::Null);
+        if let Some(first) = names.next() {
+            let second = names.next();
+            use crate::layers::raster_dataset_name::RASTER_BAND_COLLECTION_NAME_CLASS_ID;
+            let is_collection = matches!(
+                first.entry,
+                ObjectEntry10_1::NewObject {
+                    class_id: RASTER_BAND_COLLECTION_NAME_CLASS_ID,
+                    ..
+                } | ObjectEntry10_1::BackReference {
+                    class_id: RASTER_BAND_COLLECTION_NAME_CLASS_ID,
+                    ..
+                }
+            );
+            if second.is_some() || is_collection {
+                if second.is_some() {
+                    diagnostics.push(format!(
+                        "条目 {}：栅格包含多条非空名称，ArcMap 逐项打开并追加波段，单一数据源字段留空",
+                        entry_index + 1
+                    ));
+                }
+                raster_band_sources.extend(std::iter::once(first).chain(second).chain(names).filter_map(
+                    |name| match name.entry {
+                        ObjectEntry10_1::NewObject { class_id, key }
+                        | ObjectEntry10_1::BackReference { class_id, key } => {
+                            Some(crate::model::RasterBandSource {
+                                class_id,
+                                object_key: key,
+                                band_name: match &name.body {
+                                    Some(crate::layers::raster_dataset_name::RasterDatasetNameEntryBody10_1::Band(band)) => {
+                                        Some(band.band_lookup_name().to_owned())
+                                    }
+                                    _ => name.source_reference.as_ref().and_then(|source| source.band_name.as_deref()).map(str::to_owned),
+                                },
+                                band_indices: match &name.body {
+                                    Some(crate::layers::raster_dataset_name::RasterDatasetNameEntryBody10_1::BandCollection(collection)) => {
+                                        collection.array.as_ref().map(|(_, values)| values.clone())
+                                    }
+                                    _ => name.source_reference.as_ref().and_then(|source| source.band_indices.as_deref()).map(<[i32]>::to_vec),
+                                },
+                                source: raster_name_source(name),
+                            })
+                        }
+                        ObjectEntry10_1::Null => None,
+                    },
+                ));
+            } else {
+                source = raster_name_source(first);
+            }
+        }
+    }
     Some(LayerNode::Layer(Layer {
         name: prefix.first_string.clone(),
         visible,
-        source: None,
+        source,
+        raster_band_sources,
         crs: None,
         extent: None,
         unknown_fields: Vec::new(),
     }))
+}
+
+fn raster_name_source(
+    name: &crate::layers::raster_layer::RasterLayerName10_1,
+) -> Option<DataSource> {
+    use crate::layers::raster_dataset_name::{
+        RasterBandNameSource10_1, RasterDatasetNameEntryBody10_1,
+    };
+
+    let dataset = match name.body.as_ref() {
+        Some(RasterDatasetNameEntryBody10_1::Band(band)) => match &band.source {
+            RasterBandNameSource10_1::Dataset(slot) => slot.body.as_ref(),
+            RasterBandNameSource10_1::Workspace(_) => None,
+        },
+        Some(RasterDatasetNameEntryBody10_1::BandCollection(collection)) => {
+            collection.name.body.as_ref()
+        }
+        body => body,
+    };
+    let (path, connection) = dataset
+        .and_then(RasterDatasetNameEntryBody10_1::dataset_name_body)
+        .map(|name| (name.workspace_path(), name.dataset_name()))
+        .or_else(|| {
+            name.source_reference
+                .as_ref()
+                .map(|source| (source.path.as_deref(), Some(source.name.as_ref())))
+        })?;
+    let path = path.map(str::to_owned);
+    let connection = connection
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    (path.is_some() || connection.is_some()).then_some(DataSource {
+        provider: None,
+        path,
+        connection,
+        unknown_fields: Vec::new(),
+    })
 }
 
 /// 输出后缀对象槽位（MapSurround / 书签条目）的诊断行。
@@ -2284,6 +2571,99 @@ mod tests {
             assert!(!node.name.is_empty());
             assert_eq!(node.name, raster.first_string);
             assert_eq!(node.visible, expected_visible);
+            let mut with_empty_slots = raster.clone();
+            let empty = crate::layers::raster_layer::RasterLayerName10_1 {
+                entry: ObjectEntry10_1::Null,
+                body: None,
+                source_reference: None,
+                suffix: Some(String::new()),
+                legacy: None,
+            };
+            with_empty_slots.names.insert(0, empty.clone());
+            with_empty_slots.names.push(empty);
+            assert_eq!(
+                raster_node(&with_empty_slots, index, &mut Vec::new()),
+                Some(model_node.clone()),
+            );
+            let mut second_name = with_empty_slots.names[1].clone();
+            let ObjectEntry10_1::NewObject { class_id, key } = second_name.entry else {
+                panic!("参考工程应首次定义栅格名称");
+            };
+            second_name.entry = ObjectEntry10_1::BackReference {
+                class_id,
+                key: key + 100,
+            };
+            second_name.body = None;
+            second_name.source_reference = None;
+            with_empty_slots.names.push(second_name);
+            let mut multi_diagnostics = Vec::new();
+            let Some(LayerNode::Layer(multi)) =
+                raster_node(&with_empty_slots, index, &mut multi_diagnostics)
+            else {
+                panic!("多名称栅格应保留图层节点");
+            };
+            assert!(multi.source.is_none());
+            assert_eq!(multi.raster_band_sources.len(), 2);
+            assert_eq!(multi.raster_band_sources[0].object_key, key);
+            assert_eq!(multi.raster_band_sources[0].source, node.source);
+            assert_eq!(multi.raster_band_sources[1].object_key, key + 100);
+            assert_eq!(multi.raster_band_sources[1].source, None);
+            assert!(
+                multi_diagnostics
+                    .iter()
+                    .any(|note| note.contains("逐项打开并追加波段"))
+            );
+            use crate::layers::raster_dataset_name::{
+                RASTER_BAND_COLLECTION_NAME_CLASS_ID, RasterBandCollectionName10_1,
+                RasterDatasetNameEntryBody10_1, RasterNameSlot10_1,
+            };
+            let mut with_collection = raster.clone();
+            let name = &mut with_collection.names[0];
+            name.body = Some(RasterDatasetNameEntryBody10_1::BandCollection(Box::new(
+                RasterBandCollectionName10_1 {
+                    version: 1,
+                    text: String::new(),
+                    name: RasterNameSlot10_1 {
+                        entry: name.entry,
+                        body: name.body.take(),
+                    },
+                    array_entry: ObjectEntry10_1::Null,
+                    array: Some((1, vec![2, 0, 2])),
+                },
+            )));
+            name.entry = ObjectEntry10_1::NewObject {
+                class_id: RASTER_BAND_COLLECTION_NAME_CLASS_ID,
+                key: key + 100,
+            };
+            let Some(LayerNode::Layer(collection)) =
+                raster_node(&with_collection, index, &mut Vec::new())
+            else {
+                panic!("波段集合应保留图层节点");
+            };
+            assert!(collection.source.is_none());
+            assert_eq!(collection.raster_band_sources.len(), 1);
+            assert_eq!(
+                collection.raster_band_sources[0].band_indices.as_deref(),
+                Some(&[2, 0, 2][..])
+            );
+            assert_eq!(collection.raster_band_sources[0].source, node.source);
+            let source = node.source.as_ref().expect("栅格名称应提供工作空间路径");
+            assert!(source.path.as_deref().is_some_and(|path| !path.is_empty()));
+            let name = match &raster.names[0].body {
+                Some(crate::layers::raster_dataset_name::RasterDatasetNameEntryBody10_1::Dataset(name)) => name.as_ref(),
+                Some(crate::layers::raster_dataset_name::RasterDatasetNameEntryBody10_1::FileGeodatabase { name, .. }) => &name.delegated_name,
+                other => panic!("参考样本栅格名称体类型异常：{other:?}"),
+            };
+            assert_eq!(
+                source.connection.as_deref(),
+                name.strings.as_ref().map(|strings| strings[0].as_str())
+            );
+            assert!(
+                source
+                    .connection
+                    .as_deref()
+                    .is_some_and(|name| !name.is_empty())
+            );
             let tail = raster.tail.as_ref().expect("参考样本栅格图层应读到体末尾");
             assert_eq!(list.entries[index].body.unwrap().len, 0);
             assert_eq!(tail.raster_io.as_ref().unwrap().shorts_35_to_37, [0, 0, 0]);
@@ -2527,6 +2907,7 @@ mod tests {
         body.extend(encoded("道路层"));
         body.extend(encoded(""));
         body.extend([0; 6]); // 可见性等三个 short
+        let source_offset = body.len();
         body.extend(FEATURE_CLASS_NAME_CLASS_ID);
         body.extend(10_u32.to_le_bytes());
         body.extend(2_u16.to_le_bytes());
@@ -2534,7 +2915,9 @@ mod tests {
             body.extend(encoded(value));
         }
         body.extend([0; 8]); // 两个 int32
+        let selector_offset = body.len();
         body.extend(1_u16.to_le_bytes()); // 选择 IDatasetName
+        let dataset_offset = body.len();
         body.extend(FEATURE_DATASET_NAME_CLASS_ID);
         body.extend(11_u32.to_le_bytes());
         body.extend(1_u16.to_le_bytes());
@@ -2542,22 +2925,88 @@ mod tests {
             body.extend(encoded(value));
         }
         body.push(0);
+        let workspace_offset = body.len();
         body.extend(WORKSPACE_NAME_CLASS_ID);
         body.extend(12_u32.to_le_bytes());
+        let workspace_body = body.len();
         body.extend(1_u16.to_le_bytes());
         for value in ["..\\data.gdb", "", "File Geodatabase"] {
             body.extend(encoded(value));
         }
         body.extend([0; 16 + 1 + 4]); // 空 PropertySet、工厂标志 0、尾 int32
+        let after_workspace = body.len();
         body.extend(0_u16.to_le_bytes()); // 不含 TopologyName
         body.extend([0xa5; 20]); // 未知渲染器，读取器在该槽停止
 
         let mut reader = Reader::new(&body);
-        let prefix =
-            read_feature_layer_prefix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+        let mut refs = RefTable10_1::new();
+        let prefix = read_feature_layer_prefix_10_1(&mut reader, 1024, &mut refs).unwrap();
         let source = feature_layer_source(&prefix, 0, &mut Vec::new()).unwrap();
         assert_eq!(source.path.as_deref(), Some("..\\data.gdb"));
         assert_eq!(source.connection.as_deref(), Some("道路"));
+
+        let mut source_reference = body.clone();
+        source_reference.drain(source_offset + 20..after_workspace + 2);
+        for (class_id, resolved) in [
+            (FEATURE_CLASS_NAME_CLASS_ID, true),
+            (WORKSPACE_NAME_CLASS_ID, false),
+        ] {
+            source_reference[source_offset..source_offset + 16].copy_from_slice(&class_id);
+            let mut reader = Reader::new(&source_reference);
+            let prefix =
+                read_feature_layer_prefix_10_1(&mut reader, 1024, &mut refs.clone()).unwrap();
+            let source = feature_layer_source(&prefix, 0, &mut Vec::new());
+            if resolved {
+                let source = source.unwrap();
+                assert_eq!(source.path.as_deref(), Some("..\\data.gdb"));
+                assert_eq!(source.connection.as_deref(), Some("道路"));
+            } else {
+                assert!(source.is_none());
+            }
+        }
+
+        let mut dataset_reference = body.clone();
+        dataset_reference[source_offset + 16..source_offset + 20]
+            .copy_from_slice(&30_u32.to_le_bytes());
+        dataset_reference.drain(dataset_offset + 20..after_workspace);
+        for (class_id, expected) in [
+            (FEATURE_DATASET_NAME_CLASS_ID, Some("..\\data.gdb")),
+            (WORKSPACE_NAME_CLASS_ID, None),
+        ] {
+            dataset_reference[dataset_offset..dataset_offset + 16].copy_from_slice(&class_id);
+            let mut reader = Reader::new(&dataset_reference);
+            let prefix =
+                read_feature_layer_prefix_10_1(&mut reader, 1024, &mut refs.clone()).unwrap();
+            let source = feature_layer_source(&prefix, 0, &mut Vec::new()).unwrap();
+            assert_eq!(source.path.as_deref(), expected);
+        }
+
+        body[source_offset + 16..source_offset + 20].copy_from_slice(&20_u32.to_le_bytes());
+        body[dataset_offset + 16..dataset_offset + 20].copy_from_slice(&21_u32.to_le_bytes());
+        body.drain(workspace_body..after_workspace);
+
+        for direct in [false, true] {
+            let mut bytes = body.clone();
+            let mut staged = refs.clone();
+            let slot = if direct {
+                bytes[selector_offset..dataset_offset].copy_from_slice(&0_u16.to_le_bytes());
+                bytes.drain(dataset_offset..workspace_offset);
+                dataset_offset
+            } else {
+                workspace_offset
+            };
+            let mut reader = Reader::new(&bytes);
+            let prefix = read_feature_layer_prefix_10_1(&mut reader, 1024, &mut staged).unwrap();
+            let source = feature_layer_source(&prefix, 0, &mut Vec::new()).unwrap();
+            assert_eq!(source.path.as_deref(), Some("..\\data.gdb"));
+
+            bytes[slot..slot + 16].fill(0x45);
+            let mut reader = Reader::new(&bytes);
+            let prefix =
+                read_feature_layer_prefix_10_1(&mut reader, 1024, &mut refs.clone()).unwrap();
+            let source = feature_layer_source(&prefix, 0, &mut Vec::new()).unwrap();
+            assert_eq!(source.path, None);
+        }
     }
 
     #[test]

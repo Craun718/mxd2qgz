@@ -12,7 +12,7 @@
 //! 版本门控制的两个 int32；未知嵌套类是成功停止点。
 
 use super::cache_tile_reader::{CacheTileReaderBody10_1, read_tile_reader};
-use super::feature_layer::{FeatureClassNamePrefix10_1, read_feature_class_name_body_10_1};
+use super::feature_layer::{FeatureClassNamePrefix10_1, read_feature_class_name_payload};
 use super::fgdb_raster_dataset_name::{
     FGDB_RASTER_DATASET_NAME_CLASS_ID, FgdbRasterDatasetNamePrefix10_1, FgdbRasterIoPrefix10_1,
     read_fgdb_raster_dataset_name_prefix_10_1, read_fgdb_raster_io_prefix_10_1,
@@ -149,17 +149,35 @@ pub struct RasterDatasetNameBody10_1 {
     /// Load 先读取的 4 字节原值。Save 侧由 AfStreamGetSaveVersion 产生；
     /// 这里保留整数，不把它改写成字段或成员名称。
     pub version_gate: i32,
-    /// Load 顺序读取并存入对象偏移 +0x10、+0x14、+0x18、+0x4c 的四条 String；
-    /// 语义不在本模块命名。
+    /// 前三条分别对应 Name、NameString 和 Category，第四条保留原文。
     pub strings: Option<[String; 4]>,
     /// 紧随四条 String 的 LoadObject（请求 IWorkspaceName IID）。
     pub workspace: Option<RasterDatasetWorkspaceSlot10_1>,
+    /// 已从当前对象流的工作空间回引确认的路径。
+    pub workspace_back_reference_path: Option<String>,
     /// `version_gate >= 3` 时读取的 4 字节原值（对象偏移 +0x6c）。
     pub tail_at_6c: Option<i32>,
     /// `version_gate >= 4` 时读取的 4 字节原值（对象偏移 +0x70）。
     pub tail_at_70: Option<i32>,
     /// 成功停止点；`None` 表示已消费本类 Load 当前已闭合的字段序列。
     pub stop: Option<RasterDatasetNameStop10_1>,
+}
+
+impl RasterDatasetNameBody10_1 {
+    /// IDatasetName::Name 的持久化原文。
+    pub fn dataset_name(&self) -> Option<&str> {
+        self.strings.as_ref().map(|strings| strings[0].as_str())
+    }
+
+    pub fn workspace_path(&self) -> Option<&str> {
+        match &self.workspace {
+            Some(RasterDatasetWorkspaceSlot10_1::WorkspaceName(body)) => Some(&body.path),
+            Some(RasterDatasetWorkspaceSlot10_1::BackReference { .. }) => {
+                self.workspace_back_reference_path.as_deref()
+            }
+            _ => None,
+        }
+    }
 }
 
 /// 从已确定且已由调用者限定范围的 RasterDatasetName 对象体起点读取 10.1 字段。
@@ -227,6 +245,14 @@ pub fn read_raster_dataset_name_body_10_1(
         (None, None)
     };
 
+    let workspace_back_reference_path = match &workspace {
+        RasterDatasetWorkspaceSlot10_1::BackReference { class_id, key }
+            if *class_id == WORKSPACE_NAME_CLASS_ID =>
+        {
+            staged_table.workspace_path(*key).map(str::to_owned)
+        }
+        _ => None,
+    };
     *reader = trial;
     *table = staged_table;
     Ok(RasterDatasetNameBody10_1 {
@@ -234,6 +260,7 @@ pub fn read_raster_dataset_name_body_10_1(
         version_gate,
         strings: Some(strings),
         workspace: Some(workspace),
+        workspace_back_reference_path,
         tail_at_6c,
         tail_at_70,
         stop,
@@ -265,6 +292,17 @@ pub enum RasterDatasetNameEntryBody10_1 {
     InternetTiledLayer(Box<InternetTiledLayerName10_1>),
     AisImageService(AisImageServiceName10_1),
     RasterType(Box<RasterTypeName10_1>),
+}
+
+impl RasterDatasetNameEntryBody10_1 {
+    pub(crate) fn dataset_name_body(&self) -> Option<&RasterDatasetNameBody10_1> {
+        match self {
+            Self::Dataset(name) | Self::Dataset83 { name, .. } => Some(name),
+            Self::FileGeodatabase { name, .. } => Some(&name.delegated_name),
+            Self::Database(name) => Some(&name.delegated_name),
+            _ => None,
+        }
+    }
 }
 
 /// MapServerLayer.dll 10.1 的 InternetTiledLayerName。
@@ -407,6 +445,15 @@ pub struct RasterBandName10_1 {
     pub source: RasterBandNameSource10_1,
 }
 
+impl RasterBandName10_1 {
+    /// 原生成功打开栅格后，传给 IRasterBandCollection::BandByName 的名称。
+    pub fn band_lookup_name(&self) -> &str {
+        self.strings[0]
+            .rsplit_once('\\')
+            .map_or(self.strings[0].as_str(), |(_, name)| name)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RasterBandNameSource10_1 {
     Workspace(RasterDatasetWorkspaceSlot10_1),
@@ -482,6 +529,79 @@ pub(super) fn read_name_slot(
             return Err(unsupported_raster_name_class(&class_id));
         }
     };
+    if let ObjectEntry10_1::NewObject { class_id, key } = entry
+        && let Some(body) = &body
+    {
+        if let Some(name) = body.dataset_name_body().filter(|name| name.stop.is_none()) {
+            table.mark_dataset_source(
+                class_id,
+                key,
+                name.dataset_name().unwrap_or_default(),
+                name.workspace_path(),
+                None,
+            );
+        } else if let RasterDatasetNameEntryBody10_1::Band(band) = body {
+            let (name, path) = match &band.source {
+                RasterBandNameSource10_1::Dataset(slot) => match slot.entry {
+                    ObjectEntry10_1::NewObject { class_id, key }
+                    | ObjectEntry10_1::BackReference { class_id, key } => table
+                        .dataset_source(class_id, key)
+                        .map(|source| (source.name.as_ref(), source.path.as_deref()))
+                        .unwrap_or_default(),
+                    ObjectEntry10_1::Null => ("", None),
+                },
+                RasterBandNameSource10_1::Workspace(workspace) => (
+                    "",
+                    match workspace {
+                        RasterDatasetWorkspaceSlot10_1::WorkspaceName(body) => {
+                            Some(body.path.as_str())
+                        }
+                        RasterDatasetWorkspaceSlot10_1::BackReference { class_id, key }
+                            if *class_id == WORKSPACE_NAME_CLASS_ID =>
+                        {
+                            table.workspace_path(*key)
+                        }
+                        _ => None,
+                    },
+                ),
+            };
+            let name = name.to_owned();
+            let path = path.map(str::to_owned);
+            table.mark_dataset_source(
+                class_id,
+                key,
+                &name,
+                path.as_deref(),
+                Some(band.band_lookup_name()),
+            );
+        } else if let RasterDatasetNameEntryBody10_1::BandCollection(collection) = body {
+            let parent = match collection.name.entry {
+                ObjectEntry10_1::NewObject { class_id, key }
+                | ObjectEntry10_1::BackReference { class_id, key }
+                    if matches!(
+                        class_id,
+                        RASTER_DATASET_NAME_CLASS_ID
+                            | RASTER_DATASET_NAME83_CLASS_ID
+                            | FGDB_RASTER_DATASET_NAME_CLASS_ID
+                            | ACCESS_RASTER_DATASET_NAME_CLASS_ID
+                            | SDE_RASTER_DATASET_NAME_CLASS_ID
+                    ) =>
+                {
+                    table.dataset_source(class_id, key).cloned()
+                }
+                _ => None,
+            };
+            table.mark_band_collection_source(
+                class_id,
+                key,
+                parent,
+                collection
+                    .array
+                    .as_ref()
+                    .map(|(_, values)| values.as_slice()),
+            );
+        }
+    }
     Ok(RasterNameSlot10_1 { entry, body })
 }
 
@@ -650,7 +770,7 @@ pub(super) fn read_name_body(
         }
         RASTER_CATALOG_NAME_CLASS_ID => {
             // 构造器内建 FeatureClassName，直接委派同一流的 Load。
-            let name = read_feature_class_name_body_10_1(reader, max_bytes, table, key)?;
+            let name = read_feature_class_name_payload(reader, max_bytes, table, key, 0)?;
             if let Some(stop) = &name.stop {
                 return Err(incomplete(format!(
                     "RasterCatalogName 委派体未读完：{stop:?}"
@@ -910,7 +1030,7 @@ fn read_database_raster_records(
     let tag6_name = match class_id {
         id if id == [0; 16] => None,
         FEATURE_CLASS_NAME_CLASS_ID => {
-            let name = read_feature_class_name_body_10_1(reader, max, table, 0)?;
+            let name = read_feature_class_name_payload(reader, max, table, 0, 0)?;
             if let Some(stop) = &name.stop {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -1095,11 +1215,22 @@ pub(crate) fn read_long_array_slot(
 ) -> io::Result<RasterLongArraySlot10_1> {
     let entry = read_object_entry_10_1(reader, table)?;
     let body = match entry {
+        ObjectEntry10_1::BackReference {
+            class_id: LONG_ARRAY_CLASS_ID,
+            key,
+        } => table
+            .long_array(key)
+            .filter(|(_, values)| values.len() <= max / 4)
+            .map(|(version, values)| (version, values.to_vec())),
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
         ObjectEntry10_1::NewObject {
             class_id: LONG_ARRAY_CLASS_ID,
-            ..
-        } => Some(read_long_array_body(reader, max)?),
+            key,
+        } => {
+            let body = read_long_array_body(reader, max)?;
+            table.mark_long_array(key, body.0, &body.1);
+            Some(body)
+        }
         ObjectEntry10_1::NewObject { class_id, .. } => {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -1171,6 +1302,155 @@ mod tests {
             bytes.extend(0x5566_7788_i32.to_le_bytes());
         }
         bytes
+    }
+
+    #[test]
+    fn band_collection_back_reference_retains_source_and_indices() {
+        let mut refs = RefTable10_1::new();
+        refs.register(21);
+        refs.mark_dataset_source(
+            RASTER_DATASET_NAME_CLASS_ID,
+            21,
+            "raster",
+            Some("data.gdb"),
+            None,
+        );
+
+        let mut bytes = RASTER_BAND_COLLECTION_NAME_CLASS_ID.to_vec();
+        bytes.extend(22_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(encoded_string("集合"));
+        bytes.extend(RASTER_DATASET_NAME_CLASS_ID);
+        bytes.extend(21_u32.to_le_bytes());
+        bytes.extend(LONG_ARRAY_CLASS_ID);
+        bytes.extend(23_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(3_i32.to_le_bytes());
+        for index in [2_i32, 0, 2] {
+            bytes.extend(index.to_le_bytes());
+        }
+        let first_end = bytes.len();
+        bytes.extend(RASTER_BAND_COLLECTION_NAME_CLASS_ID);
+        bytes.extend(22_u32.to_le_bytes());
+
+        let mut reader = Reader::new(&bytes);
+        read_name_slot(&mut reader, 1024, &mut refs, 16).unwrap();
+        assert_eq!(reader.position(), first_end);
+        let reference = read_name_slot(&mut reader, 1024, &mut refs, 16).unwrap();
+        assert!(matches!(
+            reference.entry,
+            ObjectEntry10_1::BackReference { key: 22, .. }
+        ));
+        let source = refs
+            .dataset_source(RASTER_BAND_COLLECTION_NAME_CLASS_ID, 22)
+            .unwrap();
+        assert_eq!(source.name.as_ref(), "raster");
+        assert_eq!(source.path.as_deref(), Some("data.gdb"));
+        assert_eq!(source.band_indices.as_deref(), Some(&[2, 0, 2][..]));
+        assert_eq!(reader.position(), bytes.len());
+    }
+
+    #[test]
+    fn band_collection_resolves_ordered_long_array_back_reference() {
+        let mut definition = LONG_ARRAY_CLASS_ID.to_vec();
+        definition.extend(27_u32.to_le_bytes());
+        definition.extend(1_u16.to_le_bytes());
+        definition.extend(3_i32.to_le_bytes());
+        for index in [2_i32, 0, 2] {
+            definition.extend(index.to_le_bytes());
+        }
+        let mut refs = RefTable10_1::new();
+        read_long_array_slot(&mut Reader::new(&definition), 1024, &mut refs).unwrap();
+
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        bytes.extend(encoded_string("组合"));
+        bytes.extend([0; 16]);
+        let array_offset = bytes.len();
+        bytes.extend(LONG_ARRAY_CLASS_ID);
+        bytes.extend(27_u32.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let body = read_band_collection_name(&mut reader, 1024, &mut refs, 16).unwrap();
+        assert!(matches!(
+            body.array_entry,
+            ObjectEntry10_1::BackReference { key: 27, .. }
+        ));
+        assert_eq!(body.array, Some((1, vec![2, 0, 2])));
+        assert_eq!(reader.position(), bytes.len());
+
+        bytes[array_offset..array_offset + 16].fill(0x42);
+        let body =
+            read_band_collection_name(&mut Reader::new(&bytes), 1024, &mut refs, 16).unwrap();
+        assert_eq!(body.array, None);
+    }
+
+    #[test]
+    fn band_name_back_reference_resolves_its_parent_dataset_fields() {
+        let mut refs = RefTable10_1::new();
+        refs.register(12);
+        refs.mark_dataset_source(
+            RASTER_DATASET_NAME_CLASS_ID,
+            12,
+            "image",
+            Some("rasters.gdb"),
+            None,
+        );
+
+        let mut bytes = RASTER_BAND_NAME_CLASS_ID.to_vec();
+        bytes.extend(13_u32.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        for text in ["image\\Band_2", "", ""] {
+            bytes.extend(encoded_string(text));
+        }
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(RASTER_DATASET_NAME_CLASS_ID);
+        bytes.extend(12_u32.to_le_bytes());
+        let first_end = bytes.len();
+        bytes.extend(RASTER_BAND_NAME_CLASS_ID);
+        bytes.extend(13_u32.to_le_bytes());
+
+        let mut reader = Reader::new(&bytes);
+        read_name_slot(&mut reader, 1024, &mut refs, 16).unwrap();
+        assert_eq!(reader.position(), first_end);
+        let slot = read_name_slot(&mut reader, 1024, &mut refs, 16).unwrap();
+        assert!(matches!(
+            slot.entry,
+            ObjectEntry10_1::BackReference { key: 13, .. }
+        ));
+        let source = refs.dataset_source(RASTER_BAND_NAME_CLASS_ID, 13).unwrap();
+        assert_eq!(source.name.as_ref(), "image");
+        assert_eq!(source.path.as_deref(), Some("rasters.gdb"));
+        assert_eq!(source.band_name.as_deref(), Some("Band_2"));
+        assert!(
+            refs.dataset_source(RASTER_DATASET_NAME_CLASS_ID, 13)
+                .is_none()
+        );
+        assert_eq!(reader.position(), bytes.len());
+    }
+
+    #[test]
+    fn workspace_back_reference_requires_the_matching_class() {
+        let mut bytes = body_with_null_workspace(4);
+        let offset = bytes.len() - 24;
+        bytes.splice(
+            offset..offset + 16,
+            WORKSPACE_NAME_CLASS_ID
+                .into_iter()
+                .chain(12_u32.to_le_bytes()),
+        );
+        let mut refs = RefTable10_1::new();
+        refs.register(12);
+        refs.mark_workspace_path(12, "raster.gdb");
+
+        for (class, expected) in [
+            (WORKSPACE_NAME_CLASS_ID, Some("raster.gdb")),
+            ([0x42; 16], None),
+        ] {
+            bytes[offset..offset + 16].copy_from_slice(&class);
+            let mut reader = Reader::new(&bytes);
+            let body = read_raster_dataset_name_body_10_1(&mut reader, 1024, &mut refs, 9).unwrap();
+            assert_eq!(body.workspace_path(), expected);
+            assert_eq!(reader.position(), bytes.len());
+        }
     }
 
     #[test]
