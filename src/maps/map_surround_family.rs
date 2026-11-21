@@ -61,6 +61,9 @@
 //! 版本门语义沿用 [`read_map_surround_common_prefix_10_1`]。全部结论为
 //! 静态反编译观察，未经目标软件运行验证，不得声称已验证。
 
+use crate::layers::feature_layer_tail::{
+    NumberFormatSlot10_1, read_number_format_body_for_class_10_1,
+};
 use crate::layers::patch::{
     AREA_PATCH_CLASS_ID, LINE_PATCH_CLASS_ID, PatchBody10_1, read_patch_body_10_1,
 };
@@ -77,9 +80,9 @@ use crate::objects::element_body::{
     read_text_element_body_10_1, read_text_symbol_body_10_1,
 };
 use crate::objects::geometry::{POINT_CLASS_ID, PointBody10_1, read_point_body_10_1};
-use crate::objects::number_format::{
-    NUMERIC_FORMAT_CLASS_ID, NumericFormatBody10_1, read_numeric_format_body_10_1,
-};
+#[cfg(test)]
+use crate::objects::number_format::NUMERIC_FORMAT_CLASS_ID;
+use crate::objects::number_format::NumericFormatBody10_1;
 use crate::objects::ole_font::{STDFONT_CLASS_ID, StdFontBody10_1, read_std_font_body_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
@@ -287,6 +290,21 @@ fn read_checked_family_slot<T>(
     target_class: &[u8; 16],
     read_body: impl FnOnce(&mut Reader<'_>, &mut RefTable10_1, u32) -> io::Result<Option<T>>,
 ) -> io::Result<(SlotEntry10_1<T>, Option<FamilyStop10_1>)> {
+    read_dispatched_family_slot(reader, table, slot, |r, t, class_id, key| {
+        if class_id == *target_class {
+            read_body(r, t, key)
+        } else {
+            Ok(None)
+        }
+    })
+}
+
+fn read_dispatched_family_slot<T>(
+    reader: &mut Reader<'_>,
+    table: &mut RefTable10_1,
+    slot: &'static str,
+    read_body: impl FnOnce(&mut Reader<'_>, &mut RefTable10_1, [u8; 16], u32) -> io::Result<Option<T>>,
+) -> io::Result<(SlotEntry10_1<T>, Option<FamilyStop10_1>)> {
     let mut trial = reader.clone();
     let mut staged = table.clone();
     let entry = match read_object_entry_10_1(&mut trial, &mut staged)? {
@@ -295,12 +313,7 @@ fn read_checked_family_slot<T>(
             SlotEntry10_1::BackReference { class_id, key }
         }
         ObjectEntry10_1::NewObject { class_id, key } => {
-            let body = if class_id == *target_class {
-                read_body(&mut trial, &mut staged, key)?
-            } else {
-                None
-            };
-            let Some(body) = body else {
+            let Some(body) = read_body(&mut trial, &mut staged, class_id, key)? else {
                 return Ok((
                     SlotEntry10_1::Unsupported { class_id, key },
                     Some(FamilyStop10_1::SlotUnsupported {
@@ -316,6 +329,37 @@ fn read_checked_family_slot<T>(
     *reader = trial;
     *table = staged;
     Ok((entry, None))
+}
+
+fn read_family_number_format(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<(
+    SlotEntry10_1<NumericFormatBody10_1>,
+    Option<Box<NumberFormatSlot10_1>>,
+    Option<FamilyStop10_1>,
+)> {
+    let (slot, stop) = read_dispatched_family_slot(
+        reader,
+        table,
+        "number_format(INumberFormat)",
+        |r, t, id, key| read_number_format_body_for_class_10_1(r, max_bytes, t, id, key),
+    )?;
+    let (numeric, other) = match slot {
+        SlotEntry10_1::Null => (SlotEntry10_1::Null, None),
+        SlotEntry10_1::BackReference { class_id, key } => {
+            (SlotEntry10_1::BackReference { class_id, key }, None)
+        }
+        SlotEntry10_1::Unsupported { class_id, key } => {
+            (SlotEntry10_1::Unsupported { class_id, key }, None)
+        }
+        SlotEntry10_1::Body(body) => match *body {
+            NumberFormatSlot10_1::NumericFormat(body) => (SlotEntry10_1::Body(body), None),
+            _ => (SlotEntry10_1::Null, Some(body)),
+        },
+    };
+    Ok((numeric, other, stop))
 }
 
 /// 从对象头之后的位置读取 MapTitle（地图标题）对象体。
@@ -358,7 +402,7 @@ pub struct MapTitleBody10_1 {
 ///
 /// 字段序（Load `0x794460b0` / Save `0x79446550`，逐段对称）：① int16
 /// 自身版本（有符号 >1 拒绝 `0x80004005`；Save 恒写 1 `DAT_79480d40`）
-/// → ② 共同前缀 → ③ 3×int32、double、3×int16、16×4 字节原样标量 →
+/// → ② 共同前缀 → ③ 3×int32、double、3×int16、20×4 字节原样标量 →
 /// ④ IFont 槽（`this−0x6c`）→ ⑤ uint32+int32 → ⑥ IFont 槽（`−0x54`）→
 /// ⑦ uint32 → ⑧ String（数字格式串候选）→ ⑨ 4×int32 → ⑩ IFont 槽
 /// （`−0x2c`）→ ⑪ uint32。三个 IFont 槽（请求 IID
@@ -372,6 +416,7 @@ pub fn read_scalebar_body_10_1(
 ) -> io::Result<ScalebarBody10_1> {
     let start = reader.position();
     let mut trial = reader.clone();
+    let mut staged = table.clone();
     let invalid = |reason: String| {
         io::Error::new(
             ErrorKind::InvalidData,
@@ -379,20 +424,19 @@ pub fn read_scalebar_body_10_1(
         )
     };
 
-    // 1. 自身版本 short：原生有符号 `1 < v` 拒绝（负值位模式原生通过，
-    //    一并拒绝较原生更严）。
+    // 原生仅按有符号上限比较，后续字段不再使用自身版本。
     let version = trial.read_u16_le()?;
-    if (version as i16) > MAX_OWN_VERSION_1 || (version as i16) < 0 {
+    if (version as i16) > MAX_OWN_VERSION_1 {
         return Err(invalid(format!(
             "版本位模式 {version}（0x{version:04x}）超出 Scalebar::Load 接受范围（有符号 \
-             >1 拒绝 0x80004005；Save 恒写 1；负值位模式原生通过，此处一并拒绝）"
+             >1 拒绝 0x80004005；Save 恒写 1）"
         )));
     }
 
     // 2. MapSurround 族共同前缀。
-    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, table)?;
+    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, &mut staged)?;
 
-    // 3. 标量段：3×int32 + double + 3×int16 + 16×4 字节原样（含符号差异，
+    // 3. 标量段：3×int32 + double + 3×int16 + 20×4 字节原样（含符号差异，
     //    原样保留位模式）。
     let mut head_ints = [0_u32; 3];
     for slot in &mut head_ints {
@@ -402,6 +446,10 @@ pub fn read_scalebar_body_10_1(
     let mut bar_shorts = [0_u16; 3];
     for slot in &mut bar_shorts {
         *slot = trial.read_u16_le()?;
+    }
+    let mut raw_before_tail = [0_u32; 4];
+    for slot in &mut raw_before_tail {
+        *slot = trial.read_u32_le()?;
     }
     let mut raw_tail = [0_u32; 16];
     for slot in &mut raw_tail {
@@ -413,7 +461,7 @@ pub fn read_scalebar_body_10_1(
     let (font_a, mut stop) = read_typed_slot_10_1(
         &mut trial,
         max_bytes,
-        table,
+        &mut staged,
         "font_a(IFont)",
         &STDFONT_CLASS_ID,
         |reader, _table, _key| read_std_font_body_10_1(reader, max_bytes),
@@ -433,7 +481,7 @@ pub fn read_scalebar_body_10_1(
         let (slot, reason) = read_typed_slot_10_1(
             &mut trial,
             max_bytes,
-            table,
+            &mut staged,
             "font_b(IFont)",
             &STDFONT_CLASS_ID,
             |reader, _table, _key| read_std_font_body_10_1(reader, max_bytes),
@@ -458,7 +506,7 @@ pub fn read_scalebar_body_10_1(
         let (slot, reason) = read_typed_slot_10_1(
             &mut trial,
             max_bytes,
-            table,
+            &mut staged,
             "font_c(IFont)",
             &STDFONT_CLASS_ID,
             |reader, _table, _key| read_std_font_body_10_1(reader, max_bytes),
@@ -472,6 +520,7 @@ pub fn read_scalebar_body_10_1(
 
     let remaining = trial.remaining();
     *reader = trial;
+    *table = staged;
     Ok(ScalebarBody10_1 {
         key,
         version,
@@ -479,6 +528,7 @@ pub fn read_scalebar_body_10_1(
         head_ints,
         bar_double,
         bar_shorts,
+        raw_before_tail,
         raw_tail,
         font_a,
         mid_pair,
@@ -507,8 +557,7 @@ pub const SCALEBAR_RAW_TAIL_OFFSETS: [i32; 16] = [
 pub struct ScalebarBody10_1 {
     /// 对象头键。
     pub key: u32,
-    /// int16 自身版本的无符号位模式（有符号 >1 拒绝；Save 恒写 1；负值
-    /// 拒绝较原生更严）。
+    /// int16 自身版本的原始位模式（有符号 >1 拒绝，Save 恒写 1）。
     pub version: u16,
     /// MapSurround 族共同前缀。
     pub common: MapSurroundCommonPrefix10_1,
@@ -518,6 +567,8 @@ pub struct ScalebarBody10_1 {
     pub bar_double: f64,
     /// 3×int16（`−0xc4/−0xc2/−0xc0`，位模式）。
     pub bar_shorts: [u16; 3],
+    /// 偏移 −0xbc、−0xb8、−0xb4、−0xb0 的四项原始位模式。
+    pub raw_before_tail: [u32; 4],
     /// 16×4 字节原样标量（偏移见 [`SCALEBAR_RAW_TAIL_OFFSETS`]）。
     pub raw_tail: [u32; 16],
     /// IFont 槽（`−0x6c`；字体候选）。
@@ -561,6 +612,7 @@ pub fn read_scale_text_body_10_1(
 ) -> io::Result<ScaleTextBody10_1> {
     let start = reader.position();
     let mut trial = reader.clone();
+    let mut staged = table.clone();
     let invalid = |reason: String| {
         io::Error::new(
             ErrorKind::InvalidData,
@@ -578,7 +630,7 @@ pub fn read_scale_text_body_10_1(
     }
 
     // 2. 共同前缀。
-    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, table)?;
+    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, &mut staged)?;
 
     // 3. 版本 <2 旧段（10.1 写侧恒写 3，不可达；实现保留分支）。
     let mut legacy_text = None;
@@ -586,8 +638,12 @@ pub fn read_scale_text_body_10_1(
     let mut stop = None;
     if version < 2 {
         legacy_text = Some(read_string_10_1(&mut trial, max_bytes)?);
-        let (slot, reason) =
-            read_family_text_slot(&mut trial, max_bytes, table, "legacy_symbol(ITextSymbol)")?;
+        let (slot, reason) = read_family_text_slot(
+            &mut trial,
+            max_bytes,
+            &mut staged,
+            "legacy_symbol(ITextSymbol)",
+        )?;
         legacy_symbol = slot;
         stop = reason;
     }
@@ -610,6 +666,7 @@ pub fn read_scale_text_body_10_1(
     let mut format_prefix = String::new();
     let mut format_suffix = String::new();
     let mut number_format = SlotEntry10_1::Null;
+    let mut other_number_format = None;
     if stop.is_none() {
         if version < 2 {
             legacy_discard = Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
@@ -627,19 +684,10 @@ pub fn read_scale_text_body_10_1(
             if stop.is_none() {
                 format_prefix = read_string_10_1(&mut trial, max_bytes)?;
                 format_suffix = read_string_10_1(&mut trial, max_bytes)?;
-                let (slot, reason) = read_typed_slot_10_1(
-                    &mut trial,
-                    max_bytes,
-                    table,
-                    "number_format(INumberFormat)",
-                    &NUMERIC_FORMAT_CLASS_ID,
-                    |reader, table, slot_key| {
-                        // NumericFormat 体无变长字段；槽位键来自槽位对象头，
-                        // 与 feature_layer_tail 槽位分派同构。
-                        read_numeric_format_body_10_1(reader, table, slot_key)
-                    },
-                )?;
+                let (slot, other, reason) =
+                    read_family_number_format(&mut trial, max_bytes, &mut staged)?;
                 number_format = slot;
+                other_number_format = other;
                 stop = reason;
             }
         }
@@ -653,6 +701,7 @@ pub fn read_scale_text_body_10_1(
 
     let remaining = trial.remaining();
     *reader = trial;
+    *table = staged;
     Ok(ScaleTextBody10_1 {
         key,
         version,
@@ -668,6 +717,7 @@ pub fn read_scale_text_body_10_1(
         format_prefix,
         format_suffix,
         number_format,
+        other_number_format,
         scale_format,
         stop,
         remaining_bytes: remaining,
@@ -706,6 +756,8 @@ pub struct ScaleTextBody10_1 {
     pub format_suffix: String,
     /// 版本 ≥2 的 INumberFormat 槽（`−0x18`；本读取器仅分派 NumericFormat）。
     pub number_format: SlotEntry10_1<NumericFormatBody10_1>,
+    /// 同一槽中的其他已确认数字格式，存在时 number_format 保留为空。
+    pub other_number_format: Option<Box<NumberFormatSlot10_1>>,
     /// 版本 ≥3 的 String（`−0x1c`，格式串候选；<3 时原生写内存默认）。
     pub scale_format: Option<String>,
     /// 停止原因；`None` = 体已完整消费。
@@ -1157,7 +1209,8 @@ pub fn read_scalebar_subclass_body_10_1(
     let mut base_int32_d = None;
     let mut base_double_c = None;
     let mut second_symbol: SlotEntry10_1<TextSymbolBody10_1> = SlotEntry10_1::Null;
-    let mut number_format: SlotEntry10_1<NumericFormatBody10_1> = SlotEntry10_1::Null;
+    let mut number_format = SlotEntry10_1::Null;
+    let mut other_number_format = None;
     let mut tail_int32 = None;
     let mut tail_double = None;
     let mut tail_short_a = None;
@@ -1179,15 +1232,9 @@ pub fn read_scalebar_subclass_body_10_1(
         stop = reason;
     }
     if stop.is_none() && base_version >= 2 {
-        let (slot, reason) = read_typed_slot_10_1(
-            &mut trial,
-            max_bytes,
-            &mut staged,
-            "number_format(INumberFormat)",
-            &NUMERIC_FORMAT_CLASS_ID,
-            |reader, table, slot_key| read_numeric_format_body_10_1(reader, table, slot_key),
-        )?;
+        let (slot, other, reason) = read_family_number_format(&mut trial, max_bytes, &mut staged)?;
         number_format = slot;
+        other_number_format = other;
         stop = reason;
     }
     if stop.is_none() {
@@ -1291,6 +1338,7 @@ pub fn read_scalebar_subclass_body_10_1(
         base_double_c,
         second_symbol,
         number_format,
+        other_number_format,
         tail_int32,
         tail_double,
         tail_short_a,
@@ -1348,6 +1396,8 @@ pub struct ScalebarSubclassBody10_1 {
     pub second_symbol: SlotEntry10_1<TextSymbolBody10_1>,
     /// 基类版本 ≥2 的 INumberFormat 槽（`−0x14c`）。
     pub number_format: SlotEntry10_1<NumericFormatBody10_1>,
+    /// 同一槽中的其他已确认数字格式，存在时 number_format 保留为空。
+    pub other_number_format: Option<Box<NumberFormatSlot10_1>>,
     /// 基类版本 ≥3 的 IScaleBar.ResizeHint。
     pub tail_int32: Option<i32>,
     /// 基类版本 ≥4 的 double（`−0xec`，位模式）。
@@ -1393,6 +1443,7 @@ pub enum ScaleLineField10_1 {
     Text { name: &'static str, value: String },
     TextSymbol(SlotEntry10_1<TextSymbolBody10_1>),
     NumberFormat(SlotEntry10_1<NumericFormatBody10_1>),
+    OtherNumberFormat(Box<NumberFormatSlot10_1>),
     LineSymbol(SymbolSlotFull10_1),
 }
 
@@ -1425,6 +1476,101 @@ pub struct ScaleLineBody10_1 {
     pub remaining_bytes: usize,
 }
 
+/// Map.dll 的 IScaleMarks 持久化标量。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScaleMarkProperties10_1 {
+    pub division_mark_height: f64,
+    pub subdivision_mark_height: f64,
+    pub mark_position: i32,
+    pub mark_frequency: i32,
+}
+
+// 基类 v4 起优先使用非零覆盖值。原生只在恰等于零时回退。
+fn scale_bar_division(version: u16, base: f64, override_value: Option<f64>) -> Option<f64> {
+    if version < 4 {
+        return Some(base);
+    }
+    let value = override_value?;
+    Some(if value == 0.0 { base } else { value })
+}
+
+impl ScalebarSubclassBody10_1 {
+    /// 当前持久化字段对应的 IScaleBar.Division。
+    pub fn division(&self) -> Option<f64> {
+        scale_bar_division(self.base_version, self.base_double_a, self.tail_double)
+    }
+
+    /// 派生中段保存的 IScaleBar.BarHeight。
+    pub fn bar_height(&self) -> Option<f64> {
+        self.mid_double
+    }
+
+    /// 基类 v6 写出的 IScaleBar2.UseFractionCharacters。
+    pub fn use_fraction_characters(&self) -> Option<bool> {
+        self.tail_short_b.map(|value| value != 0)
+    }
+
+    /// 两个刻度符号及其后继标量读完后可用。
+    pub fn scale_mark_properties(&self) -> Option<ScaleMarkProperties10_1> {
+        let [division_mark_height, subdivision_mark_height] = self.tail_doubles?;
+        let [mark_position, mark_frequency] = self.tail_ints?;
+        Some(ScaleMarkProperties10_1 {
+            division_mark_height,
+            subdivision_mark_height,
+            mark_position,
+            mark_frequency,
+        })
+    }
+}
+
+impl ScaleLineBody10_1 {
+    fn raw_field<const N: usize>(&self, key: &str) -> Option<[u8; N]> {
+        self.fields.iter().find_map(|field| match field {
+            ScaleLineField10_1::Raw { name, bytes } if *name == key => {
+                bytes.as_slice().try_into().ok()
+            }
+            _ => None,
+        })
+    }
+
+    /// 当前持久化字段对应的 IScaleBar.Division。
+    pub fn division(&self) -> Option<f64> {
+        scale_bar_division(
+            self.base_version,
+            f64::from_le_bytes(self.raw_field("base_double_a")?),
+            self.raw_field("base_tail_double").map(f64::from_le_bytes),
+        )
+    }
+
+    /// 基类 v6 写出的 IScaleBar2.UseFractionCharacters。
+    pub fn use_fraction_characters(&self) -> Option<bool> {
+        Some(u16::from_le_bytes(self.raw_field("base_tail_short_b")?) != 0)
+    }
+
+    /// 两个刻度符号及其后继标量读完后可用。
+    pub fn scale_mark_properties(&self) -> Option<ScaleMarkProperties10_1> {
+        let mark_frequency = match u16::from_le_bytes(self.raw_field("tail_version")?) {
+            0 | 1 => {
+                let flag = u16::from_le_bytes(self.raw_field("tail_legacy_flag")?);
+                if flag == 0 { 0 } else { 5 }
+            }
+            2 => i32::from_le_bytes(self.raw_field("tail_int_b")?),
+            _ => return None,
+        };
+        Some(ScaleMarkProperties10_1 {
+            division_mark_height: f64::from_le_bytes(self.raw_field("tail_double_a")?),
+            subdivision_mark_height: f64::from_le_bytes(self.raw_field("tail_double_b")?),
+            mark_position: i32::from_le_bytes(self.raw_field("tail_int_a")?),
+            mark_frequency,
+        })
+    }
+
+    /// SteppedScaleLine 在共享刻度尾段后保存的 IScaleBar.BarHeight。
+    pub fn stepped_bar_height(&self) -> Option<f64> {
+        Some(f64::from_le_bytes(self.raw_field("stepped_double")?))
+    }
+}
+
 fn scale_line_version(reader: &mut Reader<'_>, max: u16, label: &str) -> io::Result<u16> {
     let offset = reader.position();
     let value = reader.read_u16_le()?;
@@ -1442,8 +1588,7 @@ fn scale_line_object<T>(
     reader: &mut Reader<'_>,
     table: &mut RefTable10_1,
     slot: &'static str,
-    expected: &[u8; 16],
-    body_reader: impl FnOnce(&mut Reader<'_>, &mut RefTable10_1, u32) -> io::Result<(T, bool)>,
+    body_reader: impl FnOnce(&mut Reader<'_>, &mut RefTable10_1, [u8; 16], u32) -> io::Result<Option<T>>,
 ) -> io::Result<Result<SlotEntry10_1<T>, ScaleLineStop10_1>> {
     let mut trial = reader.clone();
     let mut staged = table.clone();
@@ -1454,23 +1599,14 @@ fn scale_line_object<T>(
             SlotEntry10_1::BackReference { class_id, key }
         }
         ObjectEntry10_1::NewObject { class_id, key } => {
-            if class_id != *expected {
+            let Some(body) = body_reader(&mut trial, &mut staged, class_id, key)? else {
                 return Ok(Err(ScaleLineStop10_1::Object {
                     slot,
                     offset: reader.position(),
                     class_id,
                     key,
                 }));
-            }
-            let (body, complete) = body_reader(&mut trial, &mut staged, key)?;
-            if !complete {
-                return Ok(Err(ScaleLineStop10_1::Object {
-                    slot,
-                    offset: reader.position(),
-                    class_id,
-                    key,
-                }));
-            }
+            };
             SlotEntry10_1::Body(Box::new(body))
         }
     };
@@ -1583,11 +1719,12 @@ pub fn read_scale_line_body_10_1(
                 &mut trial,
                 &mut staged,
                 "label_symbol",
-                &TEXT_SYMBOL_CLASS_ID,
-                |r, t, _| {
+                |r, t, class_id, _| {
+                    if class_id != TEXT_SYMBOL_CLASS_ID {
+                        return Ok(None);
+                    }
                     let body = read_text_symbol_body_10_1(r, max_bytes, t)?;
-                    let complete = body.stop.is_none();
-                    Ok((body, complete))
+                    Ok(body.stop.is_none().then_some(body))
                 }
             ),
             TextSymbol
@@ -1603,26 +1740,42 @@ pub fn read_scale_line_body_10_1(
                 &mut trial,
                 &mut staged,
                 "second_symbol",
-                &TEXT_SYMBOL_CLASS_ID,
-                |r, t, _| {
+                |r, t, class_id, _| {
+                    if class_id != TEXT_SYMBOL_CLASS_ID {
+                        return Ok(None);
+                    }
                     let body = read_text_symbol_body_10_1(r, max_bytes, t)?;
-                    let complete = body.stop.is_none();
-                    Ok((body, complete))
+                    Ok(body.stop.is_none().then_some(body))
                 }
             ),
             TextSymbol
         );
         if base_version >= 2 {
-            object!(
-                scale_line_object(
-                    &mut trial,
-                    &mut staged,
-                    "number_format",
-                    &NUMERIC_FORMAT_CLASS_ID,
-                    |r, t, k| Ok((read_numeric_format_body_10_1(r, t, k)?, true))
-                ),
-                NumberFormat
-            );
+            let slot = scale_line_object(
+                &mut trial,
+                &mut staged,
+                "number_format",
+                |r, t, class_id, key| {
+                    read_number_format_body_for_class_10_1(r, max_bytes, t, class_id, key)
+                },
+            )?;
+            fields.push(match slot {
+                Ok(SlotEntry10_1::Null) => ScaleLineField10_1::NumberFormat(SlotEntry10_1::Null),
+                Ok(SlotEntry10_1::BackReference { class_id, key }) => {
+                    ScaleLineField10_1::NumberFormat(SlotEntry10_1::BackReference { class_id, key })
+                }
+                Ok(SlotEntry10_1::Body(body)) => match *body {
+                    NumberFormatSlot10_1::NumericFormat(body) => {
+                        ScaleLineField10_1::NumberFormat(SlotEntry10_1::Body(body))
+                    }
+                    _ => ScaleLineField10_1::OtherNumberFormat(body),
+                },
+                Ok(SlotEntry10_1::Unsupported { .. }) => unreachable!("未支持槽由 Err 表示"),
+                Err(reason) => {
+                    stop = Some(reason);
+                    return Ok(());
+                }
+            });
         }
         if base_version >= 3 {
             raw!("base_tail_int", 4);
@@ -1985,6 +2138,9 @@ mod tests {
         for _ in 0..3 {
             data.extend(1u16.to_le_bytes());
         }
+        for word in [0x0123_4567_u32, 0x89ab_cdef, 0xfedc_ba98, 0x7654_3210] {
+            data.extend(word.to_le_bytes());
+        }
         for _ in 0..16 {
             data.extend(0x11111111u32.to_le_bytes());
         }
@@ -2020,6 +2176,10 @@ mod tests {
         assert_eq!(body.common.name, "装饰物");
         assert_eq!(body.head_ints, [7; 3]);
         assert_eq!(body.bar_double, 2.5);
+        assert_eq!(
+            body.raw_before_tail,
+            [0x0123_4567, 0x89ab_cdef, 0xfedc_ba98, 0x7654_3210]
+        );
         assert_eq!(body.raw_tail, [0x11111111; 16]);
         match &body.font_a {
             SlotEntry10_1::Body(font) => {
@@ -2037,10 +2197,27 @@ mod tests {
     }
 
     #[test]
+    fn scalebar_uses_native_signed_version_gate() {
+        for version in [i16::MIN, -1, 0, 1] {
+            let mut data = scalebar_full_bytes();
+            data[20..22].copy_from_slice(&version.to_le_bytes());
+            let body = read_body(&data, read_scalebar_body_10_1).unwrap();
+            assert_eq!(body.version, version as u16);
+            assert_eq!(body.last_uint, Some(0x44444444));
+            assert_eq!(body.remaining_bytes, 0);
+        }
+        for version in [2_i16, i16::MAX] {
+            let mut data = scalebar_full_bytes();
+            data[20..22].copy_from_slice(&version.to_le_bytes());
+            assert!(read_body(&data, read_scalebar_body_10_1).is_err());
+        }
+    }
+
+    #[test]
     fn scalebar_font_slot_unsupported_stops_at_slot_start() {
         let mut data = scalebar_full_bytes();
         // 把槽 A 类标识换成未知类。
-        let slot_a_offset = 20 + 2 + common_prefix_bytes().len() + (4 * 3) + 8 + (2 * 3) + 4 * 16;
+        let slot_a_offset = 20 + 2 + common_prefix_bytes().len() + (4 * 3) + 8 + (2 * 3) + 4 * 20;
         replace_entry(&mut data, slot_a_offset, &[0x55; 16], 99);
         let body = read_body(&data, read_scalebar_body_10_1).expect("停止是成功返回");
         match body.font_a {
@@ -2097,6 +2274,54 @@ mod tests {
         }
         assert_eq!(body.scale_format.as_deref(), Some("1:%s"));
         assert_eq!(body.stop, None);
+        assert_eq!(body.remaining_bytes, 0);
+    }
+
+    #[test]
+    fn scale_text_and_filled_scalebar_read_fraction_format() {
+        use crate::objects::number_format::FRACTION_FORMAT_CLASS_ID;
+
+        let mut format = backref_header(&FRACTION_FORMAT_CLASS_ID, 21);
+        format.extend(1_u16.to_le_bytes());
+        format.extend([0; 8]);
+
+        let mut data = scale_text_v3_bytes();
+        let offset = data
+            .windows(16)
+            .position(|part| part == NUMERIC_FORMAT_CLASS_ID)
+            .unwrap();
+        data.splice(
+            offset..offset + 20 + numeric_format_bytes().len(),
+            format.clone(),
+        );
+        let body = read_body(&data, read_scale_text_body_10_1).unwrap();
+        assert!(matches!(
+            body.other_number_format.as_deref(),
+            Some(NumberFormatSlot10_1::FractionFormat(_))
+        ));
+        assert_eq!(body.scale_format.as_deref(), Some("1:%s"));
+        assert_eq!(body.remaining_bytes, 0);
+
+        let mut reader = Reader::new(&data[..data.len() - 1]);
+        reader.read_bytes(20).unwrap();
+        let mut table = RefTable10_1::new();
+        assert!(read_scale_text_body_10_1(&mut reader, 4096, &mut table, 9).is_err());
+        assert_eq!(reader.position(), 20);
+        assert!(!table.contains(21));
+
+        let mut data = subclass_full_bytes();
+        // 基类数字格式槽之后保留 v3–v6 共 16 字节，派生中尾段固定 84 字节。
+        let offset = data.len() - 84 - 16 - 16;
+        data.splice(offset..offset + 16, format);
+        let body = read_body(&data, |r, m, t, k| {
+            read_scalebar_subclass_body_10_1(r, m, t, k, ScalebarSubclassKind10_1::SingleDivision)
+        })
+        .unwrap();
+        assert!(matches!(
+            body.other_number_format.as_deref(),
+            Some(NumberFormatSlot10_1::FractionFormat(_))
+        ));
+        assert_eq!(body.bar_height(), Some(13.0));
         assert_eq!(body.remaining_bytes, 0);
     }
 
@@ -2439,10 +2664,13 @@ mod tests {
         assert_eq!(body.base_number_string, "#,##0");
         assert_eq!(body.tail_int32, Some(9));
         assert_eq!(body.tail_double, Some(10.0));
+        assert_eq!(body.division(), Some(10.0));
         assert_eq!(body.tail_short_a, Some(11));
         assert_eq!(body.tail_short_b, Some(12));
+        assert_eq!(body.use_fraction_characters(), Some(true));
         assert_eq!(body.mid_version, Some(1));
         assert_eq!(body.mid_double, Some(13.0));
+        assert_eq!(body.bar_height(), Some(13.0));
         assert_eq!(body.fill_symbols.len(), 1);
         assert_eq!(body.tail_version, Some(2));
         assert!(body.legacy_flag.is_none());
@@ -2508,6 +2736,7 @@ mod tests {
                 assert_eq!(r.position(), offset);
                 assert_eq!(*t, before);
                 assert!(body.tail_ints.is_none());
+                assert!(body.scale_mark_properties().is_none());
                 Ok(())
             })
             .unwrap();
@@ -2535,6 +2764,10 @@ mod tests {
             })
             .unwrap();
             assert_eq!(body.tail_ints, Some([16, expected]));
+            assert_eq!(
+                body.scale_mark_properties().unwrap().mark_frequency,
+                expected
+            );
             data.pop();
             assert!(
                 read_body(&data, |r, m, t, k| {
@@ -2604,7 +2837,8 @@ mod tests {
         data.extend(1u16.to_le_bytes());
         data.extend(base.to_le_bytes());
         data.extend(common_prefix_bytes());
-        data.extend([0u8; 18]);
+        data.extend(2.0_f64.to_le_bytes());
+        data.extend([0u8; 10]);
         data.extend(string_bytes("scale"));
         data.extend([0u8; 12]);
         positions.push(data.len());
@@ -2645,7 +2879,9 @@ mod tests {
         data.extend([0u8; 16]);
         positions.push(data.len());
         data.extend([0u8; 16]);
-        data.extend([0u8; 20]);
+        data.extend(1.25_f64.to_le_bytes());
+        data.extend(2.5_f64.to_le_bytes());
+        data.extend((-3_i32).to_le_bytes());
         if tail >= 2 {
             data.extend(0xabcdef01u32.to_le_bytes());
         }
@@ -2727,6 +2963,21 @@ mod tests {
                         "base={base} tail={tail} stepped={stepped}"
                     );
                     assert_eq!(body.remaining_bytes, 4);
+                    assert_eq!(body.division(), Some(2.0));
+                    assert_eq!(body.use_fraction_characters(), (base == 6).then_some(false));
+                    assert_eq!(
+                        body.scale_mark_properties(),
+                        Some(ScaleMarkProperties10_1 {
+                            division_mark_height: 1.25,
+                            subdivision_mark_height: 2.5,
+                            mark_position: -3,
+                            mark_frequency: if tail < 2 { 5 } else { 0xabcdef01_u32 as i32 },
+                        })
+                    );
+                    assert_eq!(
+                        body.stepped_bar_height().map(f64::to_bits),
+                        stepped.then_some(0x7ff8_0000_0000_1234)
+                    );
                     assert_eq!(
                         body.fields.iter().any(|field| matches!(
                             field,
@@ -2751,6 +3002,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn division_preserves_incomplete_and_nonzero_override_values() {
+        assert_eq!(scale_bar_division(3, 2.0, None), Some(2.0));
+        assert_eq!(scale_bar_division(4, 2.0, None), None);
+        assert_eq!(scale_bar_division(4, 2.0, Some(-0.0)), Some(2.0));
+        let nan = 0x7ff8_0000_0000_1234;
+        assert_eq!(
+            scale_bar_division(4, 2.0, Some(f64::from_bits(nan))).map(f64::to_bits),
+            Some(nan)
+        );
     }
 
     #[test]
@@ -2820,6 +3083,31 @@ mod tests {
             f,
             ScaleLineField10_1::LineSymbol(SymbolSlotFull10_1::BackReference { key: 55, .. })
         )));
+    }
+
+    #[test]
+    fn scale_line_reads_fraction_format_before_scale_marks() {
+        use crate::objects::number_format::FRACTION_FORMAT_CLASS_ID;
+
+        let (mut data, offsets) = scale_line_fixture(6, 2, true);
+        let mut format = backref_header(&FRACTION_FORMAT_CLASS_ID, 70);
+        format.extend(1_u16.to_le_bytes());
+        format.extend([0; 8]);
+        data.splice(offsets[2]..offsets[2] + 16, format);
+        let mut reader = Reader::new(&data);
+        reader.read_bytes(3).unwrap();
+        let mut table = scale_table();
+        let body = read_stepped_scale_line_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+        assert_eq!(body.stop, None);
+        assert!(table.contains(70));
+        assert!(body.fields.iter().any(|field| matches!(
+            field,
+            ScaleLineField10_1::OtherNumberFormat(format)
+                if matches!(**format, NumberFormatSlot10_1::FractionFormat(_))
+        )));
+        assert!(body.scale_mark_properties().is_some());
+        assert!(body.stepped_bar_height().is_some());
+        assert_eq!(reader.remaining(), 0);
     }
 
     #[test]
@@ -2945,13 +3233,12 @@ mod tests {
             reader.read_bytes(20).unwrap();
             let pos = reader.position();
             let result = read_scalebar_body_10_1(&mut reader, 4096, &mut table, 5);
-            if result.is_err() {
-                assert_eq!(reader.position(), pos, "截断 {cut} 处失败必须不推进游标");
-                assert!(
-                    !table.contains(11) && !table.contains(12),
-                    "截断 {cut} 处失败不得登记槽位键"
-                );
-            }
+            assert!(result.is_err(), "截断 {cut} 处必须读取失败");
+            assert_eq!(reader.position(), pos, "截断 {cut} 处失败必须不推进游标");
+            assert!(
+                !table.contains(11) && !table.contains(12),
+                "截断 {cut} 处失败不得登记槽位键"
+            );
         }
     }
 }

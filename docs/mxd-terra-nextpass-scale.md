@@ -98,3 +98,104 @@ esriCarto 10.1 的 IScaleMarks（6DFAE8E7-ECAA-11D0-8682-0000F8751720）
 中段填充符号和基类文字符号均缺少独立体长。填充比例尺遇到未知类或
 嵌套体停止时保留此前完整字段，游标停在所属符号头，放弃该槽内新键；
 后继刻度与地图范围没有可读起点。构造测试检查了这三类停止位置。
+
+解析结果现可通过 `scale_mark_properties()` 读取四个已对位的 IScaleMarks
+标量，并通过 `stepped_bar_height()` 读取阶梯比例尺高度。原始字段仍保留。
+构造测试覆盖旧版频率默认值、当前版本的有符号标量、阶梯高度位模式与后继
+字节边界。实档以及 ArcMap 10.1 和 QGIS 目视验证待补。
+
+## IScaleBar.Division 的两处持久化值
+
+复核同一 Map.dll 10.1.0.3035 及 10.1 esriCarto MSFT 类型库
+（SHA-256 `8a70f4094c85b966ce0b0129ad7fa3d9562269c73f87e4f70cbc78c75775b578`）。
+从 IScaleBar 的 TypeInfo 成员记录读得 Division 的 get/put 槽
+`0x34` / `0x38`。在 SteppedScaleLine 虚表 `0x7948e2cc` 中分别落到
+`0x7944f920` / `0x7944f960`。
+
+以 objdump 追踪 getter。它先读接口相对 `+0xa8` 的 double，
+再以 `ucomisd` 与地址 `0x7948ed60` 的零比较。恰等于零时改读
+`+0x18`。由上文确认的位移差 `0x194` 得到两个 Save 成员
+`−0xec` 和 `−0x17c`。前者从基类 v4 起出现，对应 Rust 的
+`tail_double` / `base_tail_double`；后者是共同前缀后的首个 double，
+对应 `base_double_a`。原生 put 将设置值写入 `+0x18` 与另一个
+非持久化成员 `+0xb0`，并把 `+0xa8` 的非零值清零。
+这是 10.1 静态证据。v5/v6 两个 short 的语义、覆盖值的运行时来源以及
+ArcMap/QGIS 的实档目视验证待补。
+
+比例尺线和填充比例尺的解析结果现提供 `division()`。基类初始化段
+`0x7944b7d6–0x7944b7f5` 把完整对象 +0x180 的覆盖成员清零，
+为 v0–v3 未保存覆盖值时提供回退依据。构造测试覆盖旧版、零覆盖、
+非零覆盖、原始 NaN 位模式以及 v4 起因前置槽未解析而缺少覆盖值的情形。
+
+## 填充比例尺高度
+
+用同一 Map.dll 10.1.0.3035 的 PE RTTI 核对主虚表，并用 objdump
+沿 IScaleBar.BarHeight 的 getter `0x79450370` 核对派生虚调用。
+Hollow、SingleDivision、Alternating、DoubleAlternating 的主虚表
+依次为 `0x79483624`、`0x7948ce54`、`0x79480ee4`、`0x79482444`。
+四张表的 `+0xd8/+0xdc` 均为 `0x793a1320/0x793b29c0`，直接读写
+完整对象 `+0x270` 的 double。
+
+四类持久化虚表所在子对象偏移均为 `+0x268`；Load 实体
+`0x793a1be0/0x79458830` 将该指针原样传给中段读取器
+`0x793b3bf0/0x79459000`，两者均在版本之后读八字节至子对象 `+8`。
+因此流中该 double 正是 BarHeight。Rust 保留原字段并提供
+`bar_height()`。合成输入验证字段与游标边界，ArcMap 和 QGIS
+实档目视验证仍待补。
+
+## 分数字符开关
+
+esriCarto 10.1 的 IScaleBar2 IID
+`D1658F8E-BE62-4A78-88D3-07170F09120C` 位于 Map.dll `0x7948c384`。
+QueryInterface 在 `0x7944bc91` 比较该 IID，`0x7944bcac` 返回
+入口 this +0xdc。用 HollowScaleBar 的 RTTI 对位完整对象 +0xdc
+的虚表 `0x79483904`。类型库声明 UseFractionCharacters 的 get/put
+在 +0x98/+0x9c，对应指令入口 `0x79450520/0x79450550`，读写接口
+相对 +0xd6 的 short，即完整对象 +0x1b2，对应基类 Save 相对 −0xba。
+`0x7944df7c` 将该 short 按零和非零分支，非零时检查刻度值的分数部分。
+Rust 的访问器在流中存在该字段时返回布尔值，旧版保留字段缺省状态。
+
+基类 v5 增加的 short 在完整对象 +0x1b0，`0x793a1210/0x793a1230`
+分别直接写读它。基类初始化段 `0x7944b820/0x7944b835` 清零两字段。
+v5 的调用方和业务名仍待追踪。ArcMap/QGIS 实档目视验证待补。
+
+## 比例尺线数字格式槽
+
+Map.dll 10.1.0.3035 的 ScaleLine 和 SteppedScaleLine 均调用基类
+Load `0x79451120`。基类 v2 起以 `0x7948c354` 的 INumberFormat IID
+请求 LoadObject，Save `0x79451400` 写出相同槽。解析器现复用
+[SystemCore 的九种已确认持久化体](arcmap-10.1-number-format.md)，并保留
+NumericFormat、空槽和回引在解析结果中的原有表示。未知新类停在槽头并
+撤销其键。构造的 SteppedScaleLine 验证 FractionFormat 后仍能读取刻度
+和高度，并消费到对象边界。实际工程中这类槽及 ArcMap/QGIS 目视仍待验证。
+
+## 比例尺文本和填充比例尺数字格式槽
+
+同版 Map.dll 的四类填充比例尺复用 `0x79451120/0x79451400` 的
+基类数字格式槽。ScaleText v2 起也请求 `0x7948c354` 的 INumberFormat
+IID，位于前后缀字符串之后，v3 格式串之前，见
+[原生字段顺序](arcmap-10.1-legend-family.md)。
+这两处接入同一 SystemCore 九类分派。现有 NumericFormat 字段仍保存数字
+格式本类、空槽和回引，其他已知新对象由 `other_number_format` 保存。
+构造测试检查 FractionFormat 后继续读取后继字段，并验证 ScaleText
+后继格式串截断时回滚游标和新登记。ArcMap/QGIS 实档目视验证待补。
+
+## 独立 Scalebar 的接口边界
+
+Map.dll 10.1.0.3035（摘要同上）的独立 Scalebar RTTI TypeDescriptor
+`0x794b4c7c`，主虚表 `0x7948b5d4`，持久化视图 `0x7948b7ac`
+位于完整对象 +0x1b4。核对既有反编译和 objdump，主 QI
+`0x79445ee0` 直接处理 IMapSurround 与 IPersistStream 相关 IID，
+其余由 `0x794400b0 → 0x7946b940 → 0x7946c2d0` 比较。
+逐个用 PE 原字节解码比较的 IID，链中没有 IScaleBar
+`6DFAE8E2-ECAA-11D0-8682-0000F8751720` 或 IScaleBar2
+`D1658F8E-BE62-4A78-88D3-07170F09120C`，末端在
+`0x7946c3c2` 返回 E_NOINTERFACE。不能借用现代比例尺的接口偏移为
+独立 Scalebar 的字段定名。
+
+构造器 `0x79445b60` 为完整对象 +0xf8/+0xfc/+0x100/+0x104
+分别写入 10、0、0、0，对应最近补读的持久化偏移
+−0xbc、−0xb8、−0xb4、−0xb0。默认值本身不足以证明业务语义，
+读取器继续保留原始位模式。10.1 介质 132 条、10.8 介质 136 条及
+参考工程两条 Maps/PageLayout 流均未出现独立 Scalebar CLSID 字节。
+绘制或转换侧的字段用途与 ArcMap/QGIS 实档目视验证仍待取证。

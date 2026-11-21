@@ -7,6 +7,8 @@ mod mosaic_arguments;
 mod raster_info;
 mod template;
 
+pub(crate) use template::read_input_body;
+
 pub use merge::{
     DecodedMergeRasterInput10_1, MergeRasterInput10_1, MergeRastersArguments10_1,
     MergeRastersPayload10_1,
@@ -289,6 +291,25 @@ pub(crate) fn read_mosaic_rule_10_1(
     })
 }
 
+pub(crate) fn function_max_version(class_id: [u8; 16]) -> Option<i16> {
+    Some(match class_id {
+        class_ids::MOSAIC_FUNCTION => 9,
+        class_ids::RASTER_FUNCTION_TEMPLATE => 3,
+        STRETCH_FUNCTION_CLASS_ID
+        | class_ids::GEOMETRIC_FUNCTION
+        | class_ids::MERGE_RASTERS_FUNCTION => 2,
+        class_ids::CACHED_RASTER_FUNCTION
+        | class_ids::RGB32_FUNCTION
+        | class_ids::RASTER_INFO_FUNCTION
+        | class_ids::RASTER_ITEM_FUNCTION
+        | class_ids::RASTER_FUNCTION_COLLECTION
+        | class_ids::LOCAL_FUNCTION => 1,
+        _ if class_ids::LOCAL_FUNCTION_ALIASES.contains(&class_id) => 1,
+        _ if class_ids::FUNCTIONS.contains(&class_id) => 1,
+        _ => return None,
+    })
+}
+
 pub(super) fn read_function(
     r: &mut Reader<'_>,
     max: usize,
@@ -304,21 +325,8 @@ pub(super) fn read_function(
     } else {
         class_id
     };
-    let max_version = match class_id {
-        class_ids::MOSAIC_FUNCTION => 9,
-        class_ids::RASTER_FUNCTION_TEMPLATE => 3,
-        STRETCH_FUNCTION_CLASS_ID
-        | class_ids::GEOMETRIC_FUNCTION
-        | class_ids::MERGE_RASTERS_FUNCTION => 2,
-        class_ids::CACHED_RASTER_FUNCTION
-        | class_ids::RGB32_FUNCTION
-        | class_ids::RASTER_INFO_FUNCTION
-        | class_ids::RASTER_ITEM_FUNCTION
-        | class_ids::RASTER_FUNCTION_COLLECTION
-        | class_ids::LOCAL_FUNCTION => 1,
-        _ if class_ids::FUNCTIONS.contains(&class_id) => 1,
-        _ => return Err(unsupported_class("IRasterFunction", &class_id)),
-    };
+    let max_version = function_max_version(class_id)
+        .ok_or_else(|| unsupported_class("IRasterFunction", &class_id))?;
     let has_basic_function = !matches!(
         class_id,
         class_ids::RGB32_FUNCTION | class_ids::RASTER_FUNCTION_COLLECTION
@@ -445,7 +453,7 @@ fn read_function_base(
     Ok((version, strings, long))
 }
 
-pub(super) fn supports_function_arguments(class_id: [u8; 16]) -> bool {
+pub(crate) fn supports_function_arguments(class_id: [u8; 16]) -> bool {
     matches!(
         class_id,
         class_ids::MERGE_RASTERS_ARGUMENTS | class_ids::LOCAL_FUNCTION_ARGUMENTS
@@ -1736,12 +1744,12 @@ mod tests {
         bytes.extend(1_u16.to_le_bytes()); // 模板版本。
         bytes.extend(EMPTY_STRING);
         bytes.extend([0; 16]); // 子函数槽。
-        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(3_i32.to_le_bytes());
         bytes.extend(RASTER_ARGUMENT_ARRAY_CLASS_ID);
         bytes.extend(21_u32.to_le_bytes());
         bytes.extend(1_u16.to_le_bytes());
         bytes.extend(EMPTY_STRING.repeat(2));
-        bytes.extend(3_i32.to_le_bytes());
+        bytes.extend(6_i32.to_le_bytes());
         bytes.extend(RASTER_SCALAR_CLASS_ID);
         bytes.extend(22_u32.to_le_bytes());
         bytes.extend((-1_i16).to_le_bytes());
@@ -1751,6 +1759,23 @@ mod tests {
         bytes.extend(RASTER_SCALAR_CLASS_ID);
         bytes.extend(22_u32.to_le_bytes());
         bytes.extend([0; 16]); // 保留数组的空对象项。
+        bytes.extend(CACHED_RASTER_FUNCTION_ARGUMENTS_CLASS_ID);
+        bytes.extend(27_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend([0; 16]);
+        bytes.extend(CACHED_RASTER_FUNCTION_ARGUMENTS_CLASS_ID);
+        bytes.extend(27_u32.to_le_bytes());
+        bytes.extend(IDENTITY_FUNCTION_CLASS_ID);
+        bytes.extend(28_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(7_i32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(PROPERTY_SET_CLASS_ID);
+        bytes.extend(26_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(PROPERTY_SET_CLASS_ID);
+        bytes.extend(26_u32.to_le_bytes());
         bytes.extend(CACHED_RASTER_FUNCTION_ARGUMENTS_CLASS_ID);
         bytes.extend(23_u32.to_le_bytes());
         bytes.extend(1_u16.to_le_bytes());
@@ -1785,11 +1810,24 @@ mod tests {
         else {
             panic!("模板应读取 ArgumentArray");
         };
+        assert!(matches!(
+            template.inputs[1].body.as_deref(),
+            Some(RasterTemplateInput10_1::NativeArgument(
+                PropertyValueObjectStream10_1::Object { key: 26, .. }
+            ))
+        ));
+        assert_eq!(
+            template.inputs[2].entry,
+            ObjectEntry10_1::BackReference {
+                class_id: PROPERTY_SET_CLASS_ID,
+                key: 26,
+            }
+        );
         let reference = PropertyValueObjectStream10_1::BackReference {
             class_id: RASTER_SCALAR_CLASS_ID,
             key: 22,
         };
-        assert_eq!(array.declared_count, 3);
+        assert_eq!(array.declared_count, 6);
         assert_eq!(
             array.objects[0],
             PropertyValueObjectStream10_1::RasterScalar {
@@ -1804,6 +1842,25 @@ mod tests {
         assert_eq!(
             array.objects[2],
             PropertyValueObjectStream10_1::Inline(PropertyValue10_1::NullObject)
+        );
+        let PropertyValueObjectStream10_1::RasterArgumentInput(item) = &array.objects[3] else {
+            panic!("应读取数组中的栅格参数对象");
+        };
+        assert_eq!(item.key, 27);
+        assert!(matches!(item.body(), RasterTemplateInput10_1::Arguments(_)));
+        assert_eq!(
+            array.objects[4],
+            PropertyValueObjectStream10_1::BackReference {
+                class_id: CACHED_RASTER_FUNCTION_ARGUMENTS_CLASS_ID,
+                key: 27,
+            }
+        );
+        let PropertyValueObjectStream10_1::RasterArgumentInput(item) = &array.objects[5] else {
+            panic!("应读取数组中的栅格函数");
+        };
+        assert_eq!(item.key, 28);
+        assert!(
+            matches!(item.body(), RasterTemplateInput10_1::Function(body) if body.base_long == 7)
         );
         let properties = rule.arguments.body.unwrap().properties.body.unwrap();
         let PropertyValueObjectStream10_1::RasterArgumentArray(array) =

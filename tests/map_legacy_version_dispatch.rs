@@ -598,27 +598,50 @@ fn map_v28_masking_suffix(layers: &[&[u8]]) -> Vec<u8> {
 }
 
 #[test]
-fn map_v28_skips_bounded_network_layer_and_its_back_reference() {
-    let mut layer = [
-        0x4b, 0xe9, 0xf8, 0xd4, 0xf5, 0x5c, 0x8f, 0x4f, 0x8b, 0x4d, 0x5b, 0x25, 0xae, 0x4c, 0x0a,
-        0xf9,
-    ]
-    .to_vec();
-    layer.extend(90_u32.to_le_bytes());
-    layer.extend([0x12, 0x34]);
-    let mut suffix = map_v28_masking_suffix(&[&layer, &layer[..20]]);
-    let end = suffix.len();
-    suffix.extend(0x1717_u32.to_le_bytes());
-    let (bytes, offset) = map_with_version(28, &suffix);
-    let report = parse_maps_10_1(&bytes).unwrap();
-    assert_eq!(report.confirmed_tail, Some((offset + end, 0x1717)));
+fn map_v28_skips_bounded_native_layers_without_masking_and_their_back_references() {
+    for class_id in [
+        [
+            0x4b, 0xe9, 0xf8, 0xd4, 0xf5, 0x5c, 0x8f, 0x4f, 0x8b, 0x4d, 0x5b, 0x25, 0xae, 0x4c,
+            0x0a, 0xf9,
+        ],
+        [
+            0x40, 0xce, 0x34, 0x33, 0x1d, 0x1a, 0xd5, 0x11, 0xb7, 0xcf, 0x00, 0x01, 0x02, 0x65,
+            0xad, 0xc5,
+        ],
+        [
+            0xf6, 0xa8, 0x0d, 0x5b, 0x43, 0x5e, 0xae, 0x40, 0x98, 0x71, 0x56, 0xba, 0x33, 0x93,
+            0x6f, 0x30,
+        ],
+        [
+            0x62, 0xba, 0x77, 0xf6, 0xa7, 0x7c, 0x0a, 0x40, 0x9c, 0x59, 0x62, 0x93, 0x0a, 0x28,
+            0x2c, 0xeb,
+        ],
+        [
+            0xc0, 0x56, 0x8a, 0xe3, 0xbd, 0xd5, 0x99, 0x48, 0xb0, 0x89, 0xc8, 0xed, 0x4e, 0x38,
+            0xb7, 0x7f,
+        ],
+        [
+            0x71, 0x85, 0xbd, 0x5f, 0x60, 0xa5, 0x4f, 0x49, 0x9f, 0xaf, 0x3e, 0xdc, 0xed, 0x5a,
+            0x78, 0x90,
+        ],
+    ] {
+        let mut layer = class_id.to_vec();
+        layer.extend(90_u32.to_le_bytes());
+        layer.extend([0x12, 0x34]);
+        let mut suffix = map_v28_masking_suffix(&[&layer, &layer[..20]]);
+        let end = suffix.len();
+        suffix.extend(0x1717_u32.to_le_bytes());
+        let (bytes, offset) = map_with_version(28, &suffix);
+        let report = parse_maps_10_1(&bytes).unwrap();
+        assert_eq!(report.confirmed_tail, Some((offset + end, 0x1717)));
 
-    // 未知类即使具备完整的有界体，也不能推定为不消费遮罩。
-    layer[0] ^= 1;
-    let mut suffix = map_v28_masking_suffix(&[&layer, &layer[..20]]);
-    suffix.extend(0x1717_u32.to_le_bytes());
-    let (bytes, _) = map_with_version(28, &suffix);
-    assert!(parse_maps_10_1(&bytes).unwrap().confirmed_tail.is_none());
+        // 未知类即使具备完整的有界体，也不能推定为不消费遮罩。
+        layer[0] ^= 1;
+        let mut suffix = map_v28_masking_suffix(&[&layer, &layer[..20]]);
+        suffix.extend(0x1717_u32.to_le_bytes());
+        let (bytes, _) = map_with_version(28, &suffix);
+        assert!(parse_maps_10_1(&bytes).unwrap().confirmed_tail.is_none());
+    }
 }
 
 #[test]
@@ -667,25 +690,211 @@ fn map_v28_reads_nested_group_masks_in_layer_order_and_rolls_back_on_failure() {
         .post_border_tail
         .layer_masking
         .iter()
-        .map(|(key, record)| (*key, record.tail))
+        .map(|(key, record)| (*key, record.use_masking_raw()))
         .collect();
     assert_eq!(records, keys.into_iter().zip(0..).collect::<Vec<_>>());
     assert_eq!(reader.read_u32_le().unwrap(), 0x1717);
-    assert_eq!(
-        parse_maps_10_1(&bytes).unwrap().confirmed_tail,
-        Some((offset + end, 0x1717))
+    let report = parse_maps_10_1(&bytes).unwrap();
+    assert_eq!(report.confirmed_tail, Some((offset + end, 0x1717)));
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|line| line.contains("图层键 92 的 UseMasking 原始位为 0x0002"))
     );
 
     let mut bad_class = bytes.clone();
     // 保留回引键，改成不匹配的类；无效回引不得掩盖下一个根字段。
     let child_ref_offset = offset + 4 + 10 + parent.len() - 20;
     bad_class[child_ref_offset..child_ref_offset + 16].copy_from_slice(&BASEMAP_LAYER_CLASS_ID);
-    for invalid in [&bytes[..offset + end - 1], &bad_class] {
+    for (invalid, reason) in [
+        (&bytes[..offset + end - 1], "遮罩记录读取失败"),
+        (&bad_class[..], "与登记类不匹配"),
+    ] {
         let mut reader = Reader::new(&invalid[24..]);
         let mut refs = RefTable10_1::new();
         let parsed = read_map_suffix_10_1(&mut reader, 4096, &mut refs).unwrap();
         assert_eq!(parsed.stop, MapSuffixStop::AfterBorderTail { stage: 38 });
         assert_eq!(reader.position(), offset + masks_at - 24);
+        assert!(
+            parsed
+                .post_border_tail
+                .layer_masking_stop
+                .as_deref()
+                .unwrap()
+                .contains(reason)
+        );
         assert!(parsed.post_border_tail.layer_masking.is_empty());
     }
+}
+
+#[test]
+fn map_v28_skips_bounded_network_child_and_its_back_references() {
+    use mxd2qgz::layers::group_layer::GROUP_LAYER_CLASS_ID;
+
+    let mut layer = [
+        0x4b, 0xe9, 0xf8, 0xd4, 0xf5, 0x5c, 0x8f, 0x4f, 0x8b, 0x4d, 0x5b, 0x25, 0xae, 0x4c, 0x0a,
+        0xf9,
+    ]
+    .to_vec();
+    layer.extend(91_u32.to_le_bytes());
+    layer.extend([0x12, 0x34]);
+
+    let mut group = GROUP_LAYER_CLASS_ID.to_vec();
+    group.extend(90_u32.to_le_bytes());
+    group.extend(11_u16.to_le_bytes());
+    group.extend(2_u32.to_le_bytes());
+    group.extend([0; 2 + 3 * 2 + 2 * 8]);
+    group.extend(2_u32.to_le_bytes());
+    for child in [&layer[..], &layer[..20]] {
+        group.extend((child.len() as u32).to_le_bytes());
+        group.extend(0_u32.to_le_bytes());
+        group.extend(child);
+    }
+    group.extend([0; 2 + 16 + 8 + 4]);
+    group.extend(2_u32.to_le_bytes());
+    group.extend([0; 2 + 2 + 16 + 2 + 6]);
+
+    let mut suffix = map_v28_masking_suffix(&[&group, &layer[..20]]);
+    suffix.extend([0; 8]); // 只有组图层自身消费遮罩。
+    let end = suffix.len();
+    suffix.extend(0x1717_u32.to_le_bytes());
+    let (bytes, offset) = map_with_version(28, &suffix);
+    assert_eq!(
+        parse_maps_10_1(&bytes).unwrap().confirmed_tail,
+        Some((offset + end, 0x1717))
+    );
+
+    // 同时改写子图层和两处回引，未知类仍停在逐图层遮罩之前。
+    let network_class = &layer[..16];
+    let mut unknown = bytes;
+    for pos in 0..=unknown.len() - network_class.len() {
+        if &unknown[pos..pos + network_class.len()] == network_class {
+            unknown[pos] ^= 1;
+        }
+    }
+    assert!(parse_maps_10_1(&unknown).unwrap().confirmed_tail.is_none());
+}
+
+#[test]
+fn map_v28_graphics_layers_3d_and_back_references_consume_no_masks() {
+    use mxd2qgz::layers::graphics_3d::{GLOBE_GRAPHICS_LAYER_CLASS_ID, GRAPHICS_LAYER_3D_CLASS_ID};
+    use mxd2qgz::maps::layer_masking::{LayerMaskingSupport10_1, known_layer_masking_support_10_1};
+
+    for (class_id, short_count, tail_bytes) in [
+        (GRAPHICS_LAYER_3D_CLASS_ID, 4, 0),
+        (GLOBE_GRAPHICS_LAYER_CLASS_ID, 2, 8),
+    ] {
+        assert_eq!(
+            known_layer_masking_support_10_1(&class_id),
+            LayerMaskingSupport10_1::Unsupported
+        );
+
+        let mut layer = class_id.to_vec();
+        layer.extend(90_u32.to_le_bytes());
+        layer.extend(1_u16.to_le_bytes());
+        layer.extend(2_u32.to_le_bytes());
+        // 空名称、短字段、空关联层和范围、空元素列表，以及 Globe 的空扩展和两个 short。
+        layer.resize(
+            layer.len() + 2 + 2 * short_count + 16 + 16 + 4 + tail_bytes,
+            0,
+        );
+        let mut suffix = map_v28_masking_suffix(&[&layer, &layer[..20]]);
+        let end = suffix.len();
+        suffix.extend(0x1717_u32.to_le_bytes());
+        let (bytes, offset) = map_with_version(28, &suffix);
+        assert_eq!(
+            parse_maps_10_1(&bytes).unwrap().confirmed_tail,
+            Some((offset + end, 0x1717))
+        );
+    }
+}
+
+#[test]
+fn map_v28_skips_masking_for_complete_composite_graphics_layer() {
+    use mxd2qgz::layers::composite_graphics::COMPOSITE_GRAPHICS_LAYER_CLASS_ID;
+
+    let mut layer = COMPOSITE_GRAPHICS_LAYER_CLASS_ID.to_vec();
+    layer.extend(90_u32.to_le_bytes());
+    layer.extend(1_u16.to_le_bytes());
+    layer.extend(0_u32.to_le_bytes()); // 空元素组。
+    layer.extend(2_u32.to_le_bytes()); // 空名称。
+    layer.extend([0; 2 + 6 + 16 + 12]);
+    let nested_offset = layer.len();
+    layer.extend([0; 16 + 4 + 4 + 16]); // 空嵌套槽、空子层集合和尾字段。
+    let mut suffix = map_v28_masking_suffix(&[&layer, &layer[..20]]);
+    let end = suffix.len();
+    suffix.extend(0x1717_u32.to_le_bytes());
+    let (bytes, offset) = map_with_version(28, &suffix);
+    assert_eq!(
+        parse_maps_10_1(&bytes).unwrap().confirmed_tail,
+        Some((offset + end, 0x1717))
+    );
+
+    // 图层外层边界仍有效，内部未知新对象使遮罩遍历停在原处。
+    layer[nested_offset..nested_offset + 16].fill(0x7d);
+    let mut suffix = map_v28_masking_suffix(&[&layer, &layer[..20]]);
+    suffix.extend(0x1717_u32.to_le_bytes());
+    let (bytes, _) = map_with_version(28, &suffix);
+    assert!(parse_maps_10_1(&bytes).unwrap().confirmed_tail.is_none());
+}
+
+#[test]
+fn map_v28_reads_past_complete_image_server_layer_and_back_reference() {
+    use mxd2qgz::layers::image_server_layer::IMAGE_SERVER_LAYER_CLASS_ID;
+
+    let mut layer = IMAGE_SERVER_LAYER_CLASS_ID.to_vec();
+    layer.extend(90_u32.to_le_bytes());
+    layer.extend(3_u16.to_le_bytes()); // VT_I4 版本。
+    layer.extend(8_i32.to_le_bytes());
+    for (vt, size) in [
+        (8_u16, 4),
+        (8, 4),
+        (11, 2),
+        (11, 2),
+        (11, 2),
+        (11, 2),
+        (5, 8),
+        (5, 8),
+        (5, 8),
+        (8, 4),
+        (5, 8),
+        (5, 8),
+        (11, 2),
+        (11, 2),
+        (2, 2),
+        (11, 2),
+        (2, 2),
+        (11, 2),
+        (2, 2),
+        (2, 2),
+        (13, 16),
+        (13, 16),
+        (13, 16),
+        (8, 4),
+        (11, 2),
+        (8, 4),
+    ] {
+        layer.extend(vt.to_le_bytes());
+        layer.resize(layer.len() + size, 0);
+    }
+    let name_slot = layer.len();
+    layer.extend(13_u16.to_le_bytes()); // 空 IName。
+    layer.extend([0; 16]);
+    let mut suffix = map_v28_masking_suffix(&[&layer, &layer[..20]]);
+    let end = suffix.len();
+    suffix.extend(0x1717_u32.to_le_bytes());
+    let (bytes, offset) = map_with_version(28, &suffix);
+    assert_eq!(
+        parse_maps_10_1(&bytes).unwrap().confirmed_tail,
+        Some((offset + end, 0x1717))
+    );
+
+    // 未知 IName 使图层尾部解析停止，即使图层列表有外层边界。
+    layer[name_slot + 2..name_slot + 18].fill(0x7d);
+    layer.extend(91_u32.to_le_bytes());
+    let mut suffix = map_v28_masking_suffix(&[&layer, &layer[..20]]);
+    suffix.extend(0x1717_u32.to_le_bytes());
+    let (bytes, _) = map_with_version(28, &suffix);
+    assert!(parse_maps_10_1(&bytes).unwrap().confirmed_tail.is_none());
 }

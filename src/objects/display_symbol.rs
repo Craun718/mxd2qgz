@@ -515,15 +515,27 @@ fn read_version_short(
     what: &str,
     entry_offset: usize,
 ) -> io::Result<u16> {
-    let version = trial.read_u16_le()?;
-    let signed = version as i16;
-    if signed > max || signed < 0 {
+    let version = read_signed_symbol_version(trial, max, what, entry_offset)?;
+    if (version as i16) < 0 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
-            format!(
-                "{what} 对象体 offset 0x{entry_offset:x}: 版本 {version} 超出 \
-                 {what}::Load 接受范围（有符号比较 >{max} 拒绝；负值位模式一并拒绝）"
-            ),
+            format!("{what} 对象体 offset 0x{entry_offset:x}: 未确认的负版本位模式 {version}"),
+        ));
+    }
+    Ok(version)
+}
+
+fn read_signed_symbol_version(
+    trial: &mut Reader<'_>,
+    max: i16,
+    what: &str,
+    entry_offset: usize,
+) -> io::Result<u16> {
+    let version = trial.read_u16_le()?;
+    if (version as i16) > max {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("{what} 对象体 offset 0x{entry_offset:x}: 版本 {version} 超过有符号上限 {max}"),
         ));
     }
     Ok(version)
@@ -1923,12 +1935,15 @@ pub fn read_symbol_slot_full_10_1(
                     )?,
                 ))
             } else if class_id == PICTURE_LINE_SYMBOL_CLASS_ID {
-                SymbolSlotFull10_1::PictureLineSymbol(Box::new(read_picture_line_symbol_body_10_1(
-                    &mut trial,
-                    max_bytes,
-                    &mut staged,
-                    key,
-                )?))
+                SymbolSlotFull10_1::PictureLineSymbol(Box::new(
+                    read_picture_line_symbol_body_with_depth(
+                        &mut trial,
+                        max_bytes,
+                        &mut staged,
+                        key,
+                        depth - 1,
+                    )?,
+                ))
             } else if class_id == PICTURE_FILL_SYMBOL_CLASS_ID {
                 SymbolSlotFull10_1::PictureFillSymbol(Box::new(read_picture_fill_symbol_body_10_1(
                     &mut trial,
@@ -3293,6 +3308,7 @@ pub enum PictureImage10_1 {
     /// IPicture 槽停止（游标停在槽位起点）。
     V9 {
         image_type: u32,
+        /// 原生图像编码标记，保留原始值。
         aux_int32: i32,
         payload: Option<PictureImagePayload10_1>,
     },
@@ -3310,21 +3326,21 @@ pub struct PictureMarkerSymbolBody10_1 {
     /// 图像块（版本 9 分支 / 版本 ≤8 历史路径）。体内槽位停止时保留已读
     /// 前缀（`stop` 携带原因）。
     pub image: PictureImage10_1,
-    /// IColor 槽 ×3（Save 侧三连 SaveObject；语义候选填充/透明/背景色）。
+    /// IColor 槽 ×3，依次为 Color、BackgroundColor、BitmapTransparencyColor。
     /// 第 i 项为 `None` = 在该槽停止或未达。
     pub colors: [Option<ColorSlot10_1>; 3],
-    /// double ×6（→ this−0xdc/−0xc4/−0xbc/−0xb4/−0xd4/−0xcc，语义未定）。
+    /// 六个 double，依次为 Angle、Size、XOffset、YOffset、XScale、YScale。
     /// `None` = 前置停止。
     pub doubles: Option<[f64; 6]>,
-    /// int32 ×2（→ this−0x14c/−0x144，语义未定）。`None` = 前置停止。
+    /// 两个 int32，依次为 ROP2、MapLevel。`None` = 前置停止。
     pub int32s: Option<[i32; 2]>,
-    /// byte → this−0x48（bool，语义未定）。`None` = 前置停止。
+    /// SwapForeGroundBackGroundColor，保留原始 byte。`None` = 前置停止。
     pub byte_48: Option<u8>,
     /// RotateWithTransform 原始 short → this−0x134（读取后原生内存槽被
     /// `Symbol::GetDefaultRotateWithTransformValue` 覆盖，流内值读取即弃）。
     /// `None` = 前置停止。
     pub short_134: Option<i16>,
-    /// short ×3 → this−0x20/−0x1e/−0x1c，语义未定。`None` = 前置停止。
+    /// 透明度、亮度、对比度的原始 short。旧版本无此段或前置停止时为 None。
     pub shorts: Option<[i16; 3]>,
     /// 停止原因；`None` = 体已完整消费。
     pub stop: Option<SymbolStop10_1>,
@@ -3354,12 +3370,13 @@ pub fn read_picture_marker_symbol_body_10_1(
         )
     };
 
-    let version = read_version_short(
+    let version = read_signed_symbol_version(
         &mut trial,
         MAX_PICTURE_MARKER_VERSION,
         "PictureMarkerSymbol",
         entry_offset,
     )?;
+    let signed = version as i16;
     let mut stop = None;
 
     // 图像块：版本 ≤8 历史路径 / 版本 9 分支。槽位停止记入 `stop`，共享
@@ -3413,9 +3430,9 @@ pub fn read_picture_marker_symbol_body_10_1(
             blob_size: None,
             blob_data: None,
         };
-        if version <= 6 {
+        if signed <= 6 {
             // 版本 <4：第一个 IPicture 槽。
-            if version < 4 {
+            if signed < 4 {
                 let (slot, inner) = read_std_picture_slot_10_1(
                     &mut trial,
                     max_bytes,
@@ -3490,13 +3507,13 @@ pub fn read_picture_marker_symbol_body_10_1(
         let b = read_i32_le(&mut trial)?;
         int32s = Some([a, b]);
         // 尾段版本门：版本 9 恒有；历史路径 byte >1、short >2、short ×3 >4。
-        if version == 9 || version > 1 {
+        if signed > 1 {
             byte_48 = Some(trial.read_bytes(1)?[0]);
         }
-        if version == 9 || version > 2 {
+        if signed > 2 {
             short_134 = Some(trial.read_u16_le()? as i16);
         }
-        if version == 9 || version > 4 {
+        if signed > 4 {
             let s1 = trial.read_u16_le()? as i16;
             let s2 = trial.read_u16_le()? as i16;
             let s3 = trial.read_u16_le()? as i16;
@@ -3506,14 +3523,14 @@ pub fn read_picture_marker_symbol_body_10_1(
 
     // 版本 ≤8 的图像附属段（历史路径，位于共享尾段之后）：版本 ==6 的
     // String + byte + double；版本 >7（v8）的 int32 N +（N≠0 时 N 字节）。
-    if stop.is_none() && version <= 8 {
+    if stop.is_none() && signed <= 8 {
         if let PictureImage10_1::Legacy(legacy) = &mut image {
             if version == 6 {
                 legacy.string6 = Some(read_string_10_1(&mut trial, max_bytes)?);
                 legacy.byte6 = Some(trial.read_bytes(1)?[0]);
                 legacy.double6 = Some(trial.read_f64_le()?);
             }
-            if version > 7 {
+            if signed > 7 {
                 let size = read_blob_size(&mut trial, max_bytes, entry_offset)?;
                 legacy.blob_size = Some(size);
                 legacy.blob_data = read_blob_data(&mut trial, size)?;
@@ -3544,18 +3561,13 @@ pub struct PictureLineSymbolBody10_1 {
     pub key: u32,
     /// 体首 short 版本；>1 原生拒绝（版本常量 `DAT_6ec0b2a8`=1）。
     pub version: u16,
-    /// byte → this−0x30（bool，语义未定）。
+    /// byte → this−0x30，Rotate 原始位模式。
     pub byte_30: u8,
-    /// double → this−0x2c，语义未定。
+    /// double → this−0x2c，Offset 的流内值。
     pub double_2c: f64,
-    /// double → this−0x24，语义未定。
+    /// double → this−0x24，Width 的流内值。
     pub double_24: f64,
-    /// IPictureFillSymbol 槽（请求 IID `{D842B081-330C-11D2-…}`，Save 槽
-    /// this−0x14；实现类 PictureFillSymbol 未闭合 = 停止）。
-    /// `None` = 槽位停止。
-    /// IPictureFillSymbol 槽（G 轮接线起经 picture_fill_symbol 槽分派：
-    /// PictureFillSymbol 新对象整体消费；未知实现类映射为停止原因，字段
-    /// 保持 `None`——`None` 同时表示前置停止未达，见 `stop`）。
+    /// IPictureFillSymbol 槽（this−0x14）。未知对象体停在该槽，详见 stop。
     pub picture_fill_symbol: Option<PictureFillSymbolSlot10_1>,
     /// 停止原因；`None` = 体已完整消费。
     pub stop: Option<SymbolStop10_1>,
@@ -3565,19 +3577,34 @@ pub struct PictureLineSymbolBody10_1 {
 /// 不修改登记表。
 ///
 /// 起点约定：调用者已读取对象头、比对 [`PICTURE_LINE_SYMBOL_CLASS_ID`] 并
-/// 取得键 `key`。图像填充符号槽新对象（实现类未闭合）为成功停止。
+/// 取得键 `key`。未知图像填充符号实现为成功停止。
 pub fn read_picture_line_symbol_body_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<PictureLineSymbolBody10_1> {
-    let _ = max_bytes; // 体无字符串字段；图像填充槽未闭合，不消费字节
+    read_picture_line_symbol_body_with_depth(
+        reader,
+        max_bytes,
+        table,
+        key,
+        MAX_SYMBOL_NESTING_DEPTH,
+    )
+}
+
+fn read_picture_line_symbol_body_with_depth(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: u32,
+    depth: usize,
+) -> io::Result<PictureLineSymbolBody10_1> {
     let mut trial = reader.clone();
     let entry_offset = trial.position();
     let mut staged = table.clone();
 
-    let version = read_version_short(
+    let version = read_signed_symbol_version(
         &mut trial,
         MAX_SYMBOL_VERSION,
         "PictureLineSymbol",
@@ -3586,15 +3613,8 @@ pub fn read_picture_line_symbol_body_10_1(
     let byte_30 = trial.read_bytes(1)?[0];
     let double_2c = trial.read_f64_le()?;
     let double_24 = trial.read_f64_le()?;
-    // G 轮接线：IPictureFillSymbol 槽接 picture_fill_symbol 槽分派（未知
-    // 实现类回退并映射为停止原因，停止语义不变）。顶层体读取器无深度入参，
-    // 以读取器自身嵌套限额为槽位预算。
-    let (slot, stop) = read_picture_fill_symbol_slot_10_1(
-        &mut trial,
-        max_bytes,
-        &mut staged,
-        MAX_SYMBOL_NESTING_DEPTH,
-    )?;
+    let (slot, stop) =
+        read_picture_fill_symbol_slot_10_1(&mut trial, max_bytes, &mut staged, depth)?;
 
     *table = staged;
     *reader = trial;
@@ -3618,21 +3638,21 @@ pub struct ArrowMarkerSymbolBody10_1 {
     pub version: u16,
     /// IColor 槽（→ this−0x40）。`None` = 前置停止。
     pub color: Option<ColorSlot10_1>,
-    /// double → this−0x8c，语义未定（尺寸候选）。
+    /// double → this−0x8c，Length 的流内值。
     pub double_8c: f64,
-    /// double → this−0x7c，语义未定（宽度候选）。
+    /// double → this−0x7c，Width 的流内值。
     pub double_7c: f64,
-    /// double → this−0x6c，语义未定（长度候选）。
+    /// double → this−0x6c，Angle 的流内值。
     pub double_6c: f64,
-    /// int32 → this−0x64，语义未定（样式候选）。
+    /// int32 → this−0x64，Style。
     pub int32_64: i32,
-    /// int32 → this−0xdc，语义未定。
+    /// int32 → this−0xdc，ROP2。
     pub int32_dc: i32,
-    /// int32 → this−0xd4，语义未定。
+    /// int32 → this−0xd4，MapLevel。
     pub int32_d4: i32,
-    /// double → this−0x2c，语义未定。
+    /// double → this−0x2c，XOffset 的流内值。
     pub double_2c: f64,
-    /// double → this−0x24，语义未定。
+    /// double → this−0x24，YOffset 的流内值。
     pub double_24: f64,
     /// 版本 ≥2 的 RotateWithTransform 原始 short → this−0xc4。读取后原生内存槽被
     /// `Symbol::GetDefaultRotateWithTransformValue` 覆盖（反汇编
@@ -3659,7 +3679,7 @@ pub fn read_arrow_marker_symbol_body_10_1(
     let entry_offset = trial.position();
     let mut staged = table.clone();
 
-    let version = read_version_short(
+    let version = read_signed_symbol_version(
         &mut trial,
         MAX_ARROW_MARKER_VERSION,
         "ArrowMarkerSymbol",

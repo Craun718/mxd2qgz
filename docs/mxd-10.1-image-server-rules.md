@@ -290,6 +290,10 @@ Rust 在有界解压流中复用有键对象和栅格模板输入的已知体分
 135 份对照工程均读至 /Maps 和 /PageLayout 末尾，270 条流中未命中
 MergeRastersFunction 或 MergeRastersFunctionArguments 的 CLSID。
 
+压缩输入中的已知函数及参数类在共享 Variant 扩展后仍沿用栅格输入
+分派。其独立对象表和宿主剩余深度预算一同传入读取器。合成压缩内层体
+验证 IdentityFunction 有预算时完整读取、预算耗尽时返回错误。
+
 ### RasterInfo 二进制对象体
 
 RasterInfo（CLSID `4F1E5FCA-2334-4280-B109-17B3CAF9290E`）的
@@ -769,3 +773,71 @@ RasterInfo 可以经 Variant 或地理变换再次到达栅格名称与函数规
 再次进入 Variant 时继承外层深度，并允许限额处读取已有键。合并函数测试
 验证压缩流可复用外层键号及深度限额继续生效。真实非空属性集和模板宿主仍待
 实档或运行取证，ArcMap/QGIS 人工验收尚未进行。
+
+### RenderingRule 登记候选复核
+
+对照 10.1 Desktop 的解包登记文件 `esri.clsid.xml`（SHA-256
+`13a72c90856b258dbd065b4cbc9a2eedf744b411edfa9ccb56b64ce5074eedce`），
+在 FunctionRasterDB、RasterLocalOp、SARasterFunction、ImageServerLayer、
+RasterRenderer、RasterCoreLib、MosaicDB、_3DToRasterFunctions 的登记模块下，
+提取 progID 含 Function 或 Argument 的候选 CLSID，与 Rust 的内存序
+CLSID 和构造常量比对。此条件命中 109 条登记。补以 72 份类型库中
+直接或继承声明 IRasterFunction 的 coclass GUID，避免仅按名称筛选。
+后一个集合中的具体类均能对应代码中的已知类标识。
+
+登记名称筛查留下四个未声明解析常量的 CLSID：
+
+- SARasterFunction 的 MemoryPixelsIntersectFunction 和 ScalarFunction
+  分别已证持久化失败及宿主接口查询失败，见[登记表复核](#局部运算公开类和登记表复核)。
+- FunctionRasterDB.dll 10.1.0.3035（摘要同本页前述原件）的
+  RasterFunctionHelper（`B55F1F83-3745-4C88-BBE1-4FC7A0273409`）
+  主 QI `0x6fcf0cb0` 比较 `0x6fd4ba78` 的 IID，再委派
+  `0x6fd29d40`。这两个入口的比较常量没有 RenderingRule 的两个
+  函数接口 IID，未命中时后者在 `0x6fd29e32` 返回 E_NOINTERFACE。
+- 同版 FunctionRasterDataset（`D0CC7770-AA1A-4FE3-BD82-1D8BB7B3781F`）
+  主 QI `0x6fc898e0` 的 42 个比较常量经 objdump 和 PE 字节复核。
+  后备 `0x6fd2a280` 只增加一个比较并转入 `0x6fd29d40`。两条
+  路径均不响应 RenderingRule 的函数或参数 IID。其名称对象
+  FunctionRasterDatasetName 有独立 CLSID 和解析入口。
+
+这轮清点排除了上述登记候选。其他模块的间接实现、旧版别名和第三方
+类仍需要独立原生或真实宿主证据；未做 ArcMap/QGIS 人工验收。
+
+### 栅格函数变量的共用 Variant 对象
+
+同版 FunctionRasterDB.dll 的 RasterFunctionVariable v2 Load
+`0x6fcf4e30` 读取带保留区的 AfCore Variant，Save
+`0x6fcf4f20` 写回同类编码。对象值沿用 AfCore 标准对象流，
+见 [带保留区的对象值](arcmap-10.1-variant-propertyset-slots.md#带保留区的-objectstream-对象值)。
+栅格名称和参数等专用分派继续优先。遇到专用分派不支持的对象值时，
+解析器从原位置用共用 Variant 读取器重新解码。两次试读的登记表各自
+隔离，成功的对象仍登记到同一宿主会话。
+
+合成输入验证变量中的 NumericFormat、同键回引和对象体截断回滚。
+实档变量及 ArcMap/QGIS 目视验证待补。
+
+模板与函数栅格名称的 IUnknown 输入槽也可读取独立 SystemCore
+PropertySet，其持久化体复用标准 AfCore ObjectStream 入口。模板 Load
+`0x6fcf2fb0` 请求 IUnknown，核心对象头及引用表规则与同模板中已有
+参数类一致。合成 RenderingRule 检查模板输入中的 PropertySet 首次
+定义及同键回引，并继续消费外层规则的参数与渲染器槽。此处验证读取
+边界，实档写出及 ArcMap/QGIS 目视验证待补。
+
+### ArgumentArray 的栅格对象成员
+
+ArgumentArray 的成员读取在 FunctionRasterDB.dll 10.1.0.3035
+`0x6fc216c6` 请求 IUnknown，写侧 `0x6fc2199b` 按成员写普通对象头。
+共用 Variant 分派之外，数组成员现在可走模板的栅格对象分派，并保留
+原始对象体。两条试读路径隔离游标和登记表。转入栅格分派时继承
+外层 Variant 深度限制，回到 Variant 时继续累计深度。
+合成 RenderingRule 验证数组内 CachedRasterFunctionArguments 新对象
+及同键回引，并核对后续外层属性集和渲染器槽边界。实档与目视验证待补。
+
+### IUnknown 槽中的栅格函数对象
+
+模板和函数栅格名称的 IUnknown 输入及 ArgumentArray 成员可以按对象头
+CLSID 读取已有持久化证据的 IRasterFunction 对象。它们共享 RenderingRule
+的函数版本分派，继续使用各自宿主剩余的递归预算和引用表。
+合成 RenderingRule 在 ArgumentArray 中读取 IdentityFunction，并验证
+后续输入、参数及渲染器仍按规则边界读取。实际工程中函数作为
+IUnknown 输入的写出和 ArcMap/QGIS 目视验证待补。

@@ -1513,6 +1513,23 @@ fn picture_marker_symbol_v9_type_branches() {
 }
 
 #[test]
+fn picture_marker_signed_legacy_version_keeps_the_successor_unread() {
+    for version in [i16::MIN, -1, 0, 1] {
+        let mut bytes = version.to_le_bytes().to_vec();
+        bytes.extend([0; 5 * 16 + 6 * 8 + 2 * 4]);
+        bytes.push(0xa5);
+        let mut reader = Reader::new(&bytes);
+        let parsed =
+            read_picture_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 95)
+                .unwrap();
+        assert_eq!(parsed.version, version as u16);
+        assert!(parsed.stop.is_none());
+        assert!(parsed.byte_48.is_none() && parsed.short_134.is_none() && parsed.shorts.is_none());
+        assert_eq!(reader.read_bytes(1).unwrap(), [0xa5]);
+    }
+}
+
+#[test]
 fn picture_marker_symbol_legacy_paths() {
     // 版本 8：String（非空 → double）→ 颜色 ×3 → 标量 → short ×3 → blob。
     let mut bytes = 8_u16.to_le_bytes().to_vec();
@@ -1591,6 +1608,59 @@ fn picture_marker_symbol_legacy_paths() {
             .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidData);
     assert_eq!(reader.position(), 0);
+}
+
+#[test]
+fn picture_line_and_arrow_marker_accept_signed_versions() {
+    for version in [i16::MIN, -1, 0, 1] {
+        let mut bytes = version.to_le_bytes().to_vec();
+        bytes.extend([0; 1 + 2 * 8 + 16]);
+        bytes.push(0xa5);
+        let mut reader = Reader::new(&bytes);
+        let body =
+            read_picture_line_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 100)
+                .unwrap();
+        assert_eq!(body.version, version as u16);
+        assert!(body.stop.is_none());
+        assert_eq!(reader.read_bytes(1).unwrap(), [0xa5]);
+
+        let mut bytes = version.to_le_bytes().to_vec();
+        bytes.extend([0; 16 + 5 * 8 + 3 * 4]);
+        bytes.push(0xa5);
+        let mut reader = Reader::new(&bytes);
+        let body =
+            read_arrow_marker_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 101)
+                .unwrap();
+        assert_eq!(body.version, version as u16);
+        assert!(body.stop.is_none() && body.short_c4.is_none());
+        assert_eq!(reader.read_bytes(1).unwrap(), [0xa5]);
+    }
+}
+
+#[test]
+fn picture_line_respects_the_outer_symbol_budget() {
+    let mut line = mxd2qgz::objects::display_symbol::PICTURE_LINE_SYMBOL_CLASS_ID.to_vec();
+    line.extend(5_u32.to_le_bytes());
+    line.extend(1_u16.to_le_bytes());
+    line.extend([0; 1 + 2 * 8]);
+    let mut empty = line.clone();
+    push_null(&mut empty);
+    let mut reader = Reader::new(&empty);
+    let mut refs = RefTable10_1::new();
+    assert!(matches!(
+        read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 1).unwrap(),
+        SymbolSlotFull10_1::PictureLineSymbol(body) if body.stop.is_none()
+    ));
+    assert_eq!(reader.remaining(), 0);
+
+    line.extend(mxd2qgz::objects::picture_fill_symbol::PICTURE_FILL_SYMBOL_CLASS_ID);
+    line.extend(6_u32.to_le_bytes());
+    let mut reader = Reader::new(&line);
+    let mut refs = RefTable10_1::new();
+    let error = read_symbol_slot_full_10_1(&mut reader, 1024, &mut refs, 1).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
 }
 
 #[test]

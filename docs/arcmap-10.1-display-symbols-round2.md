@@ -229,7 +229,7 @@ double（+0x18c / 局部 / +0xf8）→ 版本 >7（v8）int32 N +（N≠0 时 N 
 | ① | 版本 short | 2 字节，`1 < ver` 拒绝 | — | — | Load `0x6eb77250` |
 | ② | byte | 1 字节 | this−0x30 | — | 同上 |
 | ③④ | double ×2 | 8×2 字节 | this−0x2c / −0x24 | — | 同上 |
-| ⑤ | LoadObject（**IPictureFillSymbol `{D842B081-330C-11D2-9168-0000F87808EE}`**，`DAT_6ec0ffa4`，类型库定名） | 20 头 + 体 | Save 槽 this−0x14 | — | 同上；实现类 PictureFillSymbol 未闭合 = 停止点 |
+| ⑤ | LoadObject（**IPictureFillSymbol `{D842B081-330C-11D2-9168-0000F87808EE}`**，`DAT_6ec0ffa4`，类型库定名） | 20 头 + 体 | Save 槽 this−0x14 | — | 同上；已支持 PictureFillSymbol 体，未知实现停止 |
 
 ### 7. ArrowMarkerSymbol `{88539431-E06E-11D1-B277-0000F878229E}`
 
@@ -456,3 +456,197 @@ DisplayCore.dll 10.1.0.3035 的 Template 持久化接口位于对象 +0xb4，ITe
 DisplayCore.dll 10.1.0.3035 的持久化接口位于完整对象 +0x17c。按 esriDisplay.olb 核对 +0x98 的标记接口，CharacterIndex getter 0x6eb9a710 读取接口 +0x24。Angle、Size、XOffset、YOffset 的 getter 分别为 0x6eb5d310、0x6ebc4ae0、0x6ebbe200、0x6eb79960。+0x9c 的制图标记接口读取 XScale、YScale（0x6eb9a980、0x6eb4c020）。六个 double 在流中按上述顺序排列。
 
 版本 3 起的字体描述符使用 IFont（IID 末组前的首 DWORD 为 BEF6E002）。将 Save 0x6eb9b5b0 的调用与 ocidl.idl 的 IFont 方法顺序核对，名称之后依次为 Bold、Italic、Underline、Strikethrough（四个 BOOL），再写 Weight、Charset（两个 SHORT）。0x6eb9b8f5 调用 +0x14 取得 CY，0x6eb9b900 和 0x6eb9b91a 先后取其高、低 DWORD 写出。每个 DWORD 各自按小端编码。尚未在目标软件中目视验证。
+
+### 箭头标记的标量属性
+
+复核 DisplayCore.dll 10.1.0.3035（SHA-256
+`9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`）。
+RTTI 将 ArrowMarkerSymbol 的持久化虚表 `0x6ec0c9dc` 和箭头接口虚表
+`0x6ec0c944` 分别定位到完整对象 +0x134 和 +0x98。
+esriDisplay.olb 的 IArrowMarkerSymbol 继承 IMarkerSymbol。逐个核对
+类型库槽与 objdump 确认的 getter 成员，得到以下对应关系。
+
+| 属性 | getter | 持久化成员 |
+| --- | --- | --- |
+| Length | 0x6eb3e490 | −0x8c |
+| Width | 0x6eb76df0 | −0x7c |
+| Angle | 0x6eb5d310 | −0x6c |
+| Style | 0x6eb3e430 | −0x64 |
+| XOffset | 0x6eb3e370 | −0x2c |
+| YOffset | 0x6eb3e3d0 | −0x24 |
+| ROP2 | 0x6eb3dc70 | −0xdc |
+| MapLevel | 0x6eb61450 | −0xd4 |
+
+最后两项分别由 +0x18 和 +0x24 接口转发至 DisplayLib 的同名导出，
+取完整对象 +0x58 和 +0x60。Size 的 getter `0x6eb3e230` 比较原始
+Length 和 Width，通常取较大值，并无独立持久化字段。各 getter 的
+计算或换算不改变流中数值的解释，Rust 继续保留原值和既有字段名。
+ArcMap/QGIS 目视验证待补。
+
+### 图片线的标量属性
+
+复核同一 DisplayCore.dll 10.1.0.3035 的 RTTI 和 esriDisplay.olb。
+PictureLineSymbol 的持久化接口（虚表 `0x6ec10344`）在完整对象
++0xe4，IPictureLineSymbol（虚表 `0x6ec1023c`）在 +0x98。
+按类型库的 IPictureLineSymbol 及其 ILineSymbol 基接口成员槽对位，
+objdump 显示以下取数指令。
+
+| 属性 | getter 槽及地址 | 接口成员 | 持久化成员 |
+| --- | --- | --- | --- |
+| Rotate | +0x34，0x6eb76d10 | +0x1c，byte | −0x30 |
+| Offset | +0x4c，0x6eb76df0 | +0x20，double | −0x2c |
+| Width | +0x14，0x6eb5d280 | +0x28，double | −0x24 |
+
+XScale 和 YScale 的读取方法 `0x6eb76d60/0x6eb76da0` 从接口 +0x38
+取得图片填充对象后委派。+0x98 +0x38 对应持久化接口 −0x14，即
+图像填充槽，两个缩放值不在外层标量段。Rust 注释按以上对位，仍保存
+流内位模式。ArcMap/QGIS 目视验证待补。
+
+### 图片标记的颜色与几何属性
+
+以同一 DisplayCore.dll 10.1.0.3035 和 esriDisplay.olb 核对
+PictureMarkerSymbol。RTTI 将持久化虚表 `0x6ec10738` 定在完整对象
++0x1a4，IPictureMarkerSymbol 虚表 `0x6ec105c4` 在 +0x98，
+ICartographicMarkerSymbol 虚表 `0x6ec10648` 在 +0xa0。
+
+| 流内属性 | getter | 接口成员 | 持久化成员 |
+| --- | --- | --- | --- |
+| Color | 0x6eb79890 | +0x88 | −0x84 |
+| BackgroundColor | 0x6eb79420 | +0x8c | −0x80 |
+| BitmapTransparencyColor | 0x6eb79570 | +0x90 | −0x7c |
+| Angle | 0x6eb5d310 | +0x30 | −0xdc |
+| Size | 0x6eb79960 | +0x48 | −0xc4 |
+| XOffset | 0x6eb799c0 | +0x50 | −0xbc |
+| YOffset | 0x6eb70510 | +0x58 | −0xb4 |
+| XScale | 0x6eb79a50 | +0x30（制图标记接口） | −0xd4 |
+| YScale | 0x6eb79ab0 | +0x38（制图标记接口） | −0xcc |
+| SwapForeGroundBackGroundColor | 0x6eb79660 | +0xc4 | −0x48 |
+
+Save 的三次颜色对象读取在 `0x6eb7acb4/0x6eb7acd1/0x6eb7aceb`
+按上表顺序取成员。ROP2 和 MapLevel 由 +0x18 和 +0x24 的公共
+接口转发到 DisplayLib，分别取完整对象 +0x58 和 +0x60，对应
+持久化 −0x14c 和 −0x144。字段注释保留线序，单位换算与颜色 getter
+的运行期分支仍由软件处理。ArcMap/QGIS 目视验证待补。
+
+### 图片标记的图像效果
+
+同版 DisplayCore.dll 的绘制入口 `0x6eb7b4f0` 在 `0x6eb7b7c7`
+至 `0x6eb7b7d5` 取完整对象 +0x188、+0x186、+0x184 并按
+x86 调用约定反序压栈，调用 IColor 版 ApplyEffects。三项对应
+持久化视图 −0x20、−0x1e、−0x1c 的读取顺序。
+
+在 DisplayLib.dll 10.1.0.3035（SHA-256
+`e16c4c2610f20896005cf7ae56965dd60a61530b27daa3d566682f6ac11982c6`），
+导出 ApplyEffects `0x6ed775a0` 将第一项传给 ApplyTransparency
+`0x6ed77390`，后两项传给 ApplyBrightnessContrast `0x6ed774e0`。
+逐通道计算 `0x6ed77420` 用第二项调整通道值的加性偏移，用第三项
+改变对比度曲线的斜率和分支。因此流中三个 short 依次是透明度、亮度
+和对比度。读取器保留有符号原值，ArcMap/QGIS 显示效果待目视验证。
+
+### 图片填充的几何属性
+
+在同一 DisplayCore.dll 10.1.0.3035 映像中，PictureFillSymbol 的
+持久化虚表 `0x6ec0febc` 对应完整对象 +0x16c。esriDisplay.olb 的
+IPictureFillSymbol 和 IFillProperties 分别对位 +0x98 的虚表
+`0x6ec0fd24` 及 +0xa0 的虚表 `0x6ec0fda8`。
+用类型库的 getter 槽和原生取数指令确定流内顺序。
+
+| 属性 | getter | 持久化成员 |
+| --- | --- | --- |
+| Angle | 0x6eb79960 | −0x8c |
+| XScale | 0x6eb799c0 | −0x84 |
+| YScale | 0x6eb70510 | −0x7c |
+| XOffset | 0x6eb70f80 | −0x74 |
+| YOffset | 0x6eb70fe0 | −0x6c |
+| XSeparation | 0x6eb71040 | −0x64 |
+| YSeparation | 0x6eb710a0 | −0x5c |
+| SwapForeGroundBackGroundColor | 0x6eb70680 | −0x38 |
+
+公共 ROP2、MapLevel 读取器位于 +0x18 和 +0x24 的接口视图，
+分别取完整对象 +0x58 和 +0x60（对应持久化 −0x114 和 −0x10c）。
+IFillSymbol::Outline `0x6eb70b90` 取其接口 +0x40，确认该槽位
+为持久化 −0x94。读取器照旧保留原始位模式。
+ArcMap/QGIS 目视验收待补。
+
+### 图片填充的图像效果
+
+用同版 DisplayCore.dll 原始指令补核绘制调用。PictureFillSymbol 在
+`0x6eb71eff–0x6eb71f22` 将完整对象 +0x146、+0x148、+0x14a 的
+三个 short 传给 +0x130 的图块供给器虚表 +8 槽。位图供给器表
+`0x6ec0ff18` 和增强图元文件供给器表 `0x6ec0ff40` 的该槽均指向
+`0x6eb6e520`。该函数按实参顺序保存至供给器 +0x2c/+0x2e/+0x30。
+位图绘制分支 `0x6eb6ed60 → 0x6eb6ef20 → 0x6eb6f040` 再将三项
+按相同顺序传给 DisplayLib 的 IColor 版 ApplyEffects。第一项也在
+`0x6eb6e990` 的像素路径单独传给 ApplyTransparency。
+
+因此持久化视图 −0x26/−0x24/−0x22 依次为透明度、亮度、对比度。
+旧式读写 `0x6eb74aa0/0x6eb74740` 使用完整对象上的同三个成员，
+从对象版本 4 起有此字段组。Rust 保留原始位模式。
+ArcMap/QGIS 的显示效果尚待目视验证。
+
+### 图片填充的颜色槽
+
+同版 DisplayCore.dll 的 Save `0x6eb71580` 依次写持久化成员
+−0xa0、−0x9c、−0x98，即完整对象 +0xcc、+0xd0、+0xd4。
+在 +0x98 的 IPictureFillSymbol 视图中，Color getter `0x6eb708d0`
+常规调用主虚表 `0x6ec0fc04` 的 +0x2c（`0x6eb734e0`），取
++0xd0 的前景色。BackgroundColor getter `0x6eb702f0` 常规调用
++0x24（`0x6eb73350`），取 +0xcc。二者均在交换标志置位、
+图块供给器存在且其 +0x14 调用返回非零时交换这两个入口。
+
+BitmapTransparencyColor getter `0x6eb70360` 访问接口 +0x3c，
+即完整对象 +0xd4。它在内部图像类型为 2、3 时提前返回，
+其余分支从该成员复制或初始化颜色。解析器保留三个持久化槽，
+将图像运行期取色行为记录在此。ArcMap/QGIS 目视验证待补。
+
+### 图片填充的旧版本比较
+
+同版 DisplayCore.dll 的 PictureFillSymbol Load 在 `0x6eb71150`
+比较 16 位版本与 8，并于 `0x6eb71154` 以有符号 JG 拒绝超上限值；
+小于 8 的值委派 `0x6eb74aa0`。旧入口在 `0x6eb74ae8`
+按有符号比较选择 IPicture 或路径分支，尾段的版本门同样使用有符号值。
+解析器现按这一规则保留原始版本位模式。构造测试覆盖负版本的旧式
+IPicture 槽及后继边界，真实负版本的写出来源仍待取证。
+
+路径分支的两个 double 在 v8 Load/Save `0x6eb71110/0x6eb71580`
+分别对位完整对象 +0x120/+0x128，旧式读写同样访问这两处。
+构造器 `0x6eb6f600` 为两者置零，Load 在分派前也置零。
+业务含义尚无已确认的访问器或绘制证据，读取器保留原始值。
+ArcMap/QGIS 实档目视验证待补。
+
+### 图片标记的旧版本比较
+
+同版 DisplayCore.dll 的主 Load 在 `0x6eb7a697` 比较 short 版本与 9，
+`0x6eb7a69b` 以有符号 JG 拒绝超上限，`0x6eb7a6ac` 将较小值交给
+旧读取器 `0x6eb7d750`。旧读取器以有符号版本选择图片槽和效果字段。
+负版本经过两个 IPicture 槽及共同标量段，跳过随后按正版本启用的字段。
+Rust 保留原始版本位模式。构造测试核对负版本和 v0/v1 的后继哨兵位置。
+负版本真实写出来源和 ArcMap/QGIS 目视验证待补。
+
+### 图片符号的图像编码标记
+
+同版 DisplayCore.dll 的图片标记 v9 从持久化 −0x10 读写辅助 int32，
+即完整对象 +0x194。图片填充 v8 对应 −0x14，即 +0x158。
+这两个成员由各自 +0x9c 的路径加载入口 `0x6eb7cc50/0x6eb74180`
+在处理 data URI 时赋值。已导出的反编译给出 MIME 串比较，
+objdump 复核了写标记的三条指令。
+
+| 标记 | 该写入路径接受的 MIME | 标记 / 填充赋值指令 |
+| --- | --- | --- |
+| 1 | image/gif、image/bmp | 0x6eb7cd76 / 0x6eb7429b |
+| 2 | image/png | 0x6eb7cd04 / 0x6eb74229 |
+| 3 | image/jpeg、image/jpe | 0x6eb7cd82 / 0x6eb742a7 |
+
+此成员与选择路径、内嵌块或 IPicture 槽的图像类型字段各自独立。
+标记 1 在上述两个入口共用于 GIF 和 BMP。解析器保留完整整数，
+其他赋值来源、路径分支附带的 double 语义和 ArcMap/QGIS 目视验证待补。
+
+### 图片线与箭头标记的有符号版本门
+
+同版 DisplayCore.dll 的 PictureLineSymbol Load 在 `0x6eb77285`
+比较 short 与 1，随后用 JG 拒绝超上限，读完共同体。
+ArrowMarkerSymbol 在 `0x6eb3ec7a` 以同类比较拒绝大于 2 的值，
+`0x6eb3edc2` 的尾 short 读取门也按有符号比较处理。
+两类沿用图片标记的有符号读取辅助函数并保留原始版本位模式。
+构造测试覆盖负值与 v0/v1、空子槽和后继边界；负版本真实写出来源
+及 ArcMap/QGIS 目视验证仍待补。

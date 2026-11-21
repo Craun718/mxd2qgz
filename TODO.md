@@ -203,6 +203,7 @@
     - [x] 从 PageLayout.dll 实际文档读取链确认分流格式的 `/Maps:0x00` 数量及 `0x04` 首对象入口；记录 Mx Document 优先分支和跨流复用 ObjectStream。对象体与版本适用性仍未闭环（引用表生命周期由 SetStream 条目闭合）。
     - [ ] 闭合跨流复用 ObjectStream 的对象体（已证 LinearRef 的 MapFrame 完整体回引 /Maps 键 31 并接入 parse；Utilities 的装饰框及嵌套 MapFrame 也已走通；MilitaryPortrait 已读通 Graticule 与 LocatorRectangle；66 份安装介质工程及参考工程已读完布局对象体；CustomOverlayGrid 中尚未核对的 IName 扩展及已接入来源的实档、显式带版本文本 9.0 的旧 DEVMODE 宿主、其他打印设置宿主的实档验证和未覆盖扩展仍开放；calibrate 的 Map v19 和 v6 布局已整档读完，见[布局尾段复核](docs/mxd-page-layout-tail-20261118.md)）。
     - [ ] 确定跨流复用 ObjectStream 的版本适用性（10.1 介质中已见 `/Version` 候选 9.2、9.3、10.0 使用实际 MapFrame 跨流回引，10.1 候选中已确认 Africa、USA 等工程的实际跨流回引；另由 calibrate 证实 8.1 候选的 Map v19 和布局 v6 实际跨流回引；仍待核对其余版本边界及其他宿主，见[介质分组](docs/mxd-us-media-renderer-paragraph-20261118.md)）。
+    - [x] 逐份核对 135 份工程中 MapFrame 对首个 Map 的跨流回引，补证 Map v29 与布局 v9 的组合。[版本清点](docs/mxd-us-media-renderer-paragraph-20261118.md#mapframe-跨流回引的版本清点)
     - [x] 确认 SetStream 不重置引用表、对象体之前登记、析构释放、普通/VariantStream 分支的接口 GUID 及局部 HRESULT；缺失引用与新对象不能只靠键区分。完整对象体与版本适用性见上项，替换场景见对象键条目，失败恢复已由对象读取错误恢复条目闭合。
   - [x] 用 Ghidra 桥接工具 确认 10.8 VariantStream 已知 VARTYPE 的固定宽度分支和字符串 `n * 2 + 2` 布局；对象分支、对象体和引用表仍未闭环。
   - [x] 接入 10.1 VariantStream 非空对象分派与 ImageServerLayer 前缀：原生读写对位至扩展、包络和空间参考槽；标准包装和 VariantStreamIO 均由底流决定是否共用对象表，见 [取证与测试](docs/mxd-10.1-variant-image-server-layer.md)。
@@ -215,6 +216,8 @@
   - [x] 接入旧版 RasterUniqueValueRenderer 的 RasterUniqueValueColors v1 对象体，读取数值键、字符串键及颜色原值列表，见 [旧枚举取证](docs/mxd-10.1-raster-renderer.md#旧版唯一值颜色枚举)。
   - [x] 接入带保留区的 Variant 对象值（空对象、PropertySet 和同会话回引），覆盖栅格唯一值、值域与 MosaicRule，见 [AfCore 取证](docs/arcmap-10.1-variant-propertyset-slots.md#带保留区的-objectstream-对象值)。
   - [ ] 补齐栅格唯一值类别及统计集合内其他新对象类的 Variant 体分派。
+  - [x] 将已确认的栅格函数和参数对象接入 ObjectStream Variant，覆盖相互嵌套的深度限制。[分派取证](docs/arcmap-10.1-variant-propertyset-slots.md#栅格函数与参数对象)
+  - [x] 将九类 SystemCore 数字格式接入共享 ObjectStream Variant，保留对象原值和会话键。[持久化取证](docs/arcmap-10.1-variant-propertyset-slots.md#systemcore-数字格式对象)
   - [x] 接入共享 ObjectStream Variant 的四类 DisplayCore 颜色渐变，保留原始对象体和会话键。[渐变对象取证](docs/arcmap-10.1-variant-propertyset-slots.md#displaycore-颜色渐变对象)
   - [x] 接入共享 ObjectStream Variant 中的五类 DisplayCore 颜色对象，保留字段、原始字节和会话键。[颜色对象取证](docs/arcmap-10.1-variant-propertyset-slots.md#displaycore-颜色对象)
   - [x] 将 StrArray、LongArray、DoubleArray 接入 ObjectStream Variant 对象值，覆盖栅格类别和统计集合、值域与 PropertySet，并复用会话键。[原生分派证据](docs/arcmap-10.1-variant-propertyset-slots.md#systemcore-数组对象)
@@ -256,12 +259,18 @@
   - [x] 接入 MosaicFunction 与 MosaicRule 的原生 FIDSet 对象体，见 [集合取证](docs/mxd-10.1-image-server-rules.md#mosaicfunctionmosaiclodinfos-与-fidset)。
   - [x] 接入 RasterFunctionTemplate v1–v3 的已确认布局及递归引用，见 [模板取证](docs/mxd-10.1-image-server-rules.md#rasterfunctiontemplate-与-rasterfunctionvariable)。
   - [x] 接入模板变量的标量与已确认对象值分派，见 [变量取证](docs/mxd-10.1-image-server-rules.md#rasterfunctiontemplate-与-rasterfunctionvariable)。
+  - [x] 接入栅格函数变量中共用 AfCore Variant 分派能读取的对象体及回引。[变量对象取证](docs/mxd-10.1-image-server-rules.md#栅格函数变量的共用-variant-对象)
   - [x] 接入三个外部模块已确认布局的六个栅格函数类，见 [外部函数取证](docs/mxd-10.1-image-server-rules.md#外部模块的栅格函数与参数)。
   - [x] 接入三个外部模块已确认布局的六个栅格函数参数类，见 [外部参数取证](docs/mxd-10.1-image-server-rules.md#外部模块的栅格函数与参数)。
   - [ ] 补齐 RenderingRule 剩余的非空 IRasterFunction 对象体。
   - [ ] 补齐 RenderingRule 剩余的非空 IRasterFunctionArguments 对象体。
+  - [x] 复核 RenderingRule 的 10.1 登记候选，排除 RasterFunctionHelper 与 FunctionRasterDataset 两个宿主接口不匹配的类。[登记候选复核](docs/mxd-10.1-image-server-rules.md#renderingrule-登记候选复核)
   - [x] 按 10.1 的有符号 short 比较读取渲染、镶嵌规则与栅格函数的版本门，保留版本原始位模式。[指令与旧布局验证](docs/mxd-10.1-image-server-rules.md#规则与函数的有符号版本门)
   - [x] 接入栅格模板与参数属性集中的 Scalar、ArgumentArray 及其共享对象键。[工厂与持久化取证](docs/mxd-10.1-image-server-rules.md#scalar-与-argumentarray)
+  - [x] 接入栅格模板 IUnknown 输入中的独立 PropertySet 与同键回引。[输入槽取证](docs/mxd-10.1-image-server-rules.md#栅格函数变量的共用-variant-对象)
+  - [x] 接入 ArgumentArray 的已确认栅格对象体成员及同表回引。[数组取证](docs/mxd-10.1-image-server-rules.md#argumentarray-的栅格对象成员)
+  - [x] 接入共用 IUnknown 输入槽中的已确认 IRasterFunction 对象体。[输入对象取证](docs/mxd-10.1-image-server-rules.md#iunknown-槽中的栅格函数对象)
+  - [x] 合并栅格压缩输入中的函数和参数继续沿用宿主的递归预算。[压缩对象边界](docs/mxd-10.1-image-server-rules.md#rasters-和-footprints-的压缩参数对象)
   - [x] 接入栅格模板中的 RasterInfos 和独立 RasterInfo，登记成员及其嵌套几何键。[集合读写取证](docs/mxd-10.1-image-server-rules.md#rasterinfos-与模板中的-rasterinfo)
   - [x] 接入参数属性集和 ArgumentArray 中的 RasterInfos、RasterInfo 新对象，压缩子流沿用深度限额并独立登记键。[对象槽取证](docs/mxd-10.1-image-server-rules.md#参数属性集与-argumentarray)
   - [x] 解码 MergeRastersFunctionArguments 的 Rasters 和 Footprints 压缩槽内已有对象体。[延迟装载取证](docs/mxd-10.1-image-server-rules.md#rasters-和-footprints-的压缩参数对象)
@@ -307,6 +316,22 @@
   - [x] 定性 Map 坐标变换条目的方向字段及 v12/v13 的缺省规则。[方向取证](docs/mxd-terra-chain-map.md#map-变换条目的存盘方向)
   - [ ] 定位额外组件提供的 Map 坐标变换持久化类。GEOCONTransformation 与 NADCON5Transformation 在 10.1 Desktop 介质中仅见注册声明。[实现清点](docs/mxd-terra-host-geo.md#101-安装介质的接口实现清点)
   - [ ] 补齐地图级标注属性后尚未支持的逐图层遮罩分支。剩余未确认图层类的接口分派及集合内尚不能读取的新对象体。
+  - [x] 确认 NALayer 不消费逐图层遮罩，推进两份 SanFrancisco SDK 工程的停点。[接口分派取证](docs/mxd-luna-deep-layer-masking-20261118.md#nalayer-的接口分派)
+  - [x] 保留逐图层遮罩循环首个失败原因及可识别的图层身份。[停点与回退取证](docs/mxd-luna-deep-layer-masking-20261118.md#grouplayer-子层遍历)
+  - [x] 确认 WMSGroupLayer 和 WMSMapLayer 不消费逐图层遮罩，接入有界层和回引。[接口分派取证](docs/mxd-luna-deep-layer-masking-20261118.md#wms-子图层)
+  - [x] 确认 WMSLayer 不消费逐图层遮罩，接入有界层和回引。[接口分派取证](docs/mxd-luna-deep-layer-masking-20261118.md#wmslayer-的接口分派)
+  - [x] 保留遮罩集合两类槽中已读取的完整新图层体及对象键。[对象槽取证](docs/mxd-luna-deep-layer-masking-20261118.md#遮罩集合中的新对象)
+  - [x] 解码 LevelMasking 字符串中的单层级、闭区间与空串通配。[层级编码取证](docs/mxd-luna-deep-layer-masking-20261118.md#levelmasking-层级列表编码)
+  - [x] 定性遮罩集合中被遮罩层、遮罩层与 LevelMasking 字符串。[集合语义取证](docs/mxd-luna-deep-layer-masking-20261118.md#被遮罩图层遮罩图层及层级字符串)
+  - [x] 定性遮罩集合尾字段为 UseMasking，输出 Map 和逐图层原始位模式。[字段取证](docs/mxd-luna-deep-layer-masking-20261118.md#遮罩记录的-usemasking)
+  - [x] 确认 ImageServerLayer 不消费逐图层遮罩，接入完整对象及回引。[接口分派取证](docs/mxd-luna-deep-layer-masking-20261118.md#imageserverlayer-的接口分派)
+  - [x] 确认 CompositeGraphicsLayer 不消费逐图层遮罩，接入完整对象及回引。[接口分派取证](docs/mxd-luna-deep-layer-masking-20261118.md#compositegraphicslayer-的接口分派)
+  - [x] 确认 GlobeGraphicsLayer 不消费逐图层遮罩，接入已读取的图层及回引。[接口分派取证](docs/mxd-luna-deep-layer-masking-20261118.md#globegraphicslayer-的接口分派)
+  - [x] 确认 GraphicsLayer3D 不消费逐图层遮罩，接入已读取的图层及回引。[接口分派取证](docs/mxd-luna-deep-layer-masking-20261118.md#graphicslayer3d-的接口分派)
+  - [x] 确认 TemporalFeatureLayer 不消费逐图层遮罩，接入已确定体边界的图层及回引。[聚合查询取证](docs/mxd-luna-deep-layer-masking-20261118.md#temporalfeaturelayer-的聚合查询)
+  - [x] 按 LayerLib 的非正计数分支推进 Map 自身与逐图层遮罩集合。[计数分派取证](docs/mxd-luna-deep-layer-masking-20261118.md#遮罩集合的计数分派)
+  - [x] 按 LayerLib 的有符号版本门读取 Map 自身和逐图层遮罩记录。[版本门取证](docs/mxd-luna-deep-layer-masking-20261118.md#遮罩记录的版本门)
+  - [x] 接入 GroupLayer ExtraSafe 有界子层中已确认无 ILayerMasking 的类及其回引。[子层遍历取证](docs/mxd-luna-deep-layer-masking-20261118.md#grouplayer-子层遍历)
   - [x] 确认 DimensionLayer、TopologyLayer 和 NetworkLayer 不消费逐图层遮罩，读取到三份 SDK 工程的 Maps 流尾。[原生分派与实档边界](docs/mxd-luna-deep-layer-masking-20261118.md#dimensionlayertopologylayer-和-networklayer)
   - [x] 接入 ProcessLayer 的新 GroupLayer 委派槽及逐图层遮罩递归，读完 SDK 的 USA_Data_ClipTools 地图对象。[原生加载与实档边界](docs/mxd-luna-deep-layer-masking-20261118.md#processlayer-的组图层委派及遮罩)
   - [x] 接入 Map v38/v39 的 TimeExtent 和 TimeReference 对象槽，读完两份 SDK 工程的 Maps 流。[时间对象取证](docs/mxd-map-tail-cross-stream-20261118.md#map-v38-至-v39-的时间对象槽)
@@ -451,6 +476,18 @@
       - [x] 提取 AfCore `AfStreamGetSaveVersion`（`0x68a847f0`）版本表并闭合内部映射：null/N==0→−1；N−1<docVer→table[N−1]（截断末项）；否则 table[docVer]；负 docVer 原生越界读（Rust 封装拒绝）；`AfStreamGetDocumentVersion 0x68a84760` 缺省 5；六表提取落 `src/version/save_version_table.rs`（Map [22,29,30,31,45,51]/FL [17,22,23,25,34,34]/ETM [-1,-1,-1,-1,1,2]/ET [-1,-1,-1,-1,2]/FDO [5,11]/FDO 子层 [-1,2]，样本值逐一吻合）。
     - 语义定性（类型库成员级命名或运行取证；读取器对未定性字段原样保留）：
       - [ ] 定性 DisplayCore 符号类其余标量字段。
+      - [x] 对位 ArrowMarkerSymbol 的八个持久化标量，并核对 Size 的派生规则。[箭头取证](docs/arcmap-10.1-display-symbols-round2.md#箭头标记的标量属性)
+      - [x] 对位 PictureLineSymbol 的 Rotate、Offset 和 Width。[图片线取证](docs/arcmap-10.1-display-symbols-round2.md#图片线的标量属性)
+      - [x] 对位 PictureMarkerSymbol 的三个颜色槽、六个 double、ROP2、MapLevel 与前景背景交换标志。[图片标记取证](docs/arcmap-10.1-display-symbols-round2.md#图片标记的颜色与几何属性)
+      - [x] 定性 PictureMarkerSymbol 尾部三个 short 为透明度、亮度和对比度。[图像效果取证](docs/arcmap-10.1-display-symbols-round2.md#图片标记的图像效果)
+      - [x] 对位 PictureFillSymbol 的七个几何标量、ROP2、MapLevel 和前景背景交换标志。[图片填充取证](docs/arcmap-10.1-display-symbols-round2.md#图片填充的几何属性)
+      - [x] 沿图块绘制链定性 PictureFillSymbol 尾部的透明度、亮度和对比度。[图像效果取证](docs/arcmap-10.1-display-symbols-round2.md#图片填充的图像效果)
+      - [x] 对位 PictureFillSymbol 的三个颜色槽及前景背景交换分支。[图片填充取色](docs/arcmap-10.1-display-symbols-round2.md#图片填充的颜色槽)
+      - [x] 按 10.1 有符号版本门读取 PictureFillSymbol 旧格式。[版本取证](docs/arcmap-10.1-display-symbols-round2.md#图片填充的旧版本比较)
+      - [x] 按 10.1 有符号版本门读取 PictureMarkerSymbol 旧格式。[版本取证](docs/arcmap-10.1-display-symbols-round2.md#图片标记的旧版本比较)
+      - [x] 按原生有符号版本门读取 PictureLineSymbol 和 ArrowMarkerSymbol。[版本取证](docs/arcmap-10.1-display-symbols-round2.md#图片线与箭头标记的有符号版本门)
+      - [x] 图片线的 IPictureFillSymbol 槽沿用所在符号树的剩余深度预算。
+      - [x] 定性图片标记 v9 和图片填充 v8 的辅助 int32 为图像编码标记。[编码取证](docs/arcmap-10.1-display-symbols-round2.md#图片符号的图像编码标记)
       - [x] 对位 RandomColorRamp 的 UseSeed、Seed 及六个亮度、饱和度和色相端点。[访问器对位](docs/mxd-terra-host-color.md#randomcolorramp公开端点与随机种子)
       - [x] 对位 CartographicLineSymbol、HashLineSymbol、MarkerLineSymbol 的标量属性，并接入完整嵌套符号分派。[线符号属性](docs/arcmap-10.1-display-tails.md#制图线刻线与标记线的属性)
       - [x] 对位线填充、标记填充和渐变填充的标量属性，纠正偏移、间距与渐变字段的解释。[填充符号属性](docs/arcmap-10.1-display-symbols-round2.md#三种填充符号的标量属性)
@@ -511,7 +548,14 @@
       - [x] 定性 DBTableName 第四个字符串为几何列名称，见 [SqlFDB 字段来源](docs/arcmap-10.1-dataset-name-slots.md#dbtablename-几何列名称与类型)。
       - [x] 定性 DBTableName int32 为几何类型 `esriGeometryType`，见 [SqlFDB 字段来源](docs/arcmap-10.1-dataset-name-slots.md#dbtablename-几何列名称与类型)。
       - [x] 接入 DBTableName 尾部非空 ISpatialReference 中的 PCS、GCS 和 UnknownCoordinateSystem 对象体，复用宿主键表。见 [读写取证](docs/arcmap-10.1-dataset-name-slots.md#dbtablename-尾部空间参考)。
-      - [ ] 定性 Scalebar 族其余标量字段。[比例尺续查](docs/mxd-terra-nextpass-scale.md)
+      - [x] 定性 Scalebar 共用基类中 `IScaleBar.Division` 的两处持久化值和取值优先级，并从解析结果提供该值。[分段值取证](docs/mxd-terra-nextpass-scale.md#iscalebardivision-的两处持久化值)
+      - [x] 定性 Scalebar 共用基类 v6 的 short 为 IScaleBar2.UseFractionCharacters，并从解析结果提供该值。[分数字符取证](docs/mxd-terra-nextpass-scale.md#分数字符开关)
+      - [ ] 定性 Scalebar 共用基类 v5 增加的 short。[比例尺续查](docs/mxd-terra-nextpass-scale.md#分数字符开关)
+      - [x] 定性四类填充比例尺派生中段的 double 为 IScaleBar.BarHeight，并从解析结果提供该值。[高度取证](docs/mxd-terra-nextpass-scale.md#填充比例尺高度)
+      - [ ] 定性独立 Scalebar 类的其余标量字段。[比例尺续查](docs/mxd-terra-nextpass-scale.md)
+      - [x] 核对独立 Scalebar 的接口分派和新增四项默认值。[接口边界](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的接口边界)
+      - [x] 补读独立 Scalebar 首个字体槽前漏掉的四个 32 位值，并验证截断回滚。[原生读写](docs/arcmap-10.1-legend-family.md#二scalebar7a3f91db-体完全闭合证据确定的)
+      - [x] 按原生有符号版本门读取独立 Scalebar，并保留原始版本位模式。[原生读写](docs/arcmap-10.1-legend-family.md#二scalebar7a3f91db-体完全闭合证据确定的)
       - [x] 定性 MarkerNorthArrow 基类的大小、角度、校准角度、参考点和类型。[属性对位](docs/arcmap-10.1-legend-family.md#指北针的属性)
       - [ ] 确认 MarkerNorthArrow 旧版标记槽前弃读 int32 的历史写侧用途。
       - [x] 定性 MapTitle 的自身版本与共同前缀字段，并按原生有符号比较验证条件字段边界。[原生读写](docs/arcmap-10.1-legend-family.md#一maptitle7a3f91df-体完全闭合证据确定的)
@@ -521,6 +565,9 @@
       - [x] 对位 IScaleBar 的分段数、单位、标签位置与间距等 11 项基类属性及 SteppedScaleLine.BarHeight。[属性虚表对位](docs/mxd-terra-nextpass-scale.md#iscalebar-属性与旧尾段边界)
       - [x] 修正四类填充比例尺 v0/v1 尾段对后继字段的多读。[旧尾段边界](docs/mxd-terra-nextpass-scale.md#iscalebar-属性与旧尾段边界)
       - [x] 定性共用尾段的六个 IScaleMarks 属性，并核对填充比例尺遇到未闭合符号时的停止位置。[刻度属性与边界](docs/mxd-terra-nextpass-scale.md#iscalemarks-尾段)
+      - [x] 从比例尺解析结果读取已定性的 IScaleMarks 标量和 SteppedScaleLine 高度，覆盖旧版频率默认值。[刻度属性与边界](docs/mxd-terra-nextpass-scale.md#iscalemarks-尾段)
+      - [x] 接入比例尺线两类对象的九种已确认 INumberFormat 实现。[数字格式槽取证](docs/mxd-terra-nextpass-scale.md#比例尺线数字格式槽)
+      - [x] 接入 ScaleText 和四类填充比例尺的九种已确认 INumberFormat 实现。[槽位取证](docs/mxd-terra-nextpass-scale.md#比例尺文本和填充比例尺数字格式槽)
       - [ ] 定性 F 轮 PCS/GCS/Unknown 域串与 Unknown 四串业务语义及填充来源；ISRPersistStream 的 GetPrecisionSizeMax（slot 8，写出 0x38）已定名；GCS `完整对象+0xc4` 非零守卫语义；容差公式 pe/sg 数值推导链，见 [研究记录](docs/arcmap-10.1-pcs-geometry-slots.md)。
       - [x] 定性 G 轮三个静态观察：RandomColorRamp 的 Size 请求值读取后不回填，PictureFillSymbol 保存时计算的两个尺寸读取后不使用，MultiPart 的子渐变权重在旧版本默认 1.0；见 [DisplayCore 续查](docs/mxd-terra-host-color.md)。运行行为另验。
       - [x] 裁决 FL 后继段 ㊱ 六字节错位：原生 PreJoin 无保留头，前序 UID 少读四字节并误读空字符串导致累计错位六字节；已按 10.1 原生读写与样本边界修复并覆盖截断，见 [复核记录](docs/mxd-boundary-luna.md)。
@@ -609,6 +656,7 @@
 - [x] 接入 NetCDFRasterDatasetName 的版本门及 StrArray、LongArray 子体，见 [NetCDF 名称取证](docs/mxd-10.1-raster-layer-tail.md#netcdf-栅格名称)。
 - [x] 接入 ISRasterDatasetName 的版本字段和 ImageServerName 子体，见 [影像服务栅格名称取证](docs/mxd-10.1-raster-layer-tail.md#影像服务栅格名称)。
 - [x] 接入 FunctionRasterDatasetName 的版本分支、已知函数及单项和计数输入槽，见 [函数栅格名称取证](docs/mxd-10.1-raster-layer-tail.md#函数栅格名称)。
+- [x] 将函数栅格名称的 IUnknown 输入槽接入栅格模板的共享对象分派。[名称体取证](docs/mxd-10.1-raster-layer-tail.md#函数栅格名称)
 - [x] 接入有界 RasterLayer v8–v11 的渲染器后尾段，含可缺省的 RasterIO、v10 专用 short 和 v11 的 double 对，见 [旧版尾段](docs/mxd-10.1-raster-layer-tail.md#v8v11-尾段)。
 - [x] 接入有界 RasterLayer v12 可省略的地理数据变换和包络槽，见 [原生分支与边界](docs/mxd-10.1-raster-layer-tail.md#v12-变换与包络)。
 - [x] 接入有界 RasterLayer v0–v7 的渲染器后尾段版本门及旧式扩展体边界，见 [旧版尾段](docs/mxd-10.1-raster-layer-tail.md#v0v7-尾段)。

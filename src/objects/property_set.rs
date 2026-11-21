@@ -91,11 +91,15 @@
 //! 各值的业务语义（DATABASE/连接属性候选）未定性；版本 0 无样本佐证；
 //! 全部结论为静态观察，未经目标软件运行验证。
 
-use crate::layers::feature_layer_tail::{UID_CLASS_ID, UidBody10_1, read_uid_body_10_1};
+use crate::layers::feature_layer_tail::{
+    NumberFormatSlot10_1, UID_CLASS_ID, UidBody10_1, read_number_format_body_for_class_10_1,
+    read_uid_body_10_1,
+};
 use crate::layers::image_server_rules::{
     RASTER_COLORMAP, RASTER_HISTOGRAM, RASTER_INFO_CLASS_ID, RASTER_INFOS_CLASS_ID,
-    RASTER_STATISTICS, RasterInfoVariantBody10_1, RasterVariantBody10_1,
-    read_raster_info_variant_body_10_1, read_raster_variant_body_10_1,
+    RASTER_STATISTICS, RasterInfoVariantBody10_1, RasterTemplateInput10_1, RasterVariantBody10_1,
+    function_max_version, read_input_body, read_raster_info_variant_body_10_1,
+    read_raster_variant_body_10_1, supports_function_arguments,
 };
 use crate::layers::raster_dataset_name::{LONG_ARRAY_CLASS_ID, read_long_array_body};
 use crate::layers::raster_renderer::{
@@ -327,6 +331,7 @@ pub enum PropertyValueObjectStream10_1 {
     },
     /// 已有独立 IPersistStream 对象体的 SystemCore UID。
     Uid(UidBody10_1),
+    NumberFormat(Box<EncodedVariantObject10_1<NumberFormatSlot10_1>>),
     Geometry(Box<VariantGeometry10_1>),
     Color(Box<EncodedVariantObject10_1<ColorBody10_1>>),
     ColorRamp(Box<EncodedVariantObject10_1<ColorRampSlot10_1>>),
@@ -343,6 +348,7 @@ pub enum PropertyValueObjectStream10_1 {
         value: Box<PropertyValueObjectStream10_1>,
     },
     RasterArgumentArray(Box<RasterArgumentArray10_1>),
+    RasterArgumentInput(Box<EncodedVariantObject10_1<RasterTemplateInput10_1>>),
     /// 同一 ObjectStream 会话中已登记对象的回引，无后续对象体。
     BackReference {
         class_id: [u8; 16],
@@ -617,7 +623,7 @@ pub(crate) fn read_variant_object_body_10_1(
             let mut objects = Vec::new();
             for _ in 0..count {
                 let entry = read_object_entry_10_1(&mut body, table)?;
-                objects.push(read_variant_object_body_10_1(
+                objects.push(read_argument_array_item(
                     &mut body,
                     max_bytes,
                     table,
@@ -633,6 +639,12 @@ pub(crate) fn read_variant_object_body_10_1(
                 declared_count,
                 objects,
             }))
+        }
+        ObjectEntry10_1::NewObject { class_id, key }
+            if function_max_version(class_id).is_some()
+                || supports_function_arguments(class_id) =>
+        {
+            read_variant_raster_input(reader, max_bytes, table, depth, class_id, key)?
         }
         ObjectEntry10_1::NewObject {
             class_id: class_id @ (RASTER_INFO_CLASS_ID | RASTER_INFOS_CLASS_ID),
@@ -800,6 +812,22 @@ pub(crate) fn read_variant_object_body_10_1(
                     (version, VariantArrayObjectValues10_1::Variants(Vec::new()))
                 }
                 _ => {
+                    let mut wire = reader
+                        .clone()
+                        .read_region(reader.remaining().min(max_bytes))?;
+                    if let Some(body) = read_number_format_body_for_class_10_1(
+                        &mut wire, max_bytes, table, class_id, key,
+                    )? {
+                        let bytes = Arc::from(reader.read_bytes(wire.position())?);
+                        return Ok(PropertyValueObjectStream10_1::NumberFormat(Box::new(
+                            EncodedVariantObject10_1 {
+                                class_id,
+                                key,
+                                bytes,
+                                body,
+                            },
+                        )));
+                    }
                     return Err(io::Error::new(
                         ErrorKind::Unsupported,
                         format!(
@@ -816,6 +844,66 @@ pub(crate) fn read_variant_object_body_10_1(
             }
         }
     })
+}
+
+fn read_variant_raster_input(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    depth: usize,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<PropertyValueObjectStream10_1> {
+    check_variant_object_depth(depth)?;
+    let mut wire = reader
+        .clone()
+        .read_region(max_bytes.min(reader.remaining()))?;
+    let body = table.with_raster_info_variant_depth(depth + 1, |refs| {
+        read_input_body(
+            &mut wire,
+            max_bytes,
+            refs,
+            class_id,
+            key,
+            (MAX_NESTED_VARIANT_OBJECTS - depth).min(16),
+        )
+    })?;
+    let bytes = Arc::from(reader.read_bytes(wire.position())?);
+    Ok(PropertyValueObjectStream10_1::RasterArgumentInput(
+        Box::new(EncodedVariantObject10_1 {
+            class_id,
+            key,
+            bytes,
+            body,
+        }),
+    ))
+}
+
+fn read_argument_array_item(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    depth: usize,
+    entry: ObjectEntry10_1,
+) -> io::Result<PropertyValueObjectStream10_1> {
+    let ObjectEntry10_1::NewObject { class_id, key } = entry else {
+        return read_variant_object_body_10_1(reader, max_bytes, table, depth, entry);
+    };
+    let mut trial = reader.clone();
+    let mut staged = table.clone();
+    let value =
+        match read_variant_object_body_10_1(&mut trial, max_bytes, &mut staged, depth, entry) {
+            Ok(value) => value,
+            Err(error) if error.kind() == ErrorKind::Unsupported => {
+                trial = reader.clone();
+                staged = table.clone();
+                read_variant_raster_input(&mut trial, max_bytes, &mut staged, depth, class_id, key)?
+            }
+            Err(error) => return Err(error),
+        };
+    *reader = trial;
+    *table = staged;
+    Ok(value)
 }
 
 fn read_raster_argument_version(reader: &mut Reader<'_>, name: &str) -> io::Result<u16> {
@@ -997,6 +1085,98 @@ mod tests {
     fn object(bytes: &mut Vec<u8>, class_id: [u8; 16], key: u32) {
         bytes.extend(class_id);
         bytes.extend(key.to_le_bytes());
+    }
+
+    #[test]
+    fn variant_reads_raster_function_and_limits_recursive_parameters() {
+        use crate::layers::image_server_rules::{
+            CACHED_RASTER_FUNCTION_ARGUMENTS_CLASS_ID, IDENTITY_FUNCTION_CLASS_ID,
+        };
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, IDENTITY_FUNCTION_CLASS_ID, 42);
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(7_i32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let mut table = RefTable10_1::new();
+        let PropertyValueObjectStream10_1::RasterArgumentInput(value) =
+            read_padded_variant_object_stream_10_1(&mut reader, 4096, &mut table).unwrap()
+        else {
+            panic!("应读取 Variant 中的栅格函数");
+        };
+        assert!(
+            matches!(value.body(), RasterTemplateInput10_1::Function(body) if body.base_long == 7)
+        );
+        assert!(table.contains(42));
+        assert_eq!(reader.remaining(), 0);
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        for key in 0..=MAX_NESTED_VARIANT_OBJECTS as u32 {
+            object(
+                &mut bytes,
+                CACHED_RASTER_FUNCTION_ARGUMENTS_CLASS_ID,
+                key * 2,
+            );
+            bytes.extend(1_u16.to_le_bytes());
+            object(&mut bytes, PROPERTY_SET_CLASS_ID, key * 2 + 1);
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend([2, 0, 0, 0, 0, 0]); // 空属性名。
+            bytes.extend(13_u16.to_le_bytes()); // 紧凑 Variant 对象值。
+        }
+        bytes.extend([0; 16]);
+        let mut reader = Reader::new(&bytes);
+        let mut table = RefTable10_1::new();
+        let error =
+            read_padded_variant_object_stream_10_1(&mut reader, 4096, &mut table).unwrap_err();
+        assert!(error.to_string().contains("嵌套深度"));
+        assert_eq!(reader.position(), 0);
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn variant_number_format_preserves_body_and_session_key() {
+        use crate::objects::number_format::NUMERIC_FORMAT_CLASS_ID;
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, NUMERIC_FORMAT_CLASS_ID, 12);
+        let header_end = bytes.len();
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend([0; 22]);
+        let body_end = bytes.len();
+        bytes.extend(13_u16.to_le_bytes());
+        bytes.extend([0; 14]);
+        object(&mut bytes, NUMERIC_FORMAT_CLASS_ID, 12);
+
+        let mut table = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let parsed = read_padded_variant_object_stream_10_1(&mut reader, 4096, &mut table).unwrap();
+        let PropertyValueObjectStream10_1::NumberFormat(value) = parsed else {
+            panic!("应读取数字格式对象");
+        };
+        assert_eq!(&*value.bytes, &bytes[header_end..body_end]);
+        assert!(matches!(value.body, NumberFormatSlot10_1::NumericFormat(_)));
+        assert_eq!(reader.position(), body_end);
+        assert_eq!(
+            read_padded_variant_object_stream_10_1(&mut reader, 4096, &mut table).unwrap(),
+            PropertyValueObjectStream10_1::BackReference {
+                class_id: NUMERIC_FORMAT_CLASS_ID,
+                key: 12,
+            }
+        );
+        assert_eq!(reader.remaining(), 0);
+
+        for end in header_end..body_end {
+            let mut reader = Reader::new(&bytes[..end]);
+            let mut table = RefTable10_1::new();
+            assert!(read_padded_variant_object_stream_10_1(&mut reader, 4096, &mut table).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(!table.contains(12));
+        }
     }
 
     fn variant_array(bytes: &mut Vec<u8>, key: u32, count: u32) {

@@ -2,7 +2,7 @@
 //! docs/mxd-luna-deep-layer-masking-20261118.md，流结构边界见
 //! docs/mxd-terra-round8-mask.md。
 
-use crate::layers::layer_list::read_complete_layer_body_10_1;
+use crate::layers::layer_list::{LayerBodyPrefix10_1, read_complete_layer_body_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;
@@ -55,6 +55,26 @@ const SCHEMATIC_LAYER_CLASS_ID: [u8; 16] = [
     0xd6, 0x82, 0xf0, 0x2e, 0x5f, 0x0b, 0x70, 0x4b, 0x94, 0x16, 0x35, 0xd7, 0x5e, 0xfa, 0x7f, 0xed,
 ];
 
+const TEMPORAL_FEATURE_LAYER_CLASS_ID: [u8; 16] = [
+    0x40, 0xce, 0x34, 0x33, 0x1d, 0x1a, 0xd5, 0x11, 0xb7, 0xcf, 0x00, 0x01, 0x02, 0x65, 0xad, 0xc5,
+];
+
+const WMS_LAYER_CLASS_ID: [u8; 16] = [
+    0xf6, 0xa8, 0x0d, 0x5b, 0x43, 0x5e, 0xae, 0x40, 0x98, 0x71, 0x56, 0xba, 0x33, 0x93, 0x6f, 0x30,
+];
+
+const WMS_GROUP_LAYER_CLASS_ID: [u8; 16] = [
+    0x62, 0xba, 0x77, 0xf6, 0xa7, 0x7c, 0x0a, 0x40, 0x9c, 0x59, 0x62, 0x93, 0x0a, 0x28, 0x2c, 0xeb,
+];
+
+const WMS_MAP_LAYER_CLASS_ID: [u8; 16] = [
+    0xc0, 0x56, 0x8a, 0xe3, 0xbd, 0xd5, 0x99, 0x48, 0xb0, 0x89, 0xc8, 0xed, 0x4e, 0x38, 0xb7, 0x7f,
+];
+
+const NA_LAYER_CLASS_ID: [u8; 16] = [
+    0x71, 0x85, 0xbd, 0x5f, 0x60, 0xa5, 0x4f, 0x49, 0x9f, 0xaf, 0x3e, 0xdc, 0xed, 0x5a, 0x78, 0x90,
+];
+
 // 这些类尚无图层体读取器，但已确认不消费遮罩记录。
 pub(crate) fn is_unparsed_layer_without_masking_10_1(class_id: [u8; 16]) -> bool {
     matches!(
@@ -62,7 +82,12 @@ pub(crate) fn is_unparsed_layer_without_masking_10_1(class_id: [u8; 16]) -> bool
         DIMENSION_LAYER_CLASS_ID
             | TOPOLOGY_LAYER_CLASS_ID
             | NETWORK_LAYER_CLASS_ID
+            | NA_LAYER_CLASS_ID
             | SCHEMATIC_LAYER_CLASS_ID
+            | TEMPORAL_FEATURE_LAYER_CLASS_ID
+            | WMS_LAYER_CLASS_ID
+            | WMS_MAP_LAYER_CLASS_ID
+            | WMS_GROUP_LAYER_CLASS_ID
     )
 }
 
@@ -75,11 +100,14 @@ pub fn known_layer_masking_support_10_1(class_id: &[u8; 16]) -> LayerMaskingSupp
     use crate::layers::cad_layer::{
         CAD_ANNOTATION_LAYER_CLASS_ID, CAD_FEATURE_LAYER_CLASS_ID, CAD_LAYER_CLASS_ID,
     };
+    use crate::layers::composite_graphics::COMPOSITE_GRAPHICS_LAYER_CLASS_ID;
     use crate::layers::coverage_annotation_layer::COVERAGE_ANNOTATION_LAYER_CLASS_ID;
     use crate::layers::fdo_graphics_layer::FDO_GRAPHICS_LAYER_CLASS_ID;
     use crate::layers::fdo_legacy::FDO_GRAPHICS_SUBLAYER_CLASS_ID;
     use crate::layers::feature_layer::FEATURE_LAYER_CLASS_ID;
+    use crate::layers::graphics_3d::{GLOBE_GRAPHICS_LAYER_CLASS_ID, GRAPHICS_LAYER_3D_CLASS_ID};
     use crate::layers::group_layer::GROUP_LAYER_CLASS_ID;
+    use crate::layers::image_server_layer::IMAGE_SERVER_LAYER_CLASS_ID;
     use crate::layers::process_layer::PROCESS_LAYER_CLASS_ID;
 
     use crate::layers::layer_list::RASTER_LAYER_CLASS_ID;
@@ -91,6 +119,7 @@ pub fn known_layer_masking_support_10_1(class_id: &[u8; 16]) -> LayerMaskingSupp
     ) {
         LayerMaskingSupport10_1::Supported
     } else if *class_id == FEATURE_LAYER_CLASS_ID
+        || *class_id == COMPOSITE_GRAPHICS_LAYER_CLASS_ID
         || *class_id == FDO_GRAPHICS_LAYER_CLASS_ID
         || *class_id == FDO_GRAPHICS_SUBLAYER_CLASS_ID
         || *class_id == RASTER_LAYER_CLASS_ID
@@ -99,6 +128,9 @@ pub fn known_layer_masking_support_10_1(class_id: &[u8; 16]) -> LayerMaskingSupp
         || *class_id == CAD_ANNOTATION_LAYER_CLASS_ID
         || *class_id == COVERAGE_ANNOTATION_LAYER_CLASS_ID
         || *class_id == WCS_LAYER_CLASS_ID
+        || *class_id == IMAGE_SERVER_LAYER_CLASS_ID
+        || *class_id == GRAPHICS_LAYER_3D_CLASS_ID
+        || *class_id == GLOBE_GRAPHICS_LAYER_CLASS_ID
         || is_tiled_layer(*class_id)
         || is_unparsed_layer_without_masking_10_1(*class_id)
     {
@@ -108,27 +140,83 @@ pub fn known_layer_masking_support_10_1(class_id: &[u8; 16]) -> LayerMaskingSupp
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MaskEntry10_1 {
+    /// 被遮罩的 ILayer 对象槽。
     pub object: ObjectEntry10_1,
+    /// 提供遮罩的对象槽及其 LevelMasking 字符串。旧版本无此字符串。
     pub targets: Vec<(ObjectEntry10_1, Option<String>)>,
+    /// 本条记录首次出现的完整图层体，按读取顺序保留对象键。
+    pub new_layer_bodies: Vec<(u32, LayerBodyPrefix10_1)>,
 }
 
+impl MaskEntry10_1 {
+    pub fn masked_layer(&self) -> ObjectEntry10_1 {
+        self.object
+    }
+
+    pub fn masking_layers(&self) -> &[(ObjectEntry10_1, Option<String>)] {
+        &self.targets
+    }
+
+    /// 读取指定遮罩层的已识别层级设置。
+    pub fn masking_levels(&self, index: usize) -> Option<MaskingLevels10_1> {
+        let (_, text) = self.targets.get(index)?;
+        decode_masking_levels_10_1(text.as_deref()?)
+    }
+}
+
+/// 符号层级过滤器。空字符串匹配所有层级。
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MaskingLevels10_1 {
+    All,
+    Selected(Vec<std::ops::RangeInclusive<i32>>),
+}
+
+/// 解码单个层级和闭区间，无法识别时由调用者继续保留原字符串。
+pub fn decode_masking_levels_10_1(text: &str) -> Option<MaskingLevels10_1> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(MaskingLevels10_1::All);
+    }
+    let mut levels = Vec::new();
+    for token in text.split([',', ';']).filter(|token| !token.is_empty()) {
+        let (start, end) = if let Some((start, end)) = token.split_once('-') {
+            (start.trim().parse().ok()?, end.trim().parse().ok()?)
+        } else {
+            let level = token.trim().parse().ok()?;
+            (level, level)
+        };
+        levels.push(start..=end);
+    }
+    Some(MaskingLevels10_1::Selected(levels))
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayerMasking10_1 {
     pub version: u16,
     pub entries: Vec<MaskEntry10_1>,
+    /// ILayerMasking::UseMasking 的原始 VARIANT_BOOL 位模式。
     pub tail: u16,
 }
 
-fn count(reader: &mut Reader<'_>, max_bytes: usize) -> io::Result<usize> {
+impl LayerMasking10_1 {
+    pub fn use_masking_raw(&self) -> u16 {
+        self.tail
+    }
+}
+
+pub(super) fn read_masking_count_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+) -> io::Result<i32> {
     let value = i32::from_le_bytes(reader.read_bytes(4)?.try_into().unwrap());
-    let n = usize::try_from(value)
-        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "遮罩计数为负"))?;
+    // 原生只循环正数，诊断保留计数的原始有符号值。
+    let n = value.max(0) as usize;
     if n.checked_mul(16).is_none_or(|bytes| bytes > max_bytes) {
         return Err(io::Error::new(ErrorKind::InvalidData, "遮罩计数超过限额"));
     }
-    Ok(n)
+    Ok(value)
 }
 
 // 外层请求 ILayer，内层请求 IUnknown。同一图层体分派适用于两处；
@@ -137,12 +225,26 @@ fn read_mask_object(
     reader: &mut Reader<'_>,
     max_bytes: usize,
     refs: &mut RefTable10_1,
+    new_layer_bodies: &mut Vec<(u32, LayerBodyPrefix10_1)>,
 ) -> io::Result<ObjectEntry10_1> {
     let entry = read_object_entry_10_1(reader, refs)?;
-    if let ObjectEntry10_1::NewObject { class_id, .. } = entry {
-        read_complete_layer_body_10_1(reader, class_id, max_bytes, refs)?;
+    if let ObjectEntry10_1::NewObject { class_id, key } = entry {
+        let body = read_complete_layer_body_10_1(reader, class_id, max_bytes, refs)?;
+        new_layer_bodies.push((key, body));
     }
     Ok(entry)
+}
+
+pub(super) fn read_masking_version_10_1(reader: &mut Reader<'_>) -> io::Result<u16> {
+    let version = reader.read_u16_le()?;
+    // 原生按有符号 short 比较，诊断继续保留原始位模式。
+    if version as i16 > 2 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "遮罩版本不受支持",
+        ));
+    }
+    Ok(version)
 }
 
 /// 读取已确认接口存在时的集合；失败时游标和引用表均不变。
@@ -153,11 +255,8 @@ pub fn read_layer_masking_10_1(
 ) -> io::Result<LayerMasking10_1> {
     let mut trial = reader.clone();
     let mut table = refs.clone();
-    let version = trial.read_u16_le()?;
-    if version > 2 {
-        return Err(io::Error::new(ErrorKind::InvalidData, "遮罩版本不受支持"));
-    }
-    let n = count(&mut trial, max_bytes)?;
+    let version = read_masking_version_10_1(&mut trial)?;
+    let n = read_masking_count_10_1(&mut trial, max_bytes)?.max(0) as usize;
     let entries = read_entries_10_1(&mut trial, max_bytes, &mut table, version, n)?;
     let tail = trial.read_u16_le()?;
     *reader = trial;
@@ -177,7 +276,7 @@ pub fn read_entries_10_1(
     version: u16,
     n: usize,
 ) -> io::Result<Vec<MaskEntry10_1>> {
-    if version > 2 || n.checked_mul(16).is_none_or(|bytes| bytes > max_bytes) {
+    if version as i16 > 2 || n.checked_mul(16).is_none_or(|bytes| bytes > max_bytes) {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "遮罩版本或计数不受支持",
@@ -188,8 +287,9 @@ pub fn read_entries_10_1(
     let mut entries = Vec::new();
     let mut total = n;
     for _ in 0..n {
-        let object = read_mask_object(&mut trial, max_bytes, &mut table)?;
-        let inner = count(&mut trial, max_bytes)?;
+        let mut new_layer_bodies = Vec::new();
+        let object = read_mask_object(&mut trial, max_bytes, &mut table, &mut new_layer_bodies)?;
+        let inner = read_masking_count_10_1(&mut trial, max_bytes)?.max(0) as usize;
         total = total
             .checked_add(inner)
             .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "遮罩计数溢出"))?;
@@ -198,15 +298,20 @@ pub fn read_entries_10_1(
         }
         let mut targets = Vec::new();
         for _ in 0..inner {
-            let target = read_mask_object(&mut trial, max_bytes, &mut table)?;
-            let name = if version > 1 {
+            let target =
+                read_mask_object(&mut trial, max_bytes, &mut table, &mut new_layer_bodies)?;
+            let name = if version as i16 > 1 {
                 Some(read_string_10_1(&mut trial, max_bytes)?)
             } else {
                 None
             };
             targets.push((target, name));
         }
-        entries.push(MaskEntry10_1 { object, targets });
+        entries.push(MaskEntry10_1 {
+            object,
+            targets,
+            new_layer_bodies,
+        });
     }
     *reader = trial;
     *refs = table;

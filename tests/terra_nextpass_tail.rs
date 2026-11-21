@@ -75,11 +75,26 @@ fn map_masking_empty_prefix_and_nonempty_boundary() {
     let (position, stop, _) = parse(&nonempty);
     assert_eq!(position, 0x253bc);
     assert_eq!(stop, MapSuffixStop::AfterBorderTail { stage: 37 });
-    for version in [3_u16, 0xffff] {
-        let mut bad = bytes.clone();
-        bad[0x253b6..0x253b8].copy_from_slice(&version.to_le_bytes());
-        assert_eq!(parse(&bad).0, 0x253b6);
-    }
+    let mut modified = bytes.clone();
+    modified[0x253b6..0x253b8].copy_from_slice(&3_u16.to_le_bytes());
+    assert_eq!(parse(&modified).0, 0x253b6);
+    modified[0x253b6..0x253b8].copy_from_slice(&0xffff_u16.to_le_bytes());
+    assert_eq!(parse(&modified).1, MapSuffixStop::Complete);
+}
+
+#[test]
+fn map_retains_negative_masking_count_and_reaches_end() {
+    let mut bytes = sample();
+    bytes[0x253b8..0x253bc].copy_from_slice(&(-1_i32).to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    reader.read_u32_le().unwrap();
+    read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+    let result = read_map_suffix_10_1(&mut reader, 4_000_000, &mut refs).unwrap();
+    assert_eq!(result.post_border_tail.masking_count, Some((0x253b8, -1)));
+    assert_eq!(result.post_border_tail.masking_entries, Some(Vec::new()));
+    assert_eq!(result.stop, MapSuffixStop::Complete);
+    assert_eq!(reader.position(), 0x25569);
 }
 
 #[test]

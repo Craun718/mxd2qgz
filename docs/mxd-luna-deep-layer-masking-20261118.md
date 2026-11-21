@@ -57,19 +57,47 @@ AfCore `0x68a77660` 调 `0x68a777c0`；后者走 `CoCreateInstance` 或 `Factory
 | FeatureLayer.dll `0x6f70fe97..c0`、`0x6f710540`、`0x6f710570` | GroupLayer 的 ICompositeLayer 视图为 `this+0x30`；计数和索引读取对应同一子层数组。 |
 | FeatureLayer.dll `0x6f7113e9..3fa`、`0x6f7105c0`、`0x6f701c60`、`0x6f7119b0` | Load 按流顺序添加成功读取的子层。Add 检查空指针及自引用或祖先循环，随后以索引 −1 追加；正常追加路径没有同级去重。Save 按索引递增写出该数组。 |
 
-Rust 按上述顺序消费已完整识别的 GroupLayer 自身和子层遮罩，空槽无记录。回引须匹配先前确认的对象键和类，重复回引按各自位置再走一遍子树。畸形回引受递归深度上限保护。遇到未知子层、未完整消费的子层或遮罩截断，整个逐图层循环回退到循环起点。嵌套 BasemapLayer 可以在 Map v28–v39 中产生遮罩记录；其正式子层集合仍限于 PrepareResult 中完整确认的 FeatureLayer 回引。图层树中未识别的图层类接口、不能完整读取的新遮罩对象体及 ArcMap/QGIS 人工验收仍开放。
+Rust 按上述顺序消费已完整识别的 GroupLayer 自身和子层遮罩，空槽无记录。回引须匹配先前确认的对象键和类，重复回引按各自位置再走一遍子树。畸形回引受递归深度上限保护。遇到未确认遮罩接口的子层、尚不能处理的子层体或遮罩截断，整个逐图层循环回退到循环起点。嵌套 BasemapLayer 可以在 Map v28–v39 中产生遮罩记录；其正式子层集合仍限于 PrepareResult 中完整确认的 FeatureLayer 回引。图层树中未识别的图层类接口、不能完整读取的新遮罩对象体及 ArcMap/QGIS 人工验收仍开放。
 
 Map v28 的构造测试覆盖普通组图层子层项、嵌套 Basemap、重复子层回引、顶层回引、错类回引和截断。该测试验证对象停止点和记录顺序，尚缺原生生成的嵌套遮罩实档。
+
+GroupLayer v11–v12 的 ExtraSafe 子层沿用已确认的外层边界。DimensionLayer、TopologyLayer、NetworkLayer 和 SchematicLayer 的类级 ILayerMasking 分派已确认不消费遮罩，因此完整组读取器可保留这些子层的未知体，并在遍历时登记对象键供回引使用。构造的 Map v28 覆盖 NetworkLayer 新子层、同组回引、顶层回引和未知类退回。子层体字段和原生嵌套实档尚未验证。
+
+Map 诊断记录逐层循环失败的首个原因。有对象身份时，输出图层键及尚未确认的类，或输出该图层遮罩记录的底层读取错误。构造测试验证错类回引与遮罩截断各有独立诊断，并仍回退到同一循环起点。此项支持定位尚未解析的类和字段，原生绘制效果仍待人工验收。
 
 ## 遮罩集合中的新对象
 
 LayerLib.dll 10.1.0.3035（SHA-256 `55514f054c9e4827d773cf1a9b9a83e7c41c483f73758965244625165f330e02`）的 `LayerMasking::LoadLayerMasking 0x786f1ff0` 已有 Ghidra 导出。复核原始指令及两处 IID 的 PE 字节后，`0x786f21b8` 将 `0x7871fc68` 传给外层 LoadObject，即 `{34C20002-4D3C-11D0-92D8-00805F7C28B0}`。同版本 `ESRI.ArcGIS.Carto.dll` 的 GuidAttribute 将该 IID 定名为 ILayer。`0x786f221c` 将 `0x7871e78c` 传给内层 LoadObject，即 `{00000000-0000-0000-C000-000000000046}`（IUnknown）。两者均走普通对象槽，头部没有外层体长。
 
-两处新对象都可交给既有完整图层体分派器。对象键与嵌套对象键随遮罩集合一起提交。未知类或截断时集合回退，内层非图层的 IUnknown 对象仍需各类持久化证据。现有结果保留对象头、目标名称和遮罩尾字段。构造测试令外层和内层分别引入新图层，再回引先前内层对象，并逐字节截断检查游标和登记表回退。
+两处新对象都可交给既有完整图层体分派器。对象键与嵌套对象键随遮罩集合一起提交。未知类或截断时集合回退，内层非图层的 IUnknown 对象仍需各类持久化证据。结果保留对象头、层级字符串、遮罩尾字段及两类槽中新出现的完整图层体。新图层体按存盘顺序与对象键关联，回引沿用原对象键。构造测试令外层和内层分别引入新图层，再回引先前内层对象，并逐字节截断检查游标和登记表回退。
 
 ## 回归结果
 
 `cargo fmt --check`、`git diff --check` 通过。全量测试含忽略项共 1035 项通过。CLI 对仓库样例和 66 份 10.1 介质工程均读完 `/Maps` 与 `/PageLayout`。按实际对象键回查，10.1 介质的 18 份工程共读出 22 条 BasemapLayer 遮罩记录，集合条目数均为 0。68 份 10.8 介质补充对照中，60 份读到地图根尾，41 份读完布局。组层递归和集合内新对象由构造测试覆盖。ArcMap 和 QGIS 人工验收未做。
+
+### 被遮罩图层、遮罩图层及层级字符串
+
+10.1.0.3035 LayerLib.dll 的 ILayerMasking 虚表 `0x78722ac0` 将 `+0x20`、`+0x18`、`+0x14` 分别绑定到导出的 `get_MaskedLayers 0x786f1510`、`get_MaskingLayers 0x786f13c0`、`put_MaskingLayers 0x786f1100`。Save 从 `get_MaskedLayers` 返回的集合逐项取出外层对象，在 `0x786f1ba1..0x786f1bb2` 用它取得内层遮罩集合。Load 在 `0x786f231a..0x786f232b` 将外层 ILayer 和读出的内层 ISet 传给 `put_MaskingLayers`。
+
+ILevelMasking 虚表 `0x78722aec` 的 `+0x10` 为 `get_LevelMasking 0x786f1690`。Save 在 `0x786f1ce1..0x786f1cfb` 传入外层与内层两个对象，随后用 `String::Write` 写出返回的层级字符串。解析结果保留空字符串与旧版无字段的区别，提供按原生语义命名的槽访问器。图层之间的实际绘制效果尚未做 ArcMap/QGIS 人工验收。
+
+### LevelMasking 层级列表编码
+
+同一 LayerLib.dll 导出的 `LayerMasking::ContainsLevel 0x786f38e0` 将字符串两端的空白去掉，`0x786f3932..0x786f395e` 对空串返回真。`0x786f395f..0x786f3963` 调用 AfCore String::Replace 将分号替换成逗号，`0x786f3986..0x786f39f9` 按逗号取非空项。`0x786f39ff..0x786f3a1d` 对无连字符的项比较单个层级，`0x786f3a25..0x786f3a81` 将连字符两侧转为整数，按闭区间匹配。AfCore 已有的 `String::AsLong 0x68ab5950` 伪代码表明数值转换下放给 `_wtol`。
+
+解析器可解码常规十进制层级和闭区间，原始字符串始终保留。非规范数字、溢出等输入仍可作为原文读取，其 CRT 容错行为尚未做运行验证。构造测试覆盖逗号、分号、空串、单层级、闭区间和无法解码的项。
+
+### 遮罩记录的版本门
+
+复核同一 LayerLib.dll 的原始 x86 指令，`0x786f2041..0x786f204d` 用有符号 `jle` 判断版本上限 2，`0x786f224b..0x786f2255` 用有符号 `jle` 跳过目标名称。Map 自身和逐图层遮罩共用此原生入口。Rust 保留原始 short 位模式，允许负值沿旧版本分支解析，并拒绝正值 3 及以上。构造测试覆盖负值、目标名称边界和逐字节截断，参考工程改写版本测试覆盖 Map 宿主。尚未发现原生写出的负版本记录。
+
+### 遮罩集合的计数分派
+
+同一 LayerLib.dll 中，`0x786f2125..0x786f2130` 和 `0x786f21ea..0x786f21f5` 分别读取四字节外层、内层计数。`0x786f219d..0x786f21a3` 用有符号 `jle` 跳出外层循环，随后在 `0x786f23a4..0x786f23ab` 读取尾 short。`0x786f2208..0x786f220e` 用同一条件跳过内层循环，外层仍从 `0x786f2359..0x786f2363` 继续迭代。Rust 按该边界处理非正计数，Map 诊断保留外层原始计数，正计数仍受资源上限约束。覆写参考工程验证 Map 解析终点，构造记录验证内层跳过后继续读取下一外层项。原生写出的负计数记录与人工验收仍待验证。
+
+### 遮罩记录的 UseMasking
+
+同版 LayerLib.dll 导出的 ILayerMasking 虚表 `0x78722ac0`，槽 `+0x0c`、`+0x10` 分别指向导出成员 `put_UseMasking 0x78698280`、`get_UseMasking 0x78698250`，二者直接读写同一两字节成员。Save `0x786f1f6f..0x786f1f89` 调用 getter 并写两字节；Load `0x786f239d..0x786f23ab` 读两字节，`0x786f2557..0x786f2564` 调用 setter。Map 和逐层记录的最后一项因此均可定名为 UseMasking。诊断保留原始 VARIANT_BOOL 位模式；构造记录覆盖非规范值。未在 ArcMap 中验证绘制行为。
 
 ## DimensionLayer、TopologyLayer 和 NetworkLayer
 
@@ -84,6 +112,52 @@ LayerLib.dll 10.1.0.3035（SHA-256 `55514f054c9e4827d773cf1a9b9a83e7c41c483f7375
 Map 读取器仅在图层列表已经为这些类确定顶层对象体范围后登记图层键，随后继续逐层遮罩遍历。仍保留图层原始体及其边界依据。SDK .NET 的 Montgomery 和 MontgomerySimple（Map v44）及 SDK Java 的 portland（Map v45）都复用原有 ExtraSafe `A - 20` 边界推定。三个工程此前停于阶段 38，现分别在 `0x1d7c4`、`0x9484`、`0x77373` 结束 Map 对象，随后均恰好剩下四字节 Maps 流尾值。构造用例验证顶层 NetworkLayer 和同键回引均不消费遮罩，并验证未知 CLSID 仍停在阶段 38。
 
 两份 mole_data 中有界跳过的第三方子图层暂未找到同版本类实现。ArcMap 与 QGIS 的人工验收未执行。
+
+## TemporalFeatureLayer 的聚合查询
+
+10.1.0.3035 Desktop 的 `TrackingLayer.dll`（PE32，SHA-256 `06b59b5930c643be5244b20a8cc5f7576a16b9d6e5421ee327839e8230a169ab`）与同版本 `esri.clsid.xml` 均将 `3334CE40-1A1D-11D5-B7CF-00010265ADC5` 绑定到 TemporalFeatureLayer。DLL 中 `0x8086eb90` 的 IPersistStream::GetClassID 也返回该 CLSID。用 MSVC RTTI 定位 `CComObject<CoTemporalFeatureLayer>` 主虚表 `0x808a117c`，然后用 `objdump -d -Mintel` 复核：
+
+- 主 QI `0x80884540` 调用 `0x808693f0` 扫描表 `0x808a0340`。表中没有 ILayerMasking 或 IBasemapLayer 的直接项。通配条目 `0x808a05c8` 调用 `0x808886e0`，将原 IID 和输出指针转交给 `this+0x2468` 保存的对象。此成员为空时返回 `E_NOINTERFACE`。外层聚合类的未知 IID 分支 `0x80884690..0x8088469d` 也进入同一张表。
+- `0x80869ee7..0x80869f12` 调用 `CoCreateInstance`，以当前对象为 outer，使用上下文 3，请求 IUnknown，将返回值写入该成员。CLSID 常量 `0x8089f230` 是 FeatureLayer `E663A651-8AAD-11D0-BEC7-00805F7C4268`。同版本 FeatureLayer 工厂返回的非委派 QI 已在上文绑定到 `0x6f6e7a40`，该查询链对 ILayerMasking 无命中。
+- DLL 内对 ILayerMasking 常量 `0x8089ece4` 的两处直接交叉引用 `0x808646b3` 和 `0x80864e58` 都查询 `this+0xec` 指向的另一个对象，与 Map 对 TemporalFeatureLayer 的 QI 分派属于不同调用路径。
+
+读取器保留有界 TemporalFeatureLayer 的原始体，并允许该层及其回引通过逐层遮罩阶段。构造 Map v28 验证后续对象边界和未知类回退。原生 TemporalFeatureLayer 对象体、注册替代类与原生工程人工验收仍待验证。
+
+## CompositeGraphicsLayer 的接口分派
+
+复用 [图形容器取证](arcmap-10.1-dep-tail.md) 确认的 CLSID `9646BB83-9512-11D2-A2F6-080009B6F22B`、主 QI `0x6f6b0770` 及同一 10.1.0.3035 FeatureLayer.dll。用 `objdump -d -Mintel` 复核主 QI 的 21 个固定 IID，再沿 `0x6f6b0b0b → 0x6f73c440 → 0x6f73c0d0` 核对基类的四个固定 IID。各比较均不命中 ILayerMasking，末尾 `0x6f73c1bc..0x6f73c1c2` 清空输出并返回 `E_NOINTERFACE`。构造 Map v28 验证完整图层及其回引后可达流尾，内部未知对象仍在逐层遮罩阶段保留停点。未验证原生 MXD 中的对应图层宿主及 ArcMap/QGIS 人工验收。
+
+## GraphicsLayer3D 的接口分派
+
+复用 [三维图形容器取证](arcmap-10.1-dep-tail.md) 中的 GraphicsLayer3D CLSID `4C87A8F0-01E3-11D4-AB69-0008C73FD50C` 与主 QI `0x7d2a15b0`。复核 10.1.0.3035 Desktop 的 Scene.dll（PE32，SHA-256 `b41f37424a13b0257ce3c5c3258038a3640876aba48b33e05b332f7af3594006`），用 `objdump -d -Mintel` 追踪 QI 并读取比较常量指向的 16 字节 IID。主 QI 的 17 个固定候选均不含 ILayerMasking；未命中时 `0x7d2a18ce` 进入 `0x7d2c1950`，后者仅增加一个固定候选并在 `0x7d2c19a4` 转入 `0x7d2c2c50`。最终三个固定候选也不匹配遮罩接口，`0x7d2c2d3c..0x7d2c2d42` 清空输出并返回 `E_NOINTERFACE`。这些地址为静态 VA。
+
+Map 现在可越过完整读取的 GraphicsLayer3D 及其回引。构造 Map v28 验证流尾位置；原生 MXD 中的对应宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+## GlobeGraphicsLayer 的接口分派
+
+沿用三维图形容器取证确认的 CLSID `A415A073-CF06-4CDC-8664-439D0D5E7169`。复核 10.1.0.3035 Desktop 的 GlobeLayers.dll（PE32，SHA-256 `79346fc1fa0d25c01ac41ae2a7b0ee3014847c38f1661ff7d23cce75fe6fd1b8`）。用 `objdump -d -Mintel` 核对主 QI `0x72f51ad0` 的 21 个固定 IID，再读取未命中路径 `0x72f51e7e → 0x72f6c480` 和 `0x72f6c4d4 → 0x72f6d780` 的其余四个比较常量。所有常量均与 ILayerMasking 不同，`0x72f6d86c..0x72f6d872` 清空输出并返回 `E_NOINTERFACE`。构造 Map v28 验证完整图层及其回引之后的流尾。原生 MXD 宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+## ImageServerLayer 的接口分派
+
+10.1.0.3035 Desktop 的 `ImageServerLayer.dll`（PE32，SHA-256 `0256f97057275fedb550c947b0f8333184427755a394ef09099d22349fe5bb14`）与同版本 `esri.clsid.xml` 提供类身份 `477D13E7-8D68-45B6-A7FD-2EF442BCCE95`。用 MSVC RTTI 的完整对象定位符找到 ImageServerLayer 主虚表 `0x7802eb64`，首项为 QI `0x77fe8380`。用 `objdump -d -Mintel` 提取该函数对 `0x77fe3df0` 的 56 次比较及对应 IID 常量，包含 `0x77fe89b2..0x77fe8c22` 条件分支中的候选。未命中经 `0x77fe8d55 → 0x78023390` 和 `0x780233e4 → 0x78022ff0` 比较另外四个固定 IID，均无 ILayerMasking 或 IBasemapLayer 命中，`0x780230e2` 返回 `E_NOINTERFACE`。
+
+构造 Map v28 验证完整 ImageServerLayer v8 和回引之后的流尾，以及遇到未知 IName 后停于逐层遮罩入口。原生服务图层实档及 ArcMap/QGIS 人工验收仍待验证。
+
+## WMSLayer 的接口分派
+
+10.1.0.3035 Desktop 的 WMSLayer.dll（PE32，SHA-256 `d204a1efc758e6b721c356976f3be4384a8f23ce1ef085f3cccc4c4f53630da6`）在同版本类注册表中对应 `5B0DA8F6-5E43-40AE-9871-56BA33936F30`。MSVC RTTI 的零偏移完整对象定位符绑定 WMSLayer 主虚表 `0x80d8d0bc`，首项为 `0x80d6e000`。用 objdump 核对主 QI 的 21 个 IID 比较及未命中路径 `0x80d6e315 → 0x80d847b0`、`0x80d84804 → 0x80d83720` 中的另外四个固定候选。ILayerMasking 和 IBasemapLayer 均无命中，`0x80d83812` 返回 `E_NOINTERFACE`。
+
+构造 Map v28 验证已确定边界的 WMSLayer 及其回引可通过逐图层遮罩，未知类仍在该阶段停止。66 份已提取的 10.1 介质 Maps 流中均未命中 WMSLayer CLSID 字节。WMSLayer 持久化体与 ArcMap/QGIS 人工验收仍待验证。
+
+### WMS 子图层
+
+同一 10.1.0.3035 模块及注册表将 WMSGroupLayer 绑定到 `F677BA62-7CA7-400A-9C59-62930A282CEB`，WMSMapLayer 绑定到 `E38A56C0-D5BD-4899-B089-C8ED4E38B77F`。零偏移 RTTI 定位符分别指向主虚表 `0x80d8c934` 和 `0x80d8da74`。用 objdump 复核首项 `0x80d66660` 和 `0x80d77830` 的 21 和 40 个固定 IID 比较，包含条件分支。两种遮罩探测 IID 均无命中，分别在 `0x80d669d7` 和 `0x80d77e94` 调用共用后备 `0x80d847b0`，沿上节证据返回 `E_NOINTERFACE`。构造 Map v28 验证两类有界图层及回引。原生持久化体和目标软件人工验收仍未验证。
+
+## NALayer 的接口分派
+
+10.1.0.3035 Desktop 的 NetworkAnalyst.dll（PE32，SHA-256 `8c4ebaee71aad63c25616aa806674018479829d97bc01c7ed3b8845813698532`）与同版本注册表将 NALayer 绑定到 `5FBD8571-A560-494F-9FAF-3EDCED5A7890`。MSVC RTTI 的零偏移定位符 `0x7afab62c` 将主虚表 `0x7af9f0cc` 绑定到 NALayer，首项为 `0x7af195c0`。用 objdump 复核该入口的 35 个固定 IID 以及 `0x7af19b1e → 0x7af82c80`、`0x7af82cd4 → 0x7af82280` 的四个后备 IID，均不匹配 ILayerMasking 或 IBasemapLayer。最终 `0x7af8236c..0x7af82372` 清空结果并返回 `E_NOINTERFACE`。
+
+重跑 10.1 SDK .NET 和 Java 两份 SanFrancisco 工程，逐层遮罩解析越过六个有界 NALayer，首个未确认项从键 31 推进到键 4501 的 GroupLayer。构造 Map v28 覆盖 NALayer 有界体及回引，并验证未知类仍停止。NALayer 体字段、后续 GroupLayer 子树及 ArcMap/QGIS 人工验收仍待验证。
 
 ## ProcessLayer 的组图层委派及遮罩
 
