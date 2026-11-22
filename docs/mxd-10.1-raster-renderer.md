@@ -36,7 +36,7 @@ IRasterRenderer，请求 IID 位于 `0x7c769b44`，为
   共用版本 4/5/6/7/8/9 依次增加 short/int32/int32/byte/short/IColorRamp；
   总对象体末端是色表版本 ≥2 的一个 int32、≥3 的两个 int32。色表 Save 版本表
   `0x7c9b1190` 为 `[-1,1,1,2,2,3]`。共用体读取支持版本 2–9，
-  tag 6 暂支持空与 RgbColor；ILegendGroup 和 IColorRamp 复用已有分派。
+  tag 6 支持空与五种已确认的 IColor 实现；ILegendGroup 和 IColorRamp 复用已有分派。
   RasterIO 对象的 16 字节 CLSID 后直接进入对象体，不登记外层 ObjectStream 键。
 - RGB：版本 4–9 进入同一 magic 的 RGB 专用 RasterIO 段，tag 1/2/3 为
   红绿蓝零基波段索引；tag 4–11 的长度经写侧对位；tag 12 是无键颜色，
@@ -49,6 +49,30 @@ IRasterRenderer，请求 IID 位于 `0x7c769b44`，为
   类及已知但不完整的体回退到 VARTYPE 起点，不登记渲染器或其嵌套对象的键。
   普通 RasterLayer 仍有按外层范围保留的未知后缀。
 
+SystemCore.dll 10.1.0.3035 在 `0x7ffd0063` 按键取回对象后查询
+ILegendGroup。共享读取器按登记类校验。构造色表渲染器 v1 验证合法
+回引后可读取共用体，误引 RGB 颜色则回滚游标和新建的渲染器键。
+该组合尚无实档或 ArcMap/QGIS 人工验证。
+
+分级、拉伸和唯一值渲染器的 ILegendItem 槽沿用同一查键规则。
+构造输入验证有效的水平图例项回引保留后继标记，并拒绝误引 RGB 颜色。
+尚无该组合的实档或人工验证。
+
+RasterRenderer.dll 10.1.0.3035 的色表 Load `0x7c962350` 未设置类体
+版本范围，尾部仅在 `0x7c9624ab` 和 `0x7c9624c5` 以有符号比较选择
+附加字段。构造输入覆盖负版本、0、1、2、3 和最大 int32，验证读取
+0、1 或 3 个尾部整数后的边界。写侧常规版本之外尚无实档或人工验证。
+
+共用体 tag 6 通过 `0x7c983bd0 → 0x7c983db0` 查询 IColor，
+RGB tag 12 通过 `0x7c99d9a0` 查询同一 IID（`0x7c9b17ac`）。
+两槽复用 DisplayCore 五类颜色的已确认对象体，无键外壳不进入宿主
+引用表。构造 RGB tag 12 的 HsvColor 验证后续 tag 18 和共用体边界。
+非 RGB 组合尚无实档或 ArcMap/QGIS 人工验证。
+
+构造唯一值渲染器 v3 包含两个类别值，分别为新建 IdentityXform 和同键
+回引。测试验证渲染器内的 Variant 共用键表，在外层只剩一层深度时
+整体回滚。尚无这一嵌套组合的实档或人工验证。
+
 ### RGB 的两个嵌套对象
 
 - `StatsHistogram {BA3027C1-49CA-4788-8B5A-3A6B387DE78C}`：
@@ -59,13 +83,24 @@ IRasterRenderer，请求 IID 位于 `0x7c769b44`，为
   对象体读 int32 版本、6 个 double、桶数组，版本 <3 固定 256 桶，≥3
   在数组前读 int32 数量；≥2、≥4 各追加一个 double，≥5 追加带 int32
   计数的 double 数组。读侧 v5 的容器调整通过 `0x7c101550` 保留正计数。
+  Load `0x7c10194a` 只拒绝有符号版本大于 5；`0x7c1019ff` 对
+  低于 3 的版本使用固定 256 桶。构造 Variant 覆盖负版本和版本 0 的
+  固定桶边界，以及版本 6 的回滚。负版本尚无实档或人工验证。
   参考工程三个对象均为 v5，各含 256 桶和 4 个追加值。
+  AfCore 的 ObjectStream Variant 通用对象分派也复用该体读取器。
+  参考工程的三个实例来自 RGB 专用槽。Variant 包装仅经构造输入检验，
+  覆盖 v3 的结束位置和截断时的游标及登记键回滚，尚无该包装的实档或人工验收。
 - `DoubleArray {60C06CA7-E09E-11D2-9F7B-00C04F8ECE27}`：
   类型库与 RasterRenderer.dll 请求的 `IDoubleArray {60C06CA6-…}` 对位。
   使用仓外现有 SystemCore.dll 10.1 反编译。虚表 `0x8007c22c` 的 Load
   `0x800419b0`、Save `0x80041a80` 先读写 short 和 int32 数量，再逐项
   调虚表；主表 `0x8007c1dc` 的 +0x28 槽 `0x80040520` 每项读 8 字节。
   这四个对象与 RGB 渲染器共用外层 ObjectStream 表；三个无键直方图不进表。
+
+  SystemCore 10.1.0.3035 在 `0x7ffd0063` 先按键查找原实例，再查询
+  IDoubleArray。栅格渲染器和传感器变换共用的读取器按登记类校验回引。
+  Formosat2 v1 构造输入覆盖类标识不同的有效回引及误引 RasterDatasetName
+  时的整体回滚。该回引尚无实档或 ArcMap/QGIS 人工验证。
 
 ### RGB v1–v3 与共用体 v1
 
@@ -144,9 +179,13 @@ ArcMap/QGIS 人工验收。
 RasterRenderer.dll 10.1 的 Load 先读 int32 版本，版本 ≥2 读一个
 short（接口 +0x188），然后直接进入共用体 `0x7c98c3b0`，没有类专属尾段。
 Save 在同一位置写 short，再调用 `0x7c98c6b0`。Save 版本表 `0x7c9b101c`
-为 `[-1,1,1,2]`；读取器只接受写侧已证的 v1、v2，原生 Load 未显式拒绝其他
-版本。参考工程及 66 个 10.1 介质 /Maps 流均无该类 CLSID 命中；合成测试验证
-v1/v2 的 short 门、共用体终点与截断回滚。未做 ArcMap 运行验证。
+为 `[-1,1,1,2]`。以 RasterRenderer.dll 10.1.0.3035 原件的 objdump
+复核：Load `0x7c996a04` 使用有符号小于跳转，两个分支在
+`0x7c996a21` 均调用共用体读取器，未见独立版本上限或下限。
+
+参考工程及 66 个 10.1 介质 /Maps 流均无该类 CLSID 命中。构造版本
+覆盖负值、0、1、2 及大于 2 的值，验证 short 版本门、共用体边界和截断
+回滚。尚无这些组合的实档或 ArcMap/QGIS 人工验收。
 
 ### SAIRenderer
 
@@ -160,8 +199,9 @@ Load 读 int32 版本及 short，随后检查持久化接口 `+0x148`。新对�
 清零，派生类构造和 Load 在读取此状态前不修改它，因此正常新对象分支
 接着消费两个 double，再调用共用 Load `0x7c98c3b0`。Save 的同一状态门
 控制写出两个 double，版本表 `0x7c9b102c` 为 `[-1,-1,-1,-1,1]`。
-实现限于写侧可确认的 v1 和新对象布局。原生允许的更低版本和 Save 前
-状态位非零的写入形态仍缺实档。
+Load 在 `0x7c9955f0` 以有符号比较拒绝大于 1 的版本，其余版本进入同一
+short 和对象状态分支。构造 v1、0 和负版本验证新对象布局，v2 在渲染器
+头处停止。低版本和 Save 前状态位非零的形态仍缺实档。
 
 参考工程与 66 个 10.1、68 个 10.8 介质 /Maps 流均无该 CLSID 命中。
 合成测试经 RasterLayer 的正常分派进入 SAIRenderer，并从共用体继续读取
@@ -195,17 +235,26 @@ TypeDescriptor `0x7c9c4910`）定位 IPersistStream 虚表；GetClassID 复制
 后继偏移、非法长度、资源限额和逐字节截断时的游标与登记表回退；未做 ArcMap
 运行验证。
 
+同版 RasterRenderer.dll 的 Load 在 `0x7c967ca2` 按有符号比较拒绝版本
+大于 1 的输入。较低版本仍进入相同的颜色数组、梯度和共用体布局。
+构造版本 0、-1 和最小 int32 验证边界，版本 2 验证回滚。
+较低版本尚无实档或 ArcMap/QGIS 人工验证。
+
 ### RasterUniqueValueRenderer
 
 CLSID 与入口见上表。用 pyghidra 补充现代 Load/Save 与旧体专用
 Load `0x7c9a3960` / Save `0x7c9a40b0`，并对照 IAT 和分支指令。
 Save 版本表 `0x7c9b0f80` 为 `[2,3,4]`，旧 Load 拒绝小于 1；
-现代 Load 没有上限门，本实现限于已经对位的 1–4。
+现代 Load 没有上限门，`0x7c99f47d` 对有符号版本大于 3 时读取梯度槽。
+构造版本 5 与最大 int32 验证梯度槽、共用体边界与逐字节截断回滚。
+这两种版本尚无实档或 ArcMap/QGIS 人工验证。
 
 - v1/v2：两个 AfCore String、short、ISymbol、String、int32、计数加
   ILegendGroup 循环、ILegendItem，随后读分组值。后接 short、旧统计对象槽、
   int32 数量与 `double + int32` 对循环，最后进入共用体。v1 会交换分组键的
-  高低半字，读取器保留原值。10.1 旧体 Save 在统计槽恒写空对象；原生也请求
+  高低半字（`0x7c9a3bb4..0x7c9a3bbd`）。读取器同时保留流内原值和
+  原生使用的类别键。构造用例验证 v1 交换、v2 及后续版本保留顺序；
+  尚无旧版实档或人工验证。10.1 旧体 Save 在统计槽恒写空对象；原生也请求
   `{FAFDB8B5-5FE3-11D2-9F24-00C04F8ED1D7}`，与 esriCarto 10.1
   TypeInfo 46 的 `IEnumRasterUniqueValueColor` 对位；非空体见
   [旧版唯一值颜色枚举](#旧版唯一值颜色枚举)。
@@ -222,11 +271,26 @@ Save 版本表 `0x7c9b0f80` 为 `[2,3,4]`，旧 Load 拒绝小于 1；
   `0x7c1370c4` 的 GetClassID `0x7c108e30`，Load `0x7c108c00` /
   Save `0x7c108d10` 对称读写 int32 版本、int32 计数及
   `Variant(false) + int32` 对。Save 表 `0x7c122248` 为 `[-1,1,1,1,1]`，
-  读取器只接入写侧已证的 v1，并复用宿主对象键表。
+  读取器保留版本原值，并复用宿主对象键表。
 
 参考工程、66 个 10.1 及 68 个 10.8 介质 /Maps 流中未检出这两个类。
 合成测试覆盖四个版本、v4 额外梯度、数组值、非空 UniqueValues、数量越界和
 逐字节截断后的引用表回退；未做 ArcMap 运行验证。
+
+旧式与现代 Load 分别在 `0x7c9a3af1` 和 `0x7c99f2d3` 对非正图例组
+计数跳过循环。构造 v1 和 v3 验证最小 int32 计数之后的类别值、共用体和
+后继字节边界。该组合尚无实档或人工验证。
+
+外层类别数在旧式 `0x7c9a3b88` 和现代 `0x7c99f337` 的有符号分支中
+直接控制循环。复核 `0x7c9961c0` 后确认，它以固定大小初始化临时
+容器，未使用每类的 Variant 值计数。旧式 `0x7c9a3c17` 和现代
+`0x7c99f388` 跳过非正值计数的循环。构造 v1 和 v3 验证此时保留
+类别和原始键，并读到对象终点。构造 v1 和 v3 验证负类别数之后的 short、共用体与对象终点。
+负类别数组合尚无实档或人工验证。
+
+旧式 Load 在 `0x7c9a3d5d` 先判断采样计数是否为正，再在
+`0x7c9a3d67` 初始化临时容器。构造 v1/v2 验证负计数跳过采样对，
+保留已读的颜色枚举并进入共用体。该组合尚无实档或人工验证。
 
 #### 旧版唯一值颜色枚举
 
@@ -246,6 +310,11 @@ int32 键类型标志。标志为零时每类先读 double 键，非零时用 Af
 不消费对象体。外层 10.1 RasterUniqueValueRenderer 的兼容 Save 仍在这
 个槽写空对象。
 
+Load 在 `0x10069e03` 以有符号比较检查色值索引和当前类别的色值计数。
+零或负色值计数均跳到下一类别，Rust 同样保留该类别及其键并返回空列表。
+外层类别数在 `0x10069c1a`（字符串键）或 `0x10069ca1`（数值键）参与
+无符号分配大小计算，Rust 对负外层计数返回错误。
+
 参考工程及 66 个 10.1、68 个 10.8 介质 /Maps 流未见该 CLSID。
 合成测试覆盖两个键分支、后继采样与共用体、超大计数和逐字节截断后的
 游标及键回滚。尚无旧版生产文件或 ArcMap 运行佐证。
@@ -254,8 +323,10 @@ int32 键类型标志。标志为零时每类先读 double 键，非零时用 Af
 
 同一 RasterRenderer.dll 10.1 映像，Load `0x7c971ac0`、Save
 `0x7c972060`（入口见上表）。Save 版本表 `0x7c9b1134` 为
-`[3,4,4,4,4,5]`；由 Load 还可对位较旧的 1、2。原生只拒绝小于 1，
-此处限于已对位的 1–5。
+`[3,4,4,4,4,5]`；由 Load 还可对位较旧的 1、2。Load 在 `0x7c971b3a` 拒绝有符号版本小于 1，
+并在 `0x7c97200d` 对版本 ≥5 读取尾 short，未见版本上限。
+构造版本 6 与最大 int32 验证共用体边界和逐字节截断回滚；
+超出写侧版本表的组合尚无实档或人工验证。
 
 1. v1 先读一个 int32；读两条 AfCore String。v1 接一条旧分类方法 String，
    其余版本改为单字节选择子，非零再读内联 16 字节 GUID。
@@ -277,11 +348,28 @@ int32 键类型标志。标志为零时每类先读 double 键，非零时用 Af
 合成测试覆盖五个版本、非空数字格式和图例类、选择子 −1、RasterIO 缺省及
 存在、非法数量和逐字节截断回退。未做 ArcMap 运行验证。
 
+分级渲染器的 ILegendClass 回引沿用同版 SystemCore `0x7ffd0063`
+的查键及接口查询顺序。构造输入在该槽误引此前的 CurrencyFormat，
+验证整个渲染器游标和引用表回滚。尚无该组合的实档或人工验证。
+
+INumberFormat（请求常量 `0x7c9b29e4`）同样按 SystemCore 的查键顺序
+校验。构造 v2 验证 CurrencyFormat 回引后的字段边界，以及误引 RGB
+颜色时的游标和键表回滚。该组合尚无实档或人工验证。
+
+同版 Load 在 `0x7c971c83..0x7c971c90` 对图例组数直接执行
+有符号循环门。v1 旧值数组和断点数组则先把计数交给容器调整函数
+（`0x7c971d2f`、`0x7c971dab`），Rust 仍实查其非负范围。
+构造 v1 验证负图例组数后能继续读取图例项、断点和共用体。
+负计数组合尚无实档或人工验证。
+
 ### RasterStretchRenderer
 
 沿用已核验的 RasterRenderer.dll 10.1，补充 pyghidra 的旧 Load
 `0x7c97fde0` 并用 objdump 复核。Save 表 `0x7c9b10e4` 为
-`[3,4,4,4,6,9]`，Load 以 3 为分界；读取器支持已对位的 1–9。
+`[3,4,4,4,6,9]`。Load 在 `0x7c97f119` 以有符号版本 3 为分界，
+旧体在 `0x7c97fe2e` 拒绝低于 1 的值。RasterIO 路径未设上限，
+在 `0x7c97f626` 对版本 ≥9 读取最后一对 double。构造版本 10 与最大
+int32 验证该字段与共用体边界，尚无这些版本的实档或人工验证。
 
 - v1/v2：波段 int32、AfCore String、0x930 字节查找表、int32、double、
   int32×2、double，随后依次是 IColorRamp、IColor×2、ILegendGroup、
@@ -296,6 +384,8 @@ int32 键类型标志。标志为零时每类先读 double 键，非零时用 Af
   与 CLSID 地址 `0x7c9b16e0` 互证；tag 17 经 `0x7c983ba0` /
   `0x7c983d00` 查询 `0x7c9b43d0` 的 IStatsHistogram。RasterIO
   把原流传给对象体，其内部 LoadObject 可沿用宿主键表，不为无键根登记键。
+  tag 8 的五种颜色复用 IColor 对象体分派。构造 v9 及以上的
+  GrayColor 验证原始对象字节、无键边界及后继记录。该组合尚无实档或人工验证。
 - tag 10 只在 tag 9 读到非空图例组后尝试读取，为 int32。tag 11–16
   依次为 int32、short、两个 double、int32、int32、double。v5 起
   增加 tag 18–22：int32、double、int32、计数 int32、字符串开关 int32。
@@ -343,6 +433,11 @@ QI `0x7d4ada40` 以 `0x7d4ba0f4` 的 IID 匹配 IRasterRenderer，
 SimpleRasterRenderer、SAIRenderer 和 VectorFieldRenderer。前两类
 已按原生 QI 和持久化入口接入。
 
+同版 SystemCore 在 `0x7ffd0063` 查键命中后对原实例请求
+IRasterRenderer。共用槽按已登记的类判定，构造用例验证 RGB 渲染器
+回引可读至后继标记，误引 RGB 颜色时游标及引用表回滚。
+该组合尚无实档或人工验证。
+
 RasterRenderer.dll 10.1.0.3035 的导出 DllGetClassObject
 `0x7c96b420` 跳到 `0x7c9a76f0`。后者以 0x34 为步长扫描
 `0x7c9c45a0` 起的类表，并在空指针处返回
@@ -380,3 +475,40 @@ VectorFieldRenderer（`BF3B4791-C58D-4FDF-A8FA-D0D8D7DA7061`）
 合成宿主分别嵌入色表合成体与 RGB 实档体，验证渲染器后能继续读取，且遇
 截断、未知类时回退到槽位起点，不提交渲染器及嵌套对象的新键。未做
 ArcMap 或 QGIS 人工验收。
+
+RasterDB.dll 10.1 的 UniqueValues IPersistStream Load
+`0x7c108c00` 亦用于共用 Variant 分派。子 Variant 沿用宿主键表和
+递归限额。合成测试覆盖嵌套集合、后继字段、截断和超限回滚。
+真实 Variant 宿主与 ArcMap 10.1、QGIS 人工验收待核对。
+
+RasterDB.dll 10.1.0.3035（SHA-256
+`97207d5cc5307bfe126e030792b5e92c085668953a736a6875d35e72d7e86400`）
+的 UniqueValues Load 在 `0x7c108c5b..0x7c108c68` 用有符号
+`jle` 跳过非正条目计数。共享对象体保留原始计数。合成 Variant
+测试验证空集合及下一字节位置。实档和人工验收待验证。
+
+同摘要 RasterDB.dll 10.1.0.3035 的 UniqueValues Load
+在 `0x7c108c2c..0x7c108c3b` 读取版本并检查读取结果，
+随后在 `0x7c108c46..0x7c108c55` 直接读计数。余下路径只以
+计数控制循环，没有依版本值选择布局。共享读取器据此保留原始
+版本并读取同一布局，合成测试覆盖 v2 和 -1 的嵌套组合。
+非 v1 实档及 ArcMap 10.1、QGIS 人工验收尚未验证。
+
+唯一值和分类渲染器共享 IUniqueValues 槽。按 SystemCore.dll
+10.1.0.3035 的 `0x7ffd0063` 查键路径，槽读取器使用已登记对象的
+类判定回引。构造测试覆盖有效回引、错误登记类及既有引用表保留。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+RasterRendererUI.dll 10.1.0.3035 的 RasterUniqueValueColors
+IPersistStream Load（`0x10069ad0`）也接入共享 Variant 分派。
+合成测试验证数值键、原始色值、后继字节及截断回滚。
+真实 Variant 宿主和 ArcMap 10.1、QGIS 人工验收仍待验证。
+
+同摘要 RasterRendererUI.dll 的 Load 在 `0x10069b18..0x10069b1c`
+使用等值比较，仅版本 1 进入后续字段。合成 Variant 测试验证版本零、
+版本 2 和最小有符号版本均失败，保留已登记键及入口游标。
+
+旧版枚举槽按 SystemCore.dll 10.1.0.3035 的查键路径（`0x7ffd0063`）
+识别回引实例。合成用例交叉使用 RasterUniqueValueColors 与 UniqueValues
+的类标识，验证分派依据是登记类，并核对有效回引后的字节和已有键表。
+ArcMap 10.1 与 QGIS 人工验收待验证。

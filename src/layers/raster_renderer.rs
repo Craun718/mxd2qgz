@@ -18,7 +18,7 @@ use crate::layers::raster_unique_value::{
 };
 use crate::objects::color_ramp::{ColorRampSlot10_1, read_color_ramp_slot_10_1};
 use crate::objects::display_color::{
-    ColorSlot10_1, RGB_COLOR_CLASS_ID, read_color_slot_10_1, read_rgb_color_body_10_1,
+    ColorSlot10_1, read_color_body_for_class_10_1, read_color_slot_10_1,
 };
 use crate::objects::display_symbol::MAX_SYMBOL_NESTING_DEPTH;
 use crate::objects::geodata_xform::{
@@ -301,7 +301,17 @@ pub fn read_raster_renderer_slot_prefix_10_1(
 ) -> io::Result<RasterRendererSlot10_1> {
     let mut trial = reader.clone();
     let mut staged = table.clone();
-    let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
+    let mut entry = read_object_entry_10_1(&mut trial, &mut staged)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = staged.registered_class(*key)
+    {
+        if !supports_raster_renderer_body_10_1(registered) {
+            return Err(invalid(format!(
+                "IRasterRenderer 回引键 {key} 的登记类不受支持"
+            )));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::NewObject { class_id, .. } => Some(read_raster_renderer_body_10_1(
             &mut trial,
@@ -316,6 +326,20 @@ pub fn read_raster_renderer_slot_prefix_10_1(
     Ok(RasterRendererSlot10_1 { entry, body })
 }
 
+pub(crate) fn supports_raster_renderer_body_10_1(class_id: [u8; 16]) -> bool {
+    matches!(
+        class_id,
+        RASTER_COLORMAP_RENDERER_CLASS_ID
+            | RASTER_RGB_RENDERER_CLASS_ID
+            | SIMPLE_RASTER_RENDERER_CLASS_ID
+            | SAI_RENDERER_CLASS_ID
+            | DISCRETE_COLOR_RENDERER_CLASS_ID
+            | RASTER_UNIQUE_VALUE_RENDERER_CLASS_ID
+            | RASTER_CLASSIFY_RENDERER_CLASS_ID
+            | RASTER_STRETCH_RENDERER_CLASS_ID
+    )
+}
+
 /// 调用者已消费外层对象头并登记新键；共享引用表不用于 RasterIO 的无键对象。
 pub(crate) fn read_raster_renderer_body_10_1(
     reader: &mut Reader<'_>,
@@ -328,13 +352,14 @@ pub(crate) fn read_raster_renderer_body_10_1(
     let body = match class_id {
         RASTER_COLORMAP_RENDERER_CLASS_ID => {
             let version = signed_long(&mut trial)?;
-            if !(1..=3).contains(&version) {
-                return Err(invalid(format!("未支持的色表渲染器版本 {version}")));
-            }
             let legend_groups = (0..count(&mut trial, 16)?)
                 .map(|_| read_renderer_legend_group(&mut trial, max_bytes, &mut staged))
                 .collect::<io::Result<_>>()?;
-            let palette_values = (0..count(&mut trial, 4)?)
+            let palette_count = signed_long(&mut trial)?;
+            if palette_count < 0 {
+                return Err(invalid("色表渲染器色值计数为负"));
+            }
+            let palette_values = (0..bounded_count(&trial, palette_count, 4)?)
                 .map(|_| signed_long(&mut trial))
                 .collect::<io::Result<_>>()?;
             let mut tail_trial = trial.clone();
@@ -398,12 +423,6 @@ pub(crate) fn read_raster_renderer_body_10_1(
         }
         SIMPLE_RASTER_RENDERER_CLASS_ID => {
             let version = signed_long(&mut trial)?;
-            // 0x7c9969c0 不设上限；仅接受 Save 版本表产出的 1、2。
-            if !(1..=2).contains(&version) {
-                return Err(invalid(format!(
-                    "未支持的 SimpleRasterRenderer 版本 {version}"
-                )));
-            }
             let short = (version >= 2).then(|| trial.read_u16_le()).transpose()?;
             let shared = read_shared_tail(&mut trial, max_bytes, &mut staged)?;
             RasterRendererPrefix10_1::Simple {
@@ -414,7 +433,7 @@ pub(crate) fn read_raster_renderer_body_10_1(
         }
         SAI_RENDERER_CLASS_ID => {
             let version = signed_long(&mut trial)?;
-            if version != 1 {
+            if version > 1 {
                 return Err(invalid(format!("未支持的 SAIRenderer 版本 {version}")));
             }
             // 新对象构造器将共用状态位清零，Load 在此状态下读取两项 double。
@@ -460,7 +479,16 @@ pub(super) fn read_renderer_legend_group(
     Ok(match read_object_entry_10_1(reader, table)? {
         ObjectEntry10_1::Null => LegendGroupSlot10_1::Null,
         ObjectEntry10_1::BackReference { class_id, key } => {
-            LegendGroupSlot10_1::BackReference { class_id, key }
+            let registered = table.registered_class(key);
+            if registered.is_some_and(|id| id != LEGEND_GROUP_CLASS_ID) {
+                return Err(invalid(format!(
+                    "ILegendGroup 回引键 {key} 的登记类不受支持"
+                )));
+            }
+            LegendGroupSlot10_1::BackReference {
+                class_id: registered.unwrap_or(class_id),
+                key,
+            }
         }
         ObjectEntry10_1::NewObject {
             class_id: LEGEND_GROUP_CLASS_ID,
@@ -487,8 +515,8 @@ fn read_discrete_color_renderer(
     table: &mut RefTable10_1,
 ) -> io::Result<DiscreteColorRenderer10_1> {
     let version = signed_long(reader)?;
-    // 0x7c967c60 对版本只设上限；写侧的表只产出 v1。
-    if version != 1 {
+    // 0x7c967ca2 按有符号比较拒绝大于 1 的版本。
+    if version > 1 {
         return Err(invalid(format!(
             "未支持的 RasterDiscreteColorRenderer 版本 {version}"
         )));
@@ -540,7 +568,7 @@ fn read_colormap_tail(
 ) -> io::Result<ColormapTail10_1> {
     let shared = read_shared_tail(reader, max_bytes, table)?;
     let colormap_values = (0..match colormap_version {
-        1 => 0,
+        ..=1 => 0,
         2 => 1,
         _ => 3,
     })
@@ -643,7 +671,7 @@ pub(super) fn read_shared_tail(
             ));
         }
     }
-    let raster_io_color = read_raster_io_color(reader, 6)?;
+    let raster_io_color = read_raster_io_color(reader, 6, max_bytes)?;
     let mut doubles = Reader::new(raster_io_record(reader, 7, 24)?);
     let raster_io_doubles = [
         doubles.read_f64_le()?,
@@ -692,21 +720,22 @@ pub(super) fn raster_io_object_class(reader: &mut Reader<'_>, tag: i32) -> io::R
     Ok(reader.read_bytes(16)?.try_into().unwrap())
 }
 
-fn read_raster_io_color(reader: &mut Reader<'_>, tag: i32) -> io::Result<Vec<u8>> {
+fn read_raster_io_color(
+    reader: &mut Reader<'_>,
+    tag: i32,
+    max_bytes: usize,
+) -> io::Result<Vec<u8>> {
     let start = reader.clone();
     let class_id = raster_io_object_class(reader, tag)?;
-    match class_id {
-        NULL_CLASS_ID_10_1 => (),
-        RGB_COLOR_CLASS_ID => {
-            // RasterIO 不使用 ObjectStream 键；复用 RGB 布局检查，不保留虚拟键。
-            read_rgb_color_body_10_1(reader, &mut RefTable10_1::new(), 0)?;
-        }
-        _ => {
-            return Err(invalid(format!(
-                "栅格渲染器 RasterIO tag {tag} 存在未知颜色类 {}",
-                crate::storage::class_id_hex(&class_id)
-            )));
-        }
+    // RasterIO 的外壳不带对象键。
+    if class_id != NULL_CLASS_ID_10_1
+        && read_color_body_for_class_10_1(class_id, reader, max_bytes, &mut RefTable10_1::new(), 0)?
+            .is_none()
+    {
+        return Err(invalid(format!(
+            "栅格渲染器 RasterIO tag {tag} 存在未知颜色类 {}",
+            crate::storage::class_id_hex(&class_id)
+        )));
     }
     let mut bytes = start;
     bytes.read_bytes(8)?;
@@ -781,7 +810,7 @@ pub(crate) fn read_stats_histogram_body_10_1(
     reader: &mut Reader<'_>,
 ) -> io::Result<RasterHistogram10_1> {
     let version = signed_long(reader)?;
-    if !(1..=5).contains(&version) {
+    if version > 5 {
         return Err(invalid(format!("未支持的 StatsHistogram 版本 {version}")));
     }
     let mut statistics = [0.0; 6];
@@ -816,7 +845,17 @@ pub(crate) fn read_double_array_slot(
     reader: &mut Reader<'_>,
     table: &mut RefTable10_1,
 ) -> io::Result<RasterDoubleArraySlot10_1> {
-    let entry = read_object_entry_10_1(reader, table)?;
+    let mut entry = read_object_entry_10_1(reader, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        if registered != DOUBLE_ARRAY_CLASS_ID {
+            return Err(invalid(format!(
+                "IDoubleArray 回引键 {key} 的登记类不受支持"
+            )));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
         ObjectEntry10_1::NewObject { class_id, .. } if class_id == DOUBLE_ARRAY_CLASS_ID => {
@@ -912,7 +951,7 @@ fn read_rgb_tail(
     table: &mut RefTable10_1,
     version: i32,
 ) -> io::Result<RgbTail10_1> {
-    let color = read_raster_io_color(reader, 12)?;
+    let color = read_raster_io_color(reader, 12, max_bytes)?;
     let tag13 = optional_long_record(reader, 13)?;
     let red = read_raster_histogram(reader, 14)?;
     let green = read_raster_histogram(reader, 15)?;

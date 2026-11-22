@@ -349,6 +349,14 @@ String。输入槽从 v2 起先读 int32 数量，正值按数量读 IUnknown；
 `0x6fd40994` 的 IID 对位。Save `0x6fc9e110` 的 `0x6fd3f4b0`
 版本表提供 v7。
 
+Load 在 `0x6fc9dd34` 用有符号 short 比较版本上限，后继门同样
+使用有符号条件。构造 -1 与最小 int16 验证旧字符串、单个 IUnknown
+输入和后继图层边界。读取器保留版本原始位模式，尚无负版本实档或人工验证。
+
+IRasterFunction 槽沿用 SystemCore 同版 `0x7ffd0063` 的查键和
+接口查询顺序。构造 v1、v4、v7 误引宿主名称的自身键时，在名称
+对象起点停止并撤销登记。此回引尚无实档或人工验证。
+
 函数及已知参数复用 [IdentityFunction、CachedRasterFunctionArguments 读取器](mxd-10.1-image-server-rules.md#非空栅格函数与参数)。
 输入槽另按 CLSID 分派已知栅格名称，属性集与几何槽复用对应读取器。
 合成 v1、v4、v7 覆盖旧版单输入、零计数回退、正计数和键回引，
@@ -394,6 +402,30 @@ ArcMap/QGIS 实档行为尚待验证。
 条目才扣减。合成用例验证多个空体仍累计固定头，并覆盖逐条入口
 头部超限及恰好到限额。
 
+RasterLayer v6 的关系名称列表请求 IRelationshipClassName。依据同版
+SystemCore 在 `0x7ffd0063` 先查键再查询接口的规则，列表按登记类
+校验回引。其前面的可选 IName 槽仍使用各自的接口范围。构造 v6 验证
+关系名称回引到达图层尾部，误引 Envelope 时回滚。尚无相同组合的
+实档或 ArcMap/QGIS 人工验证。
+
+RasterLayer.dll 10.1.0.3035 的 Load 在 `0x7c73c19a` 使用
+`0x7c76c8a4` 的 IName IID (`4BA33331-D55F-11D1-8882-0000F877762D`)；
+既有反编译表明读完后调用 IName::Open。后续关系列表在 `0x7c73c2d0`
+请求 IRelationshipClassName。可选 IName 槽复用已确认的 TableName
+对象体及工作空间槽。构造 v6 验证该名称读至关系列表，并验证列表误引
+同一个 TableName 键时回滚。尚无相同组合的实档或人工验证。
+
+同一可选槽接入 FileGDB.dll 10.1.0.3035 的 FgdbTableName。
+Load `0x6fa33290` 读两个 short 后委派至 TableName，复用
+[原生读写证据](mxd-terra-round9-old.md#fgdbtablename)中的读取器。
+构造 v6 验证包装字段、列表边界及关系槽误引时的回滚。
+尚无该组合的实档或 ArcMap/QGIS 人工验证。
+
+可选槽复用独立表的 IName 分派和嵌套停止规则。新增构造
+ObjectClassName，同一字节布局已由 [10.1 GdbCoreLib 的持久化委派](mxd-terra-round9-table.md#objectclassname-与栅格表名称)
+确认。其他共用表名复用各自已核对的对象体。未知类或未闭合的体仍在宿主
+事务内停止。尚无这些名称作为该槽实档的证据，未做 ArcMap/QGIS 人工验证。
+
 ## v8 起的 ExtraSafe 扩展列表
 
 RasterLayer.dll `0x7c73ded0` 读取 int32 数量后逐项调用
@@ -401,6 +433,17 @@ AfCore `ExtraSafeReadObject 0x68a7be60`。读取器沿用[图层条目边界依�
 `B != 0` 使用原生同步长度，`B == 0` 使用已在图层条目观察验证的写侧 A。
 已登记键用来识别回引，新对象的顶层键进入暂存表。合成 v8 测试覆盖空项、
 新对象、回引、A/B 边界和逐字节截断回滚。
+
+SystemCore 10.1.0.3035 在 `0x7ffd0063` 按键查找原实例后请求
+IUnknown。Rust 对 ExtraSafe 扩展回引保留登记类。构造 v8 的未知
+扩展后接 CLSID 不同的同键引用，验证只消费引用头并保留后续字段。
+该组合尚无实档或人工验证。
+
+复核 10.1.0.3035 原生循环门。LayerLib 的旧式读取器在
+`0x786c237e..0x786c2386` 对非正计数跳过循环；RasterLayer 的
+ExtraSafe 读取器在 `0x7c73df64..0x7c73df6a` 同样使用有符号比较，
+回边 `0x7c73dfda` 使用有符号小于。构造 v7/v8 尾段验证零、-1
+及最小 int32 均保留后续 double 和尾段边界。负计数尚无实档或人工验证。
 
 ## 扩展对象体与嵌套键
 
@@ -843,6 +886,12 @@ CLSID 字节命中，均无对象头后版本 12 的候选。
 读取器限额内展开并保留序列，拒绝超长、倒序终点和整数溢出。
 合成 v17 测试在非空索引后继续读取时间段、像素过滤器槽和直方图。
 
+RasterLayer.dll 10.1.0.3035（SHA-256
+`9262bc1a05d4ca4cf65613682d3ade93b70c0112cf1caf3e21ea1b168f359de6`）
+在 `0x7c73c9b7` 先对声明数量作无符号乘法，用于分配索引缓冲区，
+到 `0x7c73c9fb` 才检查循环条件。Rust 将负展开数量视为无效数据。
+构造输入覆盖 -1 和最小 int32。未在 ArcMap 或 QGIS 中验证异常输入。
+
 ## v16 像素过滤器
 
 `RasterLayer::Load 0x7c73bd40` 在 v16 起通过 AfCore LoadObject 请求
@@ -873,6 +922,16 @@ NoDataFilter、FocalMeanFilter、FocalStatisticsFilter 和 SpeckleFilter
 v17 合成测试验证三种有键过滤器后继续读取直方图，覆盖逐字节截断、
 负数和超限 LUT 数量时的尾段回滚。LutFilter 与 HistogramSpecification
 没有 ArcMap 载入验证。
+
+同版 SystemCore 在 `0x7ffd0063` 先按键定位原实例，再查询
+IPixelFilter。Rust 以登记类校验回引。构造 v17 误引先前登记的
+包络键时，图层尾段的游标和对象键全部回滚。尚无该组合的实档或人工验证。
+
+RasterDB.dll 10.1.0.3035 的 LutFilter Load 在 `0x7c021844` 按有符号
+short 接受版本 ≤1。Rust 保留版本位模式。构造 v17 图层分别使用
+LutFilter 版本 1、0 和 -1，验证数组和后继直方图的边界。负数组数
+仍视为无效，原生在 `0x7c02189e` 先用无符号乘法计算分配大小。
+负版本尚无实档或人工验证。
 
 ## RasterIO tag 30 名称槽
 
@@ -1297,3 +1356,62 @@ IName 请求读取名称。SystemCore 同版本的回引路径在 `0x7ffd0063`
 按键找到实例再查询接口。共享带键栅格名称槽据此以登记类执行分派。
 合成 RGB tag 18 测试覆盖五种名称的有效回引，并确认变换对象的键即使
 带有名称类头也会使外层事务回滚。ArcMap 10.1 与 QGIS 人工验收未进行。
+
+### v12 空名称列表的原生边界
+
+复核同摘要 RasterLayer.dll 10.1.0.3035 的导出
+`RasterLayer/7c73b380.c` 及 objdump 指令。名称读取器先按磁盘计数
+遍历名称，随后在 `0x7c73b61f` 检查运行时列表的成员数
+（完整对象 +0x140）。为空时 `0x7c73b63e` 返回 `0x8000ffff`；
+主 Load 在 `0x7c73bea5..0x7c73beb4` 直接传播失败，未到
+可选变换与包络的分支。因此，在新对象的名称列表保持为空时，
+零名称计数不能用于推出一个成功的普通 v12 无尾布局。
+普通 v12 的成功路径仍需要可证的数据源打开结果或独立宿主边界。
+本次为静态核对，ArcMap 10.1 和 QGIS 人工验收未进行。
+
+### v12 直接宿主的边界传播
+
+普通图层分派和无界 WCSLayer 进入 `read_inline_raster_body_10_1`。
+RasterLayer.dll 10.1.0.3035 的 WCSLayer Load 在底层普通对象槽后结束，
+所以 WCSLayer 带 ExtraSafe 外界时，剩余区间可作为子 RasterLayer 的边界。
+GlobeHeightProperties 的图层本身带 ExtraSafe 尺寸，Map 和 GroupLayer
+的有界图层条目也直接传递声明区间。普通图层分派会被多个宿主共用，
+其 Reader 的剩余字节可能包含其他对象与父字段。合成 WCSLayer 用例
+验证同一 v12 子体在有界路径中读完，在无界路径中保留游标和引用表。
+普通 v12 的数据源打开结果仍待取证，ArcMap 10.1 与 QGIS 人工验收未进行。
+
+RasterLayer v12 尾部的 IEnvelope IID 来自 RasterLayer.dll 10.1.0.3035
+的 `0x7c768fa0`。与 LoadRaster 共用的包络槽遵循 SystemCore 按键
+拣取登记实例的规则。RGB tag 18 合成测试验证包络回引的类匹配及
+误引变换键时的外层回滚。ArcMap 10.1 与 QGIS 人工验收未进行。
+
+TimeLayerTrackExtension 的 ITimeWindow 槽以登记实例的类校验回引，
+沿用 10.1 MapAnimation.dll `0x794f5450` 路径请求的接口及 SystemCore
+按键查询规则。合成时间轨道用例验证有效回引和误引 LongArray 后的键回滚。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+复查同版 MapAnimation.dll 的版本判断。`0x794f548a..0x794f548f`
+与 `0x794f700e..0x794f7013` 先将版本减一，再按无符号 16 位值
+与 1、2 比较，分别限定为 1–2 和 1–3。合成用例补验两个对象
+遇到零、超限值和 `0xffff` 时，两种包装均保留入口位置及既有键。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+MapAnimation.dll 10.1.0.3035 的 TimeWindow IPersistStream Load
+`0x794f6fe0` 亦用于共享 Variant 对象体分派。合成 v3 测试覆盖
+版本字段、原流后继字节以及截断时的游标和键回滚。尚缺真实 Variant
+槽实档与 ArcMap 10.1、QGIS 人工验收。
+
+MapAnimation.dll 10.1.0.3035 的 TimeLayerTrackExtension
+IPersistStream Load（`0x794f5450`）以窗口循环和版本尾字段确定体边界。
+共享 Variant 使用同一读取器，有界扩展包装仍检查完整消费。合成 v1/v2
+验证嵌套键、后继字节及截断回滚。真实 Variant 宿主和人工验收待验证。
+
+RasterDB.dll 10.1.0.3035 的栅格名称读取路径请求 IWorkspaceName
+（IID 常量 `0x7c131138`）。共享栅格工作空间槽依据 SystemCore
+同版 `0x7ffd0063` 的查键行为，以登记类校验回引。合成测试覆盖
+恢复工作空间路径，以及不适用的登记类在槽起点停止并保留既有键。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+RasterLayer v17 的 IStatsHistogram 列表按 SystemCore 10.1.0.3035
+查键路径（`0x7ffd0063`）以登记对象的类分派回引。合成图层验证
+有效回引及误引像元过滤器时图层尾段回滚。实档及人工验收待验证。

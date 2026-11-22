@@ -98,8 +98,7 @@ pub const TIME_ZONE_INFO_CLASS_ID: [u8; 16] = [
     0xf1, 0xd5, 0xfa, 0x78, 0xfa, 0x60, 0x8a, 0x45, 0x8d, 0x93, 0x63, 0x0d, 0xa9, 0x20, 0x44, 0x8d,
 ];
 
-/// 读取 int16 版本并按原生有符号比较校验上限；负值位模式一并拒绝
-/// （负值版本无业务意义，较原生更严，与仓库既有读取器一致）。
+/// 按原生有符号比较校验版本上限，保留原始位模式。
 fn read_version_short(
     trial: &mut Reader<'_>,
     max: i16,
@@ -108,12 +107,12 @@ fn read_version_short(
 ) -> io::Result<u16> {
     let version = trial.read_u16_le()?;
     let signed = version as i16;
-    if signed > max || signed < 0 {
+    if signed > max {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             format!(
                 "{what} 对象体 offset 0x{entry_offset:x}: 版本 {version} 超出 \
-                 {what}::Load 接受范围（有符号比较 >{max} 拒绝；负值位模式一并拒绝）"
+                 {what}::Load 接受范围（有符号比较 >{max} 拒绝）"
             ),
         ));
     }
@@ -192,7 +191,7 @@ pub enum TimeExtentSlot10_1 {
 pub struct TimeBody10_1 {
     /// 对象头键（槽位新对象时由宿主传入；登记由对象头读取完成）。
     pub key: u32,
-    /// 体首 short 版本（接受 0/1；负值位模式拒绝，较原生更严）。
+    /// 体首 short 版本（有符号 >1 拒绝，保留原始位模式）。
     pub version: u16,
     /// 判别后的值。
     pub value: TimeValue10_1,
@@ -304,7 +303,7 @@ pub struct TziRuleEntry10_1 {
 pub struct TimeZoneInfoBody10_1 {
     /// 对象头键（槽位新对象时由宿主传入）。
     pub key: u32,
-    /// 体首 short 版本（≤2；负值位模式拒绝，较原生更严）。
+    /// 体首 short 版本（≤2，保留原始位模式）。
     pub version: u16,
     /// 版本 <2 的 int32（bias 候选）。`None` = 版本 ≥2。
     pub bias_a: Option<i32>,
@@ -336,7 +335,7 @@ pub fn read_time_zone_info_body_10_1(
     let entry_offset = reader.position();
     let mut trial = reader.clone();
     let version = read_version_short(&mut trial, 2, "TimeZoneInfo", entry_offset)?;
-    let bias_a = if version < 2 {
+    let bias_a = if (version as i16) < 2 {
         Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()))
     } else {
         None
@@ -345,7 +344,7 @@ pub fn read_time_zone_info_body_10_1(
     for name in &mut names {
         *name = read_stream_string_10_1(&mut trial, max_bytes)?;
     }
-    let bias_b = if version < 2 {
+    let bias_b = if (version as i16) < 2 {
         Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()))
     } else {
         None
@@ -393,7 +392,7 @@ pub fn read_time_zone_info_body_10_1(
 pub struct TimeReferenceBody10_1 {
     /// 对象头键（槽位新对象时由宿主传入）。
     pub key: u32,
-    /// 体首 short 版本（≤1；负值位模式拒绝，较原生更严）。
+    /// 体首 short 版本（≤1，保留原始位模式）。
     pub version: u16,
     /// ITimeZoneInfo 槽分类。
     pub zone_info: TimeZoneInfoSlot10_1,
@@ -426,14 +425,22 @@ pub fn read_time_reference_body_10_1(
         let pre_slot_table = staged.clone();
         match read_object_entry_10_1(&mut trial, &mut staged)? {
             ObjectEntry10_1::Null => TimeZoneInfoSlot10_1::Null,
-            ObjectEntry10_1::BackReference { class_id, key } => {
-                TimeZoneInfoSlot10_1::BackReference { class_id, key }
+            ObjectEntry10_1::BackReference { class_id, key }
+                if staged
+                    .registered_class(key)
+                    .is_none_or(|id| id == TIME_ZONE_INFO_CLASS_ID) =>
+            {
+                TimeZoneInfoSlot10_1::BackReference {
+                    class_id: staged.registered_class(key).unwrap_or(class_id),
+                    key,
+                }
             }
             ObjectEntry10_1::NewObject { class_id, key } if class_id == TIME_ZONE_INFO_CLASS_ID => {
                 let body = read_time_zone_info_body_10_1(&mut trial, max_bytes, &mut staged, key)?;
                 TimeZoneInfoSlot10_1::Body(Box::new(body))
             }
-            ObjectEntry10_1::NewObject { class_id, key } => {
+            ObjectEntry10_1::BackReference { class_id, key }
+            | ObjectEntry10_1::NewObject { class_id, key } => {
                 trial = reposition_to(&reader.clone(), slot_offset);
                 staged = pre_slot_table;
                 TimeZoneInfoSlot10_1::Unsupported { class_id, key }
@@ -472,7 +479,7 @@ pub fn read_time_reference_body_10_1(
 pub struct TimeExtentBody10_1 {
     /// 对象头键（槽位新对象时由宿主传入）。
     pub key: u32,
-    /// 体首 short 版本（≤2；负值位模式拒绝，较原生更严）。
+    /// 体首 short 版本（≤2，保留原始位模式）。
     pub version: u16,
     /// ITime 起点槽。
     pub start: TimeSlot10_1,
@@ -524,14 +531,22 @@ pub fn read_time_extent_body_10_1(
         let pre_slot_table = staged.clone();
         match read_object_entry_10_1(&mut trial, &mut staged)? {
             ObjectEntry10_1::Null => TimeSlot10_1::Null,
-            ObjectEntry10_1::BackReference { class_id, key } => {
-                TimeSlot10_1::BackReference { class_id, key }
+            ObjectEntry10_1::BackReference { class_id, key }
+                if staged
+                    .registered_class(key)
+                    .is_none_or(|id| id == TIME_CLASS_ID) =>
+            {
+                TimeSlot10_1::BackReference {
+                    class_id: staged.registered_class(key).unwrap_or(class_id),
+                    key,
+                }
             }
             ObjectEntry10_1::NewObject { class_id, key } if class_id == TIME_CLASS_ID => {
                 let body = read_time_body_10_1(&mut trial, max_bytes, &mut staged, key)?;
                 TimeSlot10_1::Body(Box::new(body))
             }
-            ObjectEntry10_1::NewObject { class_id, key } => {
+            ObjectEntry10_1::BackReference { class_id, key }
+            | ObjectEntry10_1::NewObject { class_id, key } => {
                 trial = reposition_to(&reader.clone(), slot_offset);
                 staged = pre_slot_table;
                 stop = Some(TimeExtentStop10_1::TimeSlot {
@@ -553,14 +568,22 @@ pub fn read_time_extent_body_10_1(
         let pre_slot_table = staged.clone();
         match read_object_entry_10_1(&mut trial, &mut staged)? {
             ObjectEntry10_1::Null => {}
-            ObjectEntry10_1::BackReference { class_id, key } => {
-                end = TimeSlot10_1::BackReference { class_id, key };
+            ObjectEntry10_1::BackReference { class_id, key }
+                if staged
+                    .registered_class(key)
+                    .is_none_or(|id| id == TIME_CLASS_ID) =>
+            {
+                end = TimeSlot10_1::BackReference {
+                    class_id: staged.registered_class(key).unwrap_or(class_id),
+                    key,
+                };
             }
             ObjectEntry10_1::NewObject { class_id, key } if class_id == TIME_CLASS_ID => {
                 let body = read_time_body_10_1(&mut trial, max_bytes, &mut staged, key)?;
                 end = TimeSlot10_1::Body(Box::new(body));
             }
-            ObjectEntry10_1::NewObject { class_id, key } => {
+            ObjectEntry10_1::BackReference { class_id, key }
+            | ObjectEntry10_1::NewObject { class_id, key } => {
                 trial = reposition_to(&reader.clone(), slot_offset);
                 staged = pre_slot_table;
                 stop = Some(TimeExtentStop10_1::TimeSlot {
@@ -579,8 +602,15 @@ pub fn read_time_extent_body_10_1(
         let pre_slot_table = staged.clone();
         match read_object_entry_10_1(&mut trial, &mut staged)? {
             ObjectEntry10_1::Null => {}
-            ObjectEntry10_1::BackReference { class_id, key } => {
-                reference = TimeReferenceSlot10_1::BackReference { class_id, key };
+            ObjectEntry10_1::BackReference { class_id, key }
+                if staged
+                    .registered_class(key)
+                    .is_none_or(|id| id == TIME_REFERENCE_CLASS_ID) =>
+            {
+                reference = TimeReferenceSlot10_1::BackReference {
+                    class_id: staged.registered_class(key).unwrap_or(class_id),
+                    key,
+                };
             }
             ObjectEntry10_1::NewObject { class_id, key } if class_id == TIME_REFERENCE_CLASS_ID => {
                 let body = read_time_reference_body_10_1(&mut trial, max_bytes, &mut staged, key)?;
@@ -594,7 +624,8 @@ pub fn read_time_extent_body_10_1(
                     reference = TimeReferenceSlot10_1::Body(Box::new(body));
                 }
             }
-            ObjectEntry10_1::NewObject { class_id, key } => {
+            ObjectEntry10_1::BackReference { class_id, key }
+            | ObjectEntry10_1::NewObject { class_id, key } => {
                 trial = reposition_to(&reader.clone(), slot_offset);
                 staged = pre_slot_table;
                 stop = Some(TimeExtentStop10_1::ReferenceSlot { class_id, key });
@@ -604,7 +635,7 @@ pub fn read_time_extent_body_10_1(
     }
 
     // ⑤ 版本 >1：1 字节（前置停止时不读取）。
-    if stop.is_none() && version > 1 {
+    if stop.is_none() && version as i16 > 1 {
         tail_byte = Some(trial.read_bytes(1)?[0]);
     }
 
@@ -628,7 +659,7 @@ pub fn read_time_extent_body_10_1(
 /// 解析为体，未知类为 [`TimeReferenceSlot10_1::Unsupported`] 停止点。
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimeDataSegment10_1 {
-    /// 体首 short 版本（有符号 >2 拒绝；负值位模式一并拒绝，较原生更严）。
+    /// 体首 short 版本（有符号 >2 拒绝，保留原始位模式）。
     pub version: u16,
     /// short（→ this+6），语义未定。
     pub short_a: i16,
@@ -645,7 +676,7 @@ pub struct TimeDataSegment10_1 {
 /// 未知类为 [`TimeExtentSlot10_1::Unsupported`] 停止点。
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimeTableSegment10_1 {
-    /// 体首 short 版本（有符号 >1 拒绝；负值位模式一并拒绝）。
+    /// 体首 short 版本（有符号 >1 拒绝，保留原始位模式）。
     pub version: u16,
     /// String ×4（→ this+8/+0xc/+0x10/+0x14；时间字段名候选），语义未定。
     pub strings: [String; 4],
@@ -657,7 +688,7 @@ pub struct TimeTableSegment10_1 {
 /// 字段（无槽位、无停止点）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimeDimensionSegment10_1 {
-    /// 体首 short 版本（有符号 >1 拒绝；负值位模式一并拒绝）。
+    /// 体首 short 版本（有符号 >1 拒绝，保留原始位模式）。
     pub version: u16,
     /// String ×2（→ this+4/+8；时间维度名/格式候选），语义未定。
     pub strings: [String; 2],
@@ -667,7 +698,7 @@ pub struct TimeDimensionSegment10_1 {
 /// （无槽位、无停止点）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimeDisplaySegment10_1 {
-    /// 体首 short 版本（有符号 >1 拒绝；负值位模式一并拒绝）。
+    /// 体首 short 版本（有符号 >1 拒绝，保留原始位模式）。
     pub version: u16,
     /// short（→ this+4），语义未定。
     pub short_a: i16,
@@ -736,8 +767,8 @@ pub fn read_time_data_family_10_1(
     // ② TimeTableDefinition（版本 ≤1）。
     let mut time_table = None;
     if stop.is_none() {
-        let entry_offset = trial.position();
-        let version = read_version_short(&mut trial, 1, "TimeTableDefinition", entry_offset)?;
+        let offset = trial.position();
+        let version = read_version_short(&mut trial, 1, "TimeTableDefinition", offset)?;
         let mut strings: [String; 4] = Default::default();
         for s in &mut strings {
             *s = read_stream_string_10_1(&mut trial, max_bytes)?;
@@ -748,7 +779,17 @@ pub fn read_time_data_family_10_1(
         match read_object_entry_10_1(&mut trial, &mut staged)? {
             ObjectEntry10_1::Null => {}
             ObjectEntry10_1::BackReference { class_id, key } => {
-                slot = TimeExtentSlot10_1::BackReference { class_id, key };
+                let registered = staged.registered_class(key);
+                if registered.is_some_and(|id| id != TIME_EXTENT_CLASS_ID) {
+                    trial = reposition_to(reader, slot_offset);
+                    staged = pre_slot_table;
+                    stop = Some(TimeFamilyStop10_1::TimeTableSlot { class_id, key });
+                } else {
+                    slot = TimeExtentSlot10_1::BackReference {
+                        class_id: registered.unwrap_or(class_id),
+                        key,
+                    };
+                }
             }
             ObjectEntry10_1::NewObject { class_id, key } => {
                 if class_id == TIME_EXTENT_CLASS_ID {
@@ -824,15 +865,22 @@ fn read_time_data_segment(
     max_bytes: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<Result<TimeDataSegment10_1, TimeFamilyStop10_1>> {
-    let start = reader.position();
-    let version = read_version_short(reader, 2, "TimeData", start)?;
+    let offset = reader.position();
+    let version = read_version_short(reader, 2, "TimeData", offset)?;
     let short_a = reader.read_u16_le()? as i16;
     let mut trial = reader.clone();
     let mut staged = table.clone();
     let slot = match read_object_entry_10_1(&mut trial, &mut staged)? {
         ObjectEntry10_1::Null => TimeReferenceSlot10_1::Null,
         ObjectEntry10_1::BackReference { class_id, key } => {
-            TimeReferenceSlot10_1::BackReference { class_id, key }
+            let registered = staged.registered_class(key);
+            if registered.is_some_and(|id| id != TIME_REFERENCE_CLASS_ID) {
+                return Ok(Err(TimeFamilyStop10_1::TimeDataSlot { class_id, key }));
+            }
+            TimeReferenceSlot10_1::BackReference {
+                class_id: registered.unwrap_or(class_id),
+                key,
+            }
         }
         ObjectEntry10_1::NewObject { class_id, key } if class_id == TIME_REFERENCE_CLASS_ID => {
             let body = read_time_reference_body_10_1(&mut trial, max_bytes, &mut staged, key)?;
@@ -845,7 +893,7 @@ fn read_time_data_segment(
             return Ok(Err(TimeFamilyStop10_1::TimeDataSlot { class_id, key }));
         }
     };
-    let tail_short = (version >= 2)
+    let tail_short = (version as i16 >= 2)
         .then(|| trial.read_u16_le().map(|value| value as i16))
         .transpose()?;
     *reader = trial;
@@ -863,7 +911,8 @@ pub(crate) fn read_time_dimension_segment_10_1(
     max_bytes: usize,
 ) -> io::Result<TimeDimensionSegment10_1> {
     let mut trial = reader.clone();
-    let version = read_version_short(&mut trial, 1, "TimeDimensionDefinition", reader.position())?;
+    let offset = trial.position();
+    let version = read_version_short(&mut trial, 1, "TimeDimensionDefinition", offset)?;
     let strings = [
         read_stream_string_10_1(&mut trial, max_bytes)?,
         read_stream_string_10_1(&mut trial, max_bytes)?,
@@ -876,7 +925,8 @@ pub(crate) fn read_time_display_segment_10_1(
     reader: &mut Reader<'_>,
 ) -> io::Result<TimeDisplaySegment10_1> {
     let mut trial = reader.clone();
-    let version = read_version_short(&mut trial, 1, "TimeDataDisplay", reader.position())?;
+    let offset = trial.position();
+    let version = read_version_short(&mut trial, 1, "TimeDataDisplay", offset)?;
     let short_a = trial.read_u16_le()? as i16;
     let double_a = trial.read_f64_le()?;
     let int_a = trial.read_u32_le()? as i32;
@@ -1026,6 +1076,41 @@ mod tests {
     }
 
     #[test]
+    fn time_reference_zone_back_reference_uses_registered_class() {
+        for registered in [TIME_ZONE_INFO_CLASS_ID, TIME_CLASS_ID] {
+            let mut previous = Vec::new();
+            object_entry(&mut previous, &registered, 5);
+            let mut table = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&previous), &mut table).unwrap();
+            let before = table.clone();
+
+            let mut entry = Vec::new();
+            object_entry(&mut entry, &[0xab; 16], 5);
+            let bytes = time_reference_bytes(Some(&entry));
+            let mut reader = Reader::new(&bytes);
+            let body = read_time_reference_body_10_1(&mut reader, 256, &mut table, 7).unwrap();
+            if registered == TIME_ZONE_INFO_CLASS_ID {
+                assert_eq!(
+                    body.zone_info,
+                    TimeZoneInfoSlot10_1::BackReference {
+                        class_id: TIME_ZONE_INFO_CLASS_ID,
+                        key: 5,
+                    }
+                );
+                assert_eq!(reader.position(), bytes.len());
+            } else {
+                assert!(matches!(
+                    body.zone_info,
+                    TimeZoneInfoSlot10_1::Unsupported { key: 5, .. }
+                ));
+                assert_eq!(body.short_a, None);
+                assert_eq!(reader.position(), 2);
+            }
+            assert_eq!(table, before);
+        }
+    }
+
+    #[test]
     fn time_extent_round_trip() {
         // 版本 2：起点/终点 Time 体（判别 2 WKSDateTime 分支）+ TimeReference
         // 回引 + 尾字节。
@@ -1094,6 +1179,42 @@ mod tests {
     }
 
     #[test]
+    fn time_extent_rejects_back_references_to_wrong_interfaces() {
+        for (index, expected, wrong) in [
+            (0, TIME_CLASS_ID, TIME_REFERENCE_CLASS_ID),
+            (1, TIME_CLASS_ID, TIME_REFERENCE_CLASS_ID),
+            (2, TIME_REFERENCE_CLASS_ID, TIME_CLASS_ID),
+        ] {
+            let mut registered = Vec::new();
+            object_entry(&mut registered, &wrong, 4);
+            let mut table = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&registered), &mut table).unwrap();
+            let before = table.clone();
+            let mut bytes = 2_u16.to_le_bytes().to_vec();
+            bytes.resize(2 + 16 * index, 0);
+            let offset = bytes.len();
+            object_entry(&mut bytes, &expected, 4);
+            let mut reader = Reader::new(&bytes);
+            let body = read_time_extent_body_10_1(&mut reader, 256, &mut table, 9).unwrap();
+            let stop = if index == 2 {
+                TimeExtentStop10_1::ReferenceSlot {
+                    class_id: expected,
+                    key: 4,
+                }
+            } else {
+                TimeExtentStop10_1::TimeSlot {
+                    class_id: expected,
+                    key: 4,
+                    which: index as u8,
+                }
+            };
+            assert_eq!(body.stop, Some(stop));
+            assert_eq!(reader.position(), offset);
+            assert_eq!(table, before);
+        }
+    }
+
+    #[test]
     fn time_body_discriminants() {
         let mut oa = Vec::new();
         oa.extend_from_slice(&0u16.to_le_bytes());
@@ -1154,22 +1275,10 @@ mod tests {
                 .kind(),
             io::ErrorKind::InvalidData
         );
-
-        // TimeZoneInfo 版本 0xffff（负值位模式）→ 拒绝。
-        let mut bytes = vec![0xff, 0xff];
-        bytes.extend_from_slice(&[0u8; 8]);
-        let mut reader = Reader::new(&bytes);
-        let mut table = RefTable10_1::default();
-        assert_eq!(
-            read_time_zone_info_body_10_1(&mut reader, 64, &mut table, 1)
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::InvalidData
-        );
     }
 
     #[test]
-    fn time_zone_info_version_1_has_bias_fields() {
+    fn time_zone_info_legacy_versions_have_bias_fields() {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&1u16.to_le_bytes());
         bytes.extend_from_slice(&(-60i32).to_le_bytes());
@@ -1180,15 +1289,19 @@ mod tests {
         bytes.extend_from_slice(&11i32.to_le_bytes());
         bytes.extend_from_slice(&[0u8; TziRule10_1::BYTE_LEN]);
         bytes.extend_from_slice(&(-3i16).to_le_bytes());
-        let mut reader = Reader::new(&bytes);
-        let mut table = RefTable10_1::default();
-        let body = read_time_zone_info_body_10_1(&mut reader, 256, &mut table, 2).unwrap();
-        assert_eq!(body.bias_a, Some(-60));
-        assert_eq!(body.bias_b, Some(7));
-        assert_eq!(body.int_a, 11);
-        assert_eq!(body.count, -3);
-        assert!(body.rules.is_empty(), "负计数不进循环");
-        assert_eq!(reader.position(), bytes.len());
+        for version in [1_i16, -1, i16::MIN] {
+            bytes[..2].copy_from_slice(&version.to_le_bytes());
+            let mut reader = Reader::new(&bytes);
+            let mut table = RefTable10_1::default();
+            let body = read_time_zone_info_body_10_1(&mut reader, 256, &mut table, 2).unwrap();
+            assert_eq!(body.bias_a, Some(-60));
+            assert_eq!(body.bias_b, Some(7));
+            assert_eq!(body.int_a, 11);
+            assert_eq!(body.count, -3);
+            assert!(body.rules.is_empty(), "负计数不进循环");
+            assert_eq!(reader.position(), bytes.len());
+            assert_eq!(body.version as i16, version);
+        }
     }
 
     #[test]
@@ -1260,6 +1373,65 @@ mod tests {
     }
 
     #[test]
+    fn time_family_preserves_negative_segment_versions() {
+        let mut bytes = (-1_i16).to_le_bytes().to_vec();
+        bytes.extend([0; 2 + 16]);
+        bytes.extend(i16::MIN.to_le_bytes());
+        for _ in 0..4 {
+            put_string(&mut bytes, "");
+        }
+        null_slot(&mut bytes);
+        bytes.extend((-2_i16).to_le_bytes());
+        for _ in 0..2 {
+            put_string(&mut bytes, "");
+        }
+        bytes.extend((-3_i16).to_le_bytes());
+        bytes.extend([0; 2 + 8 + 4 + 8 + 4]);
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let family =
+            read_time_data_family_10_1(&mut reader, 256, &mut RefTable10_1::new()).unwrap();
+        let data = family.time_data.unwrap();
+        assert_eq!(data.version as i16, -1);
+        assert_eq!(data.tail_short, None);
+        assert_eq!(family.time_table.unwrap().version as i16, i16::MIN);
+        assert_eq!(family.time_dimension.unwrap().version as i16, -2);
+        assert_eq!(family.time_display.unwrap().version as i16, -3);
+        assert_eq!(reader.position(), end);
+    }
+
+    #[test]
+    fn time_data_rejects_a_reference_to_time_extent() {
+        let mut previous = Vec::new();
+        object_entry(&mut previous, &TIME_EXTENT_CLASS_ID, 10);
+        let mut table = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&previous), &mut table).unwrap();
+        let before = table.clone();
+
+        let mut bytes = vec![2, 0, 0, 0];
+        object_entry(&mut bytes, &TIME_REFERENCE_CLASS_ID, 10);
+        let mut reader = Reader::new(&bytes);
+        let family = read_time_data_family_10_1(&mut reader, 256, &mut table).unwrap();
+        assert_eq!(
+            family.stop,
+            Some(TimeFamilyStop10_1::TimeDataSlot {
+                class_id: TIME_REFERENCE_CLASS_ID,
+                key: 10,
+            })
+        );
+        assert_eq!(reader.position(), 4);
+        assert_eq!(table, before);
+
+        let mut reader = Reader::new(&bytes);
+        let error = read_time_data_segment_10_1(&mut reader, 256, &mut table).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert_eq!(reader.position(), 0);
+        assert_eq!(table, before);
+    }
+
+    #[test]
     fn time_data_family_with_time_reference_and_extent_bodies() {
         // TimeData 槽 = TimeReference 新对象（时区槽空），TimeTable 槽 =
         // TimeExtent 新对象（两 Time 空 + 回引 + 尾字节）。
@@ -1289,6 +1461,7 @@ mod tests {
         for _ in 0..4 {
             put_string(&mut bytes, "");
         }
+        let extent_offset = bytes.len();
         bytes.extend_from_slice(&te_entry);
         bytes.extend_from_slice(&1u16.to_le_bytes());
         put_string(&mut bytes, "");
@@ -1324,6 +1497,23 @@ mod tests {
         }
         assert!(table.contains(10) && table.contains(11));
         assert_eq!(reader.position(), bytes.len());
+
+        let mut wrong = bytes[..extent_offset].to_vec();
+        object_entry(&mut wrong, &TIME_EXTENT_CLASS_ID, 10);
+        wrong.extend_from_slice(&bytes[extent_offset + te_entry.len()..]);
+        let mut reader = Reader::new(&wrong);
+        let mut table = RefTable10_1::new();
+        let family = read_time_data_family_10_1(&mut reader, 256, &mut table).unwrap();
+        assert!(matches!(
+            family.stop,
+            Some(TimeFamilyStop10_1::TimeTableSlot {
+                class_id: TIME_EXTENT_CLASS_ID,
+                key: 10,
+            })
+        ));
+        assert_eq!(reader.position(), extent_offset);
+        assert_eq!(table.registered_class(10), Some(TIME_REFERENCE_CLASS_ID));
+        assert_eq!(table.len(), 1);
     }
 
     #[test]

@@ -263,10 +263,13 @@ fn formosat2_reads_fourteen_arrays_then_polynomial_and_raster() {
     bytes.extend(1_i32.to_le_bytes());
     bytes.extend(19.25_f64.to_le_bytes());
     bytes.extend([0; 12 * 16]);
-    header(&mut bytes, DOUBLE_ARRAY, 115);
+    let array_reference = bytes.len();
+    header(&mut bytes, IDENTITY_XFORM_CLASS_ID, 115);
+    let polynomial_start = bytes.len();
     header(&mut bytes, POLYNOMIAL_XFORM_CLASS_ID, 116);
     bytes.extend(1_i32.to_le_bytes());
     bytes.extend([0; 16 + 12 + 16 + 12]); // 空空间参考、计数与选择子。
+    let polynomial_end = bytes.len();
     for value in [20.25_f64, 21.25, 22.25] {
         bytes.extend(value.to_le_bytes());
     }
@@ -303,7 +306,10 @@ fn formosat2_reads_fourteen_arrays_then_polynomial_and_raster() {
     assert_eq!(body.double_arrays[0].body, Some((1, vec![19.25])));
     assert!(matches!(
         body.double_arrays[13].entry,
-        ObjectEntry10_1::BackReference { key: 115, .. }
+        ObjectEntry10_1::BackReference {
+            class_id: DOUBLE_ARRAY,
+            key: 115
+        }
     ));
     assert!(matches!(
         body.polynomial.body.as_deref(),
@@ -317,6 +323,64 @@ fn formosat2_reads_fourteen_arrays_then_polynomial_and_raster() {
     ));
     assert_eq!(refs.len(), 4);
     assert_eq!(reader.position(), end);
+
+    let mut wrong = bytes.clone();
+    wrong[array_reference + 16..array_reference + 20].copy_from_slice(&70_u32.to_le_bytes());
+    let mut wrong_refs = RefTable10_1::new();
+    let mut existing = Vec::new();
+    header(&mut existing, RASTER_DATASET_NAME_CLASS_ID, 70);
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&existing),
+        &mut wrong_refs,
+    )
+    .unwrap();
+    let before = wrong_refs.clone();
+    let mut wrong_reader = Reader::new(&wrong);
+    assert_eq!(
+        read_geodata_xform_slot_10_1(&mut wrong_reader, 4096, &mut wrong_refs)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::InvalidData
+    );
+    assert_eq!(wrong_reader.position(), 0);
+    assert_eq!(wrong_refs, before);
+
+    let mut reference = Vec::new();
+    header(&mut reference, IDENTITY_XFORM_CLASS_ID, 116);
+    bytes.splice(polynomial_start..polynomial_end, reference);
+    for registered in [POLYNOMIAL_XFORM_CLASS_ID, IDENTITY_XFORM_CLASS_ID] {
+        let mut existing = Vec::new();
+        header(&mut existing, registered, 116);
+        let mut refs = RefTable10_1::new();
+        refs.register(70);
+        mxd2qgz::storage::object_refs::read_object_entry_10_1(
+            &mut Reader::new(&existing),
+            &mut refs,
+        )
+        .unwrap();
+        let before = refs.clone();
+        let mut reader = Reader::new(&bytes);
+        let result = read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs);
+        if registered == POLYNOMIAL_XFORM_CLASS_ID {
+            let GeodataXformBody10_1::Formosat2(body) = *result.unwrap().body.unwrap() else {
+                panic!("预期 Formosat2Xform");
+            };
+            assert_eq!(
+                body.polynomial.entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: POLYNOMIAL_XFORM_CLASS_ID,
+                    key: 116,
+                }
+            );
+            assert!(body.polynomial.body.is_none());
+            assert_eq!(body.shorts_36_34, [23, 24]);
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xf3]);
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, before);
+        }
+    }
 }
 
 #[test]
@@ -398,6 +462,52 @@ fn lsr_reads_short_version_and_point_before_doubles() {
 }
 
 #[test]
+fn lsr_point_reference_uses_registered_class() {
+    use mxd2qgz::objects::geodata_xform::LSR_XFORM_CLASS_ID;
+    use mxd2qgz::objects::geometry::{MULTIPOINT_CLASS_ID, POINT_CLASS_ID};
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    for (registered, claimed) in [
+        (POINT_CLASS_ID, MULTIPOINT_CLASS_ID),
+        (MULTIPOINT_CLASS_ID, POINT_CLASS_ID),
+    ] {
+        let mut previous = Vec::new();
+        header(&mut previous, registered, 94);
+        let mut refs = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+        let before = refs.clone();
+
+        let mut bytes = Vec::new();
+        header(&mut bytes, LSR_XFORM_CLASS_ID, 93);
+        bytes.extend(1_u16.to_le_bytes());
+        header(&mut bytes, claimed, 94);
+        bytes.extend([0; 88]);
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let result = read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs);
+        if registered == POINT_CLASS_ID {
+            let GeodataXformBody10_1::Lsr(body) = *result.unwrap().body.unwrap() else {
+                panic!("缺少 LSRXform");
+            };
+            assert_eq!(
+                body.point_entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: POINT_CLASS_ID,
+                    key: 94,
+                }
+            );
+            assert_eq!(reader.position(), end);
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, before);
+        }
+    }
+}
+
+#[test]
 fn geometric_reads_collection_and_inline_or_object_transform() {
     use mxd2qgz::objects::geodata_xform::{GEOMETRIC_XFORM_CLASS_ID, GeometricTransformation10_1};
     use mxd2qgz::objects::geometry::{GeometryBody10_1, MULTIPOINT_CLASS_ID};
@@ -467,6 +577,59 @@ fn geometric_reads_collection_and_inline_or_object_transform() {
 }
 
 #[test]
+fn geometric_transformation_reference_uses_registered_class() {
+    use mxd2qgz::objects::geodata_xform::{GEOMETRIC_XFORM_CLASS_ID, GeometricTransformation10_1};
+    use mxd2qgz::objects::geometry::POINT_CLASS_ID;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    for (registered, claimed) in [
+        (IDENTITY_XFORM_CLASS_ID, POINT_CLASS_ID),
+        (POINT_CLASS_ID, IDENTITY_XFORM_CLASS_ID),
+    ] {
+        let mut previous = Vec::new();
+        header(&mut previous, registered, 71);
+        let mut refs = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+        let before = refs.clone();
+
+        let mut bytes = Vec::new();
+        header(&mut bytes, GEOMETRIC_XFORM_CLASS_ID, 80);
+        bytes.extend(2_i32.to_le_bytes());
+        bytes.extend([0; 32]);
+        bytes.push(1);
+        header(&mut bytes, claimed, 71);
+        bytes.extend(6.75_f64.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let result = read_geodata_xform_slot_10_1(&mut reader, 128, &mut refs);
+        if registered == IDENTITY_XFORM_CLASS_ID {
+            let GeodataXformBody10_1::Geometric(body) = *result.unwrap().body.unwrap() else {
+                panic!("缺少 GeometricXform");
+            };
+            assert!(matches!(
+                body.transformation,
+                GeometricTransformation10_1::Object {
+                    entry: ObjectEntry10_1::BackReference {
+                        class_id: IDENTITY_XFORM_CLASS_ID,
+                        key: 71,
+                    },
+                    body: None,
+                    ..
+                }
+            ));
+            assert_eq!(body.double_ac, Some(6.75));
+            assert_eq!(reader.position(), end);
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, before);
+        }
+    }
+}
+
+#[test]
 fn geometric_reads_persisted_transformation_before_its_tail() {
     use mxd2qgz::objects::geo_transformation::HARN_TRANSFORMATION_CLASS_ID;
     use mxd2qgz::objects::geodata_xform::{GEOMETRIC_XFORM_CLASS_ID, GeometricTransformation10_1};
@@ -506,6 +669,57 @@ fn geometric_reads_persisted_transformation_before_its_tail() {
         assert_eq!(reader.position(), 0);
         assert!(refs.is_empty());
     }
+}
+
+#[test]
+fn spline_reads_multipatch_as_a_point_collection() {
+    use mxd2qgz::objects::geodata_xform::SPLINE_XFORM_CLASS_ID;
+    use mxd2qgz::objects::geometry::{GeometryBody10_1, MULTIPATCH_CLASS_ID};
+
+    let mut bytes = Vec::new();
+    header(&mut bytes, SPLINE_XFORM_CLASS_ID, 101);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend([0; 16]);
+    header(&mut bytes, MULTIPATCH_CLASS_ID, 102);
+    let mut record = 0x1f_u32.to_le_bytes().to_vec();
+    record.extend([0; 32]);
+    for value in [1_u32, 3, 0, 0x100] {
+        record.extend(value.to_le_bytes());
+    }
+    record.extend([0; 11 * 8]);
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend((record.len() as u32).to_le_bytes());
+    bytes.extend(record);
+    bytes.extend([0; 16]);
+    header(&mut bytes, MULTIPATCH_CLASS_ID, 102);
+    let end = bytes.len();
+    bytes.push(0xaa);
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let result = read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let GeodataXformBody10_1::Spline { points, .. } = *result.body.unwrap() else {
+        panic!("缺少 SplineXform");
+    };
+    assert!(matches!(
+        points[0].body.as_deref(),
+        Some(GeometryBody10_1::MultiPatch(_))
+    ));
+    assert!(matches!(
+        points[1].entry,
+        ObjectEntry10_1::BackReference {
+            class_id: MULTIPATCH_CLASS_ID,
+            key: 102,
+        }
+    ));
+    assert!(refs.contains(101) && refs.contains(102));
+    assert_eq!(reader.position(), end);
+
+    let mut reader = Reader::new(&bytes[..end - 1]);
+    let mut refs = RefTable10_1::new();
+    assert!(read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
 }
 
 #[test]
@@ -946,6 +1160,101 @@ fn projective_geometry_compatibility_layout_preserves_outer_fields() {
 }
 
 #[test]
+fn projective_xform_reads_geometry_collections_before_control_points() {
+    use mxd2qgz::objects::geodata_xform::PROJECTIVE_XFORM_CLASS_ID;
+    use mxd2qgz::objects::geometry::{
+        GEOMETRY_BAG_CLASS_ID, GeometryBody10_1, MULTIPATCH_CLASS_ID,
+    };
+
+    for class in [GEOMETRY_BAG_CLASS_ID, MULTIPATCH_CLASS_ID] {
+        let mut bytes = Vec::new();
+        header(&mut bytes, PROJECTIVE_XFORM_CLASS_ID, 80);
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+        header(&mut bytes, class, 81);
+        if class == GEOMETRY_BAG_CLASS_ID {
+            bytes.extend([0; 2 + 4 + 16 + 16 + 1]);
+        } else {
+            let mut record = 0x1f_u32.to_le_bytes().to_vec();
+            record.extend([0; 32]);
+            for value in [1_u32, 3, 0, 0x100] {
+                record.extend(value.to_le_bytes());
+            }
+            record.extend([0; 11 * 8]);
+            bytes.extend(2_u16.to_le_bytes());
+            bytes.extend((record.len() as u32).to_le_bytes());
+            bytes.extend(record);
+            bytes.extend([0; 16]);
+        }
+        bytes.extend([0; 8]);
+        let end = bytes.len();
+        bytes.push(0xaa);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let slot = read_geodata_xform_slot_10_1(&mut reader, 256, &mut refs).unwrap();
+        let GeodataXformBody10_1::Projective(body) = *slot.body.unwrap() else {
+            panic!("缺少 ProjectiveXform");
+        };
+        assert!(matches!(
+            (class, body.geometry.body.as_deref()),
+            (
+                GEOMETRY_BAG_CLASS_ID,
+                Some(GeometryBody10_1::GeometryBag(_))
+            ) | (MULTIPATCH_CLASS_ID, Some(GeometryBody10_1::MultiPatch(_)))
+        ));
+        assert_eq!(body.point_count, 0);
+        assert_eq!(reader.position(), end);
+        assert!(refs.contains(80) && refs.contains(81));
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_geodata_xform_slot_10_1(&mut reader, 256, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
+fn projective_geometry_reference_checks_the_registered_class() {
+    use mxd2qgz::objects::geodata_xform::PROJECTIVE_XFORM_CLASS_ID;
+    use mxd2qgz::objects::geometry::{MULTIPOINT_CLASS_ID, POINT_CLASS_ID};
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    for class_id in [MULTIPOINT_CLASS_ID, POINT_CLASS_ID] {
+        let mut previous = Vec::new();
+        header(&mut previous, class_id, 71);
+        let mut refs = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+        let before = refs.clone();
+        let mut bytes = Vec::new();
+        header(&mut bytes, PROJECTIVE_XFORM_CLASS_ID, 80);
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+        header(&mut bytes, MULTIPOINT_CLASS_ID, 71);
+        bytes.extend([0; 8]);
+        let mut reader = Reader::new(&bytes);
+        let result = read_geodata_xform_slot_10_1(&mut reader, 128, &mut refs);
+        if class_id == MULTIPOINT_CLASS_ID {
+            let GeodataXformBody10_1::Projective(body) = *result.unwrap().body.unwrap() else {
+                panic!("缺少 ProjectiveXform");
+            };
+            assert!(matches!(
+                body.geometry.entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: MULTIPOINT_CLASS_ID,
+                    key: 71,
+                }
+            ));
+            assert_eq!(reader.position(), bytes.len());
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, before);
+        }
+    }
+}
+
+#[test]
 fn projective_xform_reads_explicit_projection_references_in_both_positions() {
     use mxd2qgz::objects::geodata_xform::{
         PROJECTIVE_TRANSFORMATION_2D_CLASS_ID, PROJECTIVE_XFORM_CLASS_ID,
@@ -999,6 +1308,22 @@ fn projective_xform_reads_explicit_projection_references_in_both_positions() {
         assert_eq!(refs.contains(81), geometry_present);
 
         if !empty_transform {
+            let mut wrong_header = Vec::new();
+            header(&mut wrong_header, MULTIPOINT_CLASS_ID, 75);
+            let mut wrong_refs = RefTable10_1::new();
+            mxd2qgz::storage::object_refs::read_object_entry_10_1(
+                &mut Reader::new(&wrong_header),
+                &mut wrong_refs,
+            )
+            .unwrap();
+            let before = wrong_refs.clone();
+            let mut wrong_reader = Reader::new(&bytes);
+            assert!(
+                read_geodata_xform_slot_10_1(&mut wrong_reader, 4096, &mut wrong_refs).is_err()
+            );
+            assert_eq!(wrong_reader.position(), 0);
+            assert_eq!(wrong_refs, before);
+
             let mut reader = Reader::new(&bytes);
             let mut refs = RefTable10_1::new();
             let error = read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs).unwrap_err();
@@ -1065,4 +1390,36 @@ fn geometric_object_branch_reuses_other_module_xform_and_limits_nesting() {
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     assert_eq!(reader.position(), 0);
     assert!(refs.is_empty());
+}
+
+#[test]
+fn projective_preserves_negative_count_when_arrays_are_absent() {
+    use mxd2qgz::objects::geodata_xform::PROJECTIVE_XFORM_CLASS_ID;
+
+    for flag in [0_i32, 1] {
+        let mut bytes = Vec::new();
+        header(&mut bytes, PROJECTIVE_XFORM_CLASS_ID, 80);
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 32]);
+        bytes.extend((-1_i32).to_le_bytes());
+        bytes.extend(flag.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0xaa);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let result = read_geodata_xform_slot_10_1(&mut reader, 256, &mut refs);
+        if flag == 0 {
+            let GeodataXformBody10_1::Projective(body) = *result.unwrap().body.unwrap() else {
+                panic!("缺少 ProjectiveXform");
+            };
+            assert_eq!(body.point_count, -1);
+            assert!(body.point_arrays.is_none());
+            assert_eq!(reader.position(), end);
+            assert!(refs.contains(80));
+        } else {
+            assert!(result.is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
 }

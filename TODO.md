@@ -235,11 +235,43 @@
   - [x] 接入 ImageServerLayer 的 RasterColormapRenderer 完整体分派；体未闭合时回退到 Variant 槽头，见 [栅格渲染器取证](docs/mxd-10.1-raster-renderer.md)。
   - [x] 接入 RasterRGBRenderer 参考档 v9 完整体，读取三个无键直方图和四个带键数组，并由普通 RasterLayer 与 ImageServerLayer 共用，见 [栅格渲染器补查](docs/mxd-10.1-raster-renderer.md#rgb-的两个嵌套对象)。
   - [x] 接入 SimpleRasterRenderer v1/v2 对象体，见 [原生读写顺序](docs/mxd-10.1-raster-renderer.md#simplerasterrenderer)。
+  - [x] 按 10.1 Load 的有符号版本条件读取 SimpleRasterRenderer 专属 short。
   - [x] 接入 RasterDiscreteColorRenderer v1 对象体，读取颜色数组、字符串和独立梯度，见 [离散色原生取证](docs/mxd-10.1-raster-renderer.md#rasterdiscretecolorrenderer)。
+  - [x] 按 10.1 Load 的有符号上限读取 RasterDiscreteColorRenderer 版本。
   - [x] 接入 RasterUniqueValueRenderer v1–v4 已确认布局及 UniqueValues v1，见 [唯一值原生取证](docs/mxd-10.1-raster-renderer.md#rasteruniquevaluerenderer)。
+  - [x] 按 10.1 Load 的有符号下限和梯度槽条件读取 RasterUniqueValueRenderer。
+  - [x] 按旧式与现代 Load 的有符号循环门读取唯一值图例组计数。
+  - [x] 按旧式与现代 Load 的有符号循环门读取唯一值类别计数。
+  - [x] 按有符号循环门读取唯一值渲染器每类的 Variant 值计数。
+  - [x] 按有符号循环门读取旧版唯一值渲染器采样计数。
+  - [x] 解码 v1 唯一值分类键的半字交换并保留流内原值。
   - [x] 接入旧版 RasterUniqueValueRenderer 的 RasterUniqueValueColors v1 对象体，读取数值键、字符串键及颜色原值列表，见 [旧枚举取证](docs/mxd-10.1-raster-renderer.md#旧版唯一值颜色枚举)。
   - [x] 接入带保留区的 Variant 对象值（空对象、PropertySet 和同会话回引），覆盖栅格唯一值、值域与 MosaicRule，见 [AfCore 取证](docs/arcmap-10.1-variant-propertyset-slots.md#带保留区的-objectstream-对象值)。
   - [ ] 补齐栅格唯一值类别及统计集合内其他新对象类的 Variant 体分派。
+  - [x] 接入 ObjectStream Variant 中的 IdentityXform 对象体。
+  - [x] 接入 ObjectStream Variant 中的 PolynomialXform 对象体。
+  - [x] 接入 ObjectStream Variant 中的 CompositeXform 对象体及其子对象键。
+  - [x] 将 ObjectStream Variant 接入其余已确认的 IGeodataXform 类体分派。
+  - [x] 将 ObjectStream Variant 接入已确认的 IRasterRenderer 类体分派。
+  - [x] 验证唯一值渲染器跨 Variant 的引用表及深度边界。
+  - [x] 接入 ObjectStream Variant 中的 UniqueValues 对象体。
+  - [x] 验证 ObjectStream Variant 中 StatsHistogram 对象体的边界及截断回滚。
+  - [x] 按 10.1 Load 的有符号版本上限读取 StatsHistogram。
+  - [x] 按登记类校验 RasterInfo 的统计、直方图与色表槽回引。
+  - [x] 按原生 IUnknown 查键顺序保留 StretchFunction 直方图回引的登记类。
+  - [x] 接入 ObjectStream Variant 中的 RasterUniqueValueColors 对象体。
+  - [x] 复核 RasterUniqueValueColors 的 v1 版本门及 Variant 回滚。
+  - [x] 按登记类校验旧版唯一值颜色枚举槽的回引。
+  - [x] 按 10.1 的有符号颜色循环处理旧版唯一值颜色枚举的非正色值计数。
+  - [x] 按原生有符号循环门读取 UniqueValues 非正计数。
+  - [x] 保留 UniqueValues 读取路径中的原始版本值。
+  - [x] 按登记类校验渲染器 IUniqueValues 槽的回引。
+  - [x] 按登记类校验 RasterLayer 与 ImageServerLayer 共用的 IRasterRenderer 槽回引。
+  - [x] 按登记类校验栅格渲染器共用的 ILegendGroup 槽回引。
+  - [x] 按登记类校验栅格渲染器共用的 ILegendItem 槽回引。
+  - [x] 按 10.1 Load 的有符号版本条件读取 RasterColormapRenderer 尾字段。
+  - [x] 按原生用途区分 RasterColormapRenderer 的非正图例组数与负色值数。
+  - [x] 按登记类校验 RasterLayer v17 IStatsHistogram 列表回引。
   - [x] 接入 Time、TimeReference 和 TimeExtent 的 ObjectStream Variant 对象体分派。[取证](docs/arcmap-10.1-variant-propertyset-slots.md#时间对象)
   - [x] 将已确认的栅格函数和参数对象接入 ObjectStream Variant，覆盖相互嵌套的深度限制。[分派取证](docs/arcmap-10.1-variant-propertyset-slots.md#栅格函数与参数对象)
   - [x] 将九类 SystemCore 数字格式接入共享 ObjectStream Variant，保留对象原值和会话键。[持久化取证](docs/arcmap-10.1-variant-propertyset-slots.md#systemcore-数字格式对象)
@@ -251,16 +283,27 @@
   - [x] 接入 VarArray、VarStrArray 和 PropertySetArray 的 Variant 对象体，核对内层布局、回引和累计嵌套深度。[嵌套数组取证](docs/arcmap-10.1-variant-propertyset-slots.md#systemcore-嵌套数组)
   - [x] 接入 UID 和空 ValueArray 的 Variant 对象体，执行 10.1 原生指令核对 ValueArray 空体边界、版本门和非空保存失败。[原生取证](docs/arcmap-10.1-variant-propertyset-slots.md#valuearray-与-uid)
   - [x] 接入 RasterClassifyRenderer v1–v5 的已确认布局、分类断点及图例与数值格式槽，见 [分类原生取证](docs/mxd-10.1-raster-renderer.md#rasterclassifyrenderer)。
+  - [x] 按 10.1 Load 的有符号下限与字段条件读取 RasterClassifyRenderer。
+  - [x] 按登记类校验 RasterClassifyRenderer 的 ILegendClass 回引。
+  - [x] 按登记类校验 RasterClassifyRenderer 的 INumberFormat 回引。
+  - [x] 按有符号循环门读取 RasterClassifyRenderer 的图例组计数。
   - [x] 接入 RasterStretchRenderer v1–v9 已确认布局，读取定长旧体、无键 RasterIO 对象和结束标记前的采样数组，见 [拉伸原生取证](docs/mxd-10.1-raster-renderer.md#rasterstretchrenderer)。
+  - [x] 按 10.1 Load 的有符号下限与字段条件读取 RasterStretchRenderer。
+  - [x] 复用拉伸渲染器 tag 8 的 IColor 分派并验证非空 GrayColor 边界。
   - [x] 接入 SAIRenderer v1 的 short、两个 double 和共用渲染器体，见 [注册与持久化入口](docs/mxd-10.1-raster-renderer.md#sairenderer)。
+  - [x] 按 10.1 Load 的有符号上限读取 SAIRenderer 版本。
   - [x] 核对 10.1 类注册表其余 IRasterRenderer 候选的持久化实现。Raster3DRenderer 的普通新实例无法查询持久化接口，VectorFieldRenderer 不在原生导出工厂表中，见 [类工厂与接口取证](docs/mxd-10.1-raster-renderer.md#其余注册候选的持久化核对)。
   - [x] 接入 RasterRGBRenderer v1–v3 旧式对象体及共用体 v1，复用两个带键颜色槽；原生拒绝 v0，见 [旧版取证](docs/mxd-10.1-raster-renderer.md#rgb-v1v3-与共用体-v1)。
+  - [x] 接入共用体 tag 6 与 RGB tag 12 中其余已确认的无键 IColor 对象体。
   - [x] 接入 RasterRGBRenderer tag 18 的 PansharpeningFilter v1 体（两个 LoadRaster 空槽），见 [全色锐化取证](docs/mxd-10.1-raster-renderer.md#rgb-tag-18全色锐化)。
   - [x] 接入 RasterRGBRenderer tag 18 非空 LoadRaster 槽，读取普通及 FileGDB 栅格名称、波段名、变换和包络，并复用宿主键表。
   - [x] 保留 LoadRaster 的有符号波段计数，并确认非正值跳过名称循环后继续读取变换及包络。[原生读取顺序](docs/mxd-10.1-raster-renderer.md#rgb-tag-18全色锐化)
   - [x] 在 RasterRGBRenderer tag 18 的两处 LoadRaster 间验证缓存栅格和 NetCDF 名称的嵌套对象键回引。[共享键测试](docs/mxd-10.1-raster-renderer.md#rgb-tag-18全色锐化)
   - [ ] 补齐 RasterRGBRenderer tag 18 非空 LoadRaster 槽中未支持的 IName 类。[已核对的 FullName 来源](docs/mxd-10.1-raster-layer-tail.md#三个名称宿主的接口与-fullname-来源)
   - [x] 按登记对象的类分派 LoadRaster 名称回引。[原生接口取证](docs/mxd-10.1-raster-layer-tail.md#三个名称宿主的接口与-fullname-来源)
+  - [x] 按登记类校验栅格名称的 IWorkspaceName 回引。
+  - [x] 按登记类校验 LoadRaster 与 RasterLayer 共用包络槽的回引。
+  - [x] 按登记类校验栅格变换槽的回引。
   - [x] 接入 ImageServerLayer 非空 Fields 及 Field 的已确认对象体；默认值复用 AfCore Variant 读取器，见 [字段集合取证](docs/mxd-10.1-fields.md)。
   - [x] 接入 Field 的 RangeDomain 与 CodedValueDomain，读取标量的 Variant::Read(false) 值，见 [值域取证](docs/mxd-10.1-fields.md#idomain范围值域与编码值域)。
   - [x] 接入 AfCore Variant 的已证单维定宽和 BSTR 数组；PropertySet、Field 默认值、值域和 EditTemplate 共用数组读取器，见 [数组取证](docs/arcmap-10.1-variant-propertyset-slots.md#单维数组接入)。
@@ -316,6 +359,9 @@
   - [x] 逐项验证 10.1 Desktop 类型库声明的 56 个 IRasterFunction coclass 均可进入读取分派。[类型库与分派核对](docs/mxd-10.1-image-server-rules.md#irasterfunction-类型库覆盖)
   - [ ] 补齐 RenderingRule 剩余的非空 IRasterFunctionArguments 对象体。
   - [x] 核对 10.1 Desktop 类型库公开的 46 个 IRasterFunctionArguments 类均已接入分派。[类型库覆盖](docs/mxd-10.1-image-server-rules.md#irasterfunctionarguments-类型库覆盖)
+  - [x] 按登记类校验 RenderingRule 的函数和参数接口回引。
+  - [x] 按登记类校验 FunctionRasterDatasetName 的 IRasterFunction 回引。
+  - [x] 按 FunctionRasterDB 的有符号版本门读取 FunctionRasterDatasetName。
   - [x] 复核 RenderingRule 的 10.1 登记候选，排除 RasterFunctionHelper 与 FunctionRasterDataset 两个宿主接口不匹配的类。[登记候选复核](docs/mxd-10.1-image-server-rules.md#renderingrule-登记候选复核)
   - [x] 复查 Desktop 解包 DLL 的两种 RenderingRule 接口 IID 直接指令引用，核对栅格项与已渲染栅格函数及参数的 QI。[跨模块取证](docs/mxd-10.1-image-server-rules.md#renderingrule-接口的跨模块指令复查)
   - [x] 按 10.1 的有符号 short 比较读取渲染、镶嵌规则与栅格函数的版本门，保留版本原始位模式。[指令与旧布局验证](docs/mxd-10.1-image-server-rules.md#规则与函数的有符号版本门)
@@ -325,6 +371,7 @@
   - [x] 接入共用 IUnknown 输入槽中的已确认 IRasterFunction 对象体。[输入对象取证](docs/mxd-10.1-image-server-rules.md#iunknown-槽中的栅格函数对象)
   - [x] 合并栅格压缩输入中的函数和参数继续沿用宿主的递归预算。[压缩对象边界](docs/mxd-10.1-image-server-rules.md#rasters-和-footprints-的压缩参数对象)
   - [x] 接入栅格模板中的 RasterInfos 和独立 RasterInfo，登记成员及其嵌套几何键。[集合读写取证](docs/mxd-10.1-image-server-rules.md#rasterinfos-与模板中的-rasterinfo)
+  - [x] 按登记类校验 RasterInfo 与 MosaicFunction 共用的 IPnt 槽回引。
   - [x] 接入参数属性集和 ArgumentArray 中的 RasterInfos、RasterInfo 新对象，压缩子流沿用深度限额并独立登记键。[对象槽取证](docs/mxd-10.1-image-server-rules.md#参数属性集与-argumentarray)
   - [x] 解码 MergeRastersFunctionArguments 的 Rasters 和 Footprints 压缩槽内已有对象体。[延迟装载取证](docs/mxd-10.1-image-server-rules.md#rasters-和-footprints-的压缩参数对象)
   - [x] 接入 RasterFunctionCollection 的子函数列表和 RasterItemFunction 的 RasterInfo 槽，支持 RasterFunctionTemplate、RasterInfoFunction 和 RasterItemFunction 的参数类。[取证](docs/mxd-10.1-image-server-rules.md#函数集合栅格项与三个参数体)
@@ -339,16 +386,28 @@
   - [x] 接入 CoordinateXform v1 的对象体边界及空或回引操作集槽，见 [RasterDB 续查](docs/mxd-10.1-geodata-xform.md#其他五种-rasterdb-变换)。
   - [x] 核对 CoordinateXform 的 10.1 内置 IGeoTransformationOperationSet 实现及其空槽写入规则，见 [操作集取证](docs/mxd-10.1-geodata-xform.md#coordinatexform-操作集)。
   - [x] 接入 GeometricXform 的几何集合及内联变换、LSRXform 的 Point 槽及数值、PictometryXform 的写侧字符串布局，见 [对象体取证](docs/mxd-10.1-geodata-xform.md#geometriclsr-与-pictometry)。
+  - [x] 按登记类校验 LSRXform 与 FrameXform 的 IPoint 槽回引。
   - [x] 接入 GeometricXform 对象分支中 Geometry.dll 可独立持久化的 ITransformation 实现，见 [几何变换类取证](docs/mxd-terra-host-geo.md#geometry-类型库与派生变换)。
   - [x] 核对 10.1 内置模块中已定位的 ITransformation 实现并补齐 GeometricXform 已确认类体的对象分派，见[跨模块取证](docs/mxd-10.1-geodata-xform.md#geometricxform-的跨模块-itransformation)。
+  - [x] 按登记类校验 GeometricXform 的 ITransformation 槽回引。
   - [x] 接入 Map 坐标变换列表中的 11 个共同文本体及 CompositeGeoTransformation，见 [派生变换取证](docs/mxd-terra-host-geo.md#geometry-类型库与派生变换)。
   - [x] 接入 SplineXform v1 的空间参考和两个点集合，见 [GdalRasterDB 取证](docs/mxd-10.1-geodata-xform.md#splinexform)。
   - [x] 接入 ProjectiveXform v1 的尾部控制点数组，保留早期读取器支持的非空几何集合体，见[取证](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)。
   - [x] 更正 ProjectiveXform 的 Save 槽身份并接入 Save、Load 两种布局里可识别的投影变换回引。[取证](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)
   - [ ] 闭合 ProjectiveXform 含空第三槽的旧档边界。[读写差异](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)
+  - [x] 验证 ProjectiveXform 显式投影变换回引的登记类及回滚。
+  - [x] 校验 ProjectiveXform 几何集合回引的登记类。[回引取证](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)
+  - [x] 接入地理变换 IGeometryCollection 槽的 GeometryBag。[接口取证](docs/mxd-10.1-geodata-xform.md#地理变换的-geometrybag-槽)
+  - [x] 接入地理变换 IGeometryCollection 槽的 MultiPatch。[接口取证](docs/mxd-10.1-geodata-xform.md#地理变换的-geometrybag-槽)
+  - [x] 接入 SplineXform 的 MultiPatch 点集合。[接口取证](docs/mxd-10.1-geodata-xform.md#splinexform-的-multipatch-点集合)
+  - [x] 保留 ProjectiveXform 无点数组时的有符号计数。
+  - [x] 验证有界 RasterLayer 空第三槽后的负控制点计数与后继包络。
+  - [x] 验证 RasterLayer v14 空第三槽布局继续读取非空颜色索引。
   - [x] 验证有界 RasterLayer 中 ProjectiveXform 空第三槽后的非空控制点数组及截断回滚。[控制点与后继对象](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)
   - [x] 接入有界 RasterLayer 中 ProjectiveXform 的空第三槽，按完整尾段与声明边界判定。[边界取证](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)
   - [x] 接入 FrameXform v1–v7、Formosat2Xform v1、SPOT5Xform v1/v2 的数组槽与栅格记录，见 [传感器变换取证](docs/mxd-10.1-geodata-xform.md#frameformosat2-与-spot5)。
+  - [x] 按登记类校验 Formosat2Xform 的 IPolynomialXform 槽回引。
+  - [x] 按登记类校验栅格渲染及传感器变换共用的 IDoubleArray 槽回引。
   - [x] 接入 CSMXform v1/v2 的版本、标志和两段窄字符状态原值，见 [Mensuration 取证](docs/mxd-10.1-geodata-xform.md#csmxform)。
   - [ ] 闭合 VariantStream 对象分支的引用表（10.1 标准包装与 VariantStreamIO 已静态对位；仍缺真实宿主键序及其他包装路径的佐证，见 [取证](docs/mxd-10.1-variant-image-server-layer.md#两种对象头与引用表)）。
   - [x] 实现显式 10.1 ObjectStream 上下文的 Variant 对象头读取：区分空标记、新对象和会话键回引，见 [AfCore/SystemCore 续查](docs/mxd-luna-followup-stream-20261118.md)。
@@ -367,11 +426,23 @@
   - [x] 接入 StandaloneTable 后续版本的 DisplayExpressionProperties、UID 和标注集合槽。[独立表槽位取证](docs/mxd-terra-round9-table.md#关系名称序列颜色和后续对象)
   - [x] 接入 StandaloneTable v14 的已支持 LayerLib 扩展类体及嵌套键。[独立表槽位取证](docs/mxd-terra-round9-table.md#关系名称序列颜色和后续对象)
   - [x] 修正 StandaloneTable 时间范围子槽未闭合时的停止位置与键回滚。[时间槽取证](docs/mxd-terra-round9-table.md#独立表中的-timeextent-停止点)
+  - [x] 按登记类校验共享 TimeTableDefinition 的 ITimeExtent 槽回引。
+  - [x] 按登记类校验 TimeExtent 的起止时间与时间参考回引。
+  - [x] 按登记类校验 TimeReference 的 ITimeZoneInfo 回引。
+  - [x] 按登记类校验 TimeData 的 ITimeReference 回引。
+  - [x] 按 LayerLib 有符号版本门读取 TimeData 四段。
+  - [x] 按 SystemCore 有符号版本门读取 Time、TimeReference、TimeExtent 和 TimeZoneInfo。
   - [x] 按 10.1 有符号版本门读取 StandaloneTable 公共前缀。[独立表版本取证](docs/mxd-terra-round9-table.md#standalonetable-版本门)
   - [x] 按已登记对象的类校验 StandaloneTable 字段表回引。[字段槽取证](docs/mxd-terra-round9-table.md#字段表回引)
   - [x] 按 10.1 有符号计数读取独立表字段、关系名和压缩序列。[计数取证](docs/mxd-terra-round9-table.md#独立表的有符号计数)
   - [x] 对独立表 PreJoin 表达式应用 LayerLib 的正计数循环门。[委派取证](docs/mxd-terra-round9-table.md#独立表的有符号计数)
   - [x] 按长度保留独立表 v14 的未知扩展并继续读取后续条目。[扩展取证](docs/mxd-terra-round9-table.md#独立表的未知扩展)
+  - [x] 验证独立表 v14 未知扩展的累计长度及溢出回滚。
+  - [x] 验证独立表 v14 已知扩展遇未知 ITimeWindow 时的条目回滚。
+  - [x] 按登记类校验共享时间轨道扩展的 ITimeWindow 回引。
+  - [x] 核对时间轨道扩展和 TimeWindow 的版本门及失败回滚。
+  - [x] 接入共享 ObjectStream Variant 中的 TimeWindow 对象体。
+  - [x] 接入共享 ObjectStream Variant 中的 TimeLayerTrackExtension 对象体。
   - [x] 按 LayerLib 的有符号计数门读取独立表 v14 扩展列表。[扩展计数取证](docs/mxd-terra-round9-table.md#独立表的未知扩展)
   - [x] 校验独立表三个尾部接口槽的回引类。[尾槽取证](docs/mxd-terra-round9-table.md#独立表尾槽回引)
   - [x] 按已登记对象的类校验独立表颜色槽回引。[颜色槽取证](docs/mxd-terra-round9-table.md#独立表颜色槽回引)
@@ -532,6 +603,8 @@
       - [x] 接入 GroupLayer 完整体尾段及普通关联图层入口（由子对象完整性决定是否提交；SDK brazil.mxd 首个 v11 体完整对位）。
       - [x] 接入普通关联 ILayer 与 Map 普通图层条目的 RasterLayer v0–11、v13–17，保留后继对象边界。
       - [ ] 支持无外层长度的普通 RasterLayer v12 对象体；原生依赖数据集打开结果，有界体已覆盖两种形态。
+      - [x] 排查普通 RasterLayer v12 空名称列表的原生失败边界。[取证](docs/mxd-10.1-raster-layer-tail.md#v12-空名称列表的原生边界)
+      - [x] 核对普通 RasterLayer v12 的直接宿主边界传播，并验证无界 WCS 回滚。[宿主取证](docs/mxd-10.1-raster-layer-tail.md#v12-直接宿主的边界传播)
       - [x] 追踪 RasterLayer v12 数据集指针的赋值，并执行 10.1 原始指令测定两种尾段消费长度。[原生读取实验](docs/mxd-10.1-raster-layer-tail.md#v12-尾段的原生读取实验)
       - [x] 将旧 Map 双列表的 ExtraSafe 条目边界传给 RasterLayer v12 和嵌套它的 WCSLayer。[原生分派及回引验证](docs/mxd-10.1-raster-layer-tail.md#旧-map-的-extrasafe-图层)
       - [ ] 补齐两类 3D 容器的关联 ILayer 槽中其余未支持的类体；已接入类的共用子槽缺口见各自条目。
@@ -787,6 +860,7 @@
       - [x] 运行 10.1 Point、Multipoint、Polyline 和 Polygon 的 v0/v1 Load，核对记录与体结束位置。[原生取证](docs/arcmap-10.1-geometry.md#四类几何的-v0v1-和-s_false)
       - [x] 运行四类几何版本字段的 S_FALSE 分支，确认 ObjectStream 透传短读、SetEmpty 和原生返回值。[原生取证](docs/arcmap-10.1-geometry.md#四类几何的-v0v1-和-s_false)
       - [x] 核对 FeatureLayer 后继段 0x1c–0x1f 的原生读取，修正逐版本槽门与对象结束位置。[原生取证](docs/arcmap-10.1-featurelayer-tail.md#旧版时间字段与热链接属性)
+      - [x] 按登记类校验 FeatureLayer 旧版时间参考与范围槽回引。
       - [x] 接入 0x1f 与 0x21 起共用的热链接属性体及其表达式引擎对象槽。[原生取证](docs/arcmap-10.1-featurelayer-tail.md#旧版时间字段与热链接属性)
       - [x] SDK Java 旧档的 13 个 FeatureLayer 顺序完整消费 TimeData 四段（宿主版本 34，四段版本均为 1），见 [旧档复核](docs/mxd-luna-deep-timedata-20261118.md)。嵌套 TimeReference 和 TimeExtent 均为空槽。
       - [ ] 取得 PropertySet 版本 0 分支的真实旧档字节；静态和合成测试已覆盖该读取布局。
@@ -847,12 +921,19 @@
 - [x] 接入有界 RasterLayer v8–v11 的渲染器后尾段，含可缺省的 RasterIO、v10 专用 short 和 v11 的 double 对，见 [旧版尾段](docs/mxd-10.1-raster-layer-tail.md#v8v11-尾段)。
 - [x] 接入有界 RasterLayer v12 可省略的地理数据变换和包络槽，见 [原生分支与边界](docs/mxd-10.1-raster-layer-tail.md#v12-变换与包络)。
 - [x] 接入有界 RasterLayer v0–v7 的渲染器后尾段版本门及旧式扩展体边界，见 [旧版尾段](docs/mxd-10.1-raster-layer-tail.md#v0v7-尾段)。
+- [x] 按登记类校验 RasterLayer v6 起的关系名称列表回引。
+- [x] 接入 RasterLayer v6 起可选 IName 槽的 TableName 对象体。
+- [x] 接入 RasterLayer v6 起可选 IName 槽的 FgdbTableName 对象体。
+- [x] 将 RasterLayer 可选关联 IName 槽接入已有对象体证据的共用表名分派。
 - [x] 接入 RasterLayer v14 起的颜色索引连续区段，见 [索引编码](docs/mxd-10.1-raster-layer-tail.md#v14-颜色索引)。
 - [x] 读取 RasterLayer v8 起的非空 ExtraSafe 扩展列表边界并保留未知对象体，见 [扩展列表边界](docs/mxd-10.1-raster-layer-tail.md#v8-起的-extrasafe-扩展列表)。
 - [ ] 解析 RasterLayer v3–v7 旧式扩展的对象体及其嵌套对象键。
   - [x] 按旧式扩展的 24 字节固定头和累计对象体检查列表读取限额。[扩展边界](docs/mxd-10.1-raster-layer-tail.md#v0v7-尾段)
   - [x] 将同一长度检查接入共用 LayerLib 扩展列表与 StandaloneTable 逐条入口。[共用扩展边界](docs/mxd-10.1-raster-layer-tail.md#v0v7-尾段)
 - [ ] 解析 RasterLayer v8 起的 ExtraSafe 扩展对象体及其嵌套对象键。
+- [x] 核对两代 RasterLayer 扩展列表对非正计数的原生循环门。
+- [x] 按已登记实例的类保留 RasterLayer ExtraSafe 扩展回引。
+- [x] 拒绝 RasterLayer v14 颜色索引的负展开数量。
   - [x] 核对 XmlPropertySet 的持久化接口，排除其作为已知 PropertySet 布局接入。[接口证据](docs/mxd-10.1-raster-layer-tail.md#xmlpropertyset-扩展候选)
   - [x] 核对 CIMMapLayerProperties 和 CIM3DLayerProperties 的二进制持久化接口。[候选取证](docs/mxd-10.1-raster-layer-tail.md#cimmaplayerproperties-与-cim3dlayerproperties-候选)
 - [x] 接入两代 RasterLayer 扩展包装中的独立 PropertySet 及内部对象键。[原生取证](docs/mxd-10.1-raster-layer-tail.md#独立-propertyset-扩展与普通图层入口)
@@ -887,6 +968,8 @@
 - [x] 接入 RasterLayer v16 起 IPixelFilter 槽中的 PansharpeningFilter，见 [接口与对象体](docs/mxd-10.1-raster-layer-tail.md#v16-像素过滤器)。
 - [x] 按 10.1 esriDataSourcesRaster 类型库核对其余 IPixelFilter 候选的持久化入口，见 [候选类虚表取证](docs/mxd-10.1-raster-layer-tail.md#v16-像素过滤器)。
 - [x] 接入 RasterLayer v16 起 IPixelFilter 槽中的 LutFilter 和 HistogramSpecification，见 [对象体取证](docs/mxd-10.1-raster-layer-tail.md#v16-像素过滤器)。
+- [x] 按登记类校验 RasterLayer v16 起的 IPixelFilter 槽回引。
+- [x] 按 RasterDB 的有符号版本门读取 LutFilter。
 - [x] 闭合参考工程两个 RasterLayer v17 的渲染器后尾段：到达各自 ExtraSafe 边界，复用 LayerLib 时间段与 IStatsHistogram 读取器，见 [栅格图层尾段取证](docs/mxd-10.1-raster-layer-tail.md)。
 
 

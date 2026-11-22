@@ -14,7 +14,7 @@ use crate::objects::property_set::{
     PropertyValueObjectStream10_1, read_padded_variant_object_stream_10_1,
     read_padded_variant_object_stream_nested_10_1,
 };
-use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1};
+use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
@@ -261,6 +261,35 @@ pub(super) fn read_body(
     refs.with_nested_raster_info(|refs| read_info(r, max, refs, depth))
 }
 
+fn read_info_member<'a, T>(
+    r: &mut Reader<'a>,
+    refs: &mut RefTable10_1,
+    expected: [u8; 16],
+    label: &str,
+    read_body: impl FnOnce(&mut Reader<'a>, &mut RefTable10_1) -> io::Result<T>,
+) -> io::Result<RuleSlot10_1<T>> {
+    let mut entry = read_object_entry_10_1(r, refs)?;
+    let body = match &mut entry {
+        ObjectEntry10_1::NewObject { class_id, .. } => {
+            if *class_id != expected {
+                return Err(unsupported_class(label, class_id));
+            }
+            Some(Box::new(read_body(r, refs)?))
+        }
+        ObjectEntry10_1::BackReference { class_id, key } => {
+            if let Some(registered) = refs.registered_class(*key) {
+                if registered != expected {
+                    return Err(unsupported_class(label, &registered));
+                }
+                *class_id = registered;
+            }
+            None
+        }
+        ObjectEntry10_1::Null => None,
+    };
+    Ok(RuleSlot10_1 { entry, body })
+}
+
 fn read_info(
     r: &mut Reader<'_>,
     max: usize,
@@ -294,20 +323,18 @@ fn read_info(
     let (statistics, histograms) = if body_version >= 4 {
         let statistics = (0..read_count(r, max, 16)?)
             .map(|_| {
-                slot(r, refs, |r, refs, id, _| {
-                    if id != RASTER_STATISTICS {
-                        return Err(unsupported_class("IRasterStatistics", &id));
-                    }
-                    read_statistics(r, max, refs, 0)
-                })
+                read_info_member(
+                    r,
+                    refs,
+                    RASTER_STATISTICS,
+                    "IRasterStatistics",
+                    |r, refs| read_statistics(r, max, refs, 0),
+                )
             })
             .collect::<io::Result<Vec<_>>>()?;
         let histograms = (0..read_count(r, max, 16)?)
             .map(|_| {
-                slot(r, refs, |r, refs, id, _| {
-                    if id != RASTER_HISTOGRAM {
-                        return Err(unsupported_class("IRasterHistogram", &id));
-                    }
+                read_info_member(r, refs, RASTER_HISTOGRAM, "IRasterHistogram", |r, refs| {
                     read_histogram(r, max, refs, 0)
                 })
             })
@@ -318,12 +345,13 @@ fn read_info(
     };
     let colormap = (body_version >= 5)
         .then(|| {
-            slot(r, refs, |r, refs, id, _| {
-                if id != RASTER_COLORMAP {
-                    return Err(unsupported_class("RasterInfo IRasterColormap", &id));
-                }
-                read_colormap(r, max, refs, 0)
-            })
+            read_info_member(
+                r,
+                refs,
+                RASTER_COLORMAP,
+                "RasterInfo IRasterColormap",
+                |r, refs| read_colormap(r, max, refs, 0),
+            )
         })
         .transpose()?;
     let v6_entry = (body_version >= 6)
@@ -447,10 +475,30 @@ pub(super) fn read_pnt_slot(
     r: &mut Reader<'_>,
     refs: &mut RefTable10_1,
 ) -> io::Result<ObjectEntry10_1> {
-    slot(r, refs, |_, _, id, _| {
-        Err::<(), _>(unsupported_class("IPnt", &id))
-    })
-    .map(|result| result.entry)
+    const PNT_CLASS_ID: [u8; 16] = [
+        0xe4, 0x87, 0x40, 0x06, 0xb9, 0x09, 0x92, 0x48, 0xa8, 0x93, 0xfc, 0xa8, 0x9b, 0xb1, 0x71,
+        0xd1,
+    ];
+    const DBL_PNT_CLASS_ID: [u8; 16] = [
+        0x25, 0x27, 0x1a, 0x1f, 0x9d, 0x6b, 0xa5, 0x44, 0xb7, 0x5e, 0x9e, 0x4c, 0xd9, 0xb9, 0xf9,
+        0x0a,
+    ];
+    let mut entry = read_object_entry_10_1(r, refs)?;
+    match &mut entry {
+        ObjectEntry10_1::NewObject { class_id, .. } => {
+            return Err(unsupported_class("IPnt", class_id));
+        }
+        ObjectEntry10_1::BackReference { class_id, key } => {
+            if let Some(registered) = refs.registered_class(*key) {
+                if !matches!(registered, PNT_CLASS_ID | DBL_PNT_CLASS_ID) {
+                    return Err(unsupported_class("IPnt", &registered));
+                }
+                *class_id = registered;
+            }
+        }
+        ObjectEntry10_1::Null => {}
+    }
+    Ok(entry)
 }
 
 fn read_count(r: &mut Reader<'_>, max: usize, min_bytes: usize) -> io::Result<usize> {

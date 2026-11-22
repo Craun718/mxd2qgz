@@ -8,6 +8,146 @@ use mxd2qgz::objects::display_color::{ColorSlot10_1, RGB_COLOR_CLASS_ID};
 use mxd2qgz::storage::object_refs::RefTable10_1;
 use mxd2qgz::stream::reader::Reader;
 
+#[test]
+fn renderer_reference_uses_registered_class() {
+    use mxd2qgz::storage::object_refs::{ObjectEntry10_1, read_object_entry_10_1};
+
+    for registered in [RASTER_RGB_RENDERER_CLASS_ID, RGB_COLOR_CLASS_ID] {
+        let mut previous = registered.to_vec();
+        previous.extend(71_u32.to_le_bytes());
+        let mut refs = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+        let before = refs.clone();
+        let mut bytes = RGB_COLOR_CLASS_ID.to_vec();
+        bytes.extend(71_u32.to_le_bytes());
+        bytes.push(0xaa);
+        let mut reader = Reader::new(&bytes);
+        let result = read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs);
+        if registered == RASTER_RGB_RENDERER_CLASS_ID {
+            let slot = result.unwrap();
+            assert!(slot.body.is_none());
+            assert_eq!(
+                slot.entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: registered,
+                    key: 71
+                }
+            );
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xaa]);
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(reader.position(), 0);
+        }
+        assert_eq!(refs, before);
+    }
+}
+
+#[test]
+fn raster_colormap_legend_group_reference_checks_registered_class() {
+    use mxd2qgz::layers::feature_layer_tail::{LEGEND_GROUP_CLASS_ID, LegendGroupSlot10_1};
+    use mxd2qgz::layers::raster_renderer::RASTER_COLORMAP_RENDERER_CLASS_ID;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    for registered in [LEGEND_GROUP_CLASS_ID, RGB_COLOR_CLASS_ID] {
+        let mut previous = registered.to_vec();
+        previous.extend(72_u32.to_le_bytes());
+        let mut refs = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+        let before = refs.clone();
+        let mut bytes = RASTER_COLORMAP_RENDERER_CLASS_ID.to_vec();
+        bytes.extend(71_u32.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes()); // 色表版本。
+        bytes.extend(1_i32.to_le_bytes()); // 一个图例组。
+        bytes.extend(RASTER_COLORMAP_RENDERER_CLASS_ID);
+        bytes.extend(72_u32.to_le_bytes());
+        bytes.extend(0_i32.to_le_bytes()); // 无色表项。
+        bytes.extend(1_i32.to_le_bytes()); // 共用体版本。
+        bytes.extend([0; 16]);
+        let mut reader = Reader::new(&bytes);
+        let result = read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs);
+        if registered == LEGEND_GROUP_CLASS_ID {
+            assert!(matches!(
+                result.unwrap().body,
+                Some(RasterRendererPrefix10_1::Colormap { legend_groups, tail: Some(_), .. })
+                    if legend_groups == [LegendGroupSlot10_1::BackReference {
+                        class_id: LEGEND_GROUP_CLASS_ID, key: 72,
+                    }]
+            ));
+            assert_eq!(reader.position(), bytes.len());
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, before);
+        }
+    }
+}
+
+#[test]
+fn raster_colormap_reads_native_version_thresholds() {
+    use mxd2qgz::layers::raster_renderer::RASTER_COLORMAP_RENDERER_CLASS_ID;
+
+    for (version, values) in [
+        (i32::MIN, &[][..]),
+        (0, &[][..]),
+        (1, &[][..]),
+        (2, &[10_i32][..]),
+        (3, &[10, 11, 12][..]),
+        (i32::MAX, &[10, 11, 12][..]),
+    ] {
+        let mut bytes = RASTER_COLORMAP_RENDERER_CLASS_ID.to_vec();
+        bytes.extend(71_u32.to_le_bytes());
+        bytes.extend(version.to_le_bytes());
+        bytes.extend([0; 8]); // 空图例组及色表。
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 16]); // 共用体。
+        bytes.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let slot = read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(matches!(
+            slot.body,
+            Some(RasterRendererPrefix10_1::Colormap { version: actual, tail: Some(tail), .. })
+                if actual == version && tail.colormap_values == values
+        ));
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xaa]);
+        assert!(refs.contains(71));
+    }
+}
+
+#[test]
+fn raster_colormap_distinguishes_legend_and_palette_counts() {
+    use mxd2qgz::layers::raster_renderer::RASTER_COLORMAP_RENDERER_CLASS_ID;
+
+    for negative in [-1_i32, i32::MIN] {
+        let mut bytes = RASTER_COLORMAP_RENDERER_CLASS_ID.to_vec();
+        bytes.extend(71_u32.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(negative.to_le_bytes()); // 图例组数。
+        bytes.extend(0_i32.to_le_bytes()); // 色值数。
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let slot = read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(slot.body.unwrap().is_complete());
+        assert_eq!(reader.position(), bytes.len());
+
+        bytes[28..32].copy_from_slice(&negative.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        assert_eq!(
+            read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+}
+
 fn rgb(version: i32) -> (Vec<u8>, usize, usize) {
     let mut bytes = RASTER_RGB_RENDERER_CLASS_ID.to_vec();
     bytes.extend(71_u32.to_le_bytes());
@@ -145,6 +285,29 @@ fn finish_tagged_rgb_filter(bytes: &mut Vec<u8>) {
     bytes.extend([0xff; 8]);
     bytes.extend(1_i32.to_le_bytes());
     bytes.extend([0; 16]); // 共用体 v1。
+}
+
+#[test]
+fn tagged_rgb_accepts_hsv_color_without_an_object_key() {
+    use mxd2qgz::objects::display_color::HSV_COLOR_CLASS_ID;
+
+    let mut bytes = tagged_rgb_filter_prefix();
+    let color_offset = bytes.len() - 4 - 24 - 16;
+    let mut color = HSV_COLOR_CLASS_ID.to_vec();
+    color.extend(1_u16.to_le_bytes());
+    color.extend(1_u16.to_le_bytes());
+    color.extend([1, 1, 2, 3, 4, 0x11, 0xee]);
+    bytes.splice(color_offset..color_offset + 16, color);
+    bytes.extend([0; 32]); // 两个空栅格名称。
+    finish_tagged_rgb_filter(&mut bytes);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let slot = read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
+    assert!(slot.body.unwrap().is_complete());
+    assert_eq!(reader.position(), bytes.len());
+    assert_eq!(refs.len(), 1);
+    assert!(refs.contains(71));
 }
 
 #[test]
@@ -290,8 +453,10 @@ fn tagged_rgb_filter_reads_raster_names_and_references_with_the_original_stream(
         if second_band_count > 0 {
             string(&mut bytes, "全色");
         }
-        entry(&mut bytes, IDENTITY_XFORM_CLASS_ID, 73);
-        entry(&mut bytes, ENVELOPE_CLASS_ID, 74);
+        let transform_reference = bytes.len();
+        entry(&mut bytes, [0x7d; 16], 73);
+        let envelope_reference = bytes.len();
+        entry(&mut bytes, [0x7d; 16], 74);
         finish_tagged_rgb_filter(&mut bytes);
         let end = bytes.len();
         bytes.push(0x6f);
@@ -357,11 +522,17 @@ fn tagged_rgb_filter_reads_raster_names_and_references_with_the_original_stream(
         }
         assert!(matches!(
             second.transform.entry,
-            ObjectEntry10_1::BackReference { key: 73, .. }
+            ObjectEntry10_1::BackReference {
+                class_id: IDENTITY_XFORM_CLASS_ID,
+                key: 73
+            }
         ));
         assert!(matches!(
             second.extent.entry,
-            ObjectEntry10_1::BackReference { key: 74, .. }
+            ObjectEntry10_1::BackReference {
+                class_id: ENVELOPE_CLASS_ID,
+                key: 74
+            }
         ));
         assert_eq!(tail.tag19, Some(63));
         assert_eq!(refs.len(), 4);
@@ -382,6 +553,16 @@ fn tagged_rgb_filter_reads_raster_names_and_references_with_the_original_stream(
         wrong_class[reference..reference + 16].copy_from_slice(&class_id);
         wrong_class[reference + 16..reference + 20].copy_from_slice(&73_u32.to_le_bytes());
         assert_uncommitted(&wrong_class);
+        let mut wrong_envelope = bytes.clone();
+        wrong_envelope[envelope_reference..envelope_reference + 16]
+            .copy_from_slice(&ENVELOPE_CLASS_ID);
+        wrong_envelope[envelope_reference + 16..envelope_reference + 20]
+            .copy_from_slice(&73_u32.to_le_bytes());
+        assert_uncommitted(&wrong_envelope);
+        let mut wrong_transform = bytes.clone();
+        wrong_transform[transform_reference + 16..transform_reference + 20]
+            .copy_from_slice(&74_u32.to_le_bytes());
+        assert_uncommitted(&wrong_transform);
         for cut in first_raster..end {
             assert_uncommitted(&bytes[..cut]);
         }
@@ -496,14 +677,14 @@ fn tagged_rgb_filter_reuses_cache_and_netcdf_name_children_across_slots() {
 }
 
 #[test]
-fn simple_raster_renderer_v1_and_v2_stop_after_their_shared_body() {
+fn simple_raster_renderer_uses_signed_short_field_gate() {
     use mxd2qgz::layers::raster_renderer::SIMPLE_RASTER_RENDERER_CLASS_ID;
 
-    for version in [1_i32, 2] {
+    for version in [i32::MIN, -1, 0, 1, 2, 3, i32::MAX] {
         let mut bytes = SIMPLE_RASTER_RENDERER_CLASS_ID.to_vec();
         bytes.extend(76_u32.to_le_bytes());
         bytes.extend(version.to_le_bytes());
-        if version == 2 {
+        if version >= 2 {
             bytes.extend(0x8123_u16.to_le_bytes());
         }
         bytes.extend(1_i32.to_le_bytes()); // 共用体版本。
@@ -529,7 +710,7 @@ fn simple_raster_renderer_v1_and_v2_stop_after_their_shared_body() {
             panic!("应读到 SimpleRasterRenderer");
         };
         assert_eq!(actual, version);
-        assert_eq!(short, (version == 2).then_some(0x8123));
+        assert_eq!(short, (version >= 2).then_some(0x8123));
         assert_eq!(
             shared.layout,
             RasterRendererSharedLayout10_1::Legacy([2, 3, 4, 5])
@@ -585,6 +766,20 @@ fn discrete_renderer_preserves_unsigned_colors_and_the_ramp_key() {
     assert_eq!(reader.read_bytes(1).unwrap(), [0x76]);
     assert!(refs.contains(71) && refs.contains(72));
 
+    for version in [0_i32, -1, i32::MIN] {
+        bytes[20..24].copy_from_slice(&version.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let slot = read_raster_renderer_slot_prefix_10_1(&mut reader, 1024, &mut refs).unwrap();
+        assert!(matches!(
+            slot.body,
+            Some(RasterRendererPrefix10_1::Discrete(body))
+                if body.version == version && body.colors.len() == 2 && body.shared.version == 1
+        ));
+        assert_eq!(reader.position(), end);
+        assert!(refs.contains(71) && refs.contains(72));
+    }
+
     let assert_failure = |input: &[u8], budget| {
         let mut reader = Reader::new(input);
         let mut refs = RefTable10_1::new();
@@ -595,6 +790,9 @@ fn discrete_renderer_preserves_unsigned_colors_and_the_ramp_key() {
     for cut in 0..end {
         assert_failure(&bytes[..cut], 1024);
     }
+    let mut newer = bytes.clone();
+    newer[20..24].copy_from_slice(&2_i32.to_le_bytes());
+    assert_failure(&newer, 1024);
     assert_failure(&bytes, 7);
     let mut unknown = bytes.clone();
     unknown[ramp_offset] ^= 1;
@@ -634,6 +832,8 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
         (2, Some(1)),
         (3, None),
         (4, None),
+        (5, None),
+        (i32::MAX, None),
     ] {
         let legacy = version < 3;
         let mut bytes = RASTER_UNIQUE_VALUE_RENDERER_CLASS_ID.to_vec();
@@ -648,15 +848,17 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
         if legacy {
             bytes.extend(17_i32.to_le_bytes());
         }
+        let legend_count_offset = bytes.len();
         bytes.extend(1_i32.to_le_bytes()); // 一个空 ILegendGroup 槽。
         bytes.extend([0; 16]);
         if legacy {
             bytes.extend([0; 16]); // ILegendItem。
         }
+        let class_count_offset = bytes.len();
         bytes.extend(1_i32.to_le_bytes()); // 类别数。
         bytes.extend(0xfe76_1234_u32.to_le_bytes());
         let value_count = bytes.len();
-        bytes.extend((if version == 4 { 6_i32 } else { 2 }).to_le_bytes());
+        bytes.extend((if version >= 4 { 6_i32 } else { 2 }).to_le_bytes());
         bytes.extend(3_u16.to_le_bytes());
         bytes.extend([0; 14]);
         bytes.extend(19_i32.to_le_bytes());
@@ -664,7 +866,7 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
         bytes.extend([0; 14]);
         bytes.extend(2_i32.to_le_bytes());
         bytes.extend([0x80, 0xff]);
-        if version == 4 {
+        if version >= 4 {
             bytes.extend(9_u16.to_le_bytes());
             bytes.extend([0; 30]); // 保留区及空 GUID，无键。
             bytes.extend(13_u16.to_le_bytes());
@@ -698,6 +900,7 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
         }
         bytes.extend(9_u16.to_le_bytes());
         let tail_object = bytes.len();
+        let mut sample_count_offset = None;
         if legacy {
             if let Some(string_flag) = legacy_colors {
                 bytes.extend(RASTER_UNIQUE_VALUE_COLORS_CLASS_ID);
@@ -717,18 +920,19 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
                 bytes.extend([0; 16]);
             }
             bytes.extend(1_i32.to_le_bytes());
+            sample_count_offset = Some(bytes.len() - 4);
             bytes.extend(13.25_f64.to_le_bytes());
             bytes.extend(23_i32.to_le_bytes());
         } else {
             bytes.extend(UNIQUE_VALUES_CLASS_ID);
             bytes.extend(82_u32.to_le_bytes());
             bytes.extend(1_i32.to_le_bytes());
-            bytes.extend((if version == 4 { 4_i32 } else { 1 }).to_le_bytes());
+            bytes.extend((if version >= 4 { 4_i32 } else { 1 }).to_le_bytes());
             bytes.extend(8_u16.to_le_bytes()); // Variant 的标量 BSTR。
             bytes.extend([0; 14]);
             string(&mut bytes, '项' as u16);
             bytes.extend(33_i32.to_le_bytes());
-            if version == 4 {
+            if version >= 4 {
                 bytes.extend(9_u16.to_le_bytes());
                 bytes.extend([0; 14]);
                 bytes.extend(PROPERTY_SET_CLASS_ID);
@@ -767,6 +971,14 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
         assert_eq!(body.legend_groups.len(), 1);
         assert_eq!(body.classes[0].raw_key, 0xfe76_1234);
         assert_eq!(
+            body.classes[0].key,
+            if version == 1 {
+                0x1234_fe76
+            } else {
+                0xfe76_1234
+            }
+        );
+        assert_eq!(
             body.classes[0].values[..2],
             [
                 Inline(PropertyValue10_1::Raw4(19_i32.to_le_bytes())),
@@ -777,7 +989,7 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
                 })),
             ]
         );
-        if version == 4 {
+        if version >= 4 {
             assert_eq!(
                 body.classes[0].values[2],
                 Inline(PropertyValue10_1::NullObject)
@@ -868,7 +1080,7 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
                     values[0],
                     (Inline(PropertyValue10_1::String("项".into())), 33)
                 );
-                if version == 4 {
+                if version >= 4 {
                     assert_eq!(
                         values[1],
                         (
@@ -900,15 +1112,15 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
                         )
                     );
                 }
-                assert_eq!(values.len(), if version == 4 { 4 } else { 1 });
-                assert_eq!(ramp, (version == 4).then_some(ColorRampSlot10_1::Null));
+                assert_eq!(values.len(), if version >= 4 { 4 } else { 1 });
+                assert_eq!(ramp, (version >= 4).then_some(ColorRampSlot10_1::Null));
             }
         }
         assert_eq!(reader.read_bytes(1).unwrap(), [0x7e]);
         assert_eq!(reader.position(), end + 1);
         assert_eq!(
             refs.len(),
-            if version == 4 {
+            if version >= 4 {
                 6
             } else if legacy && legacy_colors.is_none() {
                 1
@@ -916,6 +1128,67 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
                 2
             }
         );
+
+        if matches!(version, 1 | 3) {
+            let mut negative_groups = bytes.clone();
+            negative_groups.splice(
+                legend_count_offset..legend_count_offset + 20,
+                i32::MIN.to_le_bytes(),
+            );
+            let mut reader = Reader::new(&negative_groups);
+            let mut refs = RefTable10_1::new();
+            let slot = read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(matches!(
+                slot.body,
+                Some(RasterRendererPrefix10_1::UniqueValue(body))
+                    if body.legend_groups.is_empty() && !body.classes.is_empty()
+            ));
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0x7e]);
+        }
+
+        if matches!(version, 1 | 3) {
+            let mut negative_classes = bytes.clone();
+            negative_classes.splice(class_count_offset..tail_object - 2, (-1_i32).to_le_bytes());
+            let mut reader = Reader::new(&negative_classes);
+            let mut refs = RefTable10_1::new();
+            let slot = read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(matches!(
+                slot.body,
+                Some(RasterRendererPrefix10_1::UniqueValue(body))
+                    if body.classes.is_empty() && body.second_short == 9
+            ));
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0x7e]);
+        }
+
+        if matches!(version, 1 | 3) {
+            let mut negative_values = bytes.clone();
+            negative_values.splice(value_count..tail_object - 2, i32::MIN.to_le_bytes());
+            let mut reader = Reader::new(&negative_values);
+            let mut refs = RefTable10_1::new();
+            let slot = read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(matches!(
+                slot.body,
+                Some(RasterRendererPrefix10_1::UniqueValue(body))
+                    if body.classes.len() == 1 && body.classes[0].values.is_empty()
+                        && body.classes[0].raw_key == 0xfe76_1234 && body.second_short == 9
+            ));
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0x7e]);
+        }
+
+        if let Some(offset) = sample_count_offset {
+            let mut negative_samples = bytes.clone();
+            negative_samples.splice(offset..offset + 16, (-1_i32).to_le_bytes());
+            let mut reader = Reader::new(&negative_samples);
+            let mut refs = RefTable10_1::new();
+            let slot = read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(matches!(
+                slot.body,
+                Some(RasterRendererPrefix10_1::UniqueValue(body))
+                    if matches!(&body.layout, RasterUniqueValueLayout10_1::Legacy { samples, .. }
+                        if samples.is_empty())
+            ));
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0x7e]);
+        }
 
         let assert_rollback = |input: &[u8]| {
             let mut reader = Reader::new(input);
@@ -959,7 +1232,7 @@ fn raster_classify_reads_legacy_and_current_versions_with_optional_raster_io() {
         bytes.extend(0_u16.to_le_bytes());
     }
 
-    for version in 1_i32..=5 {
+    for version in [1_i32, 2, 3, 4, 5, 6, i32::MAX] {
         let mut bytes = RASTER_CLASSIFY_RENDERER_CLASS_ID.to_vec();
         bytes.extend(91_u32.to_le_bytes());
         bytes.extend(version.to_le_bytes());
@@ -977,6 +1250,7 @@ fn raster_classify_reads_legacy_and_current_versions_with_optional_raster_io() {
             bytes.extend([0x4e; 16]); // 内联 GUID 无 ObjectStream 键。
         }
         text(&mut bytes, b'c'.into());
+        let legend_group_count = bytes.len();
         bytes.extend(1_i32.to_le_bytes()); // 一个空 ILegendGroup。
         bytes.extend([0; 16]);
         bytes.extend([0; 16]); // ILegendItem。
@@ -989,6 +1263,7 @@ fn raster_classify_reads_legacy_and_current_versions_with_optional_raster_io() {
         bytes.extend(2_i32.to_le_bytes());
         bytes.extend(10.0_f64.to_le_bytes());
         bytes.extend(20.5_f64.to_le_bytes());
+        let format_offset = bytes.len() + 2;
         if version >= 2 {
             bytes.extend(4_u16.to_le_bytes());
             bytes.extend(CURRENCY_FORMAT_CLASS_ID);
@@ -997,6 +1272,7 @@ fn raster_classify_reads_legacy_and_current_versions_with_optional_raster_io() {
             bytes.extend(3_u16.to_le_bytes());
             bytes.extend(0.125_f64.to_le_bytes());
         }
+        let mut legend_offset = None;
         if version >= 3 {
             for value in [2_i32, 15] {
                 bytes.extend(3_u16.to_le_bytes());
@@ -1007,6 +1283,7 @@ fn raster_classify_reads_legacy_and_current_versions_with_optional_raster_io() {
                 bytes.extend((-1_i16).to_le_bytes());
             } else {
                 bytes.extend(0_u16.to_le_bytes());
+                legend_offset = Some(bytes.len());
                 bytes.extend(LEGEND_CLASS_CLASS_ID);
                 bytes.extend(93_u32.to_le_bytes());
                 bytes.extend(1_u16.to_le_bytes());
@@ -1022,13 +1299,13 @@ fn raster_classify_reads_legacy_and_current_versions_with_optional_raster_io() {
             bytes.extend(1_i32.to_le_bytes());
             bytes.extend(0_i32.to_le_bytes());
             record(&mut bytes, 0xff00ff, &[]);
-            if version == 5 {
+            if version >= 5 {
                 record(&mut bytes, 1, &47_i32.to_le_bytes());
             }
             record(&mut bytes, 2, &3.5_f64.to_le_bytes());
             bytes.extend([0xff; 8]);
         }
-        if version == 5 {
+        if version >= 5 {
             bytes.extend(17_u16.to_le_bytes());
         }
         bytes.extend(1_i32.to_le_bytes()); // 共用体。
@@ -1043,6 +1320,7 @@ fn raster_classify_reads_legacy_and_current_versions_with_optional_raster_io() {
         let Some(RasterRendererPrefix10_1::Classify(body)) = slot.body else {
             panic!("应读到栅格分类渲染器");
         };
+        assert_eq!(body.version, version);
         assert_eq!(body.strings, ["a", "b", "c"]);
         assert_eq!(body.breaks, [10.0, 20.5]);
         assert_eq!(body.legend_groups.len(), 1);
@@ -1103,11 +1381,11 @@ fn raster_classify_reads_legacy_and_current_versions_with_optional_raster_io() {
         assert_eq!(
             body.records,
             (version >= 4).then_some(ClassificationIo10_1 {
-                tag1: (version == 5).then_some(47),
+                tag1: (version >= 5).then_some(47),
                 tag2: Some(3.5),
             })
         );
-        assert_eq!(body.trailing_short, (version == 5).then_some(17));
+        assert_eq!(body.trailing_short, (version >= 5).then_some(17));
         assert_eq!(body.shared.version, 1);
         assert_eq!(reader.read_bytes(1).unwrap(), [0xa7]);
         assert_eq!(reader.position(), end + 1);
@@ -1127,6 +1405,63 @@ fn raster_classify_reads_legacy_and_current_versions_with_optional_raster_io() {
             assert_eq!(reader.position(), 0);
             assert!(refs.is_empty());
         };
+        if version == 1 {
+            let mut negative_groups = bytes.clone();
+            negative_groups.splice(
+                legend_group_count..legend_group_count + 20,
+                i32::MIN.to_le_bytes(),
+            );
+            let mut reader = Reader::new(&negative_groups);
+            let mut refs = RefTable10_1::new();
+            let renderer =
+                read_raster_renderer_slot_prefix_10_1(&mut reader, 1024, &mut refs).unwrap();
+            assert!(matches!(
+                renderer.body,
+                Some(RasterRendererPrefix10_1::Classify(body))
+                    if body.legend_groups.is_empty() && body.breaks == [10.0, 20.5]
+            ));
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa7]);
+        }
+        if version == 2 {
+            let mut reference = bytes.clone();
+            reference[format_offset..format_offset + 16].copy_from_slice(&RGB_COLOR_CLASS_ID);
+            reference.drain(format_offset + 20..format_offset + 22);
+            for registered in [CURRENCY_FORMAT_CLASS_ID, RGB_COLOR_CLASS_ID] {
+                let mut prior = registered.to_vec();
+                prior.extend(92_u32.to_le_bytes());
+                let mut refs = RefTable10_1::new();
+                mxd2qgz::storage::object_refs::read_object_entry_10_1(
+                    &mut Reader::new(&prior),
+                    &mut refs,
+                )
+                .unwrap();
+                let before = refs.clone();
+                let mut reader = Reader::new(&reference);
+                let slot = read_raster_renderer_slot_prefix_10_1(&mut reader, 1024, &mut refs);
+                if registered == CURRENCY_FORMAT_CLASS_ID {
+                    let Some(RasterRendererPrefix10_1::Classify(body)) = slot.unwrap().body else {
+                        panic!("缺少分级渲染器");
+                    };
+                    assert!(matches!(
+                        body.numeric_fields.unwrap().format,
+                        NumberFormatSlot10_1::BackReference {
+                            class_id: CURRENCY_FORMAT_CLASS_ID,
+                            key: 92
+                        }
+                    ));
+                    assert_eq!(reader.read_bytes(1).unwrap(), &[0xa7]);
+                } else {
+                    assert_eq!(slot.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+                    assert_eq!(reader.position(), 0);
+                    assert_eq!(refs, before);
+                }
+            }
+        }
+        if let Some(offset) = legend_offset {
+            let mut wrong = bytes.clone();
+            wrong[offset + 16..offset + 20].copy_from_slice(&92_u32.to_le_bytes());
+            reject(&wrong);
+        }
         for cut in 0..end {
             reject(&bytes[..cut]);
         }
@@ -1143,6 +1478,7 @@ fn raster_stretch_reads_versioned_records_and_raw_tail_before_end() {
         RASTER_STRETCH_RENDERER_CLASS_ID, RasterStretchLayout10_1,
     };
     use mxd2qgz::objects::color_ramp::RANDOM_COLOR_RAMP_CLASS_ID;
+    use mxd2qgz::objects::display_color::GRAY_COLOR_CLASS_ID;
 
     fn text(bytes: &mut Vec<u8>, c: u16) {
         bytes.extend(4_u32.to_le_bytes());
@@ -1156,7 +1492,7 @@ fn raster_stretch_reads_versioned_records_and_raw_tail_before_end() {
         bytes.extend(class_id);
     }
 
-    for version in 1_i32..=9 {
+    for version in (1_i32..=10).chain([i32::MAX]) {
         let mut bytes = RASTER_STRETCH_RENDERER_CLASS_ID.to_vec();
         bytes.extend(91_u32.to_le_bytes());
         bytes.extend(version.to_le_bytes());
@@ -1183,19 +1519,22 @@ fn raster_stretch_reads_versioned_records_and_raw_tail_before_end() {
             record(&mut bytes, 4, &1.5_f64.to_le_bytes());
             record(&mut bytes, 5, &5_i32.to_le_bytes());
             record(&mut bytes, 6, &2.5_f64.to_le_bytes());
-            if version == 9 {
+            if version >= 9 {
                 obj(&mut bytes, 7, RANDOM_COLOR_RAMP_CLASS_ID);
                 bytes.extend(1_u16.to_le_bytes());
                 bytes.extend(0_u32.to_le_bytes()); // BSTR 码元数。
                 bytes.extend([0; 22]); // 随机梯度的三个标量及六个 short。
-                obj(&mut bytes, 8, [0; 16]);
+                obj(&mut bytes, 8, GRAY_COLOR_CLASS_ID);
+                bytes.extend(1_u16.to_le_bytes());
+                bytes.extend(1_u16.to_le_bytes());
+                bytes.extend([1, 1, 2, 3, 4, 0x11, 0xee]);
             }
             obj(&mut bytes, 9, LEGEND_GROUP_CLASS_ID);
             bytes.extend(1_u16.to_le_bytes());
             bytes.extend(2_u16.to_le_bytes());
             text(&mut bytes, b'g'.into());
-            bytes.extend(i32::from(version == 9).to_le_bytes());
-            if version == 9 {
+            bytes.extend(i32::from(version >= 9).to_le_bytes());
+            if version >= 9 {
                 bytes.extend(LEGEND_CLASS_CLASS_ID);
                 bytes.extend(92_u32.to_le_bytes());
                 bytes.extend(1_u16.to_le_bytes());
@@ -1212,7 +1551,7 @@ fn raster_stretch_reads_versioned_records_and_raw_tail_before_end() {
                 .flat_map(f64::to_le_bytes)
                 .collect();
             record(&mut bytes, 13, &pair);
-            if version == 9 {
+            if version >= 9 {
                 obj(
                     &mut bytes,
                     17,
@@ -1233,9 +1572,9 @@ fn raster_stretch_reads_versioned_records_and_raw_tail_before_end() {
                 record(&mut bytes, 20, &83_i32.to_le_bytes());
                 sample_count = Some(bytes.len() + 8);
                 record(&mut bytes, 21, &1_i32.to_le_bytes());
-                record(&mut bytes, 22, &i32::from(version == 9).to_le_bytes());
+                record(&mut bytes, 22, &i32::from(version >= 9).to_le_bytes());
                 bytes.extend(9.5_f64.to_le_bytes());
-                if version == 9 {
+                if version >= 9 {
                     text(&mut bytes, '色' as u16);
                 }
             }
@@ -1245,7 +1584,7 @@ fn raster_stretch_reads_versioned_records_and_raw_tail_before_end() {
             if version >= 7 {
                 bytes.extend((-1_i32).to_le_bytes());
             }
-            if version == 9 {
+            if version >= 9 {
                 bytes.extend(&pair);
             }
             bytes.extend([0xff; 8]);
@@ -1263,6 +1602,7 @@ fn raster_stretch_reads_versioned_records_and_raw_tail_before_end() {
         let Some(RasterRendererPrefix10_1::Stretch(body)) = slot.body else {
             panic!("应读到栅格拉伸渲染器");
         };
+        assert_eq!(body.version, version);
         assert_eq!(
             (body.band, body.label.as_str(), body.stretch_type),
             (2, "s", 8)
@@ -1287,7 +1627,7 @@ fn raster_stretch_reads_versioned_records_and_raw_tail_before_end() {
                 assert_eq!(
                     io.extra.as_ref().map(|extra| &extra.values[..]),
                     (version >= 5)
-                        .then(|| if version == 9 {
+                        .then(|| if version >= 9 {
                             [(9.5, Some("色".into()))]
                         } else {
                             [(9.5, None)]
@@ -1297,10 +1637,13 @@ fn raster_stretch_reads_versioned_records_and_raw_tail_before_end() {
                 );
                 assert_eq!(io.pair_v6, (version >= 6).then_some([7.5, 8.5]));
                 assert_eq!(io.long_v7, (version >= 7).then_some(-1));
-                assert_eq!(io.pair_v9, (version == 9).then_some([7.5, 8.5]));
-                if version == 9 {
+                assert_eq!(io.pair_v9, (version >= 9).then_some([7.5, 8.5]));
+                if version >= 9 {
                     assert_eq!(io.ramp.as_ref().unwrap()[..16], RANDOM_COLOR_RAMP_CLASS_ID);
-                    assert_eq!(io.color.as_ref().unwrap(), &[0; 16]);
+                    let color = io.color.as_ref().unwrap();
+                    assert_eq!(color[..16], GRAY_COLOR_CLASS_ID);
+                    assert_eq!(&color[16..], &[1, 0, 1, 0, 1, 1, 2, 3, 4, 0x11, 0xee]);
+                    assert!(!refs.contains(0));
                     assert_eq!(io.legend_group[..16], LEGEND_GROUP_CLASS_ID);
                     assert_eq!(io.tag10, Some(53));
                     assert!(
@@ -1310,8 +1653,8 @@ fn raster_stretch_reads_versioned_records_and_raw_tail_before_end() {
             }
         }
         assert_eq!(reader.read_bytes(1).unwrap(), [0x52]);
-        assert_eq!(refs.len(), if version == 9 { 2 } else { 1 });
-        assert_eq!(refs.contains(92), version == 9);
+        assert_eq!(refs.len(), if version >= 9 { 2 } else { 1 });
+        assert_eq!(refs.contains(92), version >= 9);
 
         let reject = |input: &[u8]| {
             let mut reader = Reader::new(input);

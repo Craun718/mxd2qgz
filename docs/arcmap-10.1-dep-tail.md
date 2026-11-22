@@ -143,15 +143,31 @@ ElementCollection 体读取器已在 `src/objects/element_collection.rs` 闭合
 | Time | `{E1721810-8210-45B1-8590-FC4C911FBA20}` | `0x7ffe14a0` | `0x7ffe1780` | `0x7ffe1870`（1，`0x8006d0c0`） | `0x80073084` |
 | TimeZoneInfo | `{78FAD5F1-60FA-458A-8D93-630DA920448D}` | `0x7fff6330` | `0x7fff7790` | `0x7fff77f0`（2，`0x8006d040`） | `0x80074158` |
 
+经 objdump 复核 SystemCore.dll 10.1.0.3035（SHA-256
+`f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a`），
+Time、TimeReference、TimeExtent、TimeZoneInfo 分别在 `0x7ffe17aa`、
+`0x7ffebc26`、`0x7ffe8226`、`0x7fff77c8` 使用有符号上限跳转。
+TimeExtent 在 `0x7ffe82ba` 对版本 ≤1 跳过尾字节；时区体在
+`0x7fff603b`、`0x7fff6094` 对版本 ≥2 跳过旧偏移字段。
+构造时区用例覆盖 v1、-1 和最小有符号值的旧字段与体末尾。
+负版本尚无实档或人工验证。
+
 - **TimeReference::Load**：① int16（`1 < (short)ver` 拒绝）→ ② LoadObject
   (ITimeZoneInfo `{0F8FD6AB-CE6D-4BB2-A5EF-2F6035E304C5}`，`0x80073924`) →
   ③ short（this+0xc）→ ④ short（this+0xe）。
+  同版 ObjectStream 在 `0x7ffd0063` 查键后对原实例请求 ITimeZoneInfo。
+  Rust 按登记类校验回引。构造测试验证合法回引读至体末尾，误引 Time 时
+  停在时区槽首并保留原有键。该回引尚无实档或人工验证。
 - **TimeExtent::Load**：① int16（`2 < ver` 拒绝）→ ② LoadObject(ITime
   `{66810D21-8DE0-44EE-B26E-465AC09F161F}`，`0x800730fc`；起点）→ ③ 同 IID
   （终点）→ ④ LoadObject(ITimeReference `{F6CBA4A3}`，`0x8007361c`) →
   ⑤ 版本 >1：1 字节（this+0x14；Save 恒写）。第 ⑤ 字节与 FL 版本 0x1c..0x1f
   分支的 `{BD724B95}` 槽（map-object IID 表）非同一层——该分支请求的
   ITimeExtent 实现类即本类。
+  SystemCore 10.1.0.3035 的 ObjectStream 在 `0x7ffd0063` 按键定位实例后
+  请求相应接口。TimeExtent 读取器对三个槽按登记类校验回引。构造用例
+  分别将起点和终点误引为 TimeReference、将时间参考误引为 Time，确认停在
+  对应槽首且保留原有键。尚无该组合的实档或人工验证。
 - **Time::Load**：① int16（`ver < 2` 接受，即 0/1）→ ② int32 判别值：
   ==1 → 8 字节整块（OA 日期 double 候选，`PANK`）；==2 → 16 字节整块
   （`WKSDateTime`，`PAU_WKSDateTime__K`）；其他 → 原生 `0x80004005`。

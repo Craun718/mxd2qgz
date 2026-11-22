@@ -10,8 +10,9 @@ use crate::objects::geo_transformation::{
     supports_geo_transformation_body_10_1,
 };
 use crate::objects::geometry::{
-    GeometryBody10_1, MULTIPOINT_CLASS_ID, POINT_CLASS_ID, POLYGON_CLASS_ID, POLYLINE_CLASS_ID,
-    PointBody10_1, read_geometry_body_10_1, read_point_body_10_1,
+    GEOMETRY_BAG_CLASS_ID, GeometryBody10_1, MULTIPATCH_CLASS_ID, MULTIPOINT_CLASS_ID,
+    POINT_CLASS_ID, POLYGON_CLASS_ID, POLYLINE_CLASS_ID, PointBody10_1, read_geometry_body_10_1,
+    read_point_body_10_1,
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
@@ -241,7 +242,7 @@ pub struct ProjectiveXform10_1 {
     pub geometry: GeometryCollectionSlot10_1,
     /// 已确认的投影变换槽，包含有界旧档的空槽。
     pub transformation: Option<ObjectEntry10_1>,
-    pub point_count: usize,
+    pub point_count: i32,
     pub points_flag: i32,
     pub point_arrays: Option<[Vec<[f64; 2]>; 2]>,
 }
@@ -300,19 +301,42 @@ fn long(reader: &mut Reader<'_>) -> io::Result<i32> {
     Ok(reader.read_u32_le()? as i32)
 }
 
+#[derive(Clone, Copy)]
+enum CollectionInterface {
+    Geometry,
+    Point,
+}
+
 fn read_geometry_collection(
     r: &mut Reader<'_>,
     max: usize,
     table: &mut RefTable10_1,
     label: &str,
+    interface: CollectionInterface,
 ) -> io::Result<GeometryCollectionSlot10_1> {
-    let entry = read_object_entry_10_1(r, table)?;
+    let accepts = |class| {
+        matches!(
+            class,
+            POLYLINE_CLASS_ID | POLYGON_CLASS_ID | MULTIPOINT_CLASS_ID | MULTIPATCH_CLASS_ID
+        ) || (matches!(interface, CollectionInterface::Geometry) && class == GEOMETRY_BAG_CLASS_ID)
+    };
+    let mut entry = read_object_entry_10_1(r, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        if !accepts(registered) {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!("{label} 回引键 {key} 的登记类不受支持"),
+            ));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
-        ObjectEntry10_1::NewObject {
-            class_id: class_id @ (POLYLINE_CLASS_ID | POLYGON_CLASS_ID | MULTIPOINT_CLASS_ID),
-            ..
-        } => Some(Box::new(read_geometry_body_10_1(&class_id, r, max, table)?)),
+        ObjectEntry10_1::NewObject { class_id, .. } if accepts(class_id) => {
+            Some(Box::new(read_geometry_body_10_1(&class_id, r, max, table)?))
+        }
         ObjectEntry10_1::NewObject { class_id, .. } => {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,
@@ -334,7 +358,13 @@ fn read_geometric_xform(
     child_depth: usize,
 ) -> io::Result<GeometricXform10_1> {
     let reference = read_spatial_reference_entry_10_1(r, max, table)?;
-    let geometry = read_geometry_collection(r, max, table, "GeometricXform IGeometryCollection")?;
+    let geometry = read_geometry_collection(
+        r,
+        max,
+        table,
+        "GeometricXform IGeometryCollection",
+        CollectionInterface::Geometry,
+    )?;
     let selector = r.read_bytes(1)?[0];
     let transformation = if selector == 0 {
         match r.read_bytes(1)?[0] {
@@ -361,7 +391,20 @@ fn read_geometric_xform(
             }
         }
     } else {
-        let entry = read_object_entry_10_1(r, table)?;
+        let mut entry = read_object_entry_10_1(r, table)?;
+        if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+            && let Some(registered) = table.registered_class(*key)
+        {
+            if xform_layout(registered).is_none()
+                && !supports_geo_transformation_body_10_1(registered)
+            {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("GeometricXform ITransformation 回引键 {key} 的登记类不受支持"),
+                ));
+            }
+            *class_id = registered;
+        }
         match entry {
             ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => {
                 GeometricTransformation10_1::Object {
@@ -381,31 +424,13 @@ fn read_geometric_xform(
                     )?)),
                 }
             }
-            ObjectEntry10_1::NewObject {
-                class_id:
-                    class_id @ (IDENTITY_XFORM_CLASS_ID
-                    | POLYNOMIAL_XFORM_CLASS_ID
-                    | COMPOSITE_XFORM_CLASS_ID
-                    | ADJUST_XFORM_CLASS_ID
-                    | APPROXIMATION_XFORM_CLASS_ID
-                    | GCS_SHIFT_XFORM_CLASS_ID
-                    | COORDINATE_XFORM_CLASS_ID
-                    | RPC_XFORM_CLASS_ID
-                    | GEOMETRIC_XFORM_CLASS_ID
-                    | LSR_XFORM_CLASS_ID
-                    | PICTOMETRY_XFORM_CLASS_ID
-                    | SPLINE_XFORM_CLASS_ID
-                    | FRAME_XFORM_CLASS_ID
-                    | FORMOSAT2_XFORM_CLASS_ID
-                    | SPOT5_XFORM_CLASS_ID
-                    | CSM_XFORM_CLASS_ID
-                    | PROJECTIVE_XFORM_CLASS_ID),
-                ..
-            } => GeometricTransformation10_1::RasterObject {
-                selector,
-                entry,
-                body: Box::new(read_body(r, max, table, class_id, child_depth)?),
-            },
+            ObjectEntry10_1::NewObject { class_id, .. } if xform_layout(class_id).is_some() => {
+                GeometricTransformation10_1::RasterObject {
+                    selector,
+                    entry,
+                    body: Box::new(read_body(r, max, table, class_id, child_depth)?),
+                }
+            }
             ObjectEntry10_1::NewObject { class_id, .. } => {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -447,7 +472,13 @@ fn read_projective_xform(
                 Some(read_projective_transformation_reference(r, table)?),
             )
         } else {
-            let geometry = read_geometry_collection(r, max, table, "ProjectiveXform 第二对象槽")?;
+            let geometry = read_geometry_collection(
+                r,
+                max,
+                table,
+                "ProjectiveXform 第二对象槽",
+                CollectionInterface::Geometry,
+            )?;
             // 空 GUID 与两个零计数字段可能重合。只按明确的 CLSID 接受额外槽。
             let transformation = if has_empty_third_slot {
                 if r.read_bytes(16)? != [0; 16] {
@@ -464,13 +495,14 @@ fn read_projective_xform(
             };
             (geometry, transformation)
         };
-    let point_count = nonnegative_count(r)?;
+    let point_count = long(r)?;
     let points_flag = long(r)?;
     let point_arrays = (points_flag != 0)
         .then(|| {
-            pair_of_arrays(r, point_count, 16, |r| {
-                Ok([r.read_f64_le()?, r.read_f64_le()?])
-            })
+            let count = usize::try_from(point_count).map_err(|_| {
+                io::Error::new(ErrorKind::InvalidData, "ProjectiveXform 点数组数量为负")
+            })?;
+            pair_of_arrays(r, count, 16, |r| Ok([r.read_f64_le()?, r.read_f64_le()?]))
         })
         .transpose()?;
     Ok(ProjectiveXform10_1 {
@@ -495,7 +527,16 @@ fn read_projective_transformation_reference(
     table: &mut RefTable10_1,
 ) -> io::Result<ObjectEntry10_1> {
     let entry = read_object_entry_10_1(r, table)?;
-    if matches!(entry, ObjectEntry10_1::BackReference { .. }) {
+    if let ObjectEntry10_1::BackReference { key, .. } = entry {
+        if table
+            .registered_class(key)
+            .is_some_and(|class| class != PROJECTIVE_TRANSFORMATION_2D_CLASS_ID)
+        {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!("ProjectiveTransformation2D 回引键 {key} 的登记类不受支持"),
+            ));
+        }
         return Ok(entry);
     }
     // Geometry.dll 的 ProjectiveTransformation2D Load 返回 E_NOTIMPL。
@@ -511,7 +552,18 @@ fn read_point_slot(
     table: &mut RefTable10_1,
     label: &str,
 ) -> io::Result<XformPointSlot10_1> {
-    let entry = read_object_entry_10_1(r, table)?;
+    let mut entry = read_object_entry_10_1(r, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        if registered != POINT_CLASS_ID {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!("{label} IPoint 回引键 {key} 的登记类不受支持"),
+            ));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
         ObjectEntry10_1::NewObject {
@@ -609,7 +661,18 @@ fn read_formosat2_xform(
     let double_arrays = (0..14)
         .map(|_| read_double_array_slot(r, table))
         .collect::<io::Result<_>>()?;
-    let entry = read_object_entry_10_1(r, table)?;
+    let mut entry = read_object_entry_10_1(r, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        if registered != POLYNOMIAL_XFORM_CLASS_ID {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!("Formosat2Xform IPolynomialXform 回引键 {key} 的登记类不受支持"),
+            ));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
         ObjectEntry10_1::NewObject {
@@ -759,7 +822,15 @@ pub(crate) fn read_geodata_xform_slot_with_depth(
     table: &mut RefTable10_1,
     depth: usize,
 ) -> io::Result<GeodataXformSlot10_1> {
-    let entry = read_object_entry_10_1(r, table)?;
+    let mut entry = read_object_entry_10_1(r, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        if xform_layout(registered).is_none() {
+            return Err(unsupported_xform(registered));
+        }
+        *class_id = registered;
+    }
     let body = if let ObjectEntry10_1::NewObject { class_id, .. } = entry {
         Some(Box::new(read_body(r, max, table, class_id, depth)?))
     } else {
@@ -825,20 +896,12 @@ pub(crate) fn read_geodata_xform_body_10_1(
     read_body(r, max, table, class_id, MAX_XFORM_NESTING)
 }
 
-fn read_body(
-    r: &mut Reader<'_>,
-    max: usize,
-    table: &mut RefTable10_1,
-    class_id: [u8; 16],
-    depth: usize,
-) -> io::Result<GeodataXformBody10_1> {
-    if depth == 0 {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            "变换对象嵌套深度超过限额",
-        ));
-    }
-    let (label, versions) = match class_id {
+pub(crate) fn supports_geodata_xform_body_10_1(class_id: [u8; 16]) -> bool {
+    xform_layout(class_id).is_some()
+}
+
+fn xform_layout(class_id: [u8; 16]) -> Option<(&'static str, std::ops::RangeInclusive<i32>)> {
+    Some(match class_id {
         IDENTITY_XFORM_CLASS_ID => ("IdentityXform", 0..=2),
         POLYNOMIAL_XFORM_CLASS_ID => ("PolynomialXform", 0..=2),
         COMPOSITE_XFORM_CLASS_ID => ("CompositeXform", 0..=2),
@@ -856,16 +919,34 @@ fn read_body(
         FORMOSAT2_XFORM_CLASS_ID => ("Formosat2Xform", 1..=1),
         SPOT5_XFORM_CLASS_ID => ("SPOT5Xform", 1..=2),
         CSM_XFORM_CLASS_ID => ("CSMXform", 1..=2),
-        _ => {
-            return Err(io::Error::new(
-                ErrorKind::Unsupported,
-                format!(
-                    "IGeodataXform 未支持的类 {}",
-                    crate::storage::class_id_hex(&class_id),
-                ),
-            ));
-        }
-    };
+        _ => return None,
+    })
+}
+
+fn unsupported_xform(class_id: [u8; 16]) -> io::Error {
+    io::Error::new(
+        ErrorKind::Unsupported,
+        format!(
+            "IGeodataXform 未支持的类 {}",
+            crate::storage::class_id_hex(&class_id)
+        ),
+    )
+}
+
+fn read_body(
+    r: &mut Reader<'_>,
+    max: usize,
+    table: &mut RefTable10_1,
+    class_id: [u8; 16],
+    depth: usize,
+) -> io::Result<GeodataXformBody10_1> {
+    if depth == 0 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "变换对象嵌套深度超过限额",
+        ));
+    }
+    let (label, versions) = xform_layout(class_id).ok_or_else(|| unsupported_xform(class_id))?;
     let version = if matches!(
         class_id,
         LSR_XFORM_CLASS_ID
@@ -922,8 +1003,20 @@ fn read_body(
             version,
             reference: Box::new(read_spatial_reference_entry_10_1(r, max, table)?),
             points: [
-                read_geometry_collection(r, max, table, "SplineXform IPointCollection")?,
-                read_geometry_collection(r, max, table, "SplineXform IPointCollection")?,
+                read_geometry_collection(
+                    r,
+                    max,
+                    table,
+                    "SplineXform IPointCollection",
+                    CollectionInterface::Point,
+                )?,
+                read_geometry_collection(
+                    r,
+                    max,
+                    table,
+                    "SplineXform IPointCollection",
+                    CollectionInterface::Point,
+                )?,
             ],
         },
         IDENTITY_XFORM_CLASS_ID => GeodataXformBody10_1::Identity {

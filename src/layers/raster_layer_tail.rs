@@ -50,10 +50,12 @@ pub use crate::layers::tracking_filter_layer_extension::TrackingFilterLayerExten
 use crate::layers::tracking_filter_layer_extension::{
     TRACKING_FILTER_LAYER_EXTENSION_CLASS_ID, read_bounded_tracking_filter_layer_extension,
 };
+use crate::maps::standalone_table::TableNameBody10_1;
 use crate::objects::dataset_name_more::{
-    MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID, MemoryRelationshipClassNameBody10_1,
-    RELATIONSHIP_CLASS_NAME_CLASS_ID, RelationshipClassNameBody10_1,
-    read_memory_relationship_class_name_body_10_1, read_relationship_class_name_body_10_1,
+    DatasetNameMoreBody10_1, DatasetNameMoreSlot10_1, MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID,
+    MemoryRelationshipClassNameBody10_1, RELATIONSHIP_CLASS_NAME_CLASS_ID,
+    RelationshipClassNameBody10_1, read_memory_relationship_class_name_body_10_1,
+    read_relationship_class_name_body_10_1, read_tabular_name_slot_10_1,
 };
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
@@ -63,6 +65,7 @@ use crate::objects::geodata_xform::{
 };
 use crate::objects::property_set::{PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
+use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
@@ -162,6 +165,8 @@ pub enum RasterLayerPixelFilterBody10_1 {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RasterLayerRelationshipBody10_1 {
+    TableName(Box<TableNameBody10_1>),
+    TabularName(Box<DatasetNameMoreBody10_1>),
     Relationship(Box<RelationshipClassNameBody10_1>),
     MemoryRelationship(Box<MemoryRelationshipClassNameBody10_1>),
 }
@@ -217,7 +222,20 @@ fn read_pixel_filter(
     max_bytes: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<RasterLayerPixelFilterSlot10_1> {
-    let entry = read_object_entry_10_1(reader, table)?;
+    let mut entry = read_object_entry_10_1(reader, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        if !matches!(
+            registered,
+            PANSHARPENING_FILTER_CLASS_ID | LUT_FILTER_CLASS_ID | HISTOGRAM_SPECIFICATION_CLASS_ID
+        ) {
+            return Err(unsupported(&format!(
+                "v16 IPixelFilter 回引键 {key} 的登记类不受支持"
+            )));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
         ObjectEntry10_1::NewObject {
@@ -231,7 +249,7 @@ fn read_pixel_filter(
             ..
         } => {
             let version = reader.read_u16_le()?;
-            if version > 1 {
+            if version as i16 > 1 {
                 return Err(unsupported(&format!("LutFilter 版本 {version}")));
             }
             let longs = [read_long(reader)?, read_long(reader)?];
@@ -281,12 +299,50 @@ fn read_slots<T>(
     (0..count).map(|_| read_entry(reader, table)).collect()
 }
 
+fn read_related_name(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<RasterLayerRelationshipSlot10_1> {
+    if let ObjectHeader::Object { class_id, key } = read_header_10_1(&mut reader.clone())?
+        && !table.contains(key)
+        && !matches!(
+            class_id,
+            RELATIONSHIP_CLASS_NAME_CLASS_ID | MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID
+        )
+    {
+        let mut stop = None;
+        let name = read_tabular_name_slot_10_1(reader, max_bytes, table, &mut stop)?;
+        if let DatasetNameMoreSlot10_1::Body(body) = name
+            && stop.is_none()
+        {
+            let body = match body {
+                DatasetNameMoreBody10_1::Table(body) => {
+                    RasterLayerRelationshipBody10_1::TableName(body)
+                }
+                body => RasterLayerRelationshipBody10_1::TabularName(Box::new(body)),
+            };
+            return Ok(RasterLayerRelationshipSlot10_1 {
+                entry: ObjectEntry10_1::NewObject { class_id, key },
+                body: Some(body),
+            });
+        }
+        return Err(unsupported(&format!("关联 IName 槽未闭合：{stop:?}")));
+    }
+    read_relationship_slot(reader, max_bytes, table)
+}
+
 fn read_relationship_slot(
     reader: &mut Reader<'_>,
     max_bytes: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<RasterLayerRelationshipSlot10_1> {
-    let entry = read_object_entry_10_1(reader, table)?;
+    let mut entry = read_object_entry_10_1(reader, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        *class_id = registered;
+    }
     use RasterLayerRelationshipBody10_1::{MemoryRelationship, Relationship};
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
@@ -327,7 +383,17 @@ fn read_histogram_slot(
     reader: &mut Reader<'_>,
     table: &mut RefTable10_1,
 ) -> io::Result<RasterLayerHistogramSlot10_1> {
-    let entry = read_object_entry_10_1(reader, table)?;
+    let mut entry = read_object_entry_10_1(reader, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        if registered != STATS_HISTOGRAM_CLASS_ID {
+            return Err(unsupported(&format!(
+                "v17 IStatsHistogram 回引键 {key} 的登记类不受支持"
+            )));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
         ObjectEntry10_1::NewObject {
@@ -349,7 +415,17 @@ pub(super) fn read_envelope_slot(
     max_bytes: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<RasterLayerEnvelopeSlot10_1> {
-    let entry = read_object_entry_10_1(reader, table)?;
+    let mut entry = read_object_entry_10_1(reader, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        if registered != ENVELOPE_CLASS_ID {
+            return Err(unsupported(&format!(
+                "IEnvelope 回引键 {key} 的登记类不受支持"
+            )));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
         ObjectEntry10_1::NewObject {
@@ -553,11 +629,16 @@ fn read_extra_safe_extensions(
             }
             budget -= size;
             let mut region = reader.read_region(size)?;
-            let entry = if size == 0 {
+            let mut entry = if size == 0 {
                 ObjectEntry10_1::Null
             } else {
                 read_object_entry_10_1(&mut region, table)?
             };
+            if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+                && let Some(registered) = table.registered_class(*key)
+            {
+                *class_id = registered;
+            }
             if !matches!(entry, ObjectEntry10_1::NewObject { .. }) && region.remaining() != 0 {
                 return Err(invalid("ExtraSafe 空对象或回引有多余字节"));
             }
@@ -701,7 +782,7 @@ fn read_extra_safe_extensions(
 }
 
 fn read_color_indices(reader: &mut Reader<'_>, max_bytes: usize) -> io::Result<Vec<i32>> {
-    let count = read_long(reader)?.max(0) as usize;
+    let count = usize::try_from(read_long(reader)?).map_err(|_| invalid("颜色索引展开数量为负"))?;
     if count > max_bytes / 4 {
         return Err(invalid("颜色索引展开长度超过限额"));
     }
@@ -793,10 +874,21 @@ pub(super) fn read_raster_layer_tail(
         .transpose()?;
     let (related_name, related_objects) = if version >= 6 {
         let name = (read_long(&mut trial)? != 0)
-            .then(|| read_relationship_slot(&mut trial, max_bytes, &mut staged))
+            .then(|| read_related_name(&mut trial, max_bytes, &mut staged))
             .transpose()?;
         let objects = read_slots(&mut trial, &mut staged, "关联对象列表", |r, t| {
-            read_relationship_slot(r, max_bytes, t)
+            let slot = read_relationship_slot(r, max_bytes, t)?;
+            if let ObjectEntry10_1::BackReference { key, .. } = slot.entry
+                && t.registered_class(key).is_some_and(|class| {
+                    !matches!(
+                        class,
+                        RELATIONSHIP_CLASS_NAME_CLASS_ID | MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID
+                    )
+                })
+            {
+                return Err(unsupported("RasterLayer 关系名称列表回引的登记类不受支持"));
+            }
+            Ok(slot)
         })?;
         (name, objects)
     } else {
@@ -1161,7 +1253,7 @@ mod tests {
         bytes.extend(2_i32.to_le_bytes()); // 锐化方法。
         bytes.extend([0; 32]); // 四个权重。
         let filter_end = bytes.len();
-        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(2_u32.to_le_bytes());
         bytes.extend(STATS_HISTOGRAM_CLASS_ID);
         bytes.extend(52_u32.to_le_bytes());
         bytes.extend(5_u32.to_le_bytes());
@@ -1170,6 +1262,9 @@ mod tests {
         bytes.extend(10_f64.to_le_bytes());
         bytes.extend([0; 16]); // 从版本 2 与 4 起的 double。
         bytes.extend(0_u32.to_le_bytes()); // v5 空追加数组。
+        let reference = bytes.len();
+        bytes.extend([0x7d; 16]);
+        bytes.extend(52_u32.to_le_bytes());
 
         let mut refs = RefTable10_1::new();
         let mut reader = Reader::new(&bytes);
@@ -1184,6 +1279,44 @@ mod tests {
         assert!(tail.pixel_filter_v16.unwrap().body.is_some());
         assert_eq!(tail.histograms_v17[0].body.as_ref().unwrap().bins, [10.0]);
         assert_eq!(reader.remaining(), 0);
+
+        assert_eq!(
+            tail.histograms_v17[1].entry,
+            ObjectEntry10_1::BackReference {
+                class_id: STATS_HISTOGRAM_CLASS_ID,
+                key: 52,
+            }
+        );
+
+        let mut wrong = bytes.clone();
+        wrong[reference..reference + 16].copy_from_slice(&STATS_HISTOGRAM_CLASS_ID);
+        wrong[reference + 16..reference + 20].copy_from_slice(&54_u32.to_le_bytes());
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&wrong);
+        assert_eq!(
+            read_raster_layer_tail_10_1(&mut reader, 17, 4096, &mut refs)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+        assert!(refs.is_empty());
+        assert_eq!(reader.position(), 0);
+
+        let mut wrong = bytes.clone();
+        let reference = PANSHARPENING_FILTER_CLASS_ID
+            .into_iter()
+            .chain(51_u32.to_le_bytes());
+        wrong.splice(filter_start..filter_end, reference);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&wrong);
+        assert_eq!(
+            read_raster_layer_tail_10_1(&mut reader, 17, 4096, &mut refs)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+        assert!(refs.is_empty());
+        assert_eq!(reader.position(), 0);
 
         let complete_end = bytes.len();
         bytes.push(0x90);
@@ -1210,20 +1343,23 @@ mod tests {
         }
         let lut_end = filter_start + lut.len();
         bytes.splice(filter_start..filter_end, lut);
-        let mut refs = RefTable10_1::new();
-        let mut reader = Reader::new(&bytes);
-        let tail = read_raster_layer_tail_10_1(&mut reader, 17, 4096, &mut refs).unwrap();
-        assert_eq!(
-            tail.pixel_filter_v16.unwrap().body,
-            Some(RasterLayerPixelFilterBody10_1::Lut {
-                version: 1,
-                longs: [4, 8],
-                values: vec![17, -9],
-            })
-        );
-        assert!(refs.contains(54));
-        assert_eq!(tail.histograms_v17[0].body.as_ref().unwrap().bins, [10.0]);
-        assert_eq!(reader.remaining(), 0);
+        for version in [1_u16, 0, u16::MAX] {
+            bytes[filter_start + 20..filter_start + 22].copy_from_slice(&version.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes);
+            let tail = read_raster_layer_tail_10_1(&mut reader, 17, 4096, &mut refs).unwrap();
+            assert_eq!(
+                tail.pixel_filter_v16.unwrap().body,
+                Some(RasterLayerPixelFilterBody10_1::Lut {
+                    version,
+                    longs: [4, 8],
+                    values: vec![17, -9],
+                })
+            );
+            assert!(refs.contains(54));
+            assert_eq!(tail.histograms_v17[0].body.as_ref().unwrap().bins, [10.0]);
+            assert_eq!(reader.remaining(), 0);
+        }
 
         for count in [-1_i32, i32::MAX] {
             bytes[filter_start + 30..filter_start + 34].copy_from_slice(&count.to_le_bytes());
@@ -1253,6 +1389,8 @@ mod tests {
     #[test]
     fn color_indices_reject_overflow_and_invalid_runs() {
         for encoded in [
+            [-1, 1, 2],
+            [i32::MIN, 1, 2],
             [32, 1, 2],
             [2, 3, -7],
             [2, 3, -3],
@@ -2148,6 +2286,106 @@ mod tests {
     }
 
     #[test]
+    fn raster_related_name_reads_table_before_relationship_list() {
+        use crate::maps::standalone_table::OBJECT_CLASS_NAME_CLASS_ID;
+        use crate::maps::standalone_table::{FGDB_TABLE_NAME_CLASS_ID, TABLE_NAME_CLASS_ID};
+
+        for (class_id, wrapper) in [
+            (TABLE_NAME_CLASS_ID, None),
+            (OBJECT_CLASS_NAME_CLASS_ID, None),
+            (FGDB_TABLE_NAME_CLASS_ID, Some((1_u16, 17_u16))),
+        ] {
+            let mut bytes = vec![0; 26 + 4 + 8 + 32];
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(class_id);
+            bytes.extend(71_u32.to_le_bytes());
+            if let Some((version, flags)) = wrapper {
+                bytes.extend(version.to_le_bytes());
+                bytes.extend(flags.to_le_bytes());
+            }
+            bytes.extend(1_u16.to_le_bytes());
+            for _ in 0..3 {
+                bytes.extend(2_u32.to_le_bytes());
+                bytes.extend(0_u16.to_le_bytes());
+            }
+            bytes.extend([0; 16]); // 空工作空间。
+            let list_offset = bytes.len();
+            bytes.extend(0_i32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes);
+            let tail = read_raster_layer_tail_10_1(&mut reader, 6, 4096, &mut refs).unwrap();
+            assert!(matches!(
+                tail.related_name.unwrap().body,
+                Some(RasterLayerRelationshipBody10_1::TableName(body)) if body.fgdb_wrapper == wrapper
+            ));
+            assert!(tail.related_objects.is_empty());
+            assert_eq!(reader.position(), bytes.len());
+            assert_eq!(refs.registered_class(71), Some(class_id));
+
+            bytes[list_offset..].copy_from_slice(&1_i32.to_le_bytes());
+            bytes.extend(class_id);
+            bytes.extend(71_u32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(
+                read_raster_layer_tail_10_1(&mut reader, 6, 4096, &mut refs)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Unsupported
+            );
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
+    fn raster_relationship_list_checks_registered_class() {
+        for registered in [RELATIONSHIP_CLASS_NAME_CLASS_ID, ENVELOPE_CLASS_ID] {
+            let mut previous = registered.to_vec();
+            previous.extend(71_u32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+            let before = refs.clone();
+
+            let mut bytes = vec![0; 26 + 4 + 8 + 32 + 4];
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(RELATIONSHIP_CLASS_NAME_CLASS_ID);
+            bytes.extend(71_u32.to_le_bytes());
+            let mut reader = Reader::new(&bytes);
+            let result = read_raster_layer_tail_10_1(&mut reader, 6, 4096, &mut refs);
+            if registered == RELATIONSHIP_CLASS_NAME_CLASS_ID {
+                assert_eq!(result.unwrap().related_objects.len(), 1);
+                assert_eq!(reader.position(), bytes.len());
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+            }
+            assert_eq!(refs, before);
+        }
+    }
+
+    #[test]
+    fn nonpositive_extension_counts_reach_later_raster_fields() {
+        for count in [0_i32, -1, i32::MIN] {
+            let mut bytes = vec![0; 26];
+            bytes.extend(count.to_le_bytes());
+            bytes.extend(2.5_f64.to_le_bytes());
+            bytes.extend([0; 32 + 8 + 16]);
+            for version in [7, 8] {
+                let mut reader = Reader::new(&bytes);
+                let mut refs = RefTable10_1::new();
+                let tail =
+                    read_raster_layer_tail_10_1(&mut reader, version, 4096, &mut refs).unwrap();
+                assert!(tail.legacy_extensions.is_empty());
+                assert!(tail.extra_safe_extensions.is_empty());
+                assert_eq!(tail.double_104, Some(2.5));
+                assert_eq!(reader.position(), bytes.len());
+                assert!(refs.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn old_tail_versions_end_at_their_own_fields() {
         for version in 0..=12 {
             let mut bytes = vec![0; 22];
@@ -2169,7 +2407,7 @@ mod tests {
                 bytes.extend([2, 4, 6]);
                 bytes.extend(0_u32.to_le_bytes());
                 bytes.extend(20_u32.to_le_bytes()); // B 同步边界。
-                bytes.extend([0x49; 16]);
+                bytes.extend([0x50; 16]);
                 bytes.extend(81_u32.to_le_bytes());
             } else if version >= 9 {
                 bytes.extend(0_i32.to_le_bytes());
@@ -2244,10 +2482,14 @@ mod tests {
                 assert_eq!(extensions[1].prefix, [23, 0]);
                 assert_eq!(extensions[1].raw_body, [2, 4, 6]);
                 assert_eq!(extensions[2].prefix, [0, 20]);
-                assert!(matches!(
+                assert_eq!(
                     extensions[2].entry,
-                    ObjectEntry10_1::BackReference { key: 81, .. }
-                ));
+                    ObjectEntry10_1::BackReference {
+                        key: 81,
+                        class_id: [0x49; 16]
+                    },
+                );
+                assert!(extensions[2].raw_body.is_empty());
                 assert!(refs.contains(81));
             }
             assert_eq!(tail.string_128.as_deref(), (version >= 10).then_some("x"));

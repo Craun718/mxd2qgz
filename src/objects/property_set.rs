@@ -110,6 +110,9 @@ use crate::layers::raster_dataset_name::{LONG_ARRAY_CLASS_ID, read_long_array_bo
 use crate::layers::raster_renderer::{
     DOUBLE_ARRAY_CLASS_ID, STATS_HISTOGRAM_CLASS_ID, read_double_array_body,
 };
+use crate::layers::time_layer_track_extension::{
+    TIME_WINDOW_CLASS_ID, TimeWindow10_1, read_time_window,
+};
 use crate::objects::color_ramp::{
     ALGORITHMIC_COLOR_RAMP_CLASS_ID, ColorRampSlot10_1, MULTI_PART_COLOR_RAMP_CLASS_ID,
     PRESET_COLOR_RAMP_CLASS_ID, RANDOM_COLOR_RAMP_CLASS_ID, nested_ramp_stop,
@@ -358,6 +361,29 @@ pub enum PropertyValueObjectStream10_1 {
     /// 已有独立 IPersistStream 对象体的 SystemCore UID。
     Uid(UidBody10_1),
     NumberFormat(Box<EncodedVariantObject10_1<NumberFormatSlot10_1>>),
+    TimeLayerTrack(
+        Box<
+            EncodedVariantObject10_1<
+                crate::layers::time_layer_track_extension::TimeLayerTrackExtension10_1,
+            >,
+        >,
+    ),
+    RasterRenderer(
+        Box<EncodedVariantObject10_1<crate::layers::raster_renderer::RasterRendererPrefix10_1>>,
+    ),
+    GeodataXform(
+        Box<EncodedVariantObject10_1<crate::objects::geodata_xform::GeodataXformBody10_1>>,
+    ),
+    RasterUniqueValueColors(
+        Box<
+            EncodedVariantObject10_1<
+                crate::layers::raster_unique_value::RasterUniqueValueColors10_1,
+            >,
+        >,
+    ),
+    UniqueValues(
+        Box<EncodedVariantObject10_1<crate::layers::raster_unique_value::UniqueValues10_1>>,
+    ),
     Time(Box<EncodedVariantObject10_1<VariantTimeBody10_1>>),
     Geometry(Box<VariantGeometry10_1>),
     Color(Box<EncodedVariantObject10_1<ColorBody10_1>>),
@@ -389,6 +415,7 @@ pub enum VariantTimeBody10_1 {
     Time(TimeBody10_1),
     Reference(TimeReferenceBody10_1),
     Extent(TimeExtentBody10_1),
+    Window(TimeWindow10_1),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -609,6 +636,9 @@ pub(crate) fn read_variant_object_body_10_1(
     };
     use crate::objects::field_defs::{GEOMETRY_DEF_CLASS_ID, RASTER_DEF_CLASS_ID};
     use crate::objects::fields::{FIELD_CLASS_ID, FIELDS_CLASS_ID};
+    use crate::objects::geodata_xform::{
+        read_geodata_xform_body_10_1, supports_geodata_xform_body_10_1,
+    };
     use crate::objects::query_filter::{
         FILTER_DEFS_CLASS_ID, QUERY_FILTER_CLASS_ID, SPATIAL_FILTER_CLASS_ID,
         XML_FILTER_DEF_CLASS_ID,
@@ -623,6 +653,44 @@ pub(crate) fn read_variant_object_body_10_1(
                 key,
             }
         }
+        ObjectEntry10_1::NewObject { class_id, key }
+            if crate::layers::raster_renderer::supports_raster_renderer_body_10_1(class_id) =>
+        {
+            return read_variant_raster_renderer(reader, max_bytes, table, depth, class_id, key);
+        }
+        ObjectEntry10_1::NewObject { class_id, key }
+            if supports_geodata_xform_body_10_1(class_id) =>
+        {
+            check_variant_object_depth(depth)?;
+            let mut wire = reader
+                .clone()
+                .read_region(max_bytes.min(reader.remaining()))?;
+            let body = table.with_raster_info_variant_depth(depth + 1, |table| {
+                read_geodata_xform_body_10_1(&mut wire, max_bytes, table, class_id)
+            })?;
+            let bytes = Arc::from(reader.read_bytes(wire.position())?);
+            PropertyValueObjectStream10_1::GeodataXform(Box::new(EncodedVariantObject10_1 {
+                class_id,
+                key,
+                bytes,
+                body,
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id:
+                class_id @ crate::layers::raster_unique_value::RASTER_UNIQUE_VALUE_COLORS_CLASS_ID,
+            key,
+        } => return read_variant_raster_unique_colors(reader, max_bytes, class_id, key),
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ crate::layers::raster_unique_value::UNIQUE_VALUES_CLASS_ID,
+            key,
+        } => return read_variant_unique_values(reader, max_bytes, table, depth, class_id, key),
+        ObjectEntry10_1::NewObject {
+            class_id:
+                class_id
+                @ crate::layers::time_layer_track_extension::TIME_LAYER_TRACK_EXTENSION_CLASS_ID,
+            key,
+        } => return read_variant_time_layer_track(reader, max_bytes, table, class_id, key),
         ObjectEntry10_1::NewObject {
             class_id:
                 class_id @ (RANGE_DOMAIN_CLASS_ID
@@ -793,7 +861,11 @@ pub(crate) fn read_variant_object_body_10_1(
             }
         }
         ObjectEntry10_1::NewObject {
-            class_id: class_id @ (TIME_CLASS_ID | TIME_REFERENCE_CLASS_ID | TIME_EXTENT_CLASS_ID),
+            class_id:
+                class_id @ (TIME_CLASS_ID
+                | TIME_REFERENCE_CLASS_ID
+                | TIME_EXTENT_CLASS_ID
+                | TIME_WINDOW_CLASS_ID),
             key,
         } => {
             let mut wire = reader
@@ -812,6 +884,9 @@ pub(crate) fn read_variant_object_body_10_1(
                         ));
                     }
                     VariantTimeBody10_1::Reference(body)
+                }
+                TIME_WINDOW_CLASS_ID => {
+                    VariantTimeBody10_1::Window(read_time_window(&mut wire, max_bytes)?)
                 }
                 _ => {
                     let body = read_time_extent_body_10_1(&mut wire, max_bytes, table, key)?;
@@ -1014,6 +1089,41 @@ pub(crate) fn read_variant_object_body_10_1(
     })
 }
 
+#[inline(never)]
+fn read_variant_raster_renderer(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    depth: usize,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<PropertyValueObjectStream10_1> {
+    check_variant_object_depth(depth)?;
+    let mut wire = reader
+        .clone()
+        .read_region(max_bytes.min(reader.remaining()))?;
+    let body = table.with_raster_info_variant_depth(depth + 1, |table| {
+        crate::layers::raster_renderer::read_raster_renderer_body_10_1(
+            &mut wire, max_bytes, table, class_id,
+        )
+    })?;
+    if !body.is_complete() {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "Variant 栅格渲染器对象体未闭合",
+        ));
+    }
+    let bytes = Arc::from(reader.read_bytes(wire.position())?);
+    Ok(PropertyValueObjectStream10_1::RasterRenderer(Box::new(
+        EncodedVariantObject10_1 {
+            class_id,
+            key,
+            bytes,
+            body,
+        },
+    )))
+}
+
 fn read_variant_raster_input(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -1045,6 +1155,58 @@ fn read_variant_raster_input(
             body,
         }),
     ))
+}
+
+#[inline(never)]
+fn read_variant_raster_unique_colors(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<PropertyValueObjectStream10_1> {
+    let mut wire = reader
+        .clone()
+        .read_region(reader.remaining().min(max_bytes))?;
+    let body = crate::layers::raster_unique_value::read_legacy_colors_body(&mut wire, max_bytes)?;
+    let bytes = Arc::from(reader.read_bytes(wire.position())?);
+    Ok(PropertyValueObjectStream10_1::RasterUniqueValueColors(
+        Box::new(EncodedVariantObject10_1 {
+            class_id,
+            key,
+            bytes,
+            body,
+        }),
+    ))
+}
+
+#[inline(never)]
+fn read_variant_unique_values(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    depth: usize,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<PropertyValueObjectStream10_1> {
+    check_variant_object_depth(depth)?;
+    let mut wire = reader
+        .clone()
+        .read_region(reader.remaining().min(max_bytes))?;
+    let body = crate::layers::raster_unique_value::read_unique_values_body(
+        &mut wire,
+        max_bytes,
+        table,
+        depth + 1,
+    )?;
+    let bytes = Arc::from(reader.read_bytes(wire.position())?);
+    Ok(PropertyValueObjectStream10_1::UniqueValues(Box::new(
+        EncodedVariantObject10_1 {
+            class_id,
+            key,
+            bytes,
+            body,
+        },
+    )))
 }
 
 #[inline(never)]
@@ -1092,6 +1254,31 @@ fn read_variant_filter_definition(
             },
         )))
     }
+}
+
+#[inline(never)]
+fn read_variant_time_layer_track(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<PropertyValueObjectStream10_1> {
+    let mut wire = reader
+        .clone()
+        .read_region(reader.remaining().min(max_bytes))?;
+    let body = crate::layers::time_layer_track_extension::read_time_layer_track_body_10_1(
+        &mut wire, max_bytes, table,
+    )?;
+    let bytes = Arc::from(reader.read_bytes(wire.position())?);
+    Ok(PropertyValueObjectStream10_1::TimeLayerTrack(Box::new(
+        EncodedVariantObject10_1 {
+            class_id,
+            key,
+            bytes,
+            body,
+        },
+    )))
 }
 
 #[inline(never)]
@@ -1636,6 +1823,424 @@ mod tests {
         assert_eq!(reader.remaining(), 0);
         assert!(refs.contains(100));
         assert!(!refs.contains(101));
+    }
+
+    #[test]
+    fn variant_unique_renderer_propagates_depth_and_child_keys() {
+        use crate::layers::raster_renderer::RasterRendererPrefix10_1;
+        use crate::layers::raster_unique_value::RASTER_UNIQUE_VALUE_RENDERER_CLASS_ID;
+        use crate::objects::geodata_xform::IDENTITY_XFORM_CLASS_ID;
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, RASTER_UNIQUE_VALUE_RENDERER_CLASS_ID, 11);
+        bytes.extend(3_i32.to_le_bytes());
+        for _ in 0..3 {
+            bytes.extend([2, 0, 0, 0, 0, 0]);
+        }
+        bytes.extend([0; 2 + 16]); // short 及空符号。
+        bytes.extend([2, 0, 0, 0, 0, 0]); // 空标签。
+        bytes.extend(0_i32.to_le_bytes()); // 空图例组。
+        for field in [1_i32, 77, 2] {
+            bytes.extend(field.to_le_bytes());
+        }
+        for new in [true, false] {
+            bytes.extend(13_u16.to_le_bytes());
+            bytes.extend([0; 14]);
+            object(&mut bytes, IDENTITY_XFORM_CLASS_ID, 12);
+            if new {
+                bytes.extend(1_i32.to_le_bytes());
+            }
+        }
+        bytes.extend([0; 2 + 16]); // short 及空 IUniqueValues。
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let value = read_padded_variant_object_stream_nested_10_1(
+            &mut reader,
+            4096,
+            &mut refs,
+            MAX_NESTED_VARIANT_OBJECTS - 2,
+        )
+        .unwrap();
+        let PropertyValueObjectStream10_1::RasterRenderer(renderer) = value else {
+            panic!("缺少栅格渲染器");
+        };
+        let RasterRendererPrefix10_1::UniqueValue(body) = renderer.body() else {
+            panic!("缺少唯一值渲染器");
+        };
+        assert!(matches!(
+            &body.classes[0].values[..],
+            [PropertyValueObjectStream10_1::GeodataXform(value),
+             PropertyValueObjectStream10_1::BackReference {
+                class_id: IDENTITY_XFORM_CLASS_ID, key: 12
+             }] if value.key == 12
+        ));
+        assert_eq!(reader.position(), end);
+        assert_eq!(refs.raster_info_variant_depth(), 0);
+        assert!(refs.contains(11) && refs.contains(12));
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let error = read_padded_variant_object_stream_nested_10_1(
+            &mut reader,
+            4096,
+            &mut refs,
+            MAX_NESTED_VARIANT_OBJECTS - 1,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert!(error.to_string().contains("深度"));
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn variant_raster_renderer_rejects_partial_colormap_bodies() {
+        use crate::layers::raster_renderer::{
+            RASTER_COLORMAP_RENDERER_CLASS_ID, RasterRendererPrefix10_1,
+        };
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, RASTER_COLORMAP_RENDERER_CLASS_ID, 11);
+        bytes.extend(2_i32.to_le_bytes());
+        bytes.extend([0; 8]);
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+        bytes.extend(29_i32.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let value = read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+        assert!(matches!(
+            value,
+            PropertyValueObjectStream10_1::RasterRenderer(value)
+                if matches!(value.body(), RasterRendererPrefix10_1::Colormap { tail: Some(tail), .. }
+                    if tail.colormap_values == [29])
+        ));
+        assert_eq!(reader.position(), end);
+        assert_eq!(
+            refs.registered_class(11),
+            Some(RASTER_COLORMAP_RENDERER_CLASS_ID)
+        );
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn variant_adjust_transform_reuses_geodata_dispatch() {
+        use crate::objects::geodata_xform::{
+            ADJUST_XFORM_CLASS_ID, GeodataXformBody10_1, IDENTITY_XFORM_CLASS_ID,
+        };
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, ADJUST_XFORM_CLASS_ID, 11);
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(7_u16.to_le_bytes());
+        bytes.extend(23_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+        object(&mut bytes, IDENTITY_XFORM_CLASS_ID, 12);
+        bytes.extend(1_i32.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let value = read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+        assert!(matches!(
+            value,
+            PropertyValueObjectStream10_1::GeodataXform(value) if matches!(value.body(),
+                GeodataXformBody10_1::Adjust { short_c8: 7, long_a8: 23, inner, .. }
+                    if inner.body.is_some())
+        ));
+        assert_eq!(reader.position(), end);
+        assert_eq!(refs.registered_class(12), Some(IDENTITY_XFORM_CLASS_ID));
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn variant_composite_transform_shares_child_keys() {
+        use crate::objects::geodata_xform::{
+            COMPOSITE_XFORM_CLASS_ID, GeodataXformBody10_1, IDENTITY_XFORM_CLASS_ID,
+        };
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, COMPOSITE_XFORM_CLASS_ID, 11);
+        bytes.extend(2_i32.to_le_bytes());
+        bytes.extend(2_i32.to_le_bytes());
+        object(&mut bytes, IDENTITY_XFORM_CLASS_ID, 12);
+        bytes.extend(1_i32.to_le_bytes());
+        object(&mut bytes, IDENTITY_XFORM_CLASS_ID, 12);
+        bytes.extend(7_u16.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let value = read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+        let PropertyValueObjectStream10_1::GeodataXform(value) = value else {
+            panic!("缺少地理变换对象");
+        };
+        let GeodataXformBody10_1::Composite {
+            children, short_34, ..
+        } = value.body()
+        else {
+            panic!("缺少组合变换");
+        };
+        assert!(children[0].body.is_some());
+        assert_eq!(
+            children[1].entry,
+            ObjectEntry10_1::BackReference {
+                class_id: IDENTITY_XFORM_CLASS_ID,
+                key: 12
+            }
+        );
+        assert_eq!(*short_34, Some(7));
+        assert_eq!(reader.position(), end);
+        assert!(refs.contains(11) && refs.contains(12));
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn variant_polynomial_transform_reads_coefficients_before_next_field() {
+        use crate::objects::geodata_xform::{GeodataXformBody10_1, POLYNOMIAL_XFORM_CLASS_ID};
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, POLYNOMIAL_XFORM_CLASS_ID, 11);
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+        for field in [7_i32, 1, 0] {
+            bytes.extend(field.to_le_bytes());
+        }
+        bytes.extend([0; 16]);
+        for flag in [1_i32, 0, 0] {
+            bytes.extend(flag.to_le_bytes());
+        }
+        bytes.extend(2.5_f64.to_le_bytes());
+        bytes.extend(3.5_f64.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let value = read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+        let PropertyValueObjectStream10_1::GeodataXform(value) = value else {
+            panic!("缺少地理变换对象");
+        };
+        let GeodataXformBody10_1::Polynomial(body) = value.body() else {
+            panic!("缺少多项式变换");
+        };
+        assert_eq!(
+            body.coefficients_e4.as_ref().unwrap(),
+            &[vec![2.5], vec![3.5]]
+        );
+        assert_eq!(reader.position(), end);
+        assert_eq!(refs.registered_class(11), Some(POLYNOMIAL_XFORM_CLASS_ID));
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn variant_identity_transform_keeps_its_body_boundary() {
+        use crate::objects::geodata_xform::{GeodataXformBody10_1, IDENTITY_XFORM_CLASS_ID};
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, IDENTITY_XFORM_CLASS_ID, 11);
+        bytes.extend(2_i32.to_le_bytes());
+        bytes.extend([0; 16]); // 空空间参考。
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let value = read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+        assert!(matches!(
+            value,
+            PropertyValueObjectStream10_1::GeodataXform(value)
+                if value.key == 11 && matches!(value.body(),
+                    GeodataXformBody10_1::Identity { version: 2, reference: Some(_) })
+        ));
+        assert_eq!(reader.position(), end);
+        assert_eq!(refs.registered_class(11), Some(IDENTITY_XFORM_CLASS_ID));
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn variant_stats_histogram_legacy_versions_end_after_fixed_buckets() {
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, STATS_HISTOGRAM_CLASS_ID, 11);
+        let version_offset = bytes.len();
+        bytes.extend([0; 4 + 48 + 256 * 8]);
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        for version in [i32::MIN, -1, 0, 1] {
+            bytes[version_offset..version_offset + 4].copy_from_slice(&version.to_le_bytes());
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let value =
+                read_padded_variant_object_stream_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(matches!(
+                value,
+                PropertyValueObjectStream10_1::Raster { body, .. }
+                    if matches!(body.as_ref(), RasterVariantBody10_1::StatsHistogram(histogram)
+                        if histogram.version == version && histogram.bins.len() == 256
+                            && histogram.double_a.is_none())
+            ));
+            assert_eq!(reader.position(), end);
+            assert!(refs.contains(11));
+        }
+
+        bytes[version_offset..version_offset + 4].copy_from_slice(&6_i32.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        assert!(read_padded_variant_object_stream_10_1(&mut reader, 4096, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn variant_stats_histogram_commits_only_complete_body() {
+        use crate::layers::raster_renderer::STATS_HISTOGRAM_CLASS_ID;
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, STATS_HISTOGRAM_CLASS_ID, 11);
+        bytes.extend(3_i32.to_le_bytes());
+        bytes.extend([0; 48]);
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(5.0_f64.to_le_bytes());
+        bytes.extend(2.0_f64.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0xaa);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let value = read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+        let PropertyValueObjectStream10_1::Raster {
+            class_id,
+            key,
+            body,
+        } = value
+        else {
+            panic!("缺少栅格 Variant 对象");
+        };
+        assert_eq!(class_id, STATS_HISTOGRAM_CLASS_ID);
+        assert_eq!(key, 11);
+        let RasterVariantBody10_1::StatsHistogram(histogram) = *body else {
+            panic!("缺少统计直方图");
+        };
+        assert_eq!(histogram.bins, [5.0]);
+        assert_eq!(histogram.double_a, Some(2.0));
+        assert_eq!(reader.position(), end);
+        assert_eq!(refs.registered_class(11), Some(STATS_HISTOGRAM_CLASS_ID));
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(!refs.contains(11));
+    }
+
+    #[test]
+    fn variant_unique_values_preserves_nonpositive_counts() {
+        use crate::layers::raster_unique_value::UNIQUE_VALUES_CLASS_ID;
+
+        for count in [i32::MIN, -1, 0] {
+            let mut bytes = 13_u16.to_le_bytes().to_vec();
+            bytes.extend([0; 14]);
+            object(&mut bytes, UNIQUE_VALUES_CLASS_ID, 11);
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(count.to_le_bytes());
+            bytes.push(0xaa);
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let result =
+                read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+            assert!(
+                matches!(result, PropertyValueObjectStream10_1::UniqueValues(value)
+                if value.body().declared_count == count && value.body().values.is_empty())
+            );
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xaa]);
+            assert!(refs.contains(11));
+        }
+    }
+
+    #[test]
+    fn variant_unique_values_reads_members_and_keeps_depth_budget() {
+        use crate::layers::raster_unique_value::UNIQUE_VALUES_CLASS_ID;
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, UNIQUE_VALUES_CLASS_ID, 11);
+        bytes.extend(2_i32.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(13_u16.to_le_bytes());
+        bytes.extend([0; 14]);
+        object(&mut bytes, UNIQUE_VALUES_CLASS_ID, 12);
+        bytes.extend((-1_i32).to_le_bytes());
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(17_i32.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0xaa);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let value = read_padded_variant_object_stream_10_1(&mut reader, 256, &mut refs).unwrap();
+        let PropertyValueObjectStream10_1::UniqueValues(value) = value else {
+            panic!("缺少唯一值集合");
+        };
+        assert!(matches!(value.body().values.as_slice(),
+            [(PropertyValueObjectStream10_1::UniqueValues(child), 17)] if child.key == 12 && child.body().version == -1));
+        assert_eq!(value.body().version, 2);
+        assert!(refs.contains(11) && refs.contains(12));
+        assert_eq!(reader.position(), end);
+        for (bytes, depth) in [
+            (&bytes[..end - 1], 0),
+            (&bytes[..], MAX_NESTED_VARIANT_OBJECTS - 1),
+        ] {
+            let mut reader = Reader::new(bytes);
+            let mut refs = RefTable10_1::new();
+            assert!(
+                read_padded_variant_object_stream_nested_10_1(&mut reader, 256, &mut refs, depth)
+                    .is_err()
+            );
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
     }
 
     #[test]

@@ -109,6 +109,25 @@ Rust v1 复用 GeometricXform 的几何集合体读取器及宿主对象键表�
 首个 Multipoint 新对象、第二槽回引、边界和逐字节截断回滚。参考工程和 66 份
 10.1 介质 /Maps 流未检出 CLSID，尚未在 ArcMap 中运行验证。
 
+## ObjectStream Variant 中的地理变换
+
+AfCore.dll 10.1 的 [Variant 对象包装](arcmap-10.1-variant-propertyset-slots.md#带保留区的-objectstream-对象值)
+按流内类标识分派持久化对象。IdentityXform 复用本文件已确认的
+RasterDB.dll 对象体。构造 v2 验证空空间参考后的终点、键登记及截断回滚。
+该 Variant 宿主组合尚无实档或 ArcMap/QGIS 人工验证。
+
+PolynomialXform 同样复用 RasterDB.dll 10.1.0.3035 的已确认体
+（Load `0x7c036a20`）。构造 v1 验证两组系数、对象终点和系数
+截断时的 Variant 回滚。尚无该组合的实档或人工验证。
+
+CompositeXform 复用 RasterDB.dll 10.1.0.3035 的 Load `0x7bfbf580`
+对应布局，以及子变换的引用表和递归限额。构造 v2 验证子对象、
+同键回引、尾 short 与截断时的整体回滚。该组合尚无实档或人工验证。
+
+Variant 按共用类表分派其余已确认的 IGeodataXform 类。构造
+AdjustXform v1 验证标量、内层 IdentityXform 键及截断回滚。
+该分派沿用各类的既有体边界。尚无这些新增 Variant 组合的实档或人工验证。
+
 ## ProjectiveXform 的读写差异
 
 RasterDB.dll 10.1.0.3035 的 GetClassID `0x7c03be20` 从 `0x7c12d53c` 写出
@@ -133,6 +152,8 @@ IProjectiveTransformation2D。其中 `0x7c03bc20..0x7c03bc42` 把
 IPersistStream 虚表 `0x71a23588` 的 Load 和 Save 直接返回
 `E_NOTIMPL`（`0x718ad650`）。Rust 在可由该 CLSID 明确识别的
 第二或第三槽中保留已登记的回引，遇到新对象时停止。
+显式槽通过已登记的类检查回引，避免把其他类的实例当作投影变换。
+合成测试覆盖第二及第三槽中类不匹配时的整体回滚。
 写侧两槽格式中的空投影槽可正常读取。原有读取器兼容的「第二槽为几何，
 紧随点数」仍可消费，缺少原生 Save 输出佐证。若 Load 期待的第三槽为
 零 GUID，开头八字节可与合法零点数和零标志重合。无独立体边界或
@@ -198,6 +219,12 @@ Rust 在有明确 ExtraSafe 边界的 RasterLayer 中先验证现有布局。若
 覆盖版本门、内联与带键分支、几何体边界、空字符串及截断回滚。
 未做 ArcMap/QGIS 人工验收。
 
+LSRXform Load 在 `0x7c020855` 传入 IPoint IID，并在
+`0x7c02086c` 检查读取失败；FrameXform 在 `0x7bfe4b84` 和 `0x7bfe4ba9` 请求同一接口。
+SystemCore 同版在 `0x7ffd0063` 按键查找原实例后查询接口。
+两个宿主的共用读取器按登记类校验回引。构造 LSR v1 验证 Point 回引、
+后继 double 的边界及误引 MultiPoint 时的回滚。该回引尚无实档或人工验证。
+
 ### GeometricXform 的跨模块 ITransformation
 
 `0x7bfed651` 压入的 `0x7c123c90` 是 ITransformation IID
@@ -223,6 +250,13 @@ CadastralFabric.dll（SHA-256 `ccaff2b3cd3379b7a7630ea6f2a41c06c75ef6f68969e8ec8
 PiecewiseTransformation 见[先前取证](mxd-terra-host-geo.md#geometry-类型库与派生变换)。
 这些判断限定于核对的内置实现和标准 ObjectStream。未发现的间接接口实现、
 扩展模块或旧档类仍需针对实档取证。
+
+RasterDB.dll 10.1.0.3035 的 GeometricXform Load 在 `0x7bfed651` 传入
+ITransformation IID，并在 `0x7bfed66d` 处理读取失败。SystemCore 同版在
+`0x7ffd0063` 先按键查询原实例，再对原实例请求该接口。Rust 按已登记类
+校验回引，沿用新对象已支持的类范围。构造输入验证流中类标识与登记类
+不一致时仍可读取有效回引，也验证误引 Point 时整个变换槽回滚。尚无该
+回引的实档或 ArcMap/QGIS 人工验证。
 
 ## Frame、Formosat2 与 SPOT5
 
@@ -256,6 +290,12 @@ IPolynomialXform 请求常量 `0x7c1282ec` 对位 esriDataSourcesRaster
 10.1 TypeInfo 250，复用本文件的 PolynomialXform 体。IPoint 复用 LSR
 的分派。所有嵌套对象沿用宿主表，LoadRaster 内再次进入 IGeodataXform
 时与普通子变换共用深度限额。
+
+RasterDB.dll 10.1.0.3035 的 Formosat2 Load 在 `0x7bfe0c4a` 传入
+IPolynomialXform IID，在 `0x7bfe0c66` 检查读取失败。按 SystemCore
+`0x7ffd0063` 先查键再请求接口的行为，Rust 以登记类校验该回引。
+构造输入覆盖合法回引之后的 short、LoadRaster 和宿主结束位置，
+以及误引 IdentityXform 后的键与游标回滚。该回引尚无实档或人工验证。
 
 参考工程及 66 份 10.1 介质 /Maps 流均未检出三类 CLSID。合成测试
 覆盖各版本门、新数组与回引、Formosat2 中栅格回引已有 PolynomialXform
@@ -304,3 +344,48 @@ RasterLayer，验证数组各自的值、后继 Envelope 新键和图层终点�
 字节的结果。另在仓库、10.1 介质目录和本机共享样本目录打开 173
 个可读 MXD/MXT 容器，扫描可读数据流，两个投影变换 CLSID 均未命中。
 无界旧档的第三槽边界仍待真实宿主佐证。
+
+ProjectiveXform 的几何集合槽请求 IGeometryCollection（RasterDB.dll
+10.1.0.3035，`0x7c03bc20..0x7c03bc42`）。共享集合槽按 SystemCore
+同版查键规则使用已登记类，并沿用已有的集合类支持范围。合成测试核对
+Multipoint 回引的边界及 Point 类型不匹配时的整体回滚。普通流中空第三
+槽的歧义仍待实档验证，ArcMap 10.1 与 QGIS 人工验收未进行。
+
+### 地理变换的 GeometryBag 槽
+
+Geometry.dll 10.1.0.3035 的 GeometryBag QI（`0x7186f650`）在
+`0x7186f657` 比较 `0x71a12d34` 的 IGeometryCollection IID，
+以 DLL 原始字节和 objdump 复核。GeometricXform 与 ProjectiveXform 的
+该接口槽复用 GeometryBag 持久化体。合成 ProjectiveXform 覆盖控制点
+字段对位与截断回滚。ArcMap 10.1 和 QGIS 人工验收未进行。
+
+同一 Geometry.dll 中，MultiPatch 的 QI 在 `0x718ddbf9` 比较相同
+IID，命中后由 `0x718ddc17` 返回对象 +0x54 的接口视图。
+地理变换的 IGeometryCollection 槽据此接入已有 MultiPatch 体，
+合成 ProjectiveXform 验证控制点边界和截断回滚。实档和人工验收待核对。
+
+### SplineXform 的 MultiPatch 点集合
+
+Geometry.dll 10.1.0.3035 的 MultiPatch QI 在 `0x718ddc2b`
+引用 `0x71a13ac8` 的 IPointCollection IID，命中后在
+`0x718ddc39` 转往返回接口视图的分支。该 IID 与 GdalRasterDB.dll
+的 SplineXform 两槽一致。合成 SplineXform 验证 MultiPatch 新对象、
+第二槽回引和截断回滚。ArcMap 10.1 和 QGIS 人工验收未进行。
+
+RasterDB.dll 10.1.0.3035 的 ProjectiveXform Load 在
+`0x7c03bcaa` 读取控制点计数，`0x7c03bcd9` 读取标志。
+objdump 确认 `0x7c03bced` 在标志为零时直接跳过数组分配和读取，
+因此保留该路径的原始有符号计数。标志非零且计数为负时，Rust
+在分配前拒绝。合成用例验证后继边界与错误回滚；实档及人工验收待核对。
+有界 RasterLayer v13 合成用例同时验证空第三槽、负计数、零标志及
+后继包络键，截断时回滚整个图层。
+
+有界 RasterLayer v14 的合成用例在空第三槽变换及非空包络之后加入
+两个颜色索引，验证备选布局需要读完整个图层尾段才能提交引用键。
+该组合尚未在实档中确认。
+
+RasterLayer.dll 10.1.0.3035 的 v12 尾部在
+`0x7c73c6fa..0x7c73c716` 选择是否进入 IGeodataXform 槽。
+共用读取器在回引时按 SystemCore 的对象键查找已登记类，沿用新对象
+的类支持范围。RGB tag 18 合成测试验证有效变换回引及误引包络键的
+外层回滚。ArcMap 10.1 与 QGIS 人工验收未进行。

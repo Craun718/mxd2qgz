@@ -54,6 +54,8 @@ pub struct RasterUniqueValueRenderer10_1 {
 pub struct RasterUniqueClass10_1 {
     /// 保留流内原值；v1 在原生加载时会交换高低半字。
     pub raw_key: u32,
+    /// 原生 Load 用于索引类别的键。
+    pub key: u32,
     pub values: Vec<PropertyValueObjectStream10_1>,
 }
 
@@ -107,6 +109,7 @@ pub struct UniqueValuesSlot10_1 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UniqueValues10_1 {
     pub version: i32,
+    pub declared_count: i32,
     pub values: Vec<(PropertyValueObjectStream10_1, i32)>,
 }
 
@@ -120,6 +123,10 @@ fn long(r: &mut Reader<'_>) -> io::Result<i32> {
 
 fn length(r: &mut Reader<'_>, budget: usize, width: usize) -> io::Result<usize> {
     let n = usize::try_from(long(r)?).map_err(|_| invalid("栅格唯一值计数为负"))?;
+    check_length(r, n, budget, width)
+}
+
+fn check_length(r: &Reader<'_>, n: usize, budget: usize, width: usize) -> io::Result<usize> {
     if n > budget / width {
         return Err(invalid("栅格唯一值计数超过资源限额"));
     }
@@ -138,7 +145,7 @@ pub(super) fn read_raster_unique_value(
     table: &mut RefTable10_1,
 ) -> io::Result<RasterUniqueValueRenderer10_1> {
     let version = long(r)?;
-    if !(1..=4).contains(&version) {
+    if version < 1 {
         return Err(invalid(format!("未支持的栅格唯一值渲染器版本 {version}")));
     }
     let legacy = version < 3;
@@ -152,24 +159,37 @@ pub(super) fn read_raster_unique_value(
     }
     let label = read_string_10_1(r, max)?;
     let before_groups = legacy.then(|| long(r)).transpose()?;
-    let legend_groups = (0..length(r, max, 16)?)
+    let legend_count = long(r)?.max(0) as usize;
+    let legend_groups = (0..check_length(r, legend_count, max, 16)?)
         .map(|_| read_renderer_legend_group(r, max, table))
         .collect::<io::Result<_>>()?;
     let legend_item = legacy
         .then(|| read_renderer_legend_item(r, max, table))
         .transpose()?;
     let mut classes = Vec::new();
-    for _ in 0..length(r, max, 8)? {
+    let class_count = long(r)?.max(0) as usize;
+    for _ in 0..check_length(r, class_count, max, 8)? {
         let raw_key = r.read_u32_le()?;
-        let values = (0..length(r, max, 16)?)
+        let value_count = long(r)?.max(0) as usize;
+        let values = (0..check_length(r, value_count, max, 16)?)
             .map(|_| read_padded_variant_object_stream_10_1(r, max, table))
             .collect::<io::Result<_>>()?;
-        classes.push(RasterUniqueClass10_1 { raw_key, values });
+        let key = if version == 1 {
+            raw_key.rotate_left(16)
+        } else {
+            raw_key
+        };
+        classes.push(RasterUniqueClass10_1 {
+            raw_key,
+            key,
+            values,
+        });
     }
     let second_short = r.read_u16_le()?;
     let layout = if let (Some(before_groups), Some(legend_item)) = (before_groups, legend_item) {
         let colors = read_legacy_colors(r, max, table)?;
-        let samples = (0..length(r, max, 12)?)
+        let sample_count = long(r)?.max(0) as usize;
+        let samples = (0..check_length(r, sample_count, max, 12)?)
             .map(|_| Ok((r.read_f64_le()?, long(r)?)))
             .collect::<io::Result<_>>()?;
         RasterUniqueValueLayout10_1::Legacy {
@@ -208,7 +228,12 @@ fn read_legacy_colors(
     max: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<RasterUniqueValueColorsSlot10_1> {
-    let entry = read_object_entry_10_1(reader, table)?;
+    let mut entry = read_object_entry_10_1(reader, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null
         | ObjectEntry10_1::BackReference {
@@ -220,38 +245,9 @@ fn read_legacy_colors(
             ..
         } => {
             let mut r = reader.clone().read_region(reader.remaining().min(max))?;
-            let version = long(&mut r)?;
-            if version != 1 {
-                return Err(invalid(format!(
-                    "未支持的 RasterUniqueValueColors 版本 {version}"
-                )));
-            }
-            // RasterRendererUI.dll 先读计数和模式，再按同一模式读取各条目。
-            let count = length(&mut r, max, 4)?;
-            let string_flag = long(&mut r)?;
-            let string_keys = string_flag != 0;
-            let entry_min = if string_keys { 10 } else { 12 };
-            if count > r.remaining() / entry_min {
-                return Err(invalid("RasterUniqueValueColors 条目计数超出可读范围"));
-            }
-            let mut entries = Vec::new();
-            for _ in 0..count {
-                let value = if string_keys {
-                    RasterUniqueValueColorKey10_1::Text(read_string_10_1(&mut r, max)?)
-                } else {
-                    RasterUniqueValueColorKey10_1::Number(r.read_f64_le()?)
-                };
-                let colors = (0..length(&mut r, max, 4)?)
-                    .map(|_| r.read_u32_le())
-                    .collect::<io::Result<_>>()?;
-                entries.push(RasterUniqueValueColorEntry10_1 { value, colors });
-            }
+            let body = read_legacy_colors_body(&mut r, max)?;
             reader.read_bytes(r.position())?;
-            Some(Box::new(RasterUniqueValueColors10_1 {
-                version,
-                string_flag,
-                entries,
-            }))
+            Some(Box::new(body))
         }
         ObjectEntry10_1::NewObject { class_id, .. }
         | ObjectEntry10_1::BackReference { class_id, .. } => {
@@ -267,12 +263,57 @@ fn read_legacy_colors(
     Ok(RasterUniqueValueColorsSlot10_1 { entry, body })
 }
 
+pub(crate) fn read_legacy_colors_body(
+    r: &mut Reader<'_>,
+    max: usize,
+) -> io::Result<RasterUniqueValueColors10_1> {
+    let version = long(r)?;
+    if version != 1 {
+        return Err(invalid(format!(
+            "未支持的 RasterUniqueValueColors 版本 {version}"
+        )));
+    }
+    // RasterRendererUI.dll 先读计数和模式，再按同一模式读取各条目。
+    let count = length(r, max, 4)?;
+    let string_flag = long(r)?;
+    let string_keys = string_flag != 0;
+    let entry_min = if string_keys { 10 } else { 12 };
+    if count > r.remaining() / entry_min {
+        return Err(invalid("RasterUniqueValueColors 条目计数超出可读范围"));
+    }
+    let mut entries = Vec::new();
+    for _ in 0..count {
+        let value = if string_keys {
+            RasterUniqueValueColorKey10_1::Text(read_string_10_1(r, max)?)
+        } else {
+            RasterUniqueValueColorKey10_1::Number(r.read_f64_le()?)
+        };
+        // 原生读取器用有符号比较进入颜色循环，负数和零均为空列表。
+        let color_count = long(r)?.max(0) as usize;
+        let color_count = check_length(r, color_count, max, 4)?;
+        let colors = (0..color_count)
+            .map(|_| r.read_u32_le())
+            .collect::<io::Result<_>>()?;
+        entries.push(RasterUniqueValueColorEntry10_1 { value, colors });
+    }
+    Ok(RasterUniqueValueColors10_1 {
+        version,
+        string_flag,
+        entries,
+    })
+}
+
 pub(super) fn read_unique_values(
     r: &mut Reader<'_>,
     max: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<UniqueValuesSlot10_1> {
-    let entry = read_object_entry_10_1(r, table)?;
+    let mut entry = read_object_entry_10_1(r, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null
         | ObjectEntry10_1::BackReference {
@@ -282,21 +323,7 @@ pub(super) fn read_unique_values(
         ObjectEntry10_1::NewObject {
             class_id: UNIQUE_VALUES_CLASS_ID,
             ..
-        } => {
-            let version = long(r)?;
-            if version != 1 {
-                return Err(invalid(format!("未支持的 UniqueValues 版本 {version}")));
-            }
-            let values = (0..length(r, max, 20)?)
-                .map(|_| {
-                    Ok((
-                        read_padded_variant_object_stream_10_1(r, max, table)?,
-                        long(r)?,
-                    ))
-                })
-                .collect::<io::Result<_>>()?;
-            Some(UniqueValues10_1 { version, values })
-        }
+        } => Some(read_unique_values_body(r, max, table, 0)?),
         ObjectEntry10_1::NewObject { class_id, .. }
         | ObjectEntry10_1::BackReference { class_id, .. } => {
             return Err(io::Error::new(
@@ -328,7 +355,25 @@ pub(super) fn read_renderer_legend_item(
     Ok(match read_object_entry_10_1(r, table)? {
         ObjectEntry10_1::Null => LegendItemSlot10_1::Null,
         ObjectEntry10_1::BackReference { class_id, key } => {
-            LegendItemSlot10_1::BackReference { class_id, key }
+            let registered = table.registered_class(key);
+            if registered.is_some_and(|id| {
+                !matches!(
+                    id,
+                    HORIZONTAL_LEGEND_ITEM_CLASS_ID
+                        | HORIZONTAL_BAR_LEGEND_ITEM_CLASS_ID
+                        | NESTED_LEGEND_ITEM_CLASS_ID
+                        | VERTICAL_LEGEND_ITEM_CLASS_ID
+                )
+            }) {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("ILegendItem 回引键 {key} 的登记类不受支持"),
+                ));
+            }
+            LegendItemSlot10_1::BackReference {
+                class_id: registered.unwrap_or(class_id),
+                key,
+            }
         }
         ObjectEntry10_1::NewObject {
             class_id: HORIZONTAL_LEGEND_ITEM_CLASS_ID,
@@ -382,4 +427,215 @@ pub(super) fn read_renderer_legend_item(
             ));
         }
     })
+}
+
+pub(crate) fn read_unique_values_body(
+    r: &mut Reader<'_>,
+    max: usize,
+    table: &mut RefTable10_1,
+    depth: usize,
+) -> io::Result<UniqueValues10_1> {
+    use crate::objects::property_set::read_padded_variant_object_stream_nested_10_1;
+
+    let version = long(r)?;
+    let declared_count = long(r)?;
+    let count = check_length(r, declared_count.max(0) as usize, max, 20)?;
+    let values = (0..count)
+        .map(|_| {
+            Ok((
+                read_padded_variant_object_stream_nested_10_1(r, max, table, depth)?,
+                long(r)?,
+            ))
+        })
+        .collect::<io::Result<_>>()?;
+    Ok(UniqueValues10_1 {
+        version,
+        declared_count,
+        values,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legend_item_reference_checks_registered_class() {
+        use crate::objects::display_color::RGB_COLOR_CLASS_ID;
+
+        for registered in [HORIZONTAL_LEGEND_ITEM_CLASS_ID, RGB_COLOR_CLASS_ID] {
+            let mut previous = registered.to_vec();
+            previous.extend(72_u32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+            let before = refs.clone();
+
+            let mut bytes = VERTICAL_LEGEND_ITEM_CLASS_ID.to_vec();
+            bytes.extend(72_u32.to_le_bytes());
+            bytes.push(0xaa);
+            let mut reader = Reader::new(&bytes);
+            let result = read_renderer_legend_item(&mut reader, 128, &mut refs);
+            if registered == HORIZONTAL_LEGEND_ITEM_CLASS_ID {
+                assert_eq!(
+                    result.unwrap(),
+                    LegendItemSlot10_1::BackReference {
+                        class_id: registered,
+                        key: 72,
+                    }
+                );
+                assert_eq!(reader.read_bytes(1).unwrap(), &[0xaa]);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+            }
+            assert_eq!(refs, before);
+        }
+    }
+
+    #[test]
+    fn legacy_colors_slot_checks_the_registered_class() {
+        for (registered, claimed) in [
+            (RASTER_UNIQUE_VALUE_COLORS_CLASS_ID, UNIQUE_VALUES_CLASS_ID),
+            (UNIQUE_VALUES_CLASS_ID, RASTER_UNIQUE_VALUE_COLORS_CLASS_ID),
+        ] {
+            let mut bytes = registered.to_vec();
+            bytes.extend(12_u32.to_le_bytes());
+            let mut table = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&bytes), &mut table).unwrap();
+            let before = table.clone();
+
+            bytes[..16].copy_from_slice(&claimed);
+            bytes.push(0xaa);
+            let mut reader = Reader::new(&bytes);
+            let result = read_legacy_colors(&mut reader, 128, &mut table);
+            if registered == RASTER_UNIQUE_VALUE_COLORS_CLASS_ID {
+                let slot = result.unwrap();
+                assert_eq!(
+                    slot.entry,
+                    ObjectEntry10_1::BackReference {
+                        class_id: registered,
+                        key: 12
+                    }
+                );
+                assert!(slot.body.is_none());
+                assert_eq!(reader.read_bytes(1).unwrap(), &[0xaa]);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+            }
+            assert_eq!(table, before);
+        }
+    }
+
+    #[test]
+    fn legacy_color_counts_follow_signed_inner_loop() {
+        for empty_count in [0_i32, -1, i32::MIN] {
+            let mut bytes = Vec::new();
+            for field in [1_i32, 2, 0] {
+                bytes.extend(field.to_le_bytes());
+            }
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend(empty_count.to_le_bytes());
+            bytes.extend(2.0_f64.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(7_u32.to_le_bytes());
+            let end = bytes.len();
+            bytes.push(0xaa);
+
+            let mut reader = Reader::new(&bytes);
+            let body = read_legacy_colors_body(&mut reader, 128).unwrap();
+            assert!(body.entries[0].colors.is_empty());
+            assert_eq!(body.entries[1].colors, [7]);
+            assert_eq!(reader.position(), end);
+        }
+    }
+
+    #[test]
+    fn legacy_color_variant_reads_numeric_key_and_rolls_back_on_short_color() {
+        use crate::objects::property_set::PropertyValueObjectStream10_1;
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        bytes.extend(RASTER_UNIQUE_VALUE_COLORS_CLASS_ID);
+        bytes.extend(12_u32.to_le_bytes());
+        for field in [1_i32, 1, 0] {
+            bytes.extend(field.to_le_bytes());
+        }
+        bytes.extend(2.5_f64.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(0x11223344_u32.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let value = read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+        let PropertyValueObjectStream10_1::RasterUniqueValueColors(value) = value else {
+            panic!("缺少唯一值颜色枚举");
+        };
+        assert_eq!(value.key, 12);
+        assert_eq!(
+            value.body().entries[0].value,
+            RasterUniqueValueColorKey10_1::Number(2.5)
+        );
+        assert_eq!(value.body().entries[0].colors, [0x11223344]);
+        assert_eq!(reader.position(), end);
+        assert!(refs.contains(12));
+
+        for invalid in [i32::MIN, 0, 2] {
+            let mut input = bytes.clone();
+            input[36..40].copy_from_slice(&invalid.to_le_bytes());
+            let mut reader = Reader::new(&input);
+            let mut keys = RefTable10_1::new();
+            keys.register(42);
+            let before = keys.clone();
+            assert_eq!(
+                read_padded_variant_object_stream_10_1(&mut reader, 128, &mut keys,)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::InvalidData,
+            );
+            assert_eq!(reader.position(), 0);
+            assert_eq!(keys, before);
+        }
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn unique_values_slot_checks_the_registered_class() {
+        let other = [0x7d; 16];
+        for (registered, claimed) in [
+            (UNIQUE_VALUES_CLASS_ID, other),
+            (other, UNIQUE_VALUES_CLASS_ID),
+        ] {
+            let mut bytes = registered.to_vec();
+            bytes.extend(12_u32.to_le_bytes());
+            let mut table = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&bytes), &mut table).unwrap();
+            let before = table.clone();
+
+            bytes[..16].copy_from_slice(&claimed);
+            bytes.push(0xaa);
+            let mut reader = Reader::new(&bytes);
+            let result = read_unique_values(&mut reader, 128, &mut table);
+            if registered == UNIQUE_VALUES_CLASS_ID {
+                let slot = result.unwrap();
+                assert_eq!(
+                    slot.entry,
+                    ObjectEntry10_1::BackReference {
+                        class_id: UNIQUE_VALUES_CLASS_ID,
+                        key: 12,
+                    }
+                );
+                assert!(slot.body.is_none());
+                assert_eq!(reader.read_bytes(1).unwrap(), &[0xaa]);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+            }
+            assert_eq!(table, before);
+        }
+    }
 }

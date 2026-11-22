@@ -370,12 +370,18 @@ pub(super) fn read_function(
         }
         let items = (0..count)
             .map(|_| {
-                slot(r, refs, |r, _, id, _| {
+                let mut item = slot(r, refs, |r, _, id, _| {
                     if id != STATS_HISTOGRAM_CLASS_ID {
                         return Err(unsupported_class("StretchFunction 直方图", &id));
                     }
                     read_stats_histogram_body_10_1(r)
-                })
+                })?;
+                if let ObjectEntry10_1::BackReference { class_id, key } = &mut item.entry
+                    && let Some(registered) = refs.registered_class(*key)
+                {
+                    *class_id = registered;
+                }
+                Ok(item)
             })
             .collect::<io::Result<_>>()?;
         Some(items)
@@ -519,6 +525,23 @@ pub(super) fn read_arguments(
     })
 }
 
+pub(super) fn check_rule_reference(
+    entry: &mut ObjectEntry10_1,
+    refs: &RefTable10_1,
+    label: &str,
+    supports: impl FnOnce([u8; 16]) -> bool,
+) -> io::Result<()> {
+    if let ObjectEntry10_1::BackReference { class_id, key } = entry
+        && let Some(registered) = refs.registered_class(*key)
+    {
+        if !supports(registered) {
+            return Err(unsupported_class(label, &registered));
+        }
+        *class_id = registered;
+    }
+    Ok(())
+}
+
 pub(crate) fn read_rendering_rule_10_1(
     r: &mut Reader<'_>,
     max: usize,
@@ -527,7 +550,7 @@ pub(crate) fn read_rendering_rule_10_1(
     let version = signed_version(r, 1, "RenderingRule")?;
     let first = read_string_10_1(r, max)?;
     let second = read_string_10_1(r, max)?;
-    let function = slot(r, refs, |r, refs, class_id, _| {
+    let mut function = slot(r, refs, |r, refs, class_id, _| {
         read_function(
             r,
             max,
@@ -536,7 +559,10 @@ pub(crate) fn read_rendering_rule_10_1(
             super::raster_dataset_name::MAX_NAME_NESTING,
         )
     })?;
-    let arguments = slot(r, refs, |r, refs, class_id, _| {
+    check_rule_reference(&mut function.entry, refs, "IRasterFunction", |id| {
+        function_max_version(id).is_some()
+    })?;
+    let mut arguments = slot(r, refs, |r, refs, class_id, _| {
         read_arguments(
             r,
             max,
@@ -545,6 +571,12 @@ pub(crate) fn read_rendering_rule_10_1(
             super::raster_dataset_name::MAX_NAME_NESTING,
         )
     })?;
+    check_rule_reference(
+        &mut arguments.entry,
+        refs,
+        "IRasterFunctionArguments",
+        supports_function_arguments,
+    )?;
     let third = read_string_10_1(r, max)?;
     let renderer = read_raster_renderer_slot_prefix_10_1(r, max, refs)?;
     if renderer
@@ -570,6 +602,31 @@ mod tests {
     use std::io::Write;
 
     const EMPTY_STRING: [u8; 6] = [2, 0, 0, 0, 0, 0];
+
+    #[test]
+    fn rendering_rule_rejects_cross_interface_back_references() {
+        use crate::objects::property_set::PROPERTY_SET_CLASS_ID;
+
+        for function_slot in [true, false] {
+            let mut prior = PROPERTY_SET_CLASS_ID.to_vec();
+            prior.extend(12_u32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&prior), &mut refs).unwrap();
+            let mut bytes = rendering_rule_with_arguments(PROPERTY_SET_CLASS_ID, &[]);
+            if function_slot {
+                bytes[14..50].rotate_left(16);
+            }
+            let mut reader = Reader::new(&bytes);
+            let error = read_rendering_rule_10_1(&mut reader, 1024, &mut refs).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Unsupported);
+            let label = if function_slot {
+                "IRasterFunction"
+            } else {
+                "IRasterFunctionArguments"
+            };
+            assert!(error.to_string().contains(label));
+        }
+    }
 
     fn rendering_rule_with_arguments(id: [u8; 16], arguments: &[u8]) -> Vec<u8> {
         let mut bytes = 1_u16.to_le_bytes().to_vec();
@@ -1357,7 +1414,8 @@ mod tests {
         info.extend([0; 14]);
         info.extend(RASTER_COLORMAP);
         info.extend(20_u32.to_le_bytes()); // 回引前面 Variant 内的色表。
-        info.extend(RASTER_STATISTICS);
+        let statistics_reference = info.len();
+        info.extend(RASTER_COLORMAP);
         info.extend(15_u32.to_le_bytes());
         info.extend(1_i32.to_le_bytes());
         info.extend(RASTER_HISTOGRAM);
@@ -1370,6 +1428,7 @@ mod tests {
         info.extend(17_u32.to_le_bytes());
         info.extend(2_u16.to_le_bytes());
         info.extend([0; 2 * 16]);
+        let pnt_slot = info.len();
         info.extend([0; 16]); // v6 槽为空。
         info.extend(170_i32.to_le_bytes());
 
@@ -1444,7 +1503,10 @@ mod tests {
         assert_eq!(histogram.double_a.map(f64::to_bits), Some(nan_bits));
         assert!(matches!(
             body.statistics[1].entry,
-            ObjectEntry10_1::BackReference { key: 15, .. }
+            ObjectEntry10_1::BackReference {
+                class_id: RASTER_STATISTICS,
+                key: 15
+            }
         ));
         assert_eq!(body.histograms[0].body.as_ref().unwrap().bins, [8.25]);
         assert_eq!(
@@ -1459,6 +1521,32 @@ mod tests {
         );
         assert!((13..=21).all(|key| refs.contains(key)));
         assert_eq!(reader.remaining(), 0);
+
+        let mut wrong = info.clone();
+        wrong[statistics_reference + 16..statistics_reference + 20]
+            .copy_from_slice(&20_u32.to_le_bytes());
+        let mut wrong_pnt = info.clone();
+        let pnt_reference = RASTER_STATISTICS.into_iter().chain(15_u32.to_le_bytes());
+        wrong_pnt.splice(pnt_slot..pnt_slot + 16, pnt_reference);
+        for wrong in [wrong, wrong_pnt] {
+            let mut wrapped = 13_u16.to_le_bytes().to_vec();
+            wrapped.extend([0; 14]);
+            wrapped.extend(wrong);
+            let mut wrong_reader = Reader::new(&wrapped);
+            let mut wrong_refs = RefTable10_1::new();
+            assert_eq!(
+                crate::objects::property_set::read_padded_variant_object_stream_10_1(
+                    &mut wrong_reader,
+                    4096,
+                    &mut wrong_refs,
+                )
+                .unwrap_err()
+                .kind(),
+                ErrorKind::Unsupported
+            );
+            assert_eq!(wrong_reader.position(), 0);
+            assert!(wrong_refs.is_empty());
+        }
 
         info.extend(1_i32.to_le_bytes());
         let rectangle = [1.0_f64, 2.0, 3.0, 4.0];

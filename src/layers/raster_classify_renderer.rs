@@ -12,6 +12,11 @@ use super::raster_unique_value::{
     UniqueValuesSlot10_1, read_renderer_legend_item, read_unique_values,
 };
 use crate::maps::map_surround::LegendItemSlot10_1;
+use crate::objects::number_format::{
+    ANGLE_FORMAT_CLASS_ID, CURRENCY_FORMAT_CLASS_ID, CUSTOM_NUMBER_FORMAT_CLASS_ID,
+    FRACTION_FORMAT_CLASS_ID, LATLON_FORMAT_CLASS_ID, NUMERIC_FORMAT_CLASS_ID,
+    PERCENTAGE_FORMAT_CLASS_ID, RATE_FORMAT_CLASS_ID, SCIENTIFIC_FORMAT_CLASS_ID,
+};
 use crate::objects::property_set::{
     PropertyValueObjectStream10_1, read_padded_variant_object_stream_10_1,
 };
@@ -91,6 +96,10 @@ fn invalid(msg: impl Into<String>) -> io::Error {
 
 fn length(r: &mut Reader<'_>, max: usize, width: usize) -> io::Result<usize> {
     let n = usize::try_from(long(r)?).map_err(|_| invalid("栅格分类渲染器计数为负"))?;
+    check_length(r, n, max, width)
+}
+
+fn check_length(r: &Reader<'_>, n: usize, max: usize, width: usize) -> io::Result<usize> {
     if n > max / width {
         return Err(invalid("栅格分类渲染器计数超过资源限额"));
     }
@@ -111,7 +120,29 @@ fn read_format(
     Ok(match read_object_entry_10_1(r, table)? {
         ObjectEntry10_1::Null => NumberFormatSlot10_1::Null,
         ObjectEntry10_1::BackReference { class_id, key } => {
-            NumberFormatSlot10_1::BackReference { class_id, key }
+            let registered = table.registered_class(key);
+            if registered.is_some_and(|id| {
+                !matches!(
+                    id,
+                    ANGLE_FORMAT_CLASS_ID
+                        | CURRENCY_FORMAT_CLASS_ID
+                        | CUSTOM_NUMBER_FORMAT_CLASS_ID
+                        | FRACTION_FORMAT_CLASS_ID
+                        | LATLON_FORMAT_CLASS_ID
+                        | NUMERIC_FORMAT_CLASS_ID
+                        | PERCENTAGE_FORMAT_CLASS_ID
+                        | RATE_FORMAT_CLASS_ID
+                        | SCIENTIFIC_FORMAT_CLASS_ID
+                )
+            }) {
+                return Err(invalid(format!(
+                    "INumberFormat 回引键 {key} 的登记类不受支持"
+                )));
+            }
+            NumberFormatSlot10_1::BackReference {
+                class_id: registered.unwrap_or(class_id),
+                key,
+            }
         }
         ObjectEntry10_1::NewObject { class_id, key } => read_number_format_body_for_class_10_1(
             r, max, table, class_id, key,
@@ -130,7 +161,17 @@ fn read_legend_class(
     max: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<ClassificationLegendSlot10_1> {
-    let entry = read_object_entry_10_1(r, table)?;
+    let mut entry = read_object_entry_10_1(r, table)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        if registered != LEGEND_CLASS_CLASS_ID {
+            return Err(invalid(format!(
+                "ILegendClass 回引键 {key} 的登记类不受支持"
+            )));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
         ObjectEntry10_1::NewObject {
@@ -161,7 +202,7 @@ pub(super) fn read_raster_classify_renderer(
     table: &mut RefTable10_1,
 ) -> io::Result<RasterClassifyRenderer10_1> {
     let version = long(r)?;
-    if !(1..=5).contains(&version) {
+    if version < 1 {
         return Err(invalid(format!(
             "未支持的 RasterClassifyRenderer 版本 {version}"
         )));
@@ -179,7 +220,8 @@ pub(super) fn read_raster_classify_renderer(
         ClassificationMethod10_1::Guid { flag, value }
     };
     let third = read_string_10_1(r, max)?;
-    let legend_groups = (0..length(r, max, 16)?)
+    let legend_count = long(r)?.max(0) as usize;
+    let legend_groups = (0..check_length(r, legend_count, max, 16)?)
         .map(|_| read_renderer_legend_group(r, max, table))
         .collect::<io::Result<_>>()?;
     let legend_item = read_renderer_legend_item(r, max, table)?;

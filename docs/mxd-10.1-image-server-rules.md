@@ -28,6 +28,11 @@ Save `0x7ffeaa50` 为 short 版本、ITime、ITimeReference，本轮接入。
 
 RenderingRule 是 short 版本（有符号 >1 拒绝）、AfCore String×2、
 IRasterFunction、IRasterFunctionArguments、AfCore String、IRasterRenderer。
+
+SystemCore 10.1.0.3035 在 `0x7ffd0063` 按键查找原实例后查询
+槽请求的接口。RenderingRule 对函数和参数按各自已确认的登记类
+校验回引。构造用例将两槽分别误引 PropertySet，均返回不支持。
+该组合尚无实档或 ArcMap/QGIS 人工验证。
 10.1 Save 版本表 `0x77f9ae04` 为 `[-1,-1,-1,-1,1]`。
 请求 IID `CF7B7F99-…/04AA081E-…/6F5322D1-…`，分别由 esriDataSourcesRaster
 和 esriCarto 类型库定名。[下节](#非空栅格函数与参数)接入 IdentityFunction 和
@@ -98,6 +103,9 @@ v22 合成宿主验证非空函数、参数和嵌套 PropertySet 的后继边界
   （CLSID `BA3027C1-49CA-4788-8B5A-3A6B387DE78C` 位于
   `0x6fd450b0`），并查询 IStatsHistogram（IID 位于 `0x6fd45360`）。
   解析复用现有 StatsHistogram 读取器，列表沿用规则的引用表。
+  Load `0x6fd22686` 请求 IUnknown；按 SystemCore `0x7ffd0063`
+  的查键顺序，回引保留已登记的类。构造用例将回引头的 CLSID 换成
+  PropertySet，确认仍指向先前的 StatsHistogram。尚无人工验证。
 
 两组共用入口同时用于 RenderingRule 与 FunctionRasterDatasetName 的
 相应对象槽。表中各 CLSID 在参考工程 /Maps 和已抽取的 199 个
@@ -324,6 +332,11 @@ IRasterStatistics 和 IRasterHistogram。
 | RasterHistogram | `B01293EA-88D0-4E7D-AF82-A0B10BAC9B33` | `0x7c134184 / 0x7c0c82e0` | short（≤1）、Variant(false)、三个 double、一个 int32、int32 个数及对应的 double 序列 |
 | RasterColormap | `92195722-5732-11D2-AAAD-00C04FA375FB` | `0x7c131fec / 0x7c09cdb0` | short（≤2），v2 先读一个 Variant(false)，各版本再读一个 Variant(false)；QI `0x7c09b910` 匹配宿主 v5 的 IID `7E7E6105-FA34-11D1-8D22-0000F8780535` |
 
+SystemCore.dll 10.1.0.3035 在 `0x7ffd0063` 先查键再对原实例
+查询该槽的接口。Rust 对这三个槽以登记类判定回引。构造 RasterInfo v7
+同时覆盖登记类与流内写入类不同的有效统计回引、误引色表时整个 Variant
+的游标和引用表回滚。该组合尚无实档或 ArcMap/QGIS 人工验证。
+
 已从 RasterInfoFunction（`0x6fcf98e0/0x6fcf9960`，基类体、
 派生 short 后装入 IRasterInfo）及合并函数的内层流两处接入。
 合成 v7 包含同键回引、非空统计、直方图、色表与末尾 int32，覆盖两个
@@ -376,7 +389,11 @@ RasterDB.dll 映像中，它们共用主 QI `0x7c0337c0`，两个直接比较项
 `0x7c12215c / 0x7c1221dc / 0x7c1368e4`，未命中返回
 E_NOINTERFACE。两张主表 `0x7c12ebd0 / 0x7c12ec3c` 均没有可用于
 普通 ObjectStream 新对象的 IPersistStream 或 IPersistVariant 分派。
-IPnt 空槽和回引可解析，其他实现写出的非空新对象仍待原生证据。
+IPnt 空槽和已支持类的回引可解析。按 SystemCore 10.1.0.3035 的
+`0x7ffd0063` 查键后查询接口的规则，RasterInfo 和 MosaicFunction
+共用的读取器按登记类校验回引。构造 RasterInfo v7 的 IPnt 槽误引
+RasterStatistics 时，整个 Variant 的游标及对象键回滚。其他实现写出的
+非空新对象仍待原生证据，尚无该组合的实档或人工验证。
 参考工程及 199 个介质流未发现前述 MosaicFunction、MosaicLODInfos、
 FIDSet 和 Pnt 四种类的标识。
 合成 v1–v9 覆盖版本分支、非空 MosaicLODInfos、FIDSet 的重复及负 ID、

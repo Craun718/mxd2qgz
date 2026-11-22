@@ -2,7 +2,7 @@
 
 use super::image_server_rules::{RuleSlot10_1, slot, unsupported_class};
 use super::raster_dataset_name::{RasterLongArraySlot10_1, read_long_array_slot};
-use crate::storage::object_refs::RefTable10_1;
+use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
@@ -10,7 +10,7 @@ use std::io::{self, ErrorKind};
 pub const TIME_LAYER_TRACK_EXTENSION_CLASS_ID: [u8; 16] = [
     0xc5, 0x44, 0xdf, 0x99, 0xd3, 0x02, 0xf2, 0x4c, 0xad, 0x42, 0x59, 0xfd, 0x26, 0xb6, 0x14, 0xfa,
 ];
-const TIME_WINDOW_CLASS_ID: [u8; 16] = [
+pub(crate) const TIME_WINDOW_CLASS_ID: [u8; 16] = [
     0x3a, 0x3b, 0xba, 0x01, 0xab, 0x80, 0x3b, 0x42, 0xbb, 0x7c, 0x93, 0x13, 0x7c, 0xda, 0xaf, 0xe5,
 ];
 
@@ -37,6 +37,22 @@ pub(super) fn read_bounded_time_layer_track_extension(
 ) -> io::Result<Box<TimeLayerTrackExtension10_1>> {
     let mut body = Reader::new(bytes);
     let mut staged = refs.clone();
+    let track = read_time_layer_track_body_10_1(&mut body, max, &mut staged)?;
+    if body.remaining() != 0 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "TimeLayerTrackExtension 对象体消费与声明长度不一致",
+        ));
+    }
+    *refs = staged;
+    Ok(Box::new(track))
+}
+
+pub(crate) fn read_time_layer_track_body_10_1(
+    body: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<TimeLayerTrackExtension10_1> {
     let version = body.read_u16_le()?;
     if !(1..=2).contains(&version) {
         return Err(io::Error::new(
@@ -44,7 +60,7 @@ pub(super) fn read_bounded_time_layer_track_extension(
             "不支持的 TimeLayerTrackExtension 版本",
         ));
     }
-    let long_array = read_long_array_slot(&mut body, max, &mut staged)?;
+    let long_array = read_long_array_slot(body, max, refs)?;
     let count = (body.read_u32_le()? as i32).max(0) as usize;
     if count > body.remaining().min(max) / 16 {
         return Err(io::Error::new(
@@ -54,12 +70,21 @@ pub(super) fn read_bounded_time_layer_track_extension(
     }
     let windows = (0..count)
         .map(|_| {
-            slot(&mut body, &mut staged, |r, _, class_id, _| {
+            let mut window = slot(body, refs, |r, _, class_id, _| {
                 if class_id != TIME_WINDOW_CLASS_ID {
                     return Err(unsupported_class("ITimeWindow", &class_id));
                 }
                 read_time_window(r, max)
-            })
+            })?;
+            if let ObjectEntry10_1::BackReference { class_id, key } = &mut window.entry
+                && let Some(registered) = refs.registered_class(*key)
+            {
+                if registered != TIME_WINDOW_CLASS_ID {
+                    return Err(unsupported_class("ITimeWindow 回引", &registered));
+                }
+                *class_id = registered;
+            }
+            Ok(window)
         })
         .collect::<io::Result<_>>()?;
     let shorts_v2 = (version >= 2)
@@ -71,22 +96,15 @@ pub(super) fn read_bounded_time_layer_track_extension(
             ])
         })
         .transpose()?;
-    if body.remaining() != 0 {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            "TimeLayerTrackExtension 对象体消费与声明长度不一致",
-        ));
-    }
-    *refs = staged;
-    Ok(Box::new(TimeLayerTrackExtension10_1 {
+    Ok(TimeLayerTrackExtension10_1 {
         version,
         long_array,
         windows,
         shorts_v2,
-    }))
+    })
 }
 
-fn read_time_window(reader: &mut Reader<'_>, max: usize) -> io::Result<TimeWindow10_1> {
+pub(crate) fn read_time_window(reader: &mut Reader<'_>, max: usize) -> io::Result<TimeWindow10_1> {
     let version = reader.read_u16_le()?;
     if !(1..=3).contains(&version) {
         return Err(io::Error::new(
@@ -128,6 +146,43 @@ mod tests {
     use crate::storage::object_refs::ObjectEntry10_1;
 
     #[test]
+    fn time_window_variant_reads_versioned_body_and_rolls_back_on_truncation() {
+        use crate::objects::property_set::{
+            PropertyValueObjectStream10_1, VariantTimeBody10_1,
+            read_padded_variant_object_stream_10_1,
+        };
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        bytes.extend(TIME_WINDOW_CLASS_ID);
+        bytes.extend(21_u32.to_le_bytes());
+        bytes.extend(3_u16.to_le_bytes());
+        bytes.extend([2, 0, 0, 0, 0, 0].repeat(4));
+        bytes.extend(7_u16.to_le_bytes());
+        bytes.extend([4, 0, 0, 0, b'x', 0, 0, 0]);
+        let end = bytes.len();
+        bytes.push(0xaa);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let result = read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+        let PropertyValueObjectStream10_1::Time(value) = result else {
+            panic!("缺少时间对象");
+        };
+        assert_eq!(value.key, 21);
+        assert!(matches!(value.body(), VariantTimeBody10_1::Window(window)
+            if window.fields_v2.as_ref().map(|(_, flag)| *flag) == Some(7)
+                && window.string_v3.as_deref() == Some("x")));
+        assert!(refs.contains(21));
+        assert_eq!(reader.position(), end);
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
     fn time_track_window_keys_and_version_fields_in_both_raster_wrappers() {
         for (raster_version, version) in [(3, 1_u16), (8, 2)] {
             let mut track = version.to_le_bytes().to_vec();
@@ -158,11 +213,39 @@ mod tests {
                     track.extend(0_u16.to_le_bytes());
                 }
             }
-            track.extend(TIME_WINDOW_CLASS_ID);
+            let reference_offset = track.len();
+            track.extend([0x7d; 16]);
             track.extend(101_u32.to_le_bytes());
             if version == 2 {
                 track.extend([1, 0, 2, 0, 3, 0]);
             }
+
+            let mut variant = 13_u16.to_le_bytes().to_vec();
+            variant.extend([0; 14]);
+            variant.extend(TIME_LAYER_TRACK_EXTENSION_CLASS_ID);
+            variant.extend(90_u32.to_le_bytes());
+            variant.extend(&track);
+            let end = variant.len();
+            variant.push(0xaa);
+            use crate::objects::property_set::{
+                PropertyValueObjectStream10_1, read_padded_variant_object_stream_10_1,
+            };
+            let mut reader = Reader::new(&variant);
+            let mut refs = RefTable10_1::new();
+            let value =
+                read_padded_variant_object_stream_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(
+                matches!(value, PropertyValueObjectStream10_1::TimeLayerTrack(track)
+                if track.body().windows.len() == 4 && track.key == 90)
+            );
+            assert!(refs.contains(90) && refs.contains(91) && refs.contains(103));
+            assert_eq!(reader.position(), end);
+
+            let mut reader = Reader::new(&variant[..end - 1]);
+            let mut refs = RefTable10_1::new();
+            assert!(read_padded_variant_object_stream_10_1(&mut reader, 4096, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
 
             let wrap = |track: &[u8]| {
                 let mut bytes = vec![0; 26];
@@ -228,10 +311,42 @@ mod tests {
             );
             assert!(matches!(
                 track_body.windows[3].entry,
-                ObjectEntry10_1::BackReference { key: 101, .. }
+                ObjectEntry10_1::BackReference {
+                    class_id: TIME_WINDOW_CLASS_ID,
+                    key: 101
+                }
             ));
             assert_eq!(track_body.shorts_v2, (version == 2).then_some([1, 2, 3]));
             assert_eq!(reader.remaining(), 0);
+
+            // 旧式和 ExtraSafe 包装均须回滚不受支持的版本。
+            let first_window_version = 2 + 20 + 2 + 4 + 4 + 4 + 20;
+            for (offset, limit) in [(0, 2_u16), (first_window_version, 3)] {
+                for invalid in [0_u16, limit + 1, u16::MAX] {
+                    let mut wrong_version = track.clone();
+                    wrong_version[offset..offset + 2].copy_from_slice(&invalid.to_le_bytes());
+                    let bytes = wrap(&wrong_version);
+                    let mut reader = Reader::new(&bytes);
+                    let mut refs = RefTable10_1::new();
+                    refs.register(7);
+                    let before = refs.clone();
+                    let error =
+                        read_raster_layer_tail_10_1(&mut reader, raster_version, 4096, &mut refs)
+                            .unwrap_err();
+                    assert_eq!(error.kind(), ErrorKind::Unsupported);
+                    assert_eq!(reader.position(), 0);
+                    assert_eq!(refs, before);
+                }
+            }
+
+            let mut wrong = track.clone();
+            wrong[reference_offset + 16..reference_offset + 20]
+                .copy_from_slice(&91_u32.to_le_bytes());
+            let mut staged = RefTable10_1::new();
+            let error =
+                read_bounded_time_layer_track_extension(&wrong, 4096, &mut staged).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Unsupported);
+            assert!(staged.is_empty());
 
             let bytes = wrap(&track[..track.len() - 1]);
             let mut reader = Reader::new(&bytes);

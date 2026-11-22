@@ -162,6 +162,16 @@ TimeTableDefinition Load `0x7870df80` 的 ITimeExtent 槽
 替换为未知时区后，验证恢复到外层槽起点并撤销嵌套键。
 尚未在 ArcMap 10.1 或 QGIS 人工验证这组对象。
 
+SystemCore 同版在 `0x7ffd0063` 先按键定位原实例，再请求 ITimeExtent。
+共享 TimeTableDefinition 读取器据此按登记类判断回引。构造输入让该槽
+误引前一 TimeData 的 TimeReference，验证游标停在 ITimeExtent 槽首，
+已登记的 TimeReference 键仍可用。该回引尚无实档或人工验证。
+
+LayerLib.dll 10.1.0.3035 的 TimeData Load `0x7870d8b0` 请求
+ITimeReference。共享读取器沿用 SystemCore 的查键顺序，以登记类判定。
+构造输入以旧键误引 TimeExtent 时，四段读取器停在引用头，单段读取器
+回滚至段首，两者均保留此前登记的键。尚无相同组合的实档或人工验证。
+
 ## StandaloneTable 版本门
 
 Map.dll 10.1.0.3035 的 Ghidra 导出 `Map/7945d630.c` 中，
@@ -230,3 +240,11 @@ Map.dll 10.1.0.3035 的 `StandaloneTable::Load` 在 `0x7945da0b`
 读取器据登记类判定回引是否属于已支持的五种颜色类。合成 v3 测试覆盖
 头部类标识与登记类不一致时的序列对位、停止位置与引用表。
 ArcMap 10.1 与 QGIS 人工验收未进行。
+
+独立表 v14 的合成用例另核对已知体、未知体和零长度条目共享累计
+预算。恰好满足预算时成功，少一字节或未知体长度加头部发生溢出时
+整体回滚并保留进入表体前的引用键。此预算属于 Rust 读取限制。
+
+同一合成表用例在 TimeLayerTrackExtension 的有效 LongArray 后
+放入未知 ITimeWindow。读取保留表的前序键，在扩展长度字段前停止，
+试读扩展期间遇到的数组键和未知对象键均回滚。真实宿主待验证。

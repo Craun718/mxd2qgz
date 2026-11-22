@@ -664,6 +664,25 @@ mod tests {
             body.extend(52_u32.to_le_bytes());
             body.extend(raster_with_empty_slots(raster, raster == 12));
 
+            if raster == 12 {
+                let mut unbounded = body.clone();
+                unbounded.extend([0xa5; 16]); // 外层流还有后继字段。
+                let mut reader = Reader::new(&unbounded);
+                let mut refs = RefTable10_1::new();
+                refs.register(5);
+                let before = refs.clone();
+                let error = crate::layers::wcs_layer::read_wcs_layer_body_10_1(
+                    &mut reader,
+                    4096,
+                    &mut refs,
+                    false,
+                )
+                .unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+                assert_eq!(refs, before);
+            }
+
             let mut truncated = Reader::new(&body[..body.len() - 1]);
             let mut refs = RefTable10_1::new();
             refs.register(5);
@@ -865,12 +884,14 @@ mod tests {
         use crate::objects::geometry::MULTIPOINT_CLASS_ID;
 
         let transform_offset = raster_with_empty_slots(12, false).len();
-        for (version, legacy, geometry) in [
-            (12, false, false),
-            (12, true, false),
-            (12, true, true),
-            (13, true, true),
-            (17, true, true),
+        for (version, legacy, geometry, point_count) in [
+            (12, false, false, 0_i32),
+            (12, true, false, 0),
+            (12, true, true, 0),
+            (13, true, true, 0),
+            (13, true, true, -1),
+            (14, true, true, 0),
+            (17, true, true, 1),
         ] {
             let mut bytes = raster_with_empty_slots(version, true);
             let mut pair = PROJECTIVE_XFORM_CLASS_ID.to_vec();
@@ -890,10 +911,10 @@ mod tests {
                 }
             }
             pair.extend([0; 16]); // 空投影变换。
-            let points = (version == 17).then_some([[1.0_f64, 2.0], [3.0, 4.0]]);
-            let point_count = i32::from(points.is_some());
+            let points = (point_count > 0).then_some([[1.0_f64, 2.0], [3.0, 4.0]]);
+            let points_flag = i32::from(points.is_some());
             pair.extend(point_count.to_le_bytes());
-            pair.extend(point_count.to_le_bytes());
+            pair.extend(points_flag.to_le_bytes());
             if let Some(points) = points {
                 for coordinate in points.into_iter().flatten() {
                     pair.extend(coordinate.to_le_bytes());
@@ -906,6 +927,13 @@ mod tests {
             pair.extend([0; 32]);
             let missing_byte = transform_offset + pair.len() - 1;
             bytes.splice(transform_offset..transform_offset + 32, pair);
+            if version == 14 {
+                // 保留空颜色槽，追加一个非空索引序列。
+                let count = bytes.len() - 4;
+                bytes[count..].copy_from_slice(&2_i32.to_le_bytes());
+                bytes.extend(4_i32.to_le_bytes());
+                bytes.extend(7_i32.to_le_bytes());
+            }
 
             let mut refs = RefTable10_1::new();
             let mut reader = Reader::new(&bytes);
@@ -923,12 +951,17 @@ mod tests {
                 legacy.then_some(ObjectEntry10_1::Null)
             );
             assert_eq!(projective.geometry.body.is_some(), geometry);
-            assert_eq!(projective.point_count, point_count as usize);
+            assert_eq!(projective.point_count, point_count);
+            assert_eq!(projective.points_flag, points_flag);
             assert_eq!(
                 projective.point_arrays,
                 points.map(|points| points.map(|point| vec![point]))
             );
             assert!(tail.envelope_v13.is_some());
+            assert_eq!(
+                tail.color_indices_v14,
+                if version == 14 { &[4, 7][..] } else { &[] }
+            );
             assert!(refs.contains(60) && refs.contains(71) && refs.contains(73));
             assert_eq!(refs.contains(72), geometry);
 
@@ -1435,27 +1468,41 @@ mod tests {
         bytes.extend(2.5_f64.to_le_bytes()); // 图层尾段。
         bytes.extend([0; 14]);
 
+        let version_offset = renderer_start + 20;
+        for version in [1_i32, 0, -1, i32::MIN] {
+            bytes[version_offset..version_offset + 4].copy_from_slice(&version.to_le_bytes());
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let result = read_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            match result.renderer.unwrap().body.unwrap() {
+                RasterRendererPrefix10_1::Sai {
+                    version: actual_version,
+                    short,
+                    doubles,
+                    shared,
+                } => {
+                    assert_eq!(
+                        (actual_version, short, doubles, shared.version),
+                        (version, 17, [0.75, 19.0], 1)
+                    );
+                }
+                other => panic!("预期 SAIRenderer，实际为 {other:?}"),
+            }
+            assert_eq!(result.tail.unwrap().doubles_bc_c4, [2.5, 0.0]);
+            assert_eq!(reader.remaining(), 0);
+            assert!(refs.contains(61));
+        }
+
+        bytes[version_offset..version_offset + 4].copy_from_slice(&2_i32.to_le_bytes());
         let mut reader = Reader::new(&bytes);
         let mut refs = RefTable10_1::new();
         let result = read_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
-        match result.renderer.unwrap().body.unwrap() {
-            RasterRendererPrefix10_1::Sai {
-                version,
-                short,
-                doubles,
-                shared,
-            } => {
-                assert_eq!(
-                    (version, short, doubles, shared.version),
-                    (1, 17, [0.75, 19.0], 1)
-                );
-            }
-            other => panic!("预期 SAIRenderer，实际为 {other:?}"),
-        }
-        assert_eq!(result.tail.unwrap().doubles_bc_c4, [2.5, 0.0]);
-        assert_eq!(reader.remaining(), 0);
-        assert!(refs.contains(61));
+        assert!(result.renderer_stop.is_some());
+        assert_eq!(reader.position(), renderer_start);
+        assert!(refs.contains(60));
+        assert!(!refs.contains(61));
 
+        bytes[version_offset..version_offset + 4].copy_from_slice(&1_i32.to_le_bytes());
         for cut in renderer_start..renderer_end {
             let mut reader = Reader::new(&bytes[..cut]);
             let mut refs = RefTable10_1::new();
@@ -1737,7 +1784,7 @@ mod tests {
             PROPERTY_SET_CLASS_ID, PropertyValueObjectStream10_1, RASTER_SCALAR_CLASS_ID,
         };
 
-        for version in [1_u16, 4, 7] {
+        for version in [i16::MIN, -1, 1, 4, 7] {
             let mut bytes = body_prefix(1, 1);
             let start = bytes.len();
             bytes.extend(FUNCTION_RASTER_DATASET_NAME_CLASS_ID);
@@ -1755,6 +1802,7 @@ mod tests {
                 bytes.extend(12_i32.to_le_bytes());
                 bytes.extend([0; 16]); // 旧版 IName。
             }
+            let function_offset = bytes.len();
             bytes.extend(IDENTITY_FUNCTION_CLASS_ID);
             bytes.extend(81_u32.to_le_bytes());
             bytes.extend(1_u16.to_le_bytes());
@@ -1802,6 +1850,7 @@ mod tests {
             let Some(RasterDatasetNameEntryBody10_1::Function(name)) = &result.names[0].body else {
                 panic!("预期 FunctionRasterDatasetName");
             };
+            assert_eq!(name.version as i16, version);
             assert_eq!(name.path, "栅格.afr");
             assert_eq!(name.function.body.as_ref().unwrap().base_long, 9);
             assert!(matches!(
@@ -1842,6 +1891,16 @@ mod tests {
             assert_eq!(refs.contains(83), version >= 3);
             assert!(result.tail.is_some());
             assert_eq!(reader.remaining(), 0);
+            let mut wrong = bytes.clone();
+            wrong[function_offset + 16..function_offset + 20]
+                .copy_from_slice(&80_u32.to_le_bytes());
+            let mut reader = Reader::new(&wrong);
+            let mut refs = RefTable10_1::new();
+            let result = read_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(result.names.is_empty());
+            assert_eq!(reader.position(), start);
+            assert!(refs.is_empty());
+
             for cut in start..end {
                 let mut reader = Reader::new(&bytes[..cut]);
                 let mut refs = RefTable10_1::new();
