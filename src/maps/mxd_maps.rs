@@ -360,8 +360,13 @@ fn parse_mxd_streams_10_1_with_limits(
                             .filter_map(|frame| frame.map_frame_body.as_deref()),
                     ) {
                         if let ObjectEntry10_1::BackReference { key, .. } = frame.prefix.map {
+                            let target = if map_indices.contains_key(&key) {
+                                "/Maps 的 Map"
+                            } else {
+                                "内嵌 Map"
+                            };
                             diagnostics.push(format!(
-                                "MapFrame 键 {} 在 /PageLayout:0x{:x} 回引 /Maps 的 Map 键 {key}",
+                                "MapFrame 键 {} 在 /PageLayout:0x{:x} 回引 {target} 键 {key}",
                                 frame.prefix.frame_key, frame.prefix.map_offset
                             ));
                         }
@@ -860,6 +865,8 @@ fn frame_from_body(
             Some(
                 LayerBodyPrefix10_1::BasemapLayer(_)
                 | LayerBodyPrefix10_1::NaLayer(_)
+                | LayerBodyPrefix10_1::TerrainLayer(_)
+                | LayerBodyPrefix10_1::TinLayer(_)
                 | LayerBodyPrefix10_1::NetworkLayer(_)
                 | LayerBodyPrefix10_1::TiledLayer(_)
                 | LayerBodyPrefix10_1::CadLayer(_),
@@ -1980,6 +1987,8 @@ fn body_prefix_node(
         )),
         LayerBodyPrefix10_1::BasemapLayer(_)
         | LayerBodyPrefix10_1::NaLayer(_)
+        | LayerBodyPrefix10_1::TerrainLayer(_)
+        | LayerBodyPrefix10_1::TinLayer(_)
         | LayerBodyPrefix10_1::NetworkLayer(_) => None,
         LayerBodyPrefix10_1::CadAnnotationLayer(_)
         | LayerBodyPrefix10_1::CoverageAnnotationLayer(_) => {
@@ -2084,18 +2093,23 @@ fn raster_node(
             .filter(|name| name.entry != ObjectEntry10_1::Null);
         if let Some(first) = names.next() {
             let second = names.next();
-            use crate::layers::raster_dataset_name::RASTER_BAND_COLLECTION_NAME_CLASS_ID;
-            let is_collection = matches!(
+            use crate::layers::raster_dataset_name::{
+                RASTER_BAND_COLLECTION_NAME_CLASS_ID, RASTER_BAND_NAME_CLASS_ID,
+            };
+            let is_band_source = matches!(
                 first.entry,
                 ObjectEntry10_1::NewObject {
-                    class_id: RASTER_BAND_COLLECTION_NAME_CLASS_ID,
+                    class_id: RASTER_BAND_NAME_CLASS_ID | RASTER_BAND_COLLECTION_NAME_CLASS_ID,
                     ..
                 } | ObjectEntry10_1::BackReference {
-                    class_id: RASTER_BAND_COLLECTION_NAME_CLASS_ID,
+                    class_id: RASTER_BAND_NAME_CLASS_ID | RASTER_BAND_COLLECTION_NAME_CLASS_ID,
                     ..
                 }
             );
-            if second.is_some() || is_collection {
+            if second.is_some()
+                || is_band_source
+                || first.legacy.is_some_and(|(_, index)| index.is_some())
+            {
                 if second.is_some() {
                     diagnostics.push(format!(
                         "条目 {}：栅格包含多条非空名称，ArcMap 逐项打开并追加波段，单一数据源字段留空",
@@ -2116,6 +2130,7 @@ fn raster_node(
                                     _ => name.source_reference.as_ref().and_then(|source| source.band_name.as_deref()).map(str::to_owned),
                                 },
                                 band_indices: match &name.body {
+                                    _ if let Some((_, Some(index))) = name.legacy => Some(vec![index]),
                                     Some(crate::layers::raster_dataset_name::RasterDatasetNameEntryBody10_1::BandCollection(collection)) => {
                                         collection.array.as_ref().map(|(_, values)| values.clone())
                                     }
@@ -2617,6 +2632,43 @@ mod tests {
                 RASTER_BAND_COLLECTION_NAME_CLASS_ID, RasterBandCollectionName10_1,
                 RasterDatasetNameEntryBody10_1, RasterNameSlot10_1,
             };
+            let mut with_legacy_band = raster.clone();
+            with_legacy_band.version = 8;
+            with_legacy_band.names[0].legacy = Some((1, Some(2)));
+            let Some(LayerNode::Layer(legacy_band)) =
+                raster_node(&with_legacy_band, index, &mut Vec::new())
+            else {
+                panic!("旧版波段选择应保留图层节点");
+            };
+            assert!(legacy_band.source.is_none());
+            assert_eq!(legacy_band.raster_band_sources.len(), 1);
+            assert_eq!(
+                legacy_band.raster_band_sources[0].band_indices.as_deref(),
+                Some(&[2][..])
+            );
+            assert_eq!(legacy_band.raster_band_sources[0].source, node.source);
+
+            let mut with_band_reference = raster.clone();
+            let band = &mut with_band_reference.names[0];
+            band.entry = ObjectEntry10_1::BackReference {
+                class_id: crate::layers::raster_dataset_name::RASTER_BAND_NAME_CLASS_ID,
+                key: key + 100,
+            };
+            band.body = None;
+            band.source_reference.as_mut().unwrap().band_name = Some("Band_2".into());
+            let Some(LayerNode::Layer(single_band)) =
+                raster_node(&with_band_reference, index, &mut Vec::new())
+            else {
+                panic!("波段名称回引应保留图层节点");
+            };
+            assert!(single_band.source.is_none());
+            assert_eq!(single_band.raster_band_sources.len(), 1);
+            assert_eq!(
+                single_band.raster_band_sources[0].band_name.as_deref(),
+                Some("Band_2")
+            );
+            assert_eq!(single_band.raster_band_sources[0].source, node.source);
+
             let mut with_collection = raster.clone();
             let name = &mut with_collection.names[0];
             name.body = Some(RasterDatasetNameEntryBody10_1::BandCollection(Box::new(

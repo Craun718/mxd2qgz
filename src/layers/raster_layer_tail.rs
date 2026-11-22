@@ -18,11 +18,11 @@ use crate::layers::hatch_layer_extension::{
 };
 use crate::layers::layer_extensions::{
     DYNAMIC_TILED_LAYER_PROPERTIES_CLASS_ID, E2_LAYER_EXTENSION_VALUES_CLASS_ID,
-    FEATURE_SERVICE_LAYER_EDIT_EXTENSION_CLASS_ID, REPRESENTATION_LAYER_EXTENSION_CLASS_ID,
-    SERVER_LAYER_EXTENSION_CLASS_ID, read_bounded_dynamic_tiled_layer_properties,
-    read_bounded_e2_layer_extension_values, read_bounded_extension_property_set,
-    read_bounded_feature_service_layer_edit_extension, read_bounded_representation_layer_extension,
-    read_bounded_server_layer_extension,
+    FEATURE_SERVICE_LAYER_EDIT_EXTENSION_CLASS_ID, LEGACY_EXTENSION_HEADER_SIZE,
+    REPRESENTATION_LAYER_EXTENSION_CLASS_ID, SERVER_LAYER_EXTENSION_CLASS_ID,
+    read_bounded_dynamic_tiled_layer_properties, read_bounded_e2_layer_extension_values,
+    read_bounded_extension_property_set, read_bounded_feature_service_layer_edit_extension,
+    read_bounded_representation_layer_extension, read_bounded_server_layer_extension,
 };
 pub use crate::layers::layer_extensions::{
     DynamicTiledLayerProperties10_1, E2LayerExtensionValues10_1,
@@ -442,10 +442,12 @@ fn read_legacy_extensions(
     count: usize,
     max_bytes: usize,
 ) -> io::Result<Vec<RasterLayerLegacyExtension10_1>> {
-    if count > reader.remaining() / 24 {
-        return Err(invalid("旧式扩展列表计数超出可读范围"));
+    if count > reader.remaining() / LEGACY_EXTENSION_HEADER_SIZE
+        || count > max_bytes / LEGACY_EXTENSION_HEADER_SIZE
+    {
+        return Err(invalid("旧式扩展列表计数超出可读范围或限额"));
     }
-    let mut budget = max_bytes;
+    let mut budget = max_bytes - count * LEGACY_EXTENSION_HEADER_SIZE;
     (0..count)
         .map(|_| {
             // LayerLib ExtensionHelper 的长度仅覆盖对象体，CLSID 后无对象键。
@@ -956,6 +958,29 @@ fn read_raster_layer_end(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_raster_extension_budget_counts_headers_and_bodies() {
+        let mut bytes = Vec::new();
+        for value in [0x11, 0x22] {
+            bytes.extend(1_u64.to_le_bytes());
+            bytes.extend([0x53; 16]);
+            bytes.push(value);
+        }
+
+        let mut refs = RefTable10_1::new();
+        for limit in [47, 49] {
+            let error =
+                read_legacy_extensions(&mut Reader::new(&bytes), &mut refs, 2, limit).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidData);
+        }
+
+        let mut reader = Reader::new(&bytes);
+        let entries = read_legacy_extensions(&mut reader, &mut refs, 2, 50).unwrap();
+        assert_eq!(entries[0].raw_body, [0x11]);
+        assert_eq!(entries[1].raw_body, [0x22]);
+        assert_eq!(reader.remaining(), 0);
+    }
 
     #[test]
     fn dynamic_tiled_properties_share_nested_keys_in_both_extension_formats() {

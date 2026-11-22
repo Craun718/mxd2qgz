@@ -4,6 +4,8 @@
 
 use crate::layers::layer_list::{LayerBodyPrefix10_1, read_complete_layer_body_10_1};
 use crate::layers::na_layer::NA_LAYER_CLASS_ID;
+use crate::layers::terrain_layer::TERRAIN_LAYER_CLASS_ID;
+use crate::layers::tin_layer::TIN_LAYER_CLASS_ID;
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;
@@ -82,6 +84,8 @@ pub(crate) fn is_unparsed_layer_without_masking_10_1(class_id: [u8; 16]) -> bool
             | NA_LAYER_CLASS_ID
             | SCHEMATIC_LAYER_CLASS_ID
             | TEMPORAL_FEATURE_LAYER_CLASS_ID
+            | TIN_LAYER_CLASS_ID
+            | TERRAIN_LAYER_CLASS_ID
             | WMS_LAYER_CLASS_ID
             | WMS_MAP_LAYER_CLASS_ID
             | WMS_GROUP_LAYER_CLASS_ID

@@ -4,6 +4,17 @@
 pub use crate::layers::layer_extensions::LayerExtensionEntry10_1 as Graphics3dExtension10_1;
 use crate::layers::layer_extensions::{LayerExtensionEntry10_1, read_layer_extensions_10_1};
 use crate::layers::layer_list::{LayerBodyPrefix10_1, read_complete_layer_body_10_1};
+use crate::maps::group_element::{
+    GROUP_ELEMENT_CLASS_ID, GroupElement10_1, read_group_element_10_1,
+};
+use crate::maps::map_frame::MapFrame10_1;
+use crate::maps::page_layout_prefix::{MAP_FRAME_CLASS_ID, read_map_frame};
+use crate::maps::rectangle_element::{
+    RECTANGLE_ELEMENT_CLASS_ID, RectangleElement10_1, read_rectangle_element_10_1,
+};
+use crate::maps::surround_frame::{
+    MAP_SURROUND_FRAME_CLASS_ID, MapSurroundFrame10_1, read_surround_frame_10_1,
+};
 use crate::objects::element_body::{ElementBody10_1, read_element_body_of_class_10_1};
 use crate::objects::envelope::{
     ENVELOPE_CLASS_ID, Envelope10_1, SpatialReferenceEntry10_1, read_envelope_10_1,
@@ -11,6 +22,7 @@ use crate::objects::envelope::{
 };
 use crate::objects::geometry::{GeometryBody10_1, read_geometry_body_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
+use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
@@ -31,6 +43,14 @@ pub struct Graphics3dObject10_1<T> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Graphics3dElement10_1 {
     pub element: Graphics3dObject10_1<ElementBody10_1>,
+    /// 矩形的新对象体；对象头仍保存在 element.entry。
+    pub rectangle: Option<Box<RectangleElement10_1>>,
+    /// 组的新对象体；对象头仍保存在 element.entry。
+    pub group: Option<Box<GroupElement10_1>>,
+    /// 地图框的新对象体；对象头仍保存在 element.entry。
+    pub map_frame: Option<Box<MapFrame10_1>>,
+    /// 装饰框的新对象体；对象头仍保存在 element.entry。
+    pub surround_frame: Option<Box<MapSurroundFrame10_1>>,
     pub globe_properties: Option<GlobeElementProperties10_1>,
 }
 
@@ -176,20 +196,60 @@ pub fn read_graphics_3d_layer_10_1(
     let (element_count, iterations) = read_count(&mut r, 16)?;
     let mut elements = Vec::new();
     for _ in 0..iterations {
-        let element = read_object(&mut r, &mut refs, |cls, r, refs| {
-            let body = read_element_body_of_class_10_1(cls, r, max, refs)?;
-            if let Some(stop) = body.stop() {
-                return Err(io::Error::new(ErrorKind::Unsupported, stop.describe()));
+        let header = read_header_10_1(&mut r.clone())?;
+        let mut item = Graphics3dElement10_1 {
+            element: Graphics3dObject10_1 {
+                entry: ObjectEntry10_1::Null,
+                body: None,
+            },
+            rectangle: None,
+            group: None,
+            map_frame: None,
+            surround_frame: None,
+            globe_properties: None,
+        };
+        if let ObjectHeader::Object { class_id, key } = header
+            && !refs.contains(key)
+        {
+            let is_map = |key| table.contains_map(key);
+            item.element.entry = ObjectEntry10_1::NewObject { class_id, key };
+            match class_id {
+                RECTANGLE_ELEMENT_CLASS_ID => {
+                    item.rectangle = Some(Box::new(read_rectangle_element_10_1(
+                        &mut r, max, &mut refs,
+                    )?));
+                }
+                GROUP_ELEMENT_CLASS_ID => {
+                    item.group = Some(Box::new(read_group_element_10_1(
+                        &mut r, 0, max, &mut refs, &is_map,
+                    )?));
+                }
+                MAP_FRAME_CLASS_ID => {
+                    item.map_frame = Some(Box::new(read_map_frame(
+                        &mut r, 0, max, &mut refs, &is_map,
+                    )?));
+                }
+                MAP_SURROUND_FRAME_CLASS_ID => {
+                    item.surround_frame = Some(Box::new(read_surround_frame_10_1(
+                        &mut r, 0, max, &mut refs, &is_map,
+                    )?));
+                }
+                _ => {
+                    read_object_entry_10_1(&mut r, &mut refs)?;
+                    let body = read_element_body_of_class_10_1(&class_id, &mut r, max, &mut refs)?;
+                    if let Some(stop) = body.stop() {
+                        return Err(io::Error::new(ErrorKind::Unsupported, stop.describe()));
+                    }
+                    item.element.body = Some(Box::new(body));
+                }
             }
-            Ok(body)
-        })?;
-        let globe_properties = (globe && version >= 2)
+        } else {
+            item.element.entry = read_object_entry_10_1(&mut r, &mut refs)?;
+        }
+        item.globe_properties = (globe && version >= 2)
             .then(|| read_globe_element_properties(&mut r, max, &mut refs, version))
             .transpose()?;
-        elements.push(Graphics3dElement10_1 {
-            element,
-            globe_properties,
-        });
+        elements.push(item);
     }
     let tail = if globe {
         let extensions = read_layer_extensions_10_1(&mut r, max, &mut refs)?;
@@ -236,4 +296,83 @@ pub fn read_graphics_3d_layer_10_1(
         elements,
         tail,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::maps::group_element::GroupChild10_1;
+    use crate::maps::map_object::MAP_CLASS_ID;
+
+    #[test]
+    fn scene_group_resolves_only_confirmed_map_keys() {
+        let properties = |bytes: &mut Vec<u8>| {
+            bytes.extend(0_u16.to_le_bytes());
+            bytes.extend([2, 0, 0, 0, 0, 0].repeat(2)); // 两条空字符串。
+            bytes.extend([0; 4 + 16]); // 旧标量和空自定义属性。
+        };
+        let base_frame = |bytes: &mut Vec<u8>| {
+            bytes.extend([0; 2 + 2 + 16]); // 两段版本和空几何。
+            properties(bytes);
+            bytes.extend([0; 16 + 16 + 2]); // 空边框、背景和草稿模式。
+        };
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        bytes.extend([2, 0, 0, 0, 0, 0]); // 容器名称。
+        bytes.extend([0; 8 + 16 + 16]); // 定宽头、关联图层、包络。
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend(GROUP_ELEMENT_CLASS_ID);
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend(2_u16.to_le_bytes());
+        properties(&mut bytes);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(MAP_FRAME_CLASS_ID);
+        bytes.extend(3_u32.to_le_bytes());
+        bytes.extend(4_u16.to_le_bytes());
+        bytes.extend(MAP_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0; 8]); // 地图框的两个空集合。
+        base_frame(&mut bytes);
+        base_frame(&mut bytes);
+
+        bytes.extend(MAP_FRAME_CLASS_ID);
+        bytes.extend(4_u32.to_le_bytes());
+        bytes.extend(4_u16.to_le_bytes());
+        bytes.extend(MAP_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0; 8]);
+        base_frame(&mut bytes);
+
+        let mut refs = RefTable10_1::new();
+        refs.register(1);
+        let mut reader = Reader::new(&bytes);
+        let error =
+            read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+                .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs.len(), 1);
+
+        refs.mark_map(1);
+        let layer =
+            read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+                .unwrap();
+        let [GroupChild10_1::MapFrame(frame)] = layer.elements[0]
+            .group
+            .as_ref()
+            .unwrap()
+            .children
+            .as_slice()
+        else {
+            panic!("预期组内地图框");
+        };
+        assert!(matches!(
+            frame.prefix.map,
+            ObjectEntry10_1::BackReference { key: 1, .. }
+        ));
+        let direct = layer.elements[1].map_frame.as_ref().unwrap();
+        assert_eq!(direct.prefix.frame_key, 4);
+        assert_eq!(direct.prefix.map, frame.prefix.map);
+        assert!(refs.contains(2) && refs.contains(3) && refs.contains(4));
+        assert_eq!(reader.remaining(), 0);
+    }
 }

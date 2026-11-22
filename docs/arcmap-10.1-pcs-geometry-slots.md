@@ -145,17 +145,59 @@ M(-100000.0, 10000.0)：Z/M 比例因子 10000 ↔ 分辨率 1e-4（esri 默认 
   读写 +0x148（`0x719d2080`/`0x719d20b0`/`0x719d2200`/`0x719d2230`/
   `0x719d2330`/`0x719d2360` 反编译）；Save `0x719d3690` 直接写
   `param_1+0xf0/+0xf8/+0x100`（this=+0x48 视角即 +0x138/+0x140/+0x148）。
-- 默认容差公式（槽 3/7/11 = SetDefault*Tolerance，`0x719d1f90`/`0x719d20d0`/
-  `0x719d2250` 反编译）：XY 容差 = max(**0.001 / 单位因子**, **2.0 / XYscale**)，
-  常量 `DAT_71a11da0` = **0.001**、`DAT_71a2cbd8` = **2.0**（单位因子经
-  `pe_projcs_unit`/`pe_unit_factor`）；Z/M 同式（有垂向单位时除以单位因子）。
-  样本交叉验证：0.001/1 = 0.001 > 2.0/450265407 = 4.4e-9 → XY 容差 0.001 ✓，
-  Z/M 无垂向 → 0.001 ✓（样本 3 个尾随 double 均 0.001，公式复现样本值）。
+- PCS 默认容差（槽 3/7/11，`0x719d1f90`/`0x719d20d0`/`0x719d2250`）。
+  XY 初值为 `0.001 / pe_unit_factor(pe_projcs_unit(projcs))`。Z 初值为 0.001，
+  有 VCS 时通过 VCS vtable +0x28 取单位，再通过单位 vtable +0x20 取因子并除以该因子。
+  M 初值恒为 0.001。相应网格组存在时，才用 `2.0 / scale` 提高该组容差的下限。
+  XY/Z/M 的标志位分别为 `0x4/0x1/0x2`，Z/M 还检查 SgCoordRef 指针。
+  参考样本的 XY 单位因子为 1，`2.0 / 450265407` 约为 4.4e-9，与流内 XY 容差
+  0.001 一致。该样本的 Z/M 字段也都是 0.001。
 - 旧版本恢复路径（版本 <6 的 Load）：按 SgCoordRef 标志位调 ISpatialReference
   Tolerance 的槽 4/8/12（`0x719d2010`/`0x719d2190`/`0x719d22c0`），把容差置为
   **2.0 / 对应 scale**（无对应组时报 `0x80040202`）——即旧容差 = 2 个网格
   单位（与 sg.dll `SgCoordRefSetDefault*ClusterTol` 导出族的「簇容差」概念
   对应）。版本 ≥5/≥6 直接读流（PCS ≥5、GCS/容差段 ≥6，见下文版本表）。
+
+### 默认容差的跨模块来源
+
+依据为 ArcMap 10.1 Desktop 介质的 PE32 模块及 `objdump -d -Mintel`。用导入表将
+Geometry.dll 跳板对应到 pe.dll/sg.dll 的命名导出，再检查导出函数体。这里的地址
+为模块首选加载地址下的虚拟地址。
+
+- pe.dll 的 `pe_projcs_unit`（`0x7b8eada0`）与 `pe_geogcs_unit`（`0x7b8d7650`）
+  提供单位对象。`pe_unit_factor`（`0x7b8f0830`）对符合对象签名和单位类型掩码
+  `0x300` 的对象读取 +0x278 的 double，否则返回 1。
+- GCS 的 XY 默认容差入口 `0x719bd7b0` 先取得角单位因子的倒数，再经
+  `pe_geogcs_datum`、`pe_datum_spheroid` 取得椭球。从椭球提取半长轴 `a`
+  和扁率 `f`，于 `0x719bd851` 向 `pe_geodesic_coordinate`（`0x7b8b3940`）
+  传入 `a, f*(2-f), 0, 0, 0.001, π/2` 及两个输出参数。将结果转换为 GCS
+  角单位并减去同单位的起点后，于 `0x719bd8bc` 调用 AfCore 的
+  `WKSPoint::Norm(2)`。参数 2 是范数阶数。ArcMap 10.1 AfCore.dll 的命名导出
+  `?Norm@WKSPoint@@QBENJ@Z`（`0x68aca870`）在该分支计算
+  `sqrt(dx² + dy²)`。现有伪代码 `AfCore/functions/0x68aca870.c` 给出
+  `_CIsqrt` 调用，平方和由 `0x68aca8f0–0x68aca8f6` 的 x87 指令复核。
+  有 XY 网格时再用 `2.0 / XYscale` 提高下限。
+- GCS 的 Z 默认容差入口 `0x719bd9a0` 将初值 0.001 写入接口 this+0x20。
+  有 VCS 时也通过 VCS vtable +0x28 和单位 vtable +0x20 取因子，但在除法前
+  调用 `_finite`（IAT `0x71a10958`），并检查因子严格大于 0（常量
+  `0x71a2cb88`）。未通过检查时保留初值。PCS 对应实现 `0x719d20d0`
+  在取得单位因子后直接执行除法（`0x719d2126`）。
+- GCS 的 M 默认容差入口 `0x719bdb30` 将初值 0.001 写入接口 this+0x28。
+  GCS 的 Z/M 都检查接口 this+0x6c 的 SgCoordRef 指针和 this+0x70 的对应
+  标志位（Z 为 `0x1`，M 为 `0x2`）。网格组启用时，分别在
+  `0x719bda44`/`0x719bdb62` 调用 sg 取比例因子，再用 `2.0 / scale`
+  提高下限。
+- sg.dll 的 `SgCoordRefGetXY`（`0x7faebd20`）、`SgCoordRefGetZ`
+  （`0x7faebea0`）及 `SgCoordRefGetM`（`0x7faebad0`）分别把
+  SgCoordRef +0x18、+0x38、+0x58 的 double 写到最后一个输出参数。
+  这些值是 Geometry.dll 默认容差网格下限所用的除数。
+
+AfCore.dll 的 SHA-256 为
+`031858c414c0105b3b978c754f3d0f31ba1d98f15d44ff15b1589c9adcc47c17`。
+本轮 pe.dll 的 SHA-256 为
+`2c29c819ba6506eebd64834d562ad0664c62c3d3ed6a88bfc963df5121bee7b3`，
+sg.dll 为 `ebbb758571da5619a3396b81057f97801f7107180658ced0837187da9e4e027c`。
+尚待以原生构造案例测量自定义单位和各网格组启用时的数值。本轮未在 ArcMap 或 QGIS 中人工验证。
 
 ## 顺手闭合的旧记录开放项（对既有文档的更正，详见文末汇总）
 
@@ -225,8 +267,9 @@ GetClassID `0x719bc190`（判空 → movq 写 `DAT_71a13078`，全镜像唯一�
 定位链：esriGeometry coclass #130 + esri.clsid 声明；CLSID 常量 `0x71a130c8`；
 GetClassID `0x719eab80`（movq 写 `DAT_71a130c8`）→ 身份虚表 `0x71a2c0cc`
 （+0x14 槽）、持久化虚表 `0x71a2c320`（+0x0c 槽），COL `0x71a4436c`/
-`0x71a442a4` TD 均 `.?AVUnknownCoordinateSystem@@` @`0x71a6bb68`；构造器三个
-重载（`0x719edc60`/`0x719ede70`/`0x719ee050`）在对象 **+0x30** 安装 `0x71a2c320`；
+`0x71a442a4` TD 均 `.?AVUnknownCoordinateSystem@@` @`0x71a6bb68`；默认构造器
+`0x719edc60`、复制构造器 `0x719ede70`、析构入口 `0x719ee050`
+均在对象 **+0x30** 安装 `0x71a2c320`；
 主 QI `0x719eabd0` 比较标准 `{0000010C}`/`{00000109}` 命中 → `ADD EAX,0x30`
 （`0x719eaf1e`）；持久化 QI 槽 `0x7193f2d0` 为薄调整器转发主 QI。
 
@@ -237,7 +280,21 @@ GetClassID `0x719eab80`（movq 写 `DAT_71a130c8`）→ 身份虚表 `0x71a2c0cc
 | ① | int16 版本（>3 有符号拒绝） | 恒有 |
 | ② | **4 个 AfCore `String::Read` 布局字符串**（UTF-16LE、cb=len×2+2 含终止零；非 PCS/GCS 的长度前缀裸字节形）。原生成员 +0x54/+0x4c/+0x4c/+0x50：**第 2、3 串写入同一成员**（Save 侧 `0x719ed38e`/`0x719ed3be` 两次读 `[ESI+0x4c]` 逐指令证实），即第 2 串被第 3 串覆盖——原生怪癖，读取器按流内 4 串原样保留 | 恒有 |
 | ③ | 精度块：版本 ==1 → 7 个 double（`0x719bae60(0)`，汇编 `PUSH 0x0` 证实）；版本 ≥2 → 2 字节标志 + 7 个 double 内联读取（原生按标志非零推导精度 64/32，`SgCoordRefSetPrecision` 直接调用；首 XY double NaN → 清空） | 见门 |
-| ④ | 3 个 double 容差 [XY, Z, M]（成员 +0x28/+0x30/+0x38；NaN 或 ≤0 时经 this+0x10 接口 +0xc/+0x1c/+0x2c 槽重置默认） | ≥3（<3 时原生直接取默认，无流字节） |
+| ④ | 3 个 double 容差 [XY, Z, M]（成员 +0x28/+0x30/+0x38；NaN 或 ≤0 时经持久化接口 this+0x10 的容差虚表槽 3/7/11 重置） | ≥3（<3 时从网格恢复，无流字节） |
+
+容差恢复有两条路径。默认构造器在完整对象 +0x40 安装容差虚表
+`0x71a2c39c`（`0x719edd8a`）。v3 的 Load 在容差为 NaN 或非正值时，
+通过该虚表槽 3/7/11 调用 `0x719ebb20`/`0x719ebc20`/`0x719ebcf0`。
+三个入口的初值均为 0.001，分别检查 XY/Z/M 标志 `0x4/0x1/0x2`，
+随后经 sg 取比例因子，以 `2.0 / scale` 提高下限。Z/M 入口还检查
+SgCoordRef 指针。三个入口均无单位换算。
+
+v0–v2 的 Load 在 `0x719ecfbd` 直接跳到 `0x719ed2c1`，分别调用
+`0x719bc0f0`/`0x719bc120`/`0x719bc150`。这些辅助函数经
+`SgCoordRefGetXY/Z/M` 取比例因子，返回 `2.0 / scale`，没有 0.001
+下限。两条路径均由 ArcMap 10.1 Geometry.dll 反汇编确认，尚未测量
+旧版本无可用网格时的原生结果。Rust 读取测试覆盖 v3 的带负载 NaN、
+负零和负数原样保留，并检查其后两个字节不被消费。
 
 无 WKT、无垂向段、无范围段（Unknown 无投影概念）。写侧版本表 [1,1,3]：
 文档版本 ≥2 恒写 3，与读侧 ≥3 的容差段吻合。
@@ -377,5 +434,107 @@ TypeInfo 4 将接口定名为 ISpatialReferenceInfo，并给出下表的槽位�
 Remarks 为空串，Name 为 `Unknown`。Save 的四处成员读取分别在
 `0x719ed367`、`0x719ed38e`、`0x719ed3be`、`0x719ed3df`。
 Load 按上述相同顺序写成员，以第三串覆盖第二串。解析器保留原始四串。
-旧写方是否曾在第二串保存 Alias，以及编辑或创建路径能否改写这些值，
-仍待原生证据。ArcMap 10.1 人工验证尚未执行。
+旧写方是否曾在第二串保存 Alias 仍待原生证据。下文记录 10.1 的 Assign 写入路径。ArcMap 10.1 人工验证尚未执行。
+
+
+### 10.1 保存到旧文档版本
+
+Geometry.dll 10.1.0.3035 的 Save `0x719ed310` 在 `0x719ed320`
+调用 `AfStreamGetDocumentVersion`，随后将版本表 `0x71a11d68`
+（三个 short，`[1, 1, 3]`）传给 `AfStreamGetSaveVersion`。
+写完对象保存版本后，四串由 `0x719ed367–0x719ed3ea` 的共用路径
+写出。此段只在写失败时提前返回，第二串和第三串始终取持久化接口
+this+0x4c，即完整对象 +0x7c 的 Abbreviation。首次按文档版本显式分支
+发生在第四串之后的 `0x719ed40b`，该分支选择精度与容差布局。
+
+因此即使 10.1 将对象写成 v1，第二串仍为 Abbreviation。原生早期版本
+自身的写方仍需用早期二进制或可区分 Alias 与 Abbreviation 的实档验证。
+本轮为静态取证，未在 ArcMap 或 QGIS 中人工验证。
+
+### 早期文档的第二串证据
+
+对 10.8 安装介质附带的辅助文档，按 `/Version` 的版本文本选出
+42 份 10.1 之前的 MXD/MXT。扫描各 CFB 流内的 UnknownCoordinateSystem
+CLSID 磁盘序，跳过 CLSID 后的四字节对象键，筛选版本 0–3 且后接
+四条长度有效、带终止零的 UTF-16LE 字符串的候选。
+
+| 文档版本文本 | 文件数 | CLSID 命中 | 四串结构候选 |
+| --- | ---: | ---: | ---: |
+| 8.1 | 1 | 0 | 0 |
+| 9.2 | 12 | 1451 | 15 |
+| 9.3 | 18 | 256 | 62 |
+| 10.0 | 11 | 128 | 22 |
+
+99 个候选均为 v3，第二、第三串均为空。CLSID 命中包含回引，
+候选计数仅描述通过局部筛选的字节位置。
+
+随后用 Rust 读取器从这 42 份文件的 `/PageLayout` 根开始，
+共享对象键表按声明顺序读取元素，遇到首个无法继续的元素即停止。
+仅统计 TextElement 或 MarkerElement 的 Point 几何中读到的首次
+UnknownCoordinateSystem 定义。42 份均读到布局前缀，其中 9.2 和 10.0
+各实际读到 5 个定义，均为 v3，第二、第三串均为空。8.1、9.3 在这条
+遍历路径上未读到定义，不能据此判断它们的全部布局对象。
+两份 LetterPortrait 的首元素均从 `0x1e` 读到 `0x336`，
+9.2 MXT 的未知坐标系键为 79，10.0 MXD 的键为 76。
+对应文件 SHA-256 分别为
+`d26a4c3c73b60188bdae35e7824deacc957c9fab68c73a7fd4fb70f23e878012`
+和 `b5cb3056eaee2ee42c9c9f8e7e660ce9822400c932857308ef02b63172a1a3a3`。
+版本文本描述文件声明的格式，无法确定实际写方版本。
+这批样本没有出现能区分 Alias 与 Abbreviation 的第二、第三串，
+早期写方的字段来源仍待取证。
+
+### IClone::Assign 的字符串写入路径
+
+同一 ArcMap 10.1 Geometry.dll 的 IClone 查询比较点 `0x719eace5`
+引用 IID `9BFF8AEB-E415-11D0-943C-080009EEBECB`，返回完整对象
++0x10。虚表 `0x71a2c0f8` 的槽 4 为 Assign（`0x719ebfb0`）。
+该方法先查询源对象的持久化接口，再于 `0x719ec02f` 取源 CLSID，
+并在 `0x719ec044` 和 UnknownCoordinateSystem 的 CLSID 比较。
+通过后查询源 ISpatialReference（`0x719ec087`）。下面四次虚调用
+通过输出指针把字符串写入目标成员，偏移已按完整对象换算。
+
+| 调用点 | 源接口槽偏移 | 目标成员 | 属性 |
+| --- | --- | --- | --- |
+| `0x719ec0ff` | +0x10 | +0x78 | Alias |
+| `0x719ec145` | +0x14 | +0x7c | Abbreviation |
+| `0x719ec168` | +0x18 | +0x80 | Remarks |
+| `0x719ec18b` | +0x0c | +0x84 | Name |
+
+该路径可改写 Alias，但 10.1 Save 仍两次取 Abbreviation。另由
+esriGeometry.olb TypeInfo 77 和主 QI 确认 IConstructUnknownCoordinateSystem
+对应完整对象 +0x48，槽 3 为 `0x719eaf90`。这个入口从输入空间参考取
+范围或使用常量范围，经 `0x7198f050` 取得对象后，再于 `0x719eb055`
+委派给 Assign。该入口自身不接收字符串。下文核对其缓存来源。
+
+`0x7198f050` 使用 `0x71a6d8bc` 起的五个缓存槽。空槽调用默认构造器
+（`0x7198f135`），在 `0x7198f15a` 存入完整对象 +0x24 的接口。
+`0x7198f227` 调用 `WKSEnvelope::Contains` 选择能容纳输入范围的槽，
+未匹配时调整末槽的数值范围。创建时的虚调用 +0x58/+0x60/+0x68
+分别经调整器跳到 `0x719ec750`、`0x719eca30`、`0x719ecbf0`。
+缓存工厂按接口在 `0x7198f300` 返回命中项并增加引用计数。
+调用者经 `0x719c3a70` 查询该对象的 IClone，再用其作为 Assign 的源。
+因此在首次创建缓存项时，构造接口所用的字符串来自默认构造器，
+即 Name 为 Unknown，其余三项为空。其他调用者能否改写已缓存对象的
+字符串仍待运行验证。本轮未在 ArcMap 或 QGIS 中人工验证。
+
+### 工厂、复制与介质对象的字符串
+
+同一 Geometry.dll 中，UnknownCoordinateSystem 的类工厂 RTTI
+虚表 `0x71a1dc38` 的 +0x0c 为 `0x718c4250`。
+入口分别于 `0x718c42b4`、`0x718c4337` 调用默认构造器，
+因此两条工厂路径都用 Name 为 Unknown、其余三项为空的初值。
+`0x7198f135` 的缓存创建路径也调用默认构造器，随后的
+`0x7198f182–0x7198f1c4` 在 +0x24 接口上设置数值参数。
+完整对象 +0x10 的虚表 `0x71a2c0f8` 在 +0x0c 提供
+`0x719ebf60`，调用复制构造器。它在
+`0x719edfde–0x719ee028` 逐项复制 Alias、Abbreviation、
+Remarks、Name。此前列出的 `0x719ee050` 则调用 BSTR 释放，
+属于析构入口。
+
+10.1 Desktop 介质的 CentralUSA.mxd（SHA-256
+`b3b594837ab29c9435c2214793d1dcc65d2985a73d26b6619d83704f99005bac`）
+的 /Version 为 10.1/19。由 /PageLayout 根和首个文本元素读取到
+`0x96e` 的空间参考键 743，体从 `0x982` 起为 v3，
+四串依次为 Unknown、空、空、空；后继折线回引同一键。
+这是实档边界验证。两个空串无法区分旧写方是否使用 Alias，
+也尚未核对属性编辑路径或在 ArcMap 10.1 和 QGIS 中人工验证。

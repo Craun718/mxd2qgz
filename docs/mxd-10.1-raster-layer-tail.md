@@ -384,6 +384,16 @@ LayerLib.dll 的摘要与[版本资源记录](mxd-terra-depth-legend.md)一致�
 没有对象键。Rust 依据长度保留扩展体并继续读取后续字段。v0–v7 各版本门、非空旧式扩展、
 异常长度与逐字节截断由合成输入覆盖。
 
+旧式列表每条固定头为 24 字节。解析器将固定头和各对象体一并计入
+调用方的列表读取限额，空体同样占用头部空间。构造用例验证恰好到限额、
+头部超限及累计体长超限。未知扩展仍按其声明边界保留，内部键和
+ArcMap/QGIS 实档行为尚待验证。
+
+共用 LayerLib 读取器和 StandaloneTable 的逐条入口同样按每条
+24 字节头加声明体长扣减限额。体长加头部使用检查加法，成功读完
+条目才扣减。合成用例验证多个空体仍累计固定头，并覆盖逐条入口
+头部超限及恰好到限额。
+
 ## v8 起的 ExtraSafe 扩展列表
 
 RasterLayer.dll `0x7c73ded0` 读取 int32 数量后逐项调用
@@ -1152,3 +1162,132 @@ LongArray CLSID 和已登记键，再恢复索引；原始回引对象头仍保�
 唯一非空名称就是集合回引的情况。嵌套组合仍保留在原始解析对象树，
 不会把外层索引解释为根数据集的索引。合成测试覆盖父名称回引、
 集合名称回引、重排和重复索引以及读取结束位置。目标软件人工验收未做。
+
+### v5–v8 的内联波段索引
+
+复核同一 RasterLayer.dll 10.1.0.3035 的名称列表 Load
+`0x7c73b380`。旧版选择子非零时，`0x7c73b522` 调列表首项的
+IName::Open，`0x7c73b529` 经 `0x7c7145c0` 查询
+IRasterBandCollection，随后 `0x7c73b546–0x7c73b54e`
+把流中第二个 LONG 直接传给集合 +0x28 的 Item。
+`0x7c73b555` 查询所得波段的 IDataset，`0x7c73b577` 取 FullName，
+再清空名称数组并追加该名称。能否运行到替换位置取决于数据源打开结果。
+
+模型保留原始容器来源和请求的波段索引，避免把旧单波段请求当成
+整个栅格数据集。构造回归覆盖 v8 非零选择子及已知父数据源。
+ArcMap 10.1 中实际打开的波段及 QGIS 目视验证待补。
+
+### 仅含一条波段名称的图层
+
+同版 RasterLayer.dll 的单项分支在 `0x7c73b752` 调用 IName::Open，
+经 `0x7c74b3f0` 查询 IRasterDataset（IID 常量 `0x7c769370`）。
+未取得该接口时，后续路径可在 `0x7c73b88e` 经 `0x7c74bb40`
+查询 IRasterBand。10.1 类型库同时声明 RasterBand 实现
+IRasterDataset 和 IRasterBand，因此进入单项分支也可能仍是波段来源。
+模型对单个 RasterBandName 的新对象和回引均保留查找名称及可用的父
+数据源。构造回归验证回引的波段名与父数据源。ArcMap/QGIS 目视待补。
+
+### NetCDF 变量名与数据源回引
+
+NetCDFDB.dll 10.1.0.3035 的 NetCDFRasterDatasetName 主 QI
+`0x7ae28bf0` 对 IMDRasterDatasetView（IID 常量 `0x7ae617a8`）
+返回完整对象 +0x24。类型库的 Variable getter 位于接口表
+`0x7ae61654` 的 +0x24，入口 `0x7ae29a80` 读接口相对 +0x60，
+即完整对象 +0x84。持久化接口位于完整对象 +0x18，
+Load `0x7ae29e30` 在 `0x7ae29eca` 读取第五条 String 至
+持久化接口 +0x6c，对应同一成员。模块摘要见本篇基础栅格类小节。
+
+共享名称读取器在成功读取带键 NetCDF 名称后登记变量名及可用的
+工作空间路径，RasterLayer 的新对象与同键回引都能取得这些值。
+构造测试覆盖名称 v1/v2、不同的首串与变量名、非空工作空间、回引
+及名称体截断回滚。维度选择仍由原始名称体保留，ArcMap 10.1 和
+QGIS 中的实际数据源打开结果尚未人工验证。
+
+NetCDFRasterDataset 的主 QI `0x7ae24f00` 在 `0x7ae24fad` 比较
+`0x7ae613d4` 的 IRasterBandCollection IID，匹配时返回完整对象
++0x10 的虚表 `0x7ae60f7c`。因此 RasterBandCollectionName 的
+Item 路径也能使用 NetCDF 父数据集。读取器在集合键下保留该父名称
+的已确认来源与索引数组。构造回归覆盖父名称回引后再次回引集合，
+并核对重复索引、顺序和后继边界。ArcMap/QGIS 实档目视尚未进行。
+
+### 镶嵌数据集名称与回引
+
+同版 MosaicDB.dll 的 Load 在 `0x7a3f5b83/0x7a3f5b91` 依次
+读取两个 String 至完整对象 +0x28/+0x2c。名称接口入口
+`0x7a5a0160` 经 IAT 委派给 RasterCoreLib.dll 的
+BasicRasterName::get_Name（`0x7bed1100`），以 +0x14 的接口
+视图调用，`0x7bed111c` 取首串对应的 +0x28 成员。另一接口的
+`0x7a5a015a` 委派 get_NameString（`0x7bed10a0`），以 +0x10
+视图调用并访问 +0x2c。解析模型保留原始数据集名和可用的工作空间
+路径，同键回引可恢复这两个值。构造测试覆盖 v1–v4、非空工作空间、
+回引和截断回滚。目标软件实际打开结果尚未人工验证。
+
+### WCS 覆盖标识回引
+
+同版 OGCClient.dll 的 WCSCoverageName Load 在 `0x7b424c68`
+把读取的字符串写入完整对象 +0x24。IName 虚表 `0x7b450254`
+的 `0x7b4248e0` 经 +0x10 的接口视图调用 `0x7b424800`，
+读取同一字符串成员。带键名称现在登记该覆盖标识，供新对象和回引
+恢复。连接属性仍由名称体保留。构造名称列表验证两条记录与后继边界，
+尚无实际 MXD 和 ArcMap/QGIS 人工验证。
+
+### 缓存栅格名称来源回引
+
+同版 MapServerLayer.dll 的 CacheRasterDatasetName Load 在
+`0x79e22a82/0x79e22a90` 把两个字符串读至完整对象 +0x28/+0x2c。
+对象 +0x14 的虚表 `0x79ebc1d8` 通过 `0x79eacb92` 和
+IAT `0x79ebb634` 调用 BasicRasterName::get_Name。其读取的接口
++0x14 对应首串的 +0x28 成员。带键名称现在登记该原始数据集名称和
+可用的工作空间路径。构造名称列表验证新对象、同键回引和后继边界。
+ArcMap/QGIS 实际打开和目视核验尚未进行。
+
+### 瓦片与 AIS 服务名称回引
+
+上述两个 10.1 原生 IName::NameString 访问器分别对位
+InternetTiledLayerName 的单条字符串与 AISImageServiceName 的首串。
+共享名称读取器将这两个值登记为带键的来源名称，RasterLayer 的
+首次定义与回引均可取回。瓦片读取器和服务的其余字符串仍由原始
+名称体保留。构造 v17 名称列表覆盖两种定义、两次回引、后继渲染器
+及结束位置。ArcMap 10.1 和 QGIS 人工验证尚未进行。
+
+### XmlPropertySet 扩展候选
+
+Desktop 将 `99F50761-C137-11D2-9F83-00C04F8ED211` 注册为
+XmlPropertySet。GdbCore.dll 10.1.0.3035（SHA-256
+`ba5d8f5d2a729a414bc11735a90454aca04cfda980538c96d9d69301c39ca1c4`）
+的 RTTI 与 GetClassID `0x70a2a320` 对位。主 QI `0x70a2a5d0`
+对 IPropertySet 返回对象 +0x14，对 IPersistStreamInit
+（`0x70a889cc`）和 IPersist 返回 +0x10。主入口及
+`0x70a60800` 回退均未匹配 IPersistStream 或 IPersistVariant，
+回退在 `0x70a608f2` 返回 E_NOINTERFACE。
+
+复核同版 AfCore.dll。对象持久化查询助手
+`0x68a7c320` 和 `0x68a7c390` 使用 IPersistVariant 和
+IPersistStream 的 IID（`0x68c6dc88/0x68c6dc78`）。因此，仅凭
+XmlPropertySet 的 IPropertySet 和 IPersistStreamInit，不能把它作为
+旧 LayerLib IPersistStream 扩展或普通 ExtraSafe 对象接入。继续保留
+未知体的边界。未在 ArcMap 运行验证。
+
+### CIMMapLayerProperties 与 CIM3DLayerProperties 候选
+
+10.1 Desktop 登记文件将 `{B5E7EBB6-01DD-4219-80F4-B9C9352E8810}`
+和 `{24A16361-9259-4779-8E80-624A5F8119B3}` 分别登记为
+CIMMapLayerProperties 与 CIM3DLayerProperties。CIM.dll PE32
+版本资源为 10.1.0.3035，SHA-256 为
+`ab6d55b8fb888e289f7303cefa91bd1903616f8b24ec2542ea31627323548f88`。
+
+RTTI 的完整对象主虚表分别是 `0x6d0f8174`、`0x6d0e8940`，
+对应 QI `0x6d034220`、`0x6cfb0b60`。两者对
+IXMLSerialize 的 IID `0x6d0e5720` 返回 +0x18，分别进入
+虚表 `0x6d0f8204`、`0x6d0e8a04`。主入口的 IID 比较以及
+共用后备 `0x6d095040` 均无 IPersistStream
+`{00000109-0000-0000-C000-000000000046}` 或 IPersistVariant
+`{67A4D651-69E0-11D2-8500-0000F875B9C6}`。后备未匹配时在
+`0x6d095132` 返回 E_NOINTERFACE。两张 +0x14 视图虽有
+持久化形状的虚表，但 +0x14/+0x18 均指向直接返回
+E_NOTIMPL 的 `0x6d01b980`。
+
+这两个名称含 LayerProperties 的登记类无法按已核对的
+二进制路径作为旧式扩展或 ExtraSafe 新对象读取。若真实输入
+出现对应类标识，仍须分析具体序列化路径。此次为静态核对，
+未在 ArcMap 10.1 或 QGIS 人工验证。

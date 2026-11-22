@@ -52,7 +52,7 @@ pub struct RasterLayerName10_1 {
     /// 已确认的路径、数据集名和波段名。
     pub source_reference: Option<crate::storage::object_refs::DatasetSource10_1>,
     pub suffix: Option<String>,
-    /// v5–v8 的 int32 选择子，非零时带一个 int32。
+    /// v5–v8 的 int32 选择子，非零时带原生波段集合的索引。
     pub legacy: Option<(i32, Option<i32>)>,
 }
 
@@ -932,7 +932,8 @@ mod tests {
             assert!(refs.contains(60) && refs.contains(71) && refs.contains(73));
             assert_eq!(refs.contains(72), geometry);
 
-            for end in [point_end - 1, missing_byte] {
+            bytes.push(0xa5);
+            for end in [point_end - 1, missing_byte, bytes.len()] {
                 let mut reader = Reader::new(&bytes[..end]);
                 let mut refs = RefTable10_1::new();
                 assert!(
@@ -1333,7 +1334,7 @@ mod tests {
         };
         use crate::layers::cache_tile_reader::CacheTileReaderBody10_1;
 
-        let mut bytes = body_prefix(17, 3);
+        let mut bytes = body_prefix(17, 4);
         bytes.extend(INTERNET_TILED_LAYER_NAME_CLASS_ID);
         bytes.extend(60_u32.to_le_bytes());
         bytes.extend(1_u16.to_le_bytes());
@@ -1362,6 +1363,9 @@ mod tests {
         bytes.extend(INTERNET_TILED_LAYER_NAME_CLASS_ID);
         bytes.extend(60_u32.to_le_bytes());
         bytes.extend(encoded_string("回引后缀"));
+        bytes.extend(AIS_IMAGE_SERVICE_NAME_CLASS_ID);
+        bytes.extend(62_u32.to_le_bytes());
+        bytes.extend(encoded_string(""));
         bytes.extend(SIMPLE_RASTER_RENDERER_CLASS_ID);
         bytes.extend(63_u32.to_le_bytes());
         bytes.extend(1_i32.to_le_bytes());
@@ -1392,6 +1396,16 @@ mod tests {
                 key: 60,
             }
         );
+        for (definition, reference, expected) in [(0, 2, "瓦片"), (1, 3, "service")] {
+            let source = result.names[definition].source_reference.as_ref().unwrap();
+            assert_eq!(source.name.as_ref(), expected);
+            assert!(source.path.is_none());
+            assert!(result.names[reference].body.is_none());
+            assert_eq!(
+                result.names[reference].source_reference.as_ref(),
+                Some(source)
+            );
+        }
         assert!(matches!(
             result.renderer.unwrap().body,
             Some(RasterRendererPrefix10_1::Simple { .. })
@@ -1840,12 +1854,83 @@ mod tests {
     }
 
     #[test]
+    fn cache_raster_name_reference_retains_workspace_and_dataset() {
+        use super::super::raster_dataset_name::CACHE_RASTER_DATASET_NAME_CLASS_ID;
+        use crate::objects::workspace_name::WORKSPACE_NAME_CLASS_ID;
+
+        let mut bytes = body_prefix(9, 2);
+        bytes.extend(CACHE_RASTER_DATASET_NAME_CLASS_ID);
+        bytes.extend(76_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(encoded_string("cache_dataset"));
+        bytes.extend(encoded_string("显示名称"));
+        bytes.extend(WORKSPACE_NAME_CLASS_ID);
+        bytes.extend(77_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        for value in ["cache", "", ""] {
+            bytes.extend(encoded_string(value));
+        }
+        bytes.extend([0; 21]); // 空属性集、空工厂及尾整数。
+        bytes.extend([0; 32]); // 空瓦片读取器及包络。
+        bytes.extend(encoded_string(""));
+        bytes.extend(CACHE_RASTER_DATASET_NAME_CLASS_ID);
+        bytes.extend(76_u32.to_le_bytes());
+        bytes.extend(encoded_string(""));
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let parsed = read_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(parsed.names_stop.is_none());
+        assert_eq!(parsed.names.len(), 2);
+        let source = parsed.names[0].source_reference.as_ref().unwrap();
+        assert_eq!(source.name.as_ref(), "cache_dataset");
+        assert_eq!(source.path.as_deref(), Some("cache"));
+        assert!(parsed.names[1].body.is_none());
+        assert_eq!(parsed.names[1].source_reference.as_ref(), Some(source));
+        assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn wcs_coverage_name_reference_retains_identifier() {
+        use crate::layers::wcs_name::WCS_COVERAGE_NAME_CLASS_ID;
+
+        let mut bytes = body_prefix(9, 2);
+        bytes.extend(WCS_COVERAGE_NAME_CLASS_ID);
+        bytes.extend(76_u32.to_le_bytes());
+        bytes.extend(1_i16.to_le_bytes());
+        let identifier = "coverage_a";
+        bytes.extend((identifier.len() as u32).to_le_bytes());
+        for unit in identifier.encode_utf16() {
+            bytes.extend(unit.to_le_bytes());
+        }
+        bytes.extend(0_u16.to_le_bytes());
+        bytes.extend([0; 16]); // 空连接名称。
+        bytes.extend(encoded_string(""));
+        bytes.extend(WCS_COVERAGE_NAME_CLASS_ID);
+        bytes.extend(76_u32.to_le_bytes());
+        bytes.extend(encoded_string(""));
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let parsed = read_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(parsed.names_stop.is_none());
+        assert_eq!(parsed.names.len(), 2);
+        let source = parsed.names[0].source_reference.as_ref().unwrap();
+        assert_eq!(source.name.as_ref(), identifier);
+        assert!(source.path.is_none());
+        assert!(parsed.names[1].body.is_none());
+        assert_eq!(parsed.names[1].source_reference.as_ref(), Some(source));
+        assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
     fn netcdf_name_keeps_array_keys_and_respects_v1_envelope_gate() {
         use super::super::raster_dataset_name::{
             LONG_ARRAY_CLASS_ID, NETCDF_RASTER_DATASET_NAME_CLASS_ID,
         };
         use crate::objects::envelope::ENVELOPE_CLASS_ID;
         use crate::objects::string_array::STR_ARRAY_CLASS_ID;
+        use crate::objects::workspace_name::WORKSPACE_NAME_CLASS_ID;
 
         for version in [1_i32, 2] {
             let mut bytes = body_prefix(1, 1);
@@ -1853,7 +1938,7 @@ mod tests {
             bytes.extend(NETCDF_RASTER_DATASET_NAME_CLASS_ID);
             bytes.extend(76_u32.to_le_bytes());
             bytes.extend(version.to_le_bytes());
-            for value in ["栅格变量", "", "", "", "", "", "", ""] {
+            for value in ["首串", "", "", "", "栅格变量", "", "", ""] {
                 bytes.extend(encoded_string(value));
             }
             if version == 1 {
@@ -1874,7 +1959,13 @@ mod tests {
             let count_offset = bytes.len();
             bytes.extend(1_i32.to_le_bytes());
             bytes.extend(2026_i32.to_le_bytes());
-            bytes.extend([0; 16]); // 空工作空间。
+            bytes.extend(WORKSPACE_NAME_CLASS_ID);
+            bytes.extend(80_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            for value in ["climate.nc", "", ""] {
+                bytes.extend(encoded_string(value));
+            }
+            bytes.extend([0; 21]); // 空属性集、空工厂及尾整数。
             bytes.extend(encoded_string("图层名称后缀"));
             let end = bytes.len();
             bytes.extend([0; 16 + 22]);
@@ -1885,13 +1976,32 @@ mod tests {
             let Some(RasterDatasetNameEntryBody10_1::NetCdf(name)) = &result.names[0].body else {
                 panic!("预期 NetCDFRasterDatasetName");
             };
-            assert_eq!(name.strings[0], "栅格变量");
+            assert_eq!(name.strings[0], "首串");
+            assert_eq!(name.variable(), "栅格变量");
+            let source = result.names[0].source_reference.as_ref().unwrap();
+            assert_eq!(source.name.as_ref(), "栅格变量");
+            assert_eq!(source.path.as_deref(), Some("climate.nc"));
+            assert_eq!(
+                refs.dataset_source(NETCDF_RASTER_DATASET_NAME_CLASS_ID, 76),
+                Some(source)
+            );
             assert_eq!(name.legacy.is_some(), version == 1);
             assert_eq!(name.labels.body.as_ref().unwrap().1, ["时间"]);
             assert_eq!(name.values.body, Some((1, vec![2026])));
             assert!(refs.contains(76) && refs.contains(77) && refs.contains(78));
             assert_eq!(refs.contains(79), version == 1);
             assert!(result.tail.is_some());
+            assert_eq!(reader.remaining(), 0);
+
+            let mut reference = body_prefix(1, 1);
+            reference.extend(NETCDF_RASTER_DATASET_NAME_CLASS_ID);
+            reference.extend(76_u32.to_le_bytes());
+            reference.extend(encoded_string(""));
+            reference.extend([0; 16 + 22]);
+            let mut reader = Reader::new(&reference);
+            let referenced = read_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(referenced.names[0].body.is_none());
+            assert_eq!(referenced.names[0].source_reference.as_ref(), Some(source));
             assert_eq!(reader.remaining(), 0);
 
             let mut invalid = bytes.clone();
@@ -2061,7 +2171,13 @@ mod tests {
             for value in ["镶嵌数据集", "数据表"] {
                 bytes.extend(encoded_string(value));
             }
-            bytes.extend([0; 16]); // 空工作空间名称。
+            bytes.extend(crate::objects::workspace_name::WORKSPACE_NAME_CLASS_ID);
+            bytes.extend(78_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            for value in ["mosaic.gdb", "", ""] {
+                bytes.extend(encoded_string(value));
+            }
+            bytes.extend([0; 21]); // 空属性集、空工厂及尾整数。
             if version >= 2 {
                 bytes.extend(7_u16.to_le_bytes());
             }
@@ -2108,6 +2224,21 @@ mod tests {
             };
             assert_eq!(name.version, version);
             assert_eq!(name.strings, ["镶嵌数据集", "数据表"]);
+            let source = parsed.names[0].source_reference.as_ref().unwrap();
+            assert_eq!(source.name.as_ref(), "镶嵌数据集");
+            assert_eq!(source.path.as_deref(), Some("mosaic.gdb"));
+
+            let mut reference = body_prefix(1, 1);
+            reference.extend(MOSAIC_DATASET_NAME_CLASS_ID);
+            reference.extend(76_u32.to_le_bytes());
+            reference.extend(encoded_string(""));
+            reference.extend([0; 16 + 22]);
+            let mut reference_reader = Reader::new(&reference);
+            let referenced =
+                read_bounded_raster_body_10_1(&mut reference_reader, 4096, &mut refs).unwrap();
+            assert!(referenced.names[0].body.is_none());
+            assert_eq!(referenced.names[0].source_reference.as_ref(), Some(source));
+            assert_eq!(reference_reader.remaining(), 0);
             assert_eq!(name.short_44, (version >= 2).then_some(7));
             assert_eq!(name.long_48, (version >= 3).then_some(-12));
             if version >= 4 {

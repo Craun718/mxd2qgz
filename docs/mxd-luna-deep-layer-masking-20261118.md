@@ -427,3 +427,323 @@ NetworkAnalyst.dll 10.1.0.3035 的 NATraversalResultSource 持久化虚表 `0x7a
 ### 组图层内的有界网络子层
 
 FeatureLayer.dll 10.1.0.3035 的 GroupLayer::Load `0x6f711270` 在 v11 起通过 ExtraSafeReadObject 装入子层。NetworkLayer 与 NALayer 不消费遮罩记录，但其持久化对象体可以定义供后续对象引用的键。完整组读取器现在尝试在声明范围内消费这两类子层，只有确认体完整且到达边界才提交内部键。仍可按原规则同步未支持的分支。构造测试验证组内 NetworkLayer 的 NetworkDatasetName 键登记，既有测试继续覆盖有界未知网络体及回引。真实嵌套工程及 ArcMap/QGIS 人工验收尚未验证。
+
+## TinLayer 与 TerrainLayer 的接口分派
+
+Desktop 10.1.0.3035 的注册文件分别将 TinLayer
+`FE308F38-BDCA-11D1-A523-0000F8774F0F` 和 TerrainLayer
+`5C7C19DD-D2F0-4A31-9C70-F87E3A203C28` 绑定到各自的原生 DLL。
+两份 PE32 原件用版本资源、RTTI 和 objdump 指令复核。
+
+| 模块及 SHA-256 | 主虚表与 QI | 未命中链及返回点 |
+| --- | --- | --- |
+| TinLayer.dll `9cbb52643f21fc7482baf504567612778a4a9727d903f5713bebcd0e49326ba3` | `0x80411b14 / 0x80401e40` | `0x8040cee0 → 0x8040c6e0`，`0x8040c7d2` 返回 E_NOINTERFACE |
+| TerrainLayer.dll `e1ef15604ad45459362b850dc91024161b89f4559455a4c76cd75dcca8c24bb1` | `0x80243c68 / 0x80231c60` | `0x8023e920 → 0x8023e0e0`，`0x8023e1d2` 返回 E_NOINTERFACE |
+
+逐级接口比较没有 ILayerMasking 或 IBasemapLayer；未命中的最终路径
+不转发原始 IID。Map 的分派可越过已经有外层边界的这两类未解析图层，
+而不额外读取遮罩记录。回归覆盖分派分类。普通对象体及 ArcMap/QGIS
+实档人工验证仍待完成。
+
+构造 Map v28 经普通 GroupLayer 内的有界子条目验证 TinLayer 与
+TerrainLayer。每类均覆盖子层首次定义、组内回引及 Map 层列表回引，
+并检查只有组本身消费遮罩，随后到达根尾标记。将同一类标识改为
+未知值后，解析仍在遮罩阶段停下。另扫描本地 288 个可打开 MXD/MXT
+容器的可读数据流，未命中这两个 CLSID。目标软件人工核验仍待补。
+
+### TinLayer 普通对象体
+
+沿用上表的 TinLayer.dll 10.1.0.3035。主 QI
+`0x80401ec5` 比较 IPersistStream（常量 `0x804112ac`），在
+`0x80402285` 返回完整对象 +0x34。该视图的虚表
+`0x80411c1c` 绑定 GetClassID `0x80401770`、Load
+`0x80403650`、Save `0x80403c70`。Save 的 short 版本表
+`0x804113e0` 为 8、10、11、11、11、12。Load 的有符号上限为 12。
+
+| 版本 | 按流顺序读取的字段 | Load 指令 |
+| --- | --- | --- |
+| 全部 | short 版本、String、IName、LONG 数量及 ITinRenderer 槽循环 | `0x80403669–0x8040378e` |
+| 全部 | ISpatialReference、short×3、double×2、String | `0x804037c0–0x80403852` |
+| ≥2 | IDisplayFilter、short×3 | `0x80403864–0x804038f2` |
+| ≥3 | LONG 数量及 IFieldInfo 槽循环，索引由循环生成 | `0x80403951–0x804039b5` |
+| ≥4、≥5、≥6、≥7 | short、LayerLib 旧式扩展列表、double、String，各由对应版本门控制 | `0x804039b7–0x80403a3d` |
+| ≥8 | IEnvelope | `0x80403a95–0x80403ab4` |
+| ≥9 | String，恰为 v9 时再读 short | `0x80403afb–0x80403b2d` |
+| ≥10、≥11 | double×2，≥11 追加 double | `0x80403b3e–0x80403b8f` |
+
+IName、ITinRenderer、ISpatialReference、IDisplayFilter、IFieldInfo、
+IEnvelope 的 IID 常量分别位于 `0x804114a4`、`0x80411754`、
+`0x80411504`、`0x80411544`、`0x804115a4`、`0x80411524`。
+类型库公开了 TinFaceRenderer、TinEdgeRenderer、TinNodeRenderer 等
+实现；普通槽的新对象体仍需逐类核对。v7 字符串后的相对路径处理和
+v12 的数值比较均没有附加流读取。字段业务名与实档待验证。
+
+#### TinNodeRenderer、TinEdgeRenderer 与 TinFaceRenderer
+
+TinRenderer.dll PE32 的版本资源为 10.1.0.3035，SHA-256 为
+`291c39023377582050b8695b8674e019b01d16d78eb3ed16fa6dee02e2409b87`。
+按类型库中的 ITinRenderer coclass、PE RTTI、主 QI 和持久化
+虚表复核以下三个实现。
+
+| 类 | 主 QI 到 IPersistStream | 持久化虚表 | Load / Save |
+| --- | --- | --- | --- |
+| TinNodeRenderer | `0x8043a560` 在 `0x8043a66d` 返回 +0x20 | `0x804556bc` | `0x8042b9f0 / 0x8043b040` |
+| TinEdgeRenderer | `0x8042aa50` 在 `0x8042ab8a` 返回 +0x24 | `0x8045429c` | `0x8042b9f0 / 0x8042bb20` |
+| TinFaceRenderer | `0x80430270 → 0x80446b20`，在 `0x80446c52` 返回 +0x24 | `0x80454834` | `0x80430b70 / 0x80430cd0` |
+
+两处 Load 均先读有符号上限为 1 的 short，再逐项调用
+LoadObject 请求 ISymbol（`0x80453aac`）、ILegendGroup
+（`0x804536b8`）和 ILegendItem（`0x804536c8`）。Node 和 Edge
+接 short、AfCore String、short。Face 在首个尾 short 后多读
+一个 short，之后才读 String 和末尾 short。Edge 与 Face 的
+Save 指令及版本常量分别在 `0x8042bb20 / 0x804533f4`、
+`0x80430cd0 / 0x804533dc`，均写 v1，且字段顺序与读取一致。
+Load 对图例组结果调用其虚表，因此合成全空子槽只可验证字节边界，
+无法代表原生成功打开。
+
+`src/layers/tin_layer.rs` 已接入上述图层版本门和三类渲染器，并
+复用 TinName、空间参考、符号、LegendGroup、HorizontalLegendItem、
+TransparencyDisplayFilter、FieldInfo、旧式扩展列表和 Envelope 读取器。
+出现未知新对象或只读到子对象前缀时，图层体读取失败并回滚游标与引用表。
+合成测试覆盖有符号版本门、三类渲染器、回引、v9 单独的 short、
+逐字节截断与未知渲染器。其他 ITinRenderer 实现及图例项类别仍待取证。
+本轮没有含 TIN 图层的实档在 ArcMap 与 QGIS 中进行人工验证。
+
+#### TinBreaklineRenderer
+
+同一 TinRenderer.dll 10.1.0.3035 中，RTTI 描述符
+`0x8045e254` 对应此类。主 QI `0x80423c50` 接受
+IPersistStream 与 IPersist，在 `0x80423d5a` 返回 +0x20。
+该视图虚表 `0x80453a58` 绑定 GetClassID `0x80423120`、
+Load `0x80425170`、Save `0x804254b0`。GetClassID
+复制 `0x80453b2c` 的 `{BA20564F-DBE3-11D2-9F39-00C04F6BC619}`。
+
+| Load 指令 | 流字段 |
+| --- | --- |
+| `0x8042518a–0x804251ef` | 有符号 short 版本（上限 2），ISymbol |
+| `0x804251fb–0x8042525f` | LONG 计数，随后每项 ILegendGroup |
+| `0x8042526a–0x8042528e` | ILegendItem |
+| `0x8042529f–0x804253c3` | LONG 计数，每项 String、LONG×3，第三个 LONG 非零时追加 String |
+| `0x804253c9–0x80425438` | short、String×3、short×2 |
+
+两个 LONG 计数均在非正时跳过循环。末尾在 `0x80425443`
+比较版本是否恰为 1。v1 在 `0x80425459` 加载本地化资源
+`0x2968`，其他版本跳至 `0x8042549d` 从流读取一个
+AfCore String。Save 写入 `0x80453400` 的版本常量 2，
+并在 `0x804257c0` 写入末尾字符串。
+
+已接入 TinLayer 普通对象分派。合成测试覆盖图例组新对象与回引、
+条件字符串、v0/v1/v2 末尾字段、异常计数及游标和键回滚。
+字段业务名、嵌套图例实档组合仍待确认。本轮未在 ArcMap 10.1
+或 QGIS 中人工检查含此类的实档。
+
+#### TinContourRenderer
+
+同一 TinRenderer.dll 10.1.0.3035 的 RTTI 描述符为
+`0x8045e6e8`。主 QI `0x80427c30` 在 `0x80427d7a`
+返回 IPersistStream/IPersist 的 +0x20 视图，虚表
+`0x80453df8` 绑定 GetClassID `0x80428da0`、Load
+`0x80428de0`、Save `0x80428f10`。GetClassID 读取
+`0x80453e90` 的 `{BEF75DC2-20E6-4965-85E5-A3BC797470BC}`。
+
+| Load 指令 | 流字段 |
+| --- | --- |
+| `0x80428dfc–0x80428e60` | 有符号 short 版本（上限 2）、AfCore String、short×2 |
+| `0x80428e66–0x80428ea0` | ILegendGroup、ILegendItem |
+| `0x80428ea2–0x80428ee0` | double×2、LONG |
+| `0x80428ee2–0x80428ef9` | 版本大于 1 时再读一个 double |
+
+Save 写入 `0x804533fc` 的版本常量 2，并在 `0x80428ff7`
+写末尾 double。已接入 TinLayer 的 ITinRenderer 槽，合成测试
+覆盖 v0/v1/v2 的终点、逐字节截断与数值原值。字段业务名、图例
+实档组合及 ArcMap 10.1 和 QGIS 人工验证仍待完成。
+
+#### TinAspectRenderer、TinSlopeRenderer 与 TinElevationRenderer
+
+同一 TinRenderer.dll 10.1.0.3035 中，三个 RTTI 持久化视图均
+位于完整对象 +0x24。GetClassID 从下表列出的常量各复制 16 字节。
+三个 Load 分别对读指令、循环和版本跳转作比对。
+
+| 类 | 持久化虚表 | CLSID 常量 | Load / Save |
+| --- | --- | --- | --- |
+| TinAspectRenderer | `0x804535b0` | `0x80453718` | `0x80421bb0 / 0x80422000` |
+| TinSlopeRenderer | `0x80455900` | `0x80454e7c` | `0x8043ec70 / 0x8043f0c0` |
+| TinElevationRenderer | `0x804543ec` | `0x8045450c` | `0x8042d030 / 0x8042d480` |
+
+以 Aspect 为例，`0x80421c04–0x80421c60` 读取有符号
+short 版本（上限 2）、String、LONG 数量。接着
+`0x80421c7e–0x80421cfa` 用同一数量分别循环读取两个
+double 数组，非正数时均跳过。版本 2 在 `0x80421d1f`
+追加一个 double。接着是 ILegendGroup 和 ILegendItem
+（`0x80421d5d / 0x80421dca`）。Slope 在两槽之间更新内存
+图例集合，不读取流。
+
+`0x80421df9` 按版本分流：小于 2 读取 String，版本 2
+读取一字节标志，非零时追加 16 字节 GUID。最后
+`0x80421ecf–0x80421fdb` 读取 short、IColorRamp
+（IID 常量 `0x80453678`）、short×2、LONG×2、double、
+short、String、short。
+
+合成测试覆盖三个类的相同布局、两段数组顺序、旧字符串、
+GUID 的空和非空分支、新 AlgorithmicColorRamp、数值原值及逐字节截断。
+同时用新 SimpleLineSymbol 验证 TinEdgeRenderer 的符号槽。字段业务名、嵌套
+图例和色带的实档组合仍待确认，未在 ArcMap 10.1 或 QGIS 中人工验证。
+
+#### TinNodeElevationRenderer
+
+同一 TinRenderer.dll 10.1.0.3035 的 RTTI 描述符为
+`0x8045ed7c`。+0xdc 持久化视图虚表 `0x8045559c`
+绑定 GetClassID `0x80438c50`、Load `0x80438fb0`、
+Save `0x804393b0`。GetClassID 复制 `0x80454e9c` 的
+`{BA20564C-DBE3-11D2-9F39-00C04F6BC619}`。
+Load `0x80439004–0x80439393` 与前三种分级渲染器
+共用字段顺序和版本门，唯 `0x80439369` 读取 double 后
+直接在 `0x8043937d` 读取 String，最后读 short。Save
+`0x80439643–0x80439670` 对应写 double、String、short。
+
+已复用分级渲染器读取器，合成验证 v1/v2、非空色带、GUID
+分支、截断及读取终点。待含该类的实档和 ArcMap/QGIS 人工验证。
+
+#### TinNodeValueRenderer 与 TinFaceValueRenderer
+
+同一 TinRenderer.dll 10.1.0.3035 的持久化视图和 GetClassID
+常量如下。两个 Load 的共同段与 TinBreaklineRenderer 对照复核。
+
+| 类 | 持久化视图与虚表 | CLSID 常量 | Load / Save |
+| --- | --- | --- | --- |
+| TinNodeValueRenderer | +0x1c，`0x804557dc` | `0x80454e8c`，`{322934B8-B224-11D2-81FC-00104BC4CD03}` | `0x8043ce10 / 0x8043d150` |
+| TinFaceValueRenderer | +0x24，`0x804549c0` | `0x80454a68`，`{AA8745C8-AA66-11D2-81FA-00104BC4CD03}` | `0x80432d00 / 0x804330a0` |
+
+NodeValue 的 `0x8043ce2c–0x8043d13d` 与 Breakline 按
+相同版本门读取相同序列。FaceValue 的
+`0x80432d1c–0x80432f63` 与该序列的前半一致，尾段
+在 `0x80432fc8` 于第二、第三个 String 之间插入一个 short，
+并在 `0x80433011` 于版本化末尾 String 之前多读一个 short。
+两类都仅在版本恰为 1 时改从资源 `0x2968` 取末尾 String，
+其他版本使用流中的 String。
+
+合成完整 TinLayer 测试覆盖三类分类渲染器的 v0/v1/v2、
+图例组回引、条件字符串、FaceValue 的两个 short、后续渲染器
+边界和异常计数的游标及键回滚。字段业务名和真实图例项组合
+仍待确认，未在 ArcMap 10.1 或 QGIS 中人工验证。
+
+### TerrainLayer 普通对象体
+
+沿用上表的 TerrainLayer.dll 10.1.0.3035。主 QI
+`0x80231c60` 对 IPersistStream 和 IPersist 的两次比较
+位于 `0x80231f9d` 与 `0x80231fb1`，在 `0x802320ca`
+返回 +0x60 视图。虚表 `0x80243f30` 绑定 GetClassID
+`0x802315d0`、Load `0x80236460` 和 Save `0x80235980`。
+Save 版本表 `0x80243408` 为 -1、-1、7、8、9、9。
+Load 的版本上限为有符号 9。
+
+| 版本 | 按流顺序读取的字段 | Load 指令 |
+| --- | --- | --- |
+| 全部 | short 版本、String、short×2、double、IName、short×2 | `0x80236475–0x80236563` |
+| ≥6 | short、double×5。short 只控制四个坐标是否应用，五个 double 始终消费 | `0x8023656b–0x80236666` |
+| 全部 | short×3、double×2、String、ISpatialReference | `0x80236684–0x80236765` |
+| 全部 | LONG 计数和 ITinRenderer 普通对象循环，非正计数跳过 | `0x802367fc–0x80236877` |
+| ≥2 | LayerLib 旧式扩展序列 | `0x80236879–0x8023689b` |
+| ≥3、≥4 | short、LONG、double，≥4 追加 double | `0x802368a1–0x80236931` |
+| ≥5 | IDisplayFilter、short×3、String | `0x80236935–0x80236a18` |
+| ≥7 | String、double×2 | `0x80236ad8–0x80236bdd` |
+| ≥8、≥9 | ILegendGroup，≥9 追加 short | `0x80236be3–0x80236c85` |
+
+IName、ISpatialReference、ITinRenderer、IDisplayFilter、
+ILegendGroup 分别请求 `0x802434a0`、`0x802434e0`、
+`0x80243750`、`0x80243520`、`0x80243630` 的 IID。
+ITinRenderer 的 IID 与 TinLayer `0x80411754` 一致。
+已复用受支持的 TIN 渲染器分派。Terrain 专有渲染器的新对象体
+仍待逐类取证，遇到后回滚图层游标与引用表，有外层边界时保留原始体。
+
+#### TerrainName
+
+Terrain.dll PE32 的版本为 10.1.0.3035，SHA-256 为
+`f1fe54301fe60fab17efbc40ad0a6fcb5308fc1da274800f988dcbe82cd41fc5`。
+RTTI 描述符 `0x801de2a4` 对应 TerrainName。主 QI
+`0x8016fa20` 将 IPersistStream/IPersist 转到 +0x1c，
+虚表 `0x801c2560` 绑定 GetClassID `0x801700e0`、
+Load `0x80170130` 和 Save `0x801701f0`。CLSID
+常量 `0x801be4c0` 为 `{4CED9311-6566-44F6-B135-657D6F48143E}`。
+
+Load 依次读取有符号上限为 1 的 short、String×3 和
+IDatasetName（`0x80170145–0x801701aa`）。成功后在
+`0x801701de` 从 IDatasetName 虚表 +0x20 调用
+WorkspaceName getter，操作不读取流。Save 对照
+`0x8017020f–0x8017024e`。已复用 IDatasetName 分派，
+合成图层体覆盖 v0–v9、FeatureDatasetName 键、v6 坐标标志为零、
+外部连续字段、逐字节截断和未知类回滚。字段业务名、真实
+TerrainName 数据集组合及 ArcMap 10.1/QGIS 人工验收仍待完成。
+
+#### TerrainDirtyAreaRenderer
+
+TinRenderer.dll 10.1.0.3035 的 RTTI 描述符 `0x8045e784`
+对应 +0x20 持久化视图，虚表 `0x80454070` 绑定 GetClassID
+`0x80429e70`、Load `0x80429eb0`、Save `0x80429fe0`。
+CLSID 常量 `0x80454128` 为 `{3362C3A9-BA4A-4F39-A7B1-FC4400CF2102}`。
+Load 读取有符号上限 1 的 short，接着依次读取 ISymbol、
+ILegendGroup、ILegendItem（`0x80429f21`、`0x80429f43`、
+`0x80429f85`），最后读取 short、String、short
+（`0x80429fa3–0x80429fc3`）。两图例槽之间的调用更新内存
+图例集合。该流布局可复用 TinNodeRenderer 和 TinEdgeRenderer
+的读取器。
+
+合成 TerrainLayer 用例覆盖此类的新对象键、后续字段终点
+和逐字节截断回滚。含该类的实档尚未在 ArcMap 10.1 或 QGIS
+中人工验证。
+
+#### TerrainPointUniqueValueRenderer
+
+TinRenderer.dll 10.1.0.3035 的 RTTI 描述符 `0x8045ef18`
+对应 +0x20 持久化视图 `0x804560f0`。构造器在
+`0x804451c2` 安装虚表，在 `0x80445209–0x8044521e`
+把 `0x80454ecc` 的类标识写入完整对象 +0x3c，即 GetClassID
+`0x8044d050` 从视图 +0x1c 返回的
+`{8B06E040-89B0-4657-98A5-B942398745B8}`。
+
+Load `0x80445420` 先委派给 `0x8044c9d0`，其字段布局
+与 TinBreaklineRenderer 一致，版本上限改为 3。该公共段
+只在 v1 从资源取末尾字符串（`0x8044cca3`）。
+返回后 `0x80445442` 读取 String，`0x8044547d`
+读取 LONG 数量，`0x80445499` 逐个读取 LONG。非正
+数量跳过循环。Save `0x804454d0` 同样先写公共段，再写
+String、LONG 和列表。
+
+合成测试覆盖 v1–v3、负数条目、超界计数、逐字节截断及
+下一字段边界。尚未用该类的实档在 ArcMap 10.1 或 QGIS 中人工验证。
+
+#### TerrainPointElevationRenderer
+
+TinRenderer.dll 10.1.0.3035 的 RTTI `0x8045eeec` 对应
++0xdc 持久化视图 `0x80455f60`。GetClassID
+`0x80443460` 从 `0x80454eac` 返回
+`{D8473F3C-2165-44AA-B8FD-34403E1F9354}`。Load
+为 `0x80443830`，Save 为 `0x80443bd0`。
+
+Load 在 `0x8044389d` 检查有符号版本上限 3。与 TIN
+分级渲染器复用 String、LONG 计数和两组 double 数组。
+`0x80443979` 的额外 double、图例之后 `0x80443a42`
+的一字节 GUID 标志均无版本门，标志非零才读 GUID。
+`0x80443ab1–0x80443b52` 依次读取 short、IColorRamp、
+short×2、double、String、short。v2 追加 short，
+v3 追加 LONG×2（`0x80443b5b–0x80443ba2`）。
+
+合成测试覆盖 v1–v3 的 GUID 与尾段、逐字节截断和结束位置。
+未在 ArcMap 10.1 或 QGIS 中人工验证相关实档。
+
+#### TerrainPointAttributeRenderer
+
+TinRenderer.dll 10.1.0.3035 的 RTTI `0x8045ee08` 对应
++0x24 持久化视图 `0x80455cd0`。GetClassID
+`0x8043f910` 从 `0x80454ebc` 返回
+`{D3FC15C5-0CBE-4900-BCA8-DC09A12F304C}`。Load
+为 `0x80440920`，Save 为 `0x80440d50`。
+
+Load `0x8044096e–0x80440c2c` 与点高程渲染器共用
+布局和有符号版本上限 3，读到第一个尾 short。随后
+`0x80440c40` 读取属性名称 String，`0x80440cae` 和
+`0x80440cd0` 读取 LONG 数量和同类型条目。非正数量跳过
+列表。v3 仍追加两个 LONG（`0x80440cfb–0x80440d1f`）。
+
+合成测试覆盖 v1–v3 的完整边界、负数属性条目和逐字节截断。
+尚未用相关实档在 ArcMap 10.1 或 QGIS 中人工验证。

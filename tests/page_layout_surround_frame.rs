@@ -425,3 +425,103 @@ fn group_element_reads_nested_map_frame_and_rolls_back_truncation() {
     assert!(layout.groups.is_empty());
     assert!(layout.stop.is_some());
 }
+
+#[test]
+fn scene_graphics_consumes_surround_frames_and_references() {
+    use mxd2qgz::layers::graphics_3d::{GRAPHICS_LAYER_3D_CLASS_ID, read_graphics_3d_layer_10_1};
+    use mxd2qgz::storage::object_refs::RefTable10_1;
+    use mxd2qgz::stream::reader::Reader;
+
+    for version in 0..=3 {
+        let frame = surround_frame(version);
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        bytes.extend([2, 0, 0, 0, 0, 0]); // 空容器名称。
+        bytes.extend([0; 8 + 16 + 16]); // 定宽前缀、关联图层和包络。
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend(&frame);
+        bytes.extend(&frame[..20]);
+        let end = bytes.len();
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let layer =
+            read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+                .unwrap();
+        assert_eq!(
+            layer.elements[0].surround_frame.as_ref().unwrap().version,
+            version
+        );
+        assert!(matches!(
+            layer.elements[1].element.entry,
+            ObjectEntry10_1::BackReference { key: 7, .. }
+        ));
+        assert_eq!(reader.position(), end);
+    }
+}
+
+#[test]
+fn standalone_layout_reads_new_map_inside_map_frame() {
+    use mxd2qgz::maps::map_object::MapSuffixStop;
+
+    let mut doc = cfb::open("samples/测试底图.mxd").unwrap();
+    let mut maps = Vec::new();
+    doc.open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut maps)
+        .unwrap();
+    let base = surround_frame(2);
+    let base = &base[20 + 2 + 48..];
+    let mut frame = MAP_FRAME_CLASS_ID.to_vec();
+    frame.extend(0x7fff_u32.to_le_bytes());
+    frame.extend(4_u16.to_le_bytes());
+    frame.extend(&maps[4..0x25569]); // 参考 Map 的完整对象头和对象体。
+    frame.extend([0; 8]);
+    frame.extend(base);
+    let mut reference = MAP_FRAME_CLASS_ID.to_vec();
+    reference.extend(0x8000_u32.to_le_bytes());
+    reference.extend(4_u16.to_le_bytes());
+    reference.extend(&maps[4..24]); // 同一 Map 的对象头。
+    reference.extend([0; 8]);
+    reference.extend(base);
+    let mut page = layout_root(2);
+    push_element(&mut page, &frame);
+    push_element(&mut page, &reference);
+
+    let report = parse_mxd_streams_10_1(&[0; 8], Some(&page)).unwrap();
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|note| note.contains("回引 内嵌 Map 键"))
+    );
+    let layout = report.page_layout.unwrap();
+    assert!(layout.stop.is_none(), "{:?}", layout.stop);
+    assert_eq!(layout.end_offset, page.len());
+    let parsed_frame = &layout.map_frames[0];
+    assert!(matches!(
+        parsed_frame.prefix.map,
+        ObjectEntry10_1::NewObject { .. }
+    ));
+    assert_eq!(
+        parsed_frame.embedded_map.as_ref().unwrap().1.stop,
+        MapSuffixStop::Complete
+    );
+    assert!(matches!(
+        layout.map_frames[1].prefix.map,
+        ObjectEntry10_1::BackReference { .. }
+    ));
+    assert!(layout.map_frames[1].embedded_map.is_none());
+
+    use mxd2qgz::maps::page_layout_prefix::read_page_layout_map_frame_10_1;
+    use mxd2qgz::storage::object_refs::RefTable10_1;
+    use mxd2qgz::stream::reader::Reader;
+
+    let mut truncated = Vec::new();
+    push_element(&mut truncated, &frame[..frame.len() - 1]);
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&truncated);
+    assert!(read_page_layout_map_frame_10_1(&mut reader, 4_000_000, &mut refs).is_err());
+    assert!(refs.is_empty());
+    assert_eq!(reader.position(), 0);
+}

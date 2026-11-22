@@ -713,3 +713,43 @@ objdump 指令与 PE 数据常量显示，两者均接受 IPersistStream。两�
 列为可返回的接口，对未识别 IID 返回 E_NOINTERFACE。因此该槽的
 解析保持现有分派。证据范围限于这两个候选和上述类型库，未覆盖
 第三方注册组件，也未进行 ArcMap 10.1 或 QGIS 人工验证。
+
+### 三维图形容器中的矩形元素
+
+10.1 esriCarto 类型库的 RectangleElement
+`3A9767C2-F253-11D0-83A4-080009B996CC` 声明两类容器所请求的
+IElement。图形容器的普通元素槽现复用 GraphicElements.dll
+`0x7505a400` 对应的矩形读取器，共用宿主对象键。
+[原生矩形体](mxd-page-layout-surround-20261118.md)记录了矩形几何、
+元素属性及填充符号的顺序。构造 Scene 容器验证首次定义、同键回引、
+后继字节和截断回滚，尚未在 ArcMap 或 QGIS 人工验证。
+
+### 三维图形容器中的组元素
+
+10.1 esriCarto 类型库声明 GroupElement
+`803577D2-F8A3-11D0-83AF-080009B996CC` 实现两类容器请求的
+IElement。两类容器复用 GraphicElements.dll `0x75035ef0` 的
+[组元素布局](mxd-page-layout-tail-20261118.md)，沿用容器对象键表
+和组递归上限。组内 MapFrame 复用已有 IMap 槽读取与回引校验，
+从进入容器时共享表已标记的 Map 键确认目标。构造 Scene 用例覆盖
+已确认 Map 键、只有普通登记的同键、失败回滚，以及组内和容器列表内
+的元素回引。容器中新出现的 Map 对象与 ArcMap/QGIS 人工验证待补。
+
+### 三维图形容器中的独立地图框
+
+10.1 esriCarto 类型库声明 MapFrame
+`DD94D770-836D-11D0-87EC-080009EC732A` 实现 IElement。三维容器的
+普通元素槽复用 MapElements.dll 的地图框布局，见
+[MapFrame 原生取证](mxd-page-layout-tail-20261118.md)。IMap 槽使用
+进入容器时已确认的 Map 键。构造 Scene 用例让组内地图框与容器
+列表中的独立地图框引用同一个 Map，验证各自的新键和容器终点。
+首次定义的内嵌 Map 与目标软件人工验证仍待补。
+
+### 三维图形容器中的独立装饰框
+
+10.1 esriCarto 类型库声明 MapSurroundFrame
+`83FFCAE1-EDCA-11D0-8683-0000F8751720` 实现 IElement。
+两个三维容器的元素槽复用 MapElements.dll 10.1.0.3035
+`0x7957b870` 对应的[装饰框读取器](mxd-page-layout-surround-20261118.md)。
+构造 Scene 用例覆盖 v0–v3 的装饰框、同键回引及容器终点。
+ArcMap/QGIS 实档目视尚未进行。

@@ -397,6 +397,13 @@ pub struct NetCdfRasterDatasetName10_1 {
     pub workspace: RasterDatasetWorkspaceSlot10_1,
 }
 
+impl NetCdfRasterDatasetName10_1 {
+    /// IMDRasterDatasetView::Variable 对应 Load 中的第五条 String。
+    pub fn variable(&self) -> &str {
+        &self.strings[4]
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RasterLongArraySlot10_1 {
     pub entry: ObjectEntry10_1,
@@ -540,6 +547,40 @@ pub(super) fn read_name_slot(
                 name.workspace_path(),
                 None,
             );
+        } else if let Some(name) = match body {
+            RasterDatasetNameEntryBody10_1::WcsCoverage(name) => Some(name.identifier.as_str()),
+            RasterDatasetNameEntryBody10_1::InternetTiledLayer(name) => {
+                Some(name.name_string.as_str())
+            }
+            RasterDatasetNameEntryBody10_1::AisImageService(name) => Some(name.strings[0].as_str()),
+            _ => None,
+        } {
+            table.mark_dataset_source(class_id, key, name, None, None);
+        } else if let Some((name, workspace)) = match body {
+            RasterDatasetNameEntryBody10_1::NetCdf(name) => {
+                Some((name.variable(), &name.workspace))
+            }
+            RasterDatasetNameEntryBody10_1::Mosaic(name) => {
+                Some((name.strings[0].as_str(), &name.workspace))
+            }
+            RasterDatasetNameEntryBody10_1::Cache(name) => {
+                Some((name.strings[0].as_str(), &name.workspace))
+            }
+            _ => None,
+        } {
+            let path = match workspace {
+                RasterDatasetWorkspaceSlot10_1::WorkspaceName(workspace) => {
+                    Some(workspace.path.as_str())
+                }
+                RasterDatasetWorkspaceSlot10_1::BackReference { class_id, key }
+                    if *class_id == WORKSPACE_NAME_CLASS_ID =>
+                {
+                    table.workspace_path(*key)
+                }
+                _ => None,
+            };
+            let path = path.map(str::to_owned);
+            table.mark_dataset_source(class_id, key, name, path.as_deref(), None);
         } else if let RasterDatasetNameEntryBody10_1::Band(band) = body {
             let (name, path) = match &band.source {
                 RasterBandNameSource10_1::Dataset(slot) => match slot.entry {
@@ -585,6 +626,7 @@ pub(super) fn read_name_slot(
                             | FGDB_RASTER_DATASET_NAME_CLASS_ID
                             | ACCESS_RASTER_DATASET_NAME_CLASS_ID
                             | SDE_RASTER_DATASET_NAME_CLASS_ID
+                            | NETCDF_RASTER_DATASET_NAME_CLASS_ID
                     ) =>
                 {
                     table.dataset_source(class_id, key).cloned()
@@ -1306,48 +1348,47 @@ mod tests {
 
     #[test]
     fn band_collection_back_reference_retains_source_and_indices() {
-        let mut refs = RefTable10_1::new();
-        refs.register(21);
-        refs.mark_dataset_source(
+        for parent_class in [
             RASTER_DATASET_NAME_CLASS_ID,
-            21,
-            "raster",
-            Some("data.gdb"),
-            None,
-        );
+            NETCDF_RASTER_DATASET_NAME_CLASS_ID,
+        ] {
+            let mut refs = RefTable10_1::new();
+            refs.register(21);
+            refs.mark_dataset_source(parent_class, 21, "raster", Some("data.gdb"), None);
 
-        let mut bytes = RASTER_BAND_COLLECTION_NAME_CLASS_ID.to_vec();
-        bytes.extend(22_u32.to_le_bytes());
-        bytes.extend(1_u16.to_le_bytes());
-        bytes.extend(encoded_string("集合"));
-        bytes.extend(RASTER_DATASET_NAME_CLASS_ID);
-        bytes.extend(21_u32.to_le_bytes());
-        bytes.extend(LONG_ARRAY_CLASS_ID);
-        bytes.extend(23_u32.to_le_bytes());
-        bytes.extend(1_u16.to_le_bytes());
-        bytes.extend(3_i32.to_le_bytes());
-        for index in [2_i32, 0, 2] {
-            bytes.extend(index.to_le_bytes());
+            let mut bytes = RASTER_BAND_COLLECTION_NAME_CLASS_ID.to_vec();
+            bytes.extend(22_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(encoded_string("集合"));
+            bytes.extend(parent_class);
+            bytes.extend(21_u32.to_le_bytes());
+            bytes.extend(LONG_ARRAY_CLASS_ID);
+            bytes.extend(23_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(3_i32.to_le_bytes());
+            for index in [2_i32, 0, 2] {
+                bytes.extend(index.to_le_bytes());
+            }
+            let first_end = bytes.len();
+            bytes.extend(RASTER_BAND_COLLECTION_NAME_CLASS_ID);
+            bytes.extend(22_u32.to_le_bytes());
+
+            let mut reader = Reader::new(&bytes);
+            read_name_slot(&mut reader, 1024, &mut refs, 16).unwrap();
+            assert_eq!(reader.position(), first_end);
+            let reference = read_name_slot(&mut reader, 1024, &mut refs, 16).unwrap();
+            assert!(matches!(
+                reference.entry,
+                ObjectEntry10_1::BackReference { key: 22, .. }
+            ));
+            let source = refs
+                .dataset_source(RASTER_BAND_COLLECTION_NAME_CLASS_ID, 22)
+                .unwrap();
+            assert_eq!(source.name.as_ref(), "raster");
+            assert_eq!(source.path.as_deref(), Some("data.gdb"));
+            assert_eq!(source.band_indices.as_deref(), Some(&[2, 0, 2][..]));
+            assert_eq!(reader.position(), bytes.len());
         }
-        let first_end = bytes.len();
-        bytes.extend(RASTER_BAND_COLLECTION_NAME_CLASS_ID);
-        bytes.extend(22_u32.to_le_bytes());
-
-        let mut reader = Reader::new(&bytes);
-        read_name_slot(&mut reader, 1024, &mut refs, 16).unwrap();
-        assert_eq!(reader.position(), first_end);
-        let reference = read_name_slot(&mut reader, 1024, &mut refs, 16).unwrap();
-        assert!(matches!(
-            reference.entry,
-            ObjectEntry10_1::BackReference { key: 22, .. }
-        ));
-        let source = refs
-            .dataset_source(RASTER_BAND_COLLECTION_NAME_CLASS_ID, 22)
-            .unwrap();
-        assert_eq!(source.name.as_ref(), "raster");
-        assert_eq!(source.path.as_deref(), Some("data.gdb"));
-        assert_eq!(source.band_indices.as_deref(), Some(&[2, 0, 2][..]));
-        assert_eq!(reader.position(), bytes.len());
     }
 
     #[test]
