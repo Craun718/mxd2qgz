@@ -1,7 +1,7 @@
 //! 10.1 Field 的 IDomain 对象，见 docs/mxd-10.1-fields.md。
 
 use crate::objects::property_set::{
-    PropertyValueObjectStream10_1, read_padded_variant_object_stream_10_1,
+    PropertyValueObjectStream10_1, read_padded_variant_object_stream_nested_10_1,
 };
 use crate::objects::string_array::{StringArraySlot10_1, read_string_array_slot_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
@@ -72,16 +72,37 @@ pub fn read_domain_slot_10_1(
     max_bytes: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<DomainSlot10_1> {
+    read_domain_slot_nested_10_1(reader, max_bytes, refs, 0)
+}
+
+pub(crate) fn read_domain_slot_nested_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    refs: &mut RefTable10_1,
+    depth: usize,
+) -> io::Result<DomainSlot10_1> {
     let mut r = reader.clone();
     let mut staged = refs.clone();
-    let entry = read_object_entry_10_1(&mut r, &mut staged)?;
+    let mut entry = read_object_entry_10_1(&mut r, &mut staged)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = staged.registered_class(*key)
+    {
+        if !is_domain_class(registered) {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!("IDomain 回引键 {key} 的登记类不受支持"),
+            ));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
-        ObjectEntry10_1::NewObject { class_id, .. } => Some(Box::new(read_body(
+        ObjectEntry10_1::NewObject { class_id, .. } => Some(Box::new(read_domain_body_10_1(
             &mut r,
             max_bytes,
             &mut staged,
             class_id,
+            depth,
         )?)),
     };
     *reader = r;
@@ -89,16 +110,21 @@ pub fn read_domain_slot_10_1(
     Ok(DomainSlot10_1 { entry, body })
 }
 
-fn read_body(
+fn is_domain_class(class_id: [u8; 16]) -> bool {
+    matches!(
+        class_id,
+        RANGE_DOMAIN_CLASS_ID | CODED_VALUE_DOMAIN_CLASS_ID | BIT_MASK_CODED_VALUE_DOMAIN_CLASS_ID
+    )
+}
+
+pub(crate) fn read_domain_body_10_1(
     r: &mut Reader<'_>,
     max_bytes: usize,
     refs: &mut RefTable10_1,
     class_id: [u8; 16],
+    depth: usize,
 ) -> io::Result<DomainBody10_1> {
-    if !matches!(
-        class_id,
-        RANGE_DOMAIN_CLASS_ID | CODED_VALUE_DOMAIN_CLASS_ID | BIT_MASK_CODED_VALUE_DOMAIN_CLASS_ID
-    ) {
+    if !is_domain_class(class_id) {
         return Err(io::Error::new(
             ErrorKind::Unsupported,
             format!(
@@ -127,12 +153,12 @@ fn read_body(
         read_bit_mask_values(r, max_bytes, refs, long_before_values)?
     } else if class_id == RANGE_DOMAIN_CLASS_ID {
         DomainValues10_1::Range([
-            read_padded_variant_object_stream_10_1(r, max_bytes, refs)?,
-            read_padded_variant_object_stream_10_1(r, max_bytes, refs)?,
+            read_padded_variant_object_stream_nested_10_1(r, max_bytes, refs, depth)?,
+            read_padded_variant_object_stream_nested_10_1(r, max_bytes, refs, depth)?,
         ])
     } else {
-        let count = usize::try_from(long(r)?)
-            .map_err(|_| io::Error::new(ErrorKind::InvalidData, "编码值域计数为负"))?;
+        // GdbCore 用有符号比较决定是否进入编码条目循环。
+        let count = long(r)?.max(0) as usize;
         if count > r.remaining() / 20 {
             return Err(io::Error::new(
                 ErrorKind::UnexpectedEof,
@@ -144,7 +170,7 @@ fn read_body(
             entries.push(CodedDomainValue10_1 {
                 // 自由函数 ReadString 用码元数量，后跟 Variant::Read(false) 的值。
                 label: read_bstr_string_10_1(r, max_bytes)?,
-                code: read_padded_variant_object_stream_10_1(r, max_bytes, refs)?,
+                code: read_padded_variant_object_stream_nested_10_1(r, max_bytes, refs, depth)?,
             });
         }
         DomainValues10_1::Coded(entries)
@@ -183,14 +209,13 @@ fn read_bit_mask_values(
     } else {
         read_string_array_slot_10_1(&mut region, max_bytes, refs)?
     };
-    // 非空数组逐项与第一个 int32 数量对应，回引的标签保留在原对象上。
+    // 原生按声明计数取标签；额外标签仍保留为存盘内容。
     let saved_count = match &labels.body {
         Some((_, strings)) => Some(strings.len()),
         None if labels.entry == ObjectEntry10_1::Null => Some(0),
         None => None,
     };
-    if region.remaining() != 0 || count < 0 || saved_count.is_some_and(|len| len != count as usize)
-    {
+    if region.remaining() != 0 || saved_count.is_some_and(|len| len < count.max(0) as usize) {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "BitMaskCodedValueDomain 的标签数量或 ExtraSafe 边界不符",
@@ -206,6 +231,49 @@ mod tests {
         PROPERTY_SET_CLASS_ID, PropertyValue10_1, PropertyValueObjectStream10_1::Inline,
     };
     use crate::stream::variant_array::ClassVariantArray10_1;
+
+    #[test]
+    fn domain_references_use_the_registered_class() {
+        for registered in [
+            RANGE_DOMAIN_CLASS_ID,
+            CODED_VALUE_DOMAIN_CLASS_ID,
+            BIT_MASK_CODED_VALUE_DOMAIN_CLASS_ID,
+            [0x7d; 16],
+        ] {
+            let mut header = registered.to_vec();
+            header.extend(42_u32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+            let before = refs.clone();
+
+            let supported = registered != [0x7d; 16];
+            let claimed = if supported {
+                [0x7d; 16]
+            } else {
+                RANGE_DOMAIN_CLASS_ID
+            };
+            header[..16].copy_from_slice(&claimed);
+            header.push(0xaa);
+            let mut reader = Reader::new(&header);
+            let result = read_domain_slot_10_1(&mut reader, 128, &mut refs);
+            assert_eq!(refs, before);
+            if supported {
+                let slot = result.unwrap();
+                assert_eq!(
+                    slot.entry,
+                    ObjectEntry10_1::BackReference {
+                        class_id: registered,
+                        key: 42,
+                    }
+                );
+                assert!(slot.body.is_none());
+                assert_eq!(reader.position(), 20);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+            }
+        }
+    }
 
     #[test]
     fn bit_mask_domain_reads_bounded_labels_and_shares_their_key() {
@@ -258,8 +326,77 @@ mod tests {
         assert!(refs.contains(81) && refs.contains(82));
         assert_eq!(reader.read_u16_le().unwrap(), 0x1234);
 
+        let mut variant = 13_u16.to_le_bytes().to_vec();
+        variant.extend([0; 14]);
+        variant.extend(&bytes);
+        let mut reader = Reader::new(&variant);
+        let mut refs = RefTable10_1::new();
+        let value =
+            read_padded_variant_object_stream_nested_10_1(&mut reader, 4096, &mut refs, 0).unwrap();
+        assert!(matches!(value, PropertyValueObjectStream10_1::Domain {
+            class_id: BIT_MASK_CODED_VALUE_DOMAIN_CLASS_ID, key: 81, body,
+        } if matches!(&body.values, DomainValues10_1::BitMask { labels, .. }
+            if labels.body == Some((1, vec!["甲".to_owned(), "乙".to_owned()])))));
+        assert!(refs.contains(81) && refs.contains(82));
+        assert_eq!(reader.read_u16_le().unwrap(), 0x1234);
+
+        let mut reader = Reader::new(&variant[..16 + end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(
+            read_padded_variant_object_stream_nested_10_1(&mut reader, 4096, &mut refs, 0).is_err()
+        );
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+
+        // 第二个值域引用同一标签数组，只从其中取一个标签。
+        let mut reference = bytes[..count_offset].to_vec();
+        reference[16..20].copy_from_slice(&83_u32.to_le_bytes());
+        reference.extend(1_i32.to_le_bytes());
+        reference.extend(20_u32.to_le_bytes());
+        reference.extend(0_u32.to_le_bytes());
+        reference.extend(STR_ARRAY_CLASS_ID);
+        reference.extend(82_u32.to_le_bytes());
+        read_domain_slot_10_1(&mut Reader::new(&bytes), 4096, &mut refs).unwrap();
+        let mut reader = Reader::new(&reference);
+        let body = read_domain_slot_10_1(&mut reader, 4096, &mut refs)
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!(body.long_before_values, 1);
+        assert!(
+            matches!(body.values, DomainValues10_1::BitMask { labels, .. }
+            if labels.body == Some((1, vec!["甲".to_owned(), "乙".to_owned()])))
+        );
+        assert_eq!(reader.position(), reference.len());
+
+        reference[count_offset..count_offset + 4].copy_from_slice(&3_i32.to_le_bytes());
+        reference[16..20].copy_from_slice(&84_u32.to_le_bytes());
+        let mut reader = Reader::new(&reference);
+        let before = refs.clone();
+        assert!(read_domain_slot_10_1(&mut reader, 4096, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs, before);
+
+        for count in [i32::MIN, -1, 0] {
+            let mut input = bytes.clone();
+            input[count_offset..count_offset + 4].copy_from_slice(&count.to_le_bytes());
+            let mut reader = Reader::new(&input);
+            let mut refs = RefTable10_1::new();
+            let body = read_domain_slot_10_1(&mut reader, 4096, &mut refs)
+                .unwrap()
+                .body
+                .unwrap();
+            assert_eq!(body.long_before_values, count);
+            assert!(
+                matches!(body.values, DomainValues10_1::BitMask { labels, .. }
+                if labels.body == Some((1, vec!["甲".to_owned(), "乙".to_owned()])))
+            );
+            assert!(refs.contains(81) && refs.contains(82));
+            assert_eq!(reader.read_u16_le().unwrap(), 0x1234);
+        }
+
         let mut wrong_count = bytes.clone();
-        wrong_count[count_offset..count_offset + 4].copy_from_slice(&1_i32.to_le_bytes());
+        wrong_count[count_offset..count_offset + 4].copy_from_slice(&3_i32.to_le_bytes());
         for input in (0..end)
             .map(|cut| &bytes[..cut])
             .chain([wrong_count.as_slice()])
@@ -270,6 +407,86 @@ mod tests {
             assert_eq!(reader.position(), 0);
             assert!(refs.is_empty());
         }
+    }
+
+    #[test]
+    fn coded_domain_skips_entries_for_nonpositive_counts() {
+        for count in [i32::MIN, -1, 0] {
+            let mut bytes = CODED_VALUE_DOMAIN_CLASS_ID.to_vec();
+            bytes.extend(42_u32.to_le_bytes());
+            bytes.extend([0; 4 + 12]);
+            bytes.extend([2, 0, 0, 0, 0, 0].repeat(3));
+            bytes.extend(0_i32.to_le_bytes());
+            let count_offset = bytes.len();
+            bytes.extend(count.to_le_bytes());
+            let end = bytes.len();
+            bytes.push(0xaa);
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let result = read_domain_slot_10_1(&mut reader, 128, &mut refs).unwrap();
+            assert!(
+                matches!(result.body.unwrap().values, DomainValues10_1::Coded(values)
+                if values.is_empty())
+            );
+            assert_eq!(reader.position(), end);
+            assert!(refs.contains(42));
+
+            let mut reader = Reader::new(&bytes[..count_offset + 3]);
+            let mut refs = RefTable10_1::new();
+            assert!(read_domain_slot_10_1(&mut reader, 128, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
+    fn range_domain_reads_a_nested_coded_domain_and_its_reference() {
+        fn header(bytes: &mut Vec<u8>, class: [u8; 16], key: u32) {
+            bytes.extend(class);
+            bytes.extend(key.to_le_bytes());
+        }
+        fn base(bytes: &mut Vec<u8>) {
+            bytes.extend([0; 4 + 12]);
+            bytes.extend([2, 0, 0, 0, 0, 0].repeat(3));
+            bytes.extend([0; 4]);
+        }
+
+        let mut bytes = Vec::new();
+        header(&mut bytes, RANGE_DOMAIN_CLASS_ID, 1);
+        base(&mut bytes);
+        bytes.extend(13_u16.to_le_bytes());
+        bytes.extend([0; 14]);
+        header(&mut bytes, CODED_VALUE_DOMAIN_CLASS_ID, 2);
+        base(&mut bytes);
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(13_u16.to_le_bytes());
+        bytes.extend([0; 14]);
+        header(&mut bytes, [0x7d; 16], 2);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let parsed = read_domain_slot_10_1(&mut reader, 4096, &mut refs).unwrap();
+        let DomainValues10_1::Range([lower, upper]) = parsed.body.unwrap().values else {
+            panic!("缺少范围值域");
+        };
+        assert!(matches!(lower, PropertyValueObjectStream10_1::Domain {
+            class_id: CODED_VALUE_DOMAIN_CLASS_ID, key: 2, body,
+        } if matches!(&body.values, DomainValues10_1::Coded(values) if values.is_empty())));
+        assert_eq!(
+            upper,
+            PropertyValueObjectStream10_1::BackReference {
+                class_id: CODED_VALUE_DOMAIN_CLASS_ID,
+                key: 2,
+            }
+        );
+        assert_eq!(reader.position(), bytes.len());
+        assert_eq!(refs.len(), 2);
+
+        let mut reader = Reader::new(&bytes[..bytes.len() - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_domain_slot_10_1(&mut reader, 4096, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
     }
 
     #[test]

@@ -78,7 +78,18 @@ fn read_definition_slot<T>(
 ) -> io::Result<FieldDefinitionSlot10_1<T>> {
     let mut trial = reader.clone();
     let mut staged = refs.clone();
-    let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
+    let mut entry = read_object_entry_10_1(&mut trial, &mut staged)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = staged.registered_class(*key)
+    {
+        if registered != expected_class {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!("{interface} 回引键 {key} 的登记类不受支持"),
+            ));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
         ObjectEntry10_1::NewObject { class_id, .. } if class_id == expected_class => {
@@ -110,15 +121,15 @@ fn version(r: &mut Reader<'_>, max: u16, label: &str) -> io::Result<u16> {
     Ok(version)
 }
 
-fn read_geometry_def(
+pub(crate) fn read_geometry_def(
     r: &mut Reader<'_>,
     max_bytes: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<GeometryDef10_1> {
     let version = version(r, 1, "GeometryDef")?;
     let geometry_type = r.read_u32_le()? as i32;
-    let count = usize::try_from(r.read_u32_le()? as i32)
-        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "GeometryDef 网格数量为负"))?;
+    // 原生网格分配器将非正计数归零。
+    let count = (r.read_u32_le()? as i32).max(0) as usize;
     if count > r.remaining() / 8 {
         return Err(io::Error::new(
             ErrorKind::UnexpectedEof,
@@ -141,16 +152,24 @@ fn read_geometry_def(
     })
 }
 
-fn read_raster_def(
+pub(crate) fn read_raster_def(
     r: &mut Reader<'_>,
     max_bytes: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<RasterDef10_1> {
-    let version = version(r, 2, "RasterDef")?;
+    let version = r.read_u16_le()?;
+    if (version as i16) > 2 {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            format!("RasterDef 未支持版本 {version}"),
+        ));
+    }
     let string_c = read_string_10_1(r, max_bytes)?;
     let spatial_reference = read_spatial_reference_entry_10_1(r, max_bytes, refs)?;
     let shorts_14_16 = [r.read_u16_le()?, r.read_u16_le()?];
-    let short_18 = (version >= 2).then(|| r.read_u16_le()).transpose()?;
+    let short_18 = ((version as i16) >= 2)
+        .then(|| r.read_u16_le())
+        .transpose()?;
     Ok(RasterDef10_1 {
         version,
         string_c,
@@ -165,8 +184,174 @@ mod tests {
     use super::*;
 
     #[test]
+    fn raster_definition_spatial_reference_resolves_registered_object() {
+        use crate::objects::spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID;
+
+        let crs = PROJECTED_COORDINATE_SYSTEM_CLASS_ID;
+        for (registered, claimed) in [(crs, RASTER_DEF_CLASS_ID), (RASTER_DEF_CLASS_ID, crs)] {
+            let mut header = registered.to_vec();
+            header.extend(31_u32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+            let before = refs.clone();
+            let mut bytes = RASTER_DEF_CLASS_ID.to_vec();
+            bytes.extend(32_u32.to_le_bytes());
+            bytes.extend([1, 0, 2, 0, 0, 0, 0, 0]);
+            bytes.extend(claimed);
+            bytes.extend(31_u32.to_le_bytes());
+            bytes.extend([6, 0, 7, 0]);
+            let mut reader = Reader::new(&bytes);
+            let result = read_raster_def_slot_10_1(&mut reader, 128, &mut refs);
+            if registered == crs {
+                let body = result.unwrap().body.unwrap();
+                assert_eq!(
+                    body.spatial_reference,
+                    SpatialReferenceEntry10_1::BackReference {
+                        class_id: crs,
+                        key: 31,
+                    }
+                );
+                assert_eq!(body.shorts_14_16, [6, 7]);
+                assert_eq!(reader.position(), bytes.len());
+                assert!(refs.contains(32));
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+                assert_eq!(refs, before);
+            }
+        }
+    }
+
+    #[test]
+    fn definition_references_check_the_class_registered_for_each_interface() {
+        for expected in [GEOMETRY_DEF_CLASS_ID, RASTER_DEF_CLASS_ID] {
+            for registered in [expected, [0x7d; 16]] {
+                let mut header = registered.to_vec();
+                header.extend(41_u32.to_le_bytes());
+                let mut refs = RefTable10_1::new();
+                read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+                let before = refs.clone();
+                let claimed = if registered == expected {
+                    [0x7d; 16]
+                } else {
+                    expected
+                };
+                header[..16].copy_from_slice(&claimed);
+                header.push(0xaa);
+                let mut reader = Reader::new(&header);
+                let result = if expected == GEOMETRY_DEF_CLASS_ID {
+                    read_geometry_def_slot_10_1(&mut reader, 128, &mut refs).map(|slot| slot.entry)
+                } else {
+                    read_raster_def_slot_10_1(&mut reader, 128, &mut refs).map(|slot| slot.entry)
+                };
+                assert_eq!(refs, before);
+                if registered == expected {
+                    assert_eq!(
+                        result.unwrap(),
+                        ObjectEntry10_1::BackReference {
+                            class_id: expected,
+                            key: 41,
+                        }
+                    );
+                    assert_eq!(reader.position(), 20);
+                } else {
+                    assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                    assert_eq!(reader.position(), 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn geometry_def_reads_following_fields_with_nonpositive_grid_counts() {
+        for count in [i32::MIN, -1, 0] {
+            let mut bytes = GEOMETRY_DEF_CLASS_ID.to_vec();
+            bytes.extend(21_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(3_i32.to_le_bytes());
+            bytes.extend(count.to_le_bytes());
+            bytes.extend(19_i32.to_le_bytes());
+            bytes.extend([0; 16]);
+            bytes.extend(6_u16.to_le_bytes());
+            bytes.extend(7_u16.to_le_bytes());
+            let end = bytes.len();
+            bytes.push(0xaa);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let body = read_geometry_def_slot_10_1(&mut reader, 128, &mut refs)
+                .unwrap()
+                .body
+                .unwrap();
+            assert!(body.grid_sizes.is_empty());
+            assert_eq!(body.long_14, 19);
+            assert_eq!(body.shorts_1c_1e, [6, 7]);
+            assert!(refs.contains(21));
+            assert_eq!(reader.position(), end);
+        }
+    }
+
+    #[test]
+    fn typed_definition_bodies_can_be_read_from_variant_slots() {
+        use crate::objects::property_set::{
+            PropertyValueObjectStream10_1, read_padded_variant_object_stream_10_1,
+        };
+
+        for class_id in [GEOMETRY_DEF_CLASS_ID, RASTER_DEF_CLASS_ID] {
+            let mut bytes = 13_u16.to_le_bytes().to_vec();
+            bytes.extend([0; 14]);
+            bytes.extend(class_id);
+            bytes.extend(25_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            if class_id == GEOMETRY_DEF_CLASS_ID {
+                bytes.extend(3_i32.to_le_bytes());
+                bytes.extend(1_i32.to_le_bytes());
+                bytes.extend(16_f64.to_le_bytes());
+                bytes.extend(0_i32.to_le_bytes());
+            } else {
+                bytes.extend([2, 0, 0, 0, 0, 0]);
+            }
+            bytes.extend([0; 16]);
+            bytes.extend(6_u16.to_le_bytes());
+            bytes.extend(7_u16.to_le_bytes());
+            let end = bytes.len();
+            bytes.push(0xa1);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let value =
+                read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+            match value {
+                PropertyValueObjectStream10_1::GeometryDef(encoded) => {
+                    assert_eq!(encoded.key, 25);
+                    let body = encoded.body();
+                    assert_eq!(class_id, GEOMETRY_DEF_CLASS_ID);
+                    assert_eq!(body.grid_sizes, [16.0]);
+                    assert_eq!(body.shorts_1c_1e, [6, 7]);
+                }
+                PropertyValueObjectStream10_1::RasterDef(encoded) => {
+                    assert_eq!(encoded.key, 25);
+                    let body = encoded.body();
+                    assert_eq!(class_id, RASTER_DEF_CLASS_ID);
+                    assert_eq!(body.shorts_14_16, [6, 7]);
+                    assert_eq!(body.short_18, None);
+                }
+                other => panic!("定义对象分派错误：{other:?}"),
+            }
+            assert!(refs.contains(25));
+            assert_eq!(reader.read_bytes(1).unwrap(), [0xa1]);
+
+            let mut reader = Reader::new(&bytes[..end - 1]);
+            let mut refs = RefTable10_1::new();
+            assert!(read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
     fn raster_def_only_reads_the_third_short_from_version_two() {
-        for version in [1_u16, 2] {
+        for version in [i16::MIN as u16, u16::MAX, 0, 1, 2] {
             let mut bytes = RASTER_DEF_CLASS_ID.to_vec();
             bytes.extend(25_u32.to_le_bytes());
             bytes.extend(version.to_le_bytes());
@@ -183,6 +368,7 @@ mod tests {
             let mut refs = RefTable10_1::new();
             let slot = read_raster_def_slot_10_1(&mut reader, 64, &mut refs).unwrap();
             let body = slot.body.unwrap();
+            assert_eq!(body.version, version);
             assert_eq!(body.shorts_14_16, [6, 7]);
             assert_eq!(body.short_18, (version == 2).then_some(8));
             assert_eq!(reader.read_bytes(1).unwrap(), [0xa1]);

@@ -1,6 +1,6 @@
 //! ArcMap 10.1 GdbCore 的 Fields 和 Field 对象体；证据见 docs/mxd-10.1-fields.md。
 
-use crate::objects::domain::{DomainSlot10_1, read_domain_slot_10_1};
+use crate::objects::domain::{DomainSlot10_1, read_domain_slot_nested_10_1};
 use crate::objects::field_defs::{
     FieldDefinitionSlot10_1, GeometryDef10_1, RasterDef10_1, read_geometry_def_slot_10_1,
     read_raster_def_slot_10_1,
@@ -77,7 +77,7 @@ fn unsupported_class(kind: &str, class_id: &[u8; 16]) -> io::Error {
     io::Error::new(
         ErrorKind::Unsupported,
         format!(
-            "{kind} 未支持的新对象类 {}",
+            "{kind} 未支持的对象类 {}",
             crate::storage::class_id_hex(class_id)
         ),
     )
@@ -89,19 +89,41 @@ pub fn read_fields_body_10_1(
     max_bytes: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<FieldsBody10_1> {
+    read_fields_body_nested_10_1(reader, max_bytes, refs, 0)
+}
+
+pub(crate) fn read_fields_body_nested_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    refs: &mut RefTable10_1,
+    depth: usize,
+) -> io::Result<FieldsBody10_1> {
     let mut r = reader.clone();
     let mut staged = refs.clone();
     let version = version(&mut r, 2, "Fields")?;
     let count = bounded_count(&mut r, if version >= 2 { 20 } else { 16 })?;
     let mut fields = Vec::new();
     for _ in 0..count {
-        let entry = read_object_entry_10_1(&mut r, &mut staged)?;
+        let mut entry = read_object_entry_10_1(&mut r, &mut staged)?;
+        if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+            && let Some(registered) = staged.registered_class(*key)
+        {
+            if registered != FIELD_CLASS_ID {
+                return Err(unsupported_class("IField 回引", &registered));
+            }
+            *class_id = registered;
+        }
         let body = match entry {
             ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
             ObjectEntry10_1::NewObject {
                 class_id: FIELD_CLASS_ID,
                 ..
-            } => Some(Box::new(read_field_body(&mut r, max_bytes, &mut staged)?)),
+            } => Some(Box::new(read_field_body_10_1(
+                &mut r,
+                max_bytes,
+                &mut staged,
+                depth,
+            )?)),
             ObjectEntry10_1::NewObject { class_id, .. } => {
                 return Err(unsupported_class("IField", &class_id));
             }
@@ -124,10 +146,11 @@ pub fn read_fields_body_10_1(
     })
 }
 
-fn read_field_body(
+pub(crate) fn read_field_body_10_1(
     r: &mut Reader<'_>,
     max_bytes: usize,
     refs: &mut RefTable10_1,
+    depth: usize,
 ) -> io::Result<FieldBody10_1> {
     let field_version = version(r, 2, "Field")?;
     let gp_value_version = version(r, 1, "GPValue")?;
@@ -139,13 +162,13 @@ fn read_field_body(
     let c = read_string_10_1(r, max_bytes)?;
     let d = read_string_10_1(r, max_bytes)?;
     let flag_c = r.read_bytes(1)?[0];
-    let default = read_variant_object_stream_value_10_1(r, max_bytes, refs, 0)?;
+    let default = read_variant_object_stream_value_10_1(r, max_bytes, refs, depth)?;
     let mut longs_74_to_80 = [0; 4];
     for long in &mut longs_74_to_80 {
         *long = r.read_u32_le()? as i32;
     }
     let trailing_flags = r.read_bytes(5)?.try_into().unwrap();
-    let domain = read_domain_slot_10_1(r, max_bytes, refs)?;
+    let domain = read_domain_slot_nested_10_1(r, max_bytes, refs, depth)?;
     let geometry_def = read_geometry_def_slot_10_1(r, max_bytes, refs)?;
     let raster_def = (field_version >= 2 && longs_74_to_80[0] == 9)
         .then(|| read_raster_def_slot_10_1(r, max_bytes, refs))
@@ -163,4 +186,76 @@ fn read_field_body(
         geometry_def,
         raster_def,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fields_reject_negative_counts_and_accept_empty_collections() {
+        for version in [1_u16, 2] {
+            for count in [i32::MIN, -1, 0] {
+                let mut bytes = version.to_le_bytes().to_vec();
+                bytes.extend(count.to_le_bytes());
+                bytes.push(0xaa);
+                let mut reader = Reader::new(&bytes);
+                let mut refs = RefTable10_1::new();
+                refs.register(41);
+                let before = refs.clone();
+                let result = read_fields_body_10_1(&mut reader, 128, &mut refs);
+                assert_eq!(refs, before);
+                if count == 0 {
+                    let fields = result.unwrap();
+                    assert!(fields.fields.is_empty());
+                    assert_eq!(fields.longs_v2, (version == 2).then(Vec::new));
+                    assert_eq!(reader.position(), 6);
+                } else {
+                    assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData);
+                    assert_eq!(reader.position(), 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn field_reference_uses_the_registered_class() {
+        for (registered, claimed) in [
+            (FIELD_CLASS_ID, FIELDS_CLASS_ID),
+            (FIELDS_CLASS_ID, FIELD_CLASS_ID),
+        ] {
+            let mut header = registered.to_vec();
+            header.extend(41_u32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+            let before = refs.clone();
+
+            let mut bytes = 2_u16.to_le_bytes().to_vec();
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend(claimed);
+            bytes.extend(41_u32.to_le_bytes());
+            bytes.extend(19_i32.to_le_bytes());
+            let end = bytes.len();
+            bytes.push(0xaa);
+            let mut reader = Reader::new(&bytes);
+            let result = read_fields_body_10_1(&mut reader, 128, &mut refs);
+            assert_eq!(refs, before);
+
+            if registered == FIELD_CLASS_ID {
+                let fields = result.unwrap();
+                assert_eq!(
+                    fields.fields[0].entry,
+                    ObjectEntry10_1::BackReference {
+                        class_id: FIELD_CLASS_ID,
+                        key: 41,
+                    }
+                );
+                assert_eq!(fields.longs_v2, Some(vec![19]));
+                assert_eq!(reader.position(), end);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+            }
+        }
+    }
 }

@@ -93,6 +93,86 @@ fn nested_unknown_stops_and_truncation_rolls_back() {
 }
 
 #[test]
+fn nonpositive_counts_skip_fields_relationships_and_sequence_tokens() {
+    for count in [i32::MIN, -1, 0] {
+        let mut data = 5_u16.to_le_bytes().to_vec();
+        data.extend([0; 16]);
+        data.extend(count.to_le_bytes());
+        string(&mut data);
+        data.extend(count.to_le_bytes());
+        data.extend([0; 16]);
+        data.extend(count.to_le_bytes());
+        data.extend(0x12345678_i32.to_le_bytes());
+        data.extend([0; 16]);
+        let end = data.len();
+        data.push(0xaa);
+        let mut reader = Reader::new(&data);
+        let mut refs = RefTable10_1::new();
+        let table = read_standalone_table_prefix_10_1(&mut reader, &mut refs, 0, 100).unwrap();
+        assert_eq!(table.stop, StandaloneTableStop10_1::Complete);
+        assert!(table.named_objects.is_empty());
+        assert!(table.relationships.is_empty());
+        assert_eq!(table.sequence_count, Some(count));
+        assert!(table.sequence_values.is_empty());
+        assert_eq!(table.raw_int32, Some(0x12345678));
+        assert_eq!(reader.position(), end);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
+fn sequence_color_reference_uses_registered_class() {
+    use mxd2qgz::objects::display_color::RGB_COLOR_CLASS_ID;
+    use mxd2qgz::storage::object_refs::{ObjectEntry10_1, read_object_entry_10_1};
+
+    let mut prefix = 3_u16.to_le_bytes().to_vec();
+    prefix.extend([0; 16 + 4]);
+    string(&mut prefix);
+    prefix.extend(0_u32.to_le_bytes());
+    let slot = prefix.len();
+
+    for (registered, claimed) in [
+        (RGB_COLOR_CLASS_ID, [0x7d; 16]),
+        ([0x7d; 16], RGB_COLOR_CLASS_ID),
+    ] {
+        let mut refs = RefTable10_1::new();
+        let mut header = registered.to_vec();
+        header.extend(90_u32.to_le_bytes());
+        read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+        let before = refs.clone();
+        let mut bytes = prefix.clone();
+        bytes.extend(claimed);
+        bytes.extend(90_u32.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(7_i32.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let table = read_standalone_table_prefix_10_1(&mut reader, &mut refs, 10, 100).unwrap();
+        assert_eq!(refs, before);
+        if registered == RGB_COLOR_CLASS_ID {
+            assert_eq!(table.stop, StandaloneTableStop10_1::Complete);
+            assert_eq!(
+                table.sequence_object,
+                Some(ObjectEntry10_1::BackReference {
+                    class_id: registered,
+                    key: 90,
+                })
+            );
+            assert_eq!(table.sequence_values, [7]);
+            assert_eq!(reader.position(), bytes.len());
+        } else {
+            assert_eq!(
+                table.stop,
+                StandaloneTableStop10_1::SequenceObject {
+                    class_id: registered,
+                    key: 90,
+                }
+            );
+            assert_eq!(reader.position(), slot);
+        }
+    }
+}
+
+#[test]
 fn compressed_sequence_checks_expansion_and_overflow() {
     let mut b = 3u16.to_le_bytes().to_vec();
     b.extend([0; 16]);
@@ -209,6 +289,118 @@ fn standalone_reads_query_name_relationship_and_color_before_sequence() {
     assert!(read_standalone_table_prefix_10_1(&mut r, &mut refs, 10, 100).is_err());
     assert_eq!(r.position(), 0);
     assert!(refs.is_empty());
+}
+
+#[test]
+fn tail_references_resolve_against_the_registered_class() {
+    use mxd2qgz::layers::annotate_props::{
+        ANNOTATE_PROPS_COLLECTION_CLASS_ID, DISPLAY_EXPRESSION_PROPS_CLASS_ID,
+    };
+    use mxd2qgz::layers::feature_layer_tail::UID_CLASS_ID;
+    use mxd2qgz::storage::object_refs::{ObjectEntry10_1, read_object_entry_10_1};
+
+    let mut prefix = 11_u16.to_le_bytes().to_vec();
+    prefix.extend([0; 16 + 4]);
+    string(&mut prefix);
+    prefix.extend([0; 4 + 16 + 4 + 4 + 16]);
+    string(&mut prefix);
+    string(&mut prefix);
+    prefix.extend(0_u32.to_le_bytes());
+    string(&mut prefix);
+    for (slot, expected) in [
+        DISPLAY_EXPRESSION_PROPS_CLASS_ID,
+        UID_CLASS_ID,
+        ANNOTATE_PROPS_COLLECTION_CLASS_ID,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for registered in [expected, [0x7d; 16]] {
+            let mut header = registered.to_vec();
+            header.extend(90_u32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+            let before = refs.clone();
+            let mut bytes = prefix.clone();
+            let mut offset = 0;
+            for index in 0..3 {
+                if index == 1 {
+                    bytes.extend(0_u16.to_le_bytes());
+                }
+                if index == slot {
+                    offset = bytes.len();
+                    let claimed = if registered == expected {
+                        [0x7d; 16]
+                    } else {
+                        expected
+                    };
+                    bytes.extend(claimed);
+                    bytes.extend(90_u32.to_le_bytes());
+                } else {
+                    bytes.extend([0; 16]);
+                }
+            }
+            let mut reader = Reader::new(&bytes);
+            let result =
+                read_standalone_table_prefix_10_1(&mut reader, &mut refs, 10, 100).unwrap();
+            assert_eq!(refs, before);
+            if registered == expected {
+                assert_eq!(result.stop, StandaloneTableStop10_1::Complete);
+                assert_eq!(
+                    result.tail_objects[slot],
+                    ObjectEntry10_1::BackReference {
+                        class_id: expected,
+                        key: 90,
+                    }
+                );
+                assert_eq!(reader.position(), bytes.len());
+            } else {
+                assert_eq!(
+                    result.stop,
+                    StandaloneTableStop10_1::TailObject {
+                        slot: slot as u8,
+                        class_id: registered,
+                        key: 90,
+                    }
+                );
+                assert_eq!(reader.position(), offset);
+            }
+        }
+    }
+}
+
+#[test]
+fn pre_join_negative_count_leaves_display_expression_aligned() {
+    let mut data = 11_u16.to_le_bytes().to_vec();
+    data.extend([0; 16 + 4]);
+    string(&mut data);
+    data.extend([0; 4 + 16 + 4 + 4 + 16]);
+    string(&mut data);
+    string(&mut data);
+    let count = data.len();
+    data.extend((-1_i32).to_le_bytes());
+    let text = "表达式";
+    let units: Vec<_> = text.encode_utf16().chain([0]).collect();
+    data.extend(((units.len() * 2) as u32).to_le_bytes());
+    data.extend(units.into_iter().flat_map(u16::to_le_bytes));
+    data.extend([0; 16 + 2 + 16 + 16]);
+    let mut reader = Reader::new(&data);
+    let mut refs = RefTable10_1::new();
+    let result = read_standalone_table_prefix_10_1(&mut reader, &mut refs, 0, 100).unwrap();
+    assert_eq!(result.pre_join, Some(Vec::new()));
+    assert_eq!(
+        result.version_strings.last().map(String::as_str),
+        Some(text)
+    );
+    assert_eq!(result.stop, StandaloneTableStop10_1::Complete);
+    assert_eq!(reader.position(), data.len());
+
+    for len in count..data.len() {
+        let mut reader = Reader::new(&data[..len]);
+        assert!(read_standalone_table_prefix_10_1(&mut reader, &mut refs, 0, 100).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
 }
 
 #[test]
@@ -330,6 +522,20 @@ fn empty_sequences_reach_version_boundaries_and_secondary_name() {
             assert!((51..=54).all(|key| !refs.contains(key)));
         }
         if version == 14 {
+            for count in [i32::MIN, -1] {
+                let mut negative = b.clone();
+                negative[expected - 4..expected].copy_from_slice(&count.to_le_bytes());
+                negative.push(0xaa);
+                let mut reader = Reader::new(&negative);
+                let mut refs = RefTable10_1::new();
+                let table =
+                    read_standalone_table_prefix_10_1(&mut reader, &mut refs, 10, 100).unwrap();
+                assert_eq!(table.stop, StandaloneTableStop10_1::Complete);
+                assert_eq!(table.extension_count, Some(count));
+                assert!(table.extensions.is_empty());
+                assert_eq!(reader.position(), expected);
+                assert!(refs.contains(41));
+            }
             let mut with_extension = b.clone();
             with_extension[expected - 4..].copy_from_slice(&2u32.to_le_bytes());
             let mut track = 1u16.to_le_bytes().to_vec();
@@ -345,7 +551,6 @@ fn empty_sequences_reach_version_boundaries_and_secondary_name() {
             with_extension.extend((track.len() as u64).to_le_bytes());
             with_extension.extend(TIME_LAYER_TRACK_EXTENSION_CLASS_ID);
             with_extension.extend(track);
-            let unknown_start = with_extension.len();
             let mut complete = with_extension.clone();
             complete[expected - 4..expected].copy_from_slice(&1u32.to_le_bytes());
             let mut r = Reader::new(&complete);
@@ -357,19 +562,32 @@ fn empty_sequences_reach_version_boundaries_and_secondary_name() {
             assert!(refs.contains(44));
             assert_eq!(r.remaining(), 0);
 
-            with_extension.extend(3i64.to_le_bytes());
+            with_extension[expected - 4..expected].copy_from_slice(&3_u32.to_le_bytes());
+            with_extension.extend(3_i64.to_le_bytes());
             with_extension.extend([4; 16]);
             with_extension.extend([9; 3]);
+            with_extension.extend(0_i64.to_le_bytes());
+            with_extension.extend([5; 16]);
+            let end = with_extension.len();
+            with_extension.push(0xaa);
             let mut r = Reader::new(&with_extension);
             let mut refs = RefTable10_1::new();
-            let p = read_standalone_table_prefix_10_1(&mut r, &mut refs, 10, 100).unwrap();
-            assert!(matches!(
-                p.stop,
-                StandaloneTableStop10_1::Extension { size: 3, .. }
-            ));
-            assert_eq!(p.extensions.len(), 1);
+            let p = read_standalone_table_prefix_10_1(&mut r, &mut refs, 10, 128).unwrap();
+            assert_eq!(p.stop, StandaloneTableStop10_1::Complete);
+            assert_eq!(p.extensions.len(), 3);
+            assert_eq!(p.extensions[1].class_id, [4; 16]);
+            assert_eq!(p.extensions[1].unknown_body.as_deref(), Some(&[9; 3][..]));
+            assert_eq!(p.extensions[2].class_id, [5; 16]);
             assert!(refs.contains(44));
-            assert_eq!(r.position(), unknown_start);
+            assert_eq!(r.position(), end);
+
+            for len in [end - 25, end - 1] {
+                let mut r = Reader::new(&with_extension[..len]);
+                let mut refs = RefTable10_1::new();
+                assert!(read_standalone_table_prefix_10_1(&mut r, &mut refs, 10, 128).is_err());
+                assert_eq!(r.position(), 0);
+                assert!(refs.is_empty());
+            }
         }
         b.push(0xaa);
         let mut r = Reader::new(&b);

@@ -831,7 +831,20 @@ fn read_netcdf_arrays(
         read_string_array_slot_10_1(r, max, refs)?,
         read_string_array_slot_10_1(r, max, refs)?,
     ];
-    Ok((names, read_long_array_slot(r, max, refs)?))
+    let indices = read_long_array_slot(r, max, refs)?;
+    // 原生仅对非空维度名称逐项取索引。
+    if names[2]
+        .body
+        .as_ref()
+        .is_some_and(|(_, values)| !values.is_empty())
+        && matches!(indices.entry, ObjectEntry10_1::Null)
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "NetCDF 名称的非空维度名称缺少索引数组",
+        ));
+    }
+    Ok((names, indices))
 }
 
 /// NetCDFDB.dll 0x7ae1fd40。额外的四个字符串只在 v2 中出现。
@@ -858,18 +871,6 @@ pub(crate) fn read_netcdf_feature_class_name_body_10_1(
         (None, None, None)
     } else {
         let (arrays, indices) = read_netcdf_arrays(&mut r, max, &mut staged)?;
-        // 原生仅在维度名称已知且非空时逐项取索引。
-        if arrays[2]
-            .body
-            .as_ref()
-            .is_some_and(|(_, values)| !values.is_empty())
-            && matches!(indices.entry, ObjectEntry10_1::Null)
-        {
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                "NetCDFFeatureClassName 的非空维度名称缺少索引数组",
-            ));
-        }
         let strings_v2 = (version >= 2)
             .then(|| -> io::Result<_> {
                 Ok([
@@ -921,7 +922,7 @@ pub(crate) fn read_netcdf_table_name_body_10_1(
     let mut r = reader.clone();
     let mut staged = table.clone();
     let version = r.read_u16_le()?;
-    if version > 1 {
+    if (version as i16) > 1 {
         return Err(io::Error::new(
             ErrorKind::Unsupported,
             "NetCDFTableName 版本不支持",
@@ -938,14 +939,6 @@ pub(crate) fn read_netcdf_table_name_body_10_1(
         (None, None)
     } else {
         let (arrays, indices) = read_netcdf_arrays(&mut r, max, &mut staged)?;
-        if matches!(arrays[2].entry, ObjectEntry10_1::Null)
-            || matches!(indices.entry, ObjectEntry10_1::Null)
-        {
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                "NetCDFTableName 的维度数组为空对象",
-            ));
-        }
         (Some(arrays), Some(indices))
     };
     *reader = r;
@@ -1359,7 +1352,7 @@ fn read_name_slot_with_depth_10_1(
     table: &mut RefTable10_1,
     stop_out: &mut Option<DatasetNameMoreStop10_1>,
     depth: usize,
-    accepts: impl FnOnce([u8; 16]) -> bool,
+    accepts: impl Fn([u8; 16]) -> bool,
 ) -> io::Result<DatasetNameMoreSlot10_1> {
     // 整体事务：入口克隆 trial 游标与暂存登记表，成功返回（含停止）才提交；
     // 任何失败（截断、嵌套体错误）与未知类回退路径都不推进调用者游标、
@@ -1367,18 +1360,29 @@ fn read_name_slot_with_depth_10_1(
     let mut trial = reader.clone();
     let mut staged = table.clone();
     let result = (|| -> io::Result<DatasetNameMoreSlot10_1> {
-        match read_object_entry_10_1(&mut trial, &mut staged)? {
+        let entry = match read_object_entry_10_1(&mut trial, &mut staged)? {
+            ObjectEntry10_1::BackReference { class_id, key } => {
+                // 原生按键取回对象并请求接口，回引头中的类标识不参与接口查询。
+                let class_id = staged.registered_class(key).unwrap_or(class_id);
+                ObjectEntry10_1::BackReference { class_id, key }
+            }
+            entry => entry,
+        };
+        match entry {
             ObjectEntry10_1::Null => Ok(DatasetNameMoreSlot10_1::Null),
+            ObjectEntry10_1::BackReference { class_id, key }
+            | ObjectEntry10_1::NewObject { class_id, key }
+                if !accepts(class_id) =>
+            {
+                staged = table.clone();
+                trial = reader.clone();
+                *stop_out = Some(DatasetNameMoreStop10_1::SlotUnsupported { class_id, key });
+                Ok(DatasetNameMoreSlot10_1::Unsupported { class_id, key })
+            }
             ObjectEntry10_1::BackReference { class_id, key } => {
                 Ok(DatasetNameMoreSlot10_1::BackReference { class_id, key })
             }
             ObjectEntry10_1::NewObject { class_id, key } => {
-                if !accepts(class_id) {
-                    staged = table.clone();
-                    trial = reader.clone();
-                    *stop_out = Some(DatasetNameMoreStop10_1::SlotUnsupported { class_id, key });
-                    return Ok(DatasetNameMoreSlot10_1::Unsupported { class_id, key });
-                }
                 if class_id == FEATURE_CLASS_NAME_CLASS_ID {
                     if depth >= MAX_FEATURE_CLASS_NAME_NESTING_DEPTH {
                         return Err(io::Error::new(
@@ -1435,14 +1439,20 @@ fn read_workspace_slot_10_1(
     stop_out: &mut Option<DatasetNameMoreStop10_1>,
 ) -> io::Result<WorkspaceNameSlot10_1> {
     let at_slot = reader.clone();
-    let saved_table = table.clone();
     let mut staged_table = table.clone();
     match read_object_entry_10_1(reader, &mut staged_table)? {
         ObjectEntry10_1::Null => Ok(WorkspaceNameSlot10_1::Null),
-        ObjectEntry10_1::BackReference { class_id, key } => {
-            *table = staged_table;
-            Ok(WorkspaceNameSlot10_1::BackReference { class_id, key })
-        }
+        ObjectEntry10_1::BackReference { class_id, key } => match table.registered_class(key) {
+            Some(class_id) if class_id != WORKSPACE_NAME_CLASS_ID => {
+                *reader = at_slot;
+                *stop_out = Some(DatasetNameMoreStop10_1::SlotUnsupported { class_id, key });
+                Ok(WorkspaceNameSlot10_1::Unsupported { class_id, key })
+            }
+            registered => Ok(WorkspaceNameSlot10_1::BackReference {
+                class_id: registered.unwrap_or(class_id),
+                key,
+            }),
+        },
         ObjectEntry10_1::NewObject { class_id, key } if class_id == WORKSPACE_NAME_CLASS_ID => {
             let body = read_workspace_name_body_10_1(reader, max_bytes, &mut staged_table, key)?;
             if let Some(WorkspaceNameStop10_1::PropertySetNewObject { class_id, key }) = body.stop {
@@ -1452,7 +1462,6 @@ fn read_workspace_slot_10_1(
             Ok(WorkspaceNameSlot10_1::WorkspaceName(Box::new(body)))
         }
         ObjectEntry10_1::NewObject { class_id, key } => {
-            *table = saved_table;
             *reader = at_slot;
             *stop_out = Some(DatasetNameMoreStop10_1::SlotUnsupported { class_id, key });
             Ok(WorkspaceNameSlot10_1::Unsupported { class_id, key })

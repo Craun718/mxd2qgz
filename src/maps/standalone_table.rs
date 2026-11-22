@@ -68,7 +68,7 @@ pub(crate) fn read_fgdb_table_name_body_10_1(
 ) -> io::Result<(TableNameBody10_1, bool)> {
     let mut trial = reader.clone();
     let version = trial.read_u16_le()?;
-    if version > 1 {
+    if (version as i16) > 1 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "FgdbTableName 版本不支持",
@@ -89,7 +89,7 @@ pub(crate) fn read_table_name_body_10_1(
     let mut r = reader.clone();
     let mut refs = table.clone();
     let version = r.read_u16_le()?;
-    if version > 1 {
+    if (version as i16) > 1 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "TableName 版本不支持",
@@ -104,10 +104,19 @@ pub(crate) fn read_table_name_body_10_1(
     let before = refs.clone();
     let (workspace, stopped) = match read_object_entry_10_1(&mut r, &mut refs)? {
         ObjectEntry10_1::Null => (WorkspaceNameEntry10_1::Null, false),
-        ObjectEntry10_1::BackReference { class_id, key } => (
-            WorkspaceNameEntry10_1::BackReference { class_id, key },
-            false,
-        ),
+        ObjectEntry10_1::BackReference { class_id, key } => match refs.registered_class(key) {
+            Some(class_id) if class_id != WORKSPACE_NAME_CLASS_ID => {
+                r = slot_start;
+                (WorkspaceNameEntry10_1::Unsupported { class_id, key }, true)
+            }
+            registered => (
+                WorkspaceNameEntry10_1::BackReference {
+                    class_id: registered.unwrap_or(class_id),
+                    key,
+                },
+                false,
+            ),
+        },
         ObjectEntry10_1::NewObject { class_id, key } if class_id == WORKSPACE_NAME_CLASS_ID => {
             let body = read_workspace_name_body_10_1(&mut r, max_bytes, &mut refs, key)?;
             let stopped = body.stop.is_some();
@@ -273,9 +282,9 @@ fn read_name(
     ))
 }
 
-fn count(r: &mut Reader<'_>, max_entries: usize) -> io::Result<i32> {
+fn signed_count(r: &mut Reader<'_>, max_entries: usize) -> io::Result<i32> {
     let n = r.read_u32_le()? as i32;
-    if n < 0 || n as usize > max_entries {
+    if n.max(0) as usize > max_entries {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "StandaloneTable 条目计数无效或超过限额",
@@ -294,8 +303,8 @@ pub fn read_standalone_table_prefix_10_1(
 ) -> io::Result<StandaloneTablePrefix10_1> {
     let mut r = reader.clone();
     let mut table = refs.clone();
-    let version = r.read_u16_le()?;
-    // 原生使用有符号比较；此安全子集拒绝负值位模式。
+    // 原生用有符号 short 比较，结果保留存盘位模式。
+    let version = r.read_u16_le()? as i16;
     if version > 14 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
@@ -303,7 +312,7 @@ pub fn read_standalone_table_prefix_10_1(
         ));
     }
     let mut result = StandaloneTablePrefix10_1 {
-        version,
+        version: version as u16,
         dataset_name: None,
         dataset_name_body: None,
         named_objects: Vec::new(),
@@ -338,11 +347,17 @@ pub fn read_standalone_table_prefix_10_1(
         *refs = table;
         return Ok(result);
     }
-    for _ in 0..count(&mut r, max_entries)? {
+    for _ in 0..signed_count(&mut r, max_entries)? {
         let name = read_string_10_1(&mut r, max_string_bytes)?;
         let mut slot_reader = r.clone();
         let mut slot_refs = table.clone();
-        let entry = read_object_entry_10_1(&mut slot_reader, &mut slot_refs)?;
+        let entry = match read_object_entry_10_1(&mut slot_reader, &mut slot_refs)? {
+            ObjectEntry10_1::BackReference { class_id, key } => ObjectEntry10_1::BackReference {
+                class_id: slot_refs.registered_class(key).unwrap_or(class_id),
+                key,
+            },
+            entry => entry,
+        };
         let body = match entry {
             ObjectEntry10_1::NewObject { class_id, key } if class_id == FIELD_INFO_CLASS_ID => {
                 Some(read_field_info_body_10_1(
@@ -352,7 +367,10 @@ pub fn read_standalone_table_prefix_10_1(
                     key,
                 )?)
             }
-            ObjectEntry10_1::NewObject { class_id, key } => {
+            ObjectEntry10_1::NewObject { class_id, key }
+            | ObjectEntry10_1::BackReference { class_id, key }
+                if class_id != FIELD_INFO_CLASS_ID && slot_refs.registered_class(key).is_some() =>
+            {
                 result.stop = StandaloneTableStop10_1::NamedObject {
                     name,
                     class_id,
@@ -378,7 +396,7 @@ pub fn read_standalone_table_prefix_10_1(
     }
     result.trailing_string = Some(read_string_10_1(&mut r, max_string_bytes)?);
     if version >= 2 {
-        for _ in 0..count(&mut r, max_entries)? {
+        for _ in 0..signed_count(&mut r, max_entries)? {
             let header = read_header_10_1(&mut r.clone())?;
             let mut trial = r.clone();
             let mut staged = table.clone();
@@ -440,10 +458,11 @@ pub fn read_standalone_table_prefix_10_1(
                 return Ok(result);
             }
         });
-        let n = count(&mut r, max_entries)?;
-        result.sequence_count = Some(n);
+        let stored_count = signed_count(&mut r, max_entries)?;
+        result.sequence_count = Some(stored_count);
+        let n = stored_count.max(0) as usize;
         let mut previous = -2i32;
-        while result.sequence_values.len() < n as usize {
+        while result.sequence_values.len() < n {
             let token = r.read_u32_le()? as i32;
             result.sequence_tokens.push(token);
             if token >= 0 {
@@ -454,7 +473,7 @@ pub fn read_standalone_table_prefix_10_1(
                     io::Error::new(ErrorKind::InvalidData, "StandaloneTable 压缩序列值溢出")
                 })?;
                 let span = i64::from(end) - i64::from(previous);
-                let remaining = n as usize - result.sequence_values.len();
+                let remaining = n - result.sequence_values.len();
                 if span <= 0 || span as u64 > remaining as u64 {
                     return Err(io::Error::new(
                         ErrorKind::InvalidData,
@@ -499,7 +518,7 @@ pub fn read_standalone_table_prefix_10_1(
     }
     if version >= 10 {
         let mut pairs = Vec::new();
-        for _ in 0..count(&mut r, max_entries)? {
+        for _ in 0..signed_count(&mut r, max_entries)? {
             pairs.push((
                 read_string_10_1(&mut r, max_string_bytes)?,
                 read_string_10_1(&mut r, max_string_bytes)?,
@@ -517,7 +536,27 @@ pub fn read_standalone_table_prefix_10_1(
             }
             let mut trial = r.clone();
             let mut staged = table.clone();
-            let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
+            let mut entry = read_object_entry_10_1(&mut trial, &mut staged)?;
+            if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+                && let Some(registered_class) = staged.registered_class(*key)
+            {
+                *class_id = registered_class;
+                let expected_class = [
+                    DISPLAY_EXPRESSION_PROPS_CLASS_ID,
+                    UID_CLASS_ID,
+                    ANNOTATE_PROPS_COLLECTION_CLASS_ID,
+                ][usize::from(slot)];
+                if registered_class != expected_class {
+                    result.stop = StandaloneTableStop10_1::TailObject {
+                        slot,
+                        class_id: registered_class,
+                        key: *key,
+                    };
+                    *reader = r;
+                    *refs = table;
+                    return Ok(result);
+                }
+            }
             let body = if let ObjectEntry10_1::NewObject { class_id, key } = entry {
                 let body = match (slot, class_id) {
                     (0, DISPLAY_EXPRESSION_PROPS_CLASS_ID) => {
@@ -578,7 +617,7 @@ pub fn read_standalone_table_prefix_10_1(
         }
     }
     if version >= 14 {
-        let n = count(&mut r, max_entries)?;
+        let n = signed_count(&mut r, max_entries)?;
         result.extension_count = Some(n);
         let mut budget = max_string_bytes;
         for _ in 0..n {
@@ -589,6 +628,7 @@ pub fn read_standalone_table_prefix_10_1(
                 max_string_bytes,
                 &mut staged,
                 &mut budget,
+                true,
             ) {
                 Ok(extension) => {
                     r = trial;

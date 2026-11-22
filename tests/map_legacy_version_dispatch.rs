@@ -207,8 +207,14 @@ fn map_v0_to_v13_read_version_gated_tail_fields() {
         suffix.extend([0; 2 + 8 + 2]);
         let referenced = version == 10;
         let ams = version == 7;
-        let fgdb_wrapper = (version % 3 == 1 && !referenced && !ams).then_some((1_u16, 0x4c2a_u16));
+        let fgdb_wrapper = (version % 3 == 1 && !referenced && !ams)
+            .then_some((if version == 1 { 1 } else { u16::MAX }, 0x4c2a_u16));
         let netcdf = version % 3 == 2;
+        let table_name_version = match version {
+            5 => u16::MAX,
+            8 => i16::MIN as u16,
+            _ => 1,
+        };
         let table_offset = (version < 11).then(|| {
             suffix.extend(2_u32.to_le_bytes());
             let offset = suffix.len();
@@ -262,7 +268,7 @@ fn map_v0_to_v13_read_version_gated_tail_fields() {
             if version == 3 {
                 suffix.extend(1_u32.to_le_bytes()); // RasterBandName 版本标记。
             } else {
-                suffix.extend(1_u16.to_le_bytes());
+                suffix.extend(table_name_version.to_le_bytes());
             }
             for _ in 0..if version == 6 { 4 } else { 3 } {
                 suffix.extend(2_u32.to_le_bytes());
@@ -417,6 +423,7 @@ fn map_v0_to_v13_read_version_gated_tail_fields() {
                 DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::NetCdfTable(name))
                     if netcdf =>
                 {
+                    assert_eq!(name.version, table_name_version);
                     let arrays = name.arrays.as_ref().unwrap();
                     assert_eq!(arrays[0].body, Some((1, vec!["x".to_owned()])));
                     assert!(matches!(
@@ -436,6 +443,102 @@ fn map_v0_to_v13_read_version_gated_tail_fields() {
                 DatasetNameMoreSlot10_1::BackReference { key: 90, .. }
             ));
             let at = offset + table_offset;
+            if netcdf {
+                let indices = names[1].0 - (20 + 2 + 4 + 4);
+                let dimensions = indices - 20;
+                let workspace = at + 20 + 2 + 3 * 6;
+                let workspace_class = mxd2qgz::layers::feature_layer::WORKSPACE_NAME_CLASS_ID;
+                for (registered, claimed) in
+                    [(workspace_class, [0x7d; 16]), ([0x7d; 16], workspace_class)]
+                {
+                    let mut input = bytes.clone();
+                    let mut header = claimed.to_vec();
+                    header.extend(110_u32.to_le_bytes());
+                    input.splice(workspace..workspace + 16, header);
+                    let mut header = registered.to_vec();
+                    header.extend(110_u32.to_le_bytes());
+                    let mut refs = RefTable10_1::new();
+                    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+                        &mut Reader::new(&header),
+                        &mut refs,
+                    )
+                    .unwrap();
+                    let mut reader = Reader::new(&input);
+                    reader.read_bytes(24).unwrap();
+                    let parsed = read_map_suffix_10_1(&mut reader, 4096, &mut refs).unwrap();
+                    assert!(refs.contains(110));
+                    if registered == workspace_class {
+                        assert_eq!(parsed.legacy_table_names.len(), 2);
+                    } else {
+                        assert!(parsed.legacy_table_names.is_empty());
+                        assert_eq!(reader.position(), at);
+                        assert!(!refs.contains(90));
+                    }
+                }
+                let mut input = bytes.clone();
+                input[dimensions..dimensions + 16].fill(0x7d);
+                let mut reader = Reader::new(&input);
+                reader.read_bytes(24).unwrap();
+                let mut refs = RefTable10_1::new();
+                let parsed = read_map_suffix_10_1(&mut reader, 4096, &mut refs).unwrap();
+                assert_eq!(parsed.legacy_table_names.len(), 2);
+                assert!(refs.contains(101));
+
+                for has_dimensions in [false, true] {
+                    let mut input = bytes.clone();
+                    input.splice(indices..names[1].0, [0; 16]);
+                    if !has_dimensions {
+                        input[dimensions..dimensions + 16].fill(0);
+                        input.drain(dimensions + 16..indices);
+                    }
+                    let mut reader = Reader::new(&input);
+                    reader.read_bytes(24).unwrap();
+                    let mut refs = RefTable10_1::new();
+                    let parsed = read_map_suffix_10_1(&mut reader, 4096, &mut refs).unwrap();
+                    if has_dimensions {
+                        assert!(parsed.legacy_table_names.is_empty());
+                        assert_eq!(reader.position(), at);
+                        assert!(!refs.contains(90) && !refs.contains(101));
+                    } else {
+                        assert_eq!(parsed.legacy_table_names.len(), 2);
+                        assert!(refs.contains(90) && refs.contains(101));
+                    }
+                }
+
+                // 名称非空而索引数组较短时，保留两个数组的存盘内容。
+                let mut shorter = bytes.clone();
+                let index_count = indices + 20 + 2;
+                shorter[index_count..index_count + 4].fill(0);
+                shorter.drain(index_count + 4..names[1].0);
+                let mut reader = Reader::new(&shorter);
+                reader.read_bytes(24).unwrap();
+                let mut refs = RefTable10_1::new();
+                let parsed = read_map_suffix_10_1(&mut reader, 4096, &mut refs).unwrap();
+                assert_eq!(parsed.legacy_table_names.len(), 2);
+                let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::NetCdfTable(name)) =
+                    &parsed.legacy_table_names[0].1
+                else {
+                    panic!("缺少 NetCDFTableName");
+                };
+                assert_eq!(
+                    name.arrays.as_ref().unwrap()[2].body,
+                    Some((1, vec!["x".to_owned()])),
+                );
+                assert_eq!(
+                    name.dimension_indices.as_ref().unwrap().body,
+                    Some((1, vec![]))
+                );
+
+                // 长整数数组槽用字符串数组的键，即使头部仍声明 LongArray。
+                input[indices + 16..indices + 20].copy_from_slice(&101_u32.to_le_bytes());
+                let mut reader = Reader::new(&input);
+                reader.read_bytes(24).unwrap();
+                let mut refs = RefTable10_1::new();
+                let parsed = read_map_suffix_10_1(&mut reader, 4096, &mut refs).unwrap();
+                assert!(parsed.legacy_table_names.is_empty());
+                assert_eq!(reader.position(), at);
+                assert!(!refs.contains(90) && !refs.contains(101));
+            }
             // FileName 和 ShortcutName 虽然实现 IName，Open 只返回空指针。
             for class in [
                 [0x7d; 16],
@@ -457,7 +560,40 @@ fn map_v0_to_v13_read_version_gated_tail_fields() {
                 assert!(stopped.legacy_table_names.is_empty());
                 assert_eq!(reader.position(), at);
                 assert!(!refs.contains(90));
+
+                // 同一类已登记时，回引也须通过当前槽的类分派。
+                let mut reader = Reader::new(&unknown);
+                reader.read_bytes(24).unwrap();
+                let mut entry = Reader::new(&unknown[at..at + 20]);
+                mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut entry, &mut refs)
+                    .unwrap();
+                let stopped = read_map_suffix_10_1(&mut reader, 4096, &mut refs).unwrap();
+                assert!(stopped.legacy_table_names.is_empty());
+                assert_eq!(reader.position(), at);
+                assert!(refs.contains(90));
+
+                // 回引头即使写成可接受的类，也不能改变已登记对象的类型。
+                let mut reader = Reader::new(&bytes);
+                reader.read_bytes(24).unwrap();
+                let stopped = read_map_suffix_10_1(&mut reader, 4096, &mut refs).unwrap();
+                assert!(stopped.legacy_table_names.is_empty());
+                assert_eq!(reader.position(), at);
+                assert!(refs.contains(90));
             }
+            // 已登记的表名称可回引，回引头中的不同类标识不影响读取。
+            let reference = names[1].0;
+            let mut mismatched = bytes.clone();
+            mismatched[reference..reference + 16].fill(0x7d);
+            let mut reader = Reader::new(&mismatched);
+            reader.read_bytes(24).unwrap();
+            let mut refs = RefTable10_1::new();
+            let map = read_map_suffix_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(matches!(
+                map.legacy_table_names[1].1,
+                DatasetNameMoreSlot10_1::BackReference { class_id, key: 90 }
+                    if class_id == bytes[at..at + 16]
+            ));
+
             let mut empty = bytes.clone();
             empty[at..at + 16].fill(0);
             let mut reader = Reader::new(&empty);

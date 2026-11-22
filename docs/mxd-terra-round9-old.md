@@ -102,8 +102,11 @@ Load `0x6fa33290` 读取 short 版本和完整对象 `+0x28` 的 short，
 随后在 `0x6fa332f7` 经内层 IPersistStream `+0x14` 将同一流交给
 TableName。Save `0x6fa33310` 写版本 1 和相同 short，再调用
 内层 Save。内层沿用 [TableName 读写链](mxd-terra-round8-tablename.md)，
-没有独立对象头。Rust 从旧 Map 表槽及 StandaloneTable 读这层包装，拒绝
-超出 0–1 的版本。构造 Map 验证新对象、回引、无效版本处游标和引用表回滚。
+没有独立对象头。对相同摘要的 DLL 用 objdump 复核，
+`0x6fa332be` 比较 16 位版本和 1，`0x6fa332c3` 以有符号 `jle`
+接受不大于 1 的值。旧 Map 表槽及 StandaloneTable 共用此分派并保留
+原始版本位模式。构造 Map 验证版本 1、-1、新对象、回引，以及超限版本
+处游标和引用表回滚。ArcMap 10.1 与 QGIS 人工验收未进行。
 旧 Map 中实际出现该类的版本和样本仍待验证。
 
 ### NetCDFTableName
@@ -117,10 +120,17 @@ GetClassID `0x7ae2fd80` 写出 `0x7ae5f7f0` 的
 Load `0x7ae2fdc0`、Save `0x7ae2fff0`，确认 short 版本、三个
 AfCore String，随后五个普通 LoadObject 槽，顺序为 IWorkspaceName、
 两个成员 IStringArray、维度名称 IStringArray 和维度索引 ILongArray。
-Load 的有符号上限为 1，Save 写 1。Rust 读取 0–1。
+Load 的有符号上限为 1，Save 写 1。共享名称读取器按有符号上限比较，
+并保留原始版本位模式。旧 Map 合成测试覆盖 1、-1、最小有符号值和
+超限版本，核对数组、后继回引及停止位置。负版本实档及 ArcMap 10.1、
+QGIS 人工验收尚未验证。
 
 Save `0x7ae300a6`、`0x7ae300b5` 分别创建 StrArray 与 LongArray
-以写出后两个槽。读取后原生立即使用维度数组的虚表，Rust 对这两个槽拒绝空对象。
+以写出后两个槽。Load 在 `0x7ae2ff21` 将维度计数置零，`0x7ae2ff2a` 在维度名称为空时
+跳过取计数，`0x7ae2ff40` 在计数非正时跳过循环。索引数组的虚表只在
+循环内 `0x7ae2ff71..0x7ae2ff7f` 使用。Rust 因此接受空维度名称与
+空索引的组合，并拒绝已知非空维度名称缺少索引。用同摘要 DLL 的 objdump
+复核；旧 Map 合成测试验证后继表名回引和错误回滚，尚无原生运行验证。
 读取器复用工作空间和两个数组的对象体，保留存盘条目及宿主引用键。
 合成旧 Map 案例覆盖非空数组、跨槽回引、版本越界和键回滚。
 两套安装介质的 134 份工程与参考工程均读到 `/Maps` 和
@@ -539,3 +549,52 @@ FileName `{53DA75DF-D01A-11D2-9F27-00C04F6BC69E}`
 合成旧表测试使用这两个真实类标识，验证读取器在条目起点
 保留字节且不登记对象键。未在 ArcMap 10.1 或 QGIS 中运行
 这两种合成输入。
+
+旧 Map 在取得 IName 后调用 Open 再查询 ITable（Map.dll 10.1.0.3035，
+读取调用点 `0x793ffc3a`，Open 调用点 `0x793ffc8b`），分派要求也适用于回引。共用名称槽读取器
+对新对象和回引使用同一类过滤。合成用例先登记不适用的类，再从旧表槽
+读取回引，验证游标停在条目起点且保留既有键。
+
+SystemCore.dll 10.1.0.3035 的 ObjectStream 读取器在 `0x7ffd0063`
+按磁盘键查表，命中后对已登记实例执行接口查询。名称槽据此使用首次
+登记的类来做分派，共用对象头读取器继续返回磁盘头原值。旧 Map
+合成测试覆盖两种类标识不一致的情况：有效表名仍能回引，已登记的
+不适用类仍停在当前条目。指令来源见[重复键与替换调用点补查](arcmap-10.1-object-body.md#重复键与替换调用点补查)。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+### NetCDF 名称的数组回引
+
+NetCDFDB.dll 10.1.0.3035 的 `0x7ae2fdc0` 表名读取路径请求
+IStringArray 和 ILongArray。SystemCore 同版本在 `0x7ffd0063`
+按键找到原实例后查询接口。共享数组槽据登记类检查回引，并以登记类
+返回有效条目。旧 Map 合成测试覆盖头部不一致的有效字符串数组回引、
+长整数数组槽误引字符串数组时的停止位置及回滚。ArcMap 10.1 与 QGIS
+人工验收未进行。
+
+同模块的 NetCDFFeatureClassName Load（`0x7ae1fd40`）按维度名称
+数组内容决定是否逐项取索引。共享 IStringArray 槽登记读完的数组与
+体长度，同一会话的后续回引可在当前限额内恢复数组。合成书签用例
+核对非空名称回引、有索引时的读取，以及缺少索引时的事务回滚。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+属性集的 ObjectStream Variant 槽也可先遇到 SystemCore StrArray。
+读取该类体时同步登记内容，使后续 IStringArray 槽能按键恢复数组。
+合成测试串接 Variant 和有类型的槽，验证体长度限额及后继游标。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+NetCDF 表名的工作空间槽请求 IWorkspaceName。共用数据集名称读取器
+按 SystemCore 的查键规则，以已登记对象的类检查回引。合成旧 Map 测试
+验证有效回引后继续读数组，遇到错误登记类时保留已有键并停在表名起点。
+维度名称和索引长度不一致时，读取器保留两个独立数组的原始内容。
+
+### NetCDF 表名的索引越界
+
+复核 SystemCore.dll 10.1.0.3035（SHA-256
+`f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a`）
+的 LongArray 虚表 `0x8007c368`。其 +0x18 槽为 `0x80042970`，
+Ghidra 导出与 objdump 一致：下标越界返回 `0x80070057`，不写输出。
+NetCDFDB.dll 同版本的表名 Load 在 `0x7ae2ff7f` 调该槽，随后的
+`0x7ae2ff81..0x7ae2ffbe` 未检查返回值，继续循环。无法据此给未写
+输出赋予确定值。合成旧 Map 测试确认空索引对象体和非空名称均原样
+保留，并可继续读取下一条表名回引。
+ArcMap 10.1 与 QGIS 人工验收未进行。

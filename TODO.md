@@ -99,6 +99,16 @@
   - [x] 核对 UnknownDatasetName 的 IName::Open，确认旧 Map 无法借此取得 ITable。[虚表与指令](docs/mxd-terra-round9-old.md#unknowndatasetname-在旧表槽中的-open)
   - [x] 核对 RepresentationClassName 打开内层名称后返回的接口对象。[表示类取证](docs/mxd-terra-round9-old.md#representationclassname-在旧表槽中的-open)
   - [x] 核对旧 Map 表槽空 IName 的停止边界并补回归覆盖。
+  - [x] 对旧表名称回引应用当前名称槽的类分派。[回引验证](docs/mxd-terra-round9-old.md#filename-与-shortcutname-的旧表槽判定)
+  - [x] 按首次登记的对象类判定名称槽回引。[回引验证](docs/mxd-terra-round9-old.md#filename-与-shortcutname-的旧表槽判定)
+  - [x] 按 FileGDB.dll 的有符号版本门读取 FgdbTableName 包装体。[版本门取证](docs/mxd-terra-round9-old.md#fgdbtablename)
+  - [x] 按 NetCDFDB.dll 的有符号版本门读取 NetCDFTableName。[版本门取证](docs/mxd-terra-round9-old.md#netcdftablename)
+  - [x] 校验 NetCDF 名称维度数组回引的登记类。[维度槽取证](docs/mxd-terra-round9-old.md#netcdftablename)
+  - [x] 解析 NetCDF 维度名称回引的字符串数组内容。[维度槽取证](docs/mxd-terra-round9-old.md#netcdf-名称的数组回引)
+  - [x] 读取 NetCDF 表名中的空维度名称和空索引组合。[维度循环取证](docs/mxd-terra-round9-old.md#netcdftablename)
+  - [x] 校验 NetCDF 名称共用工作空间槽的回引类。[工作空间槽取证](docs/mxd-terra-round9-old.md#netcdf-名称的数组回引)
+  - [x] 核对 NetCDF 表名索引越界并验证原始数组保留。[访问器取证](docs/mxd-terra-round9-old.md#netcdf-表名的索引越界)
+  - [x] 将属性集 Variant 中读完的 StrArray 接入共用回引表。[跨槽回引](docs/mxd-terra-round9-old.md#netcdf-名称的数组回引)
   - [x] 接入 Schematic 图表类和元素类名称的表名称分派。[原生读写取证](docs/mxd-terra-round9-table.md#schematic-图表类和元素类名称)
   - [x] 接入可打开有属性关系类的 RelationshipClassName 表名称分派。[FileGDB 打开路径](docs/mxd-terra-round9-table.md#有属性的关系类名称)
 - [x] 接入 Map v28 完成逐图层遮罩后的对象结束位置。[版本门复核](docs/mxd-terra-nextpass-tail.md#map-v23v28-的对象结束位置)
@@ -250,16 +260,41 @@
   - [x] 保留 LoadRaster 的有符号波段计数，并确认非正值跳过名称循环后继续读取变换及包络。[原生读取顺序](docs/mxd-10.1-raster-renderer.md#rgb-tag-18全色锐化)
   - [x] 在 RasterRGBRenderer tag 18 的两处 LoadRaster 间验证缓存栅格和 NetCDF 名称的嵌套对象键回引。[共享键测试](docs/mxd-10.1-raster-renderer.md#rgb-tag-18全色锐化)
   - [ ] 补齐 RasterRGBRenderer tag 18 非空 LoadRaster 槽中未支持的 IName 类。[已核对的 FullName 来源](docs/mxd-10.1-raster-layer-tail.md#三个名称宿主的接口与-fullname-来源)
+  - [x] 按登记对象的类分派 LoadRaster 名称回引。[原生接口取证](docs/mxd-10.1-raster-layer-tail.md#三个名称宿主的接口与-fullname-来源)
   - [x] 接入 ImageServerLayer 非空 Fields 及 Field 的已确认对象体；默认值复用 AfCore Variant 读取器，见 [字段集合取证](docs/mxd-10.1-fields.md)。
   - [x] 接入 Field 的 RangeDomain 与 CodedValueDomain，读取标量的 Variant::Read(false) 值，见 [值域取证](docs/mxd-10.1-fields.md#idomain范围值域与编码值域)。
   - [x] 接入 AfCore Variant 的已证单维定宽和 BSTR 数组；PropertySet、Field 默认值、值域和 EditTemplate 共用数组读取器，见 [数组取证](docs/arcmap-10.1-variant-propertyset-slots.md#单维数组接入)。
   - [ ] 补齐范围或编码值域中其他新对象类的 Variant 体分派。
+  - [x] 接入共享 ObjectStream Variant 中的 RangeDomain 与 CodedValueDomain 对象体。[值域取证](docs/mxd-10.1-fields.md#idomain范围值域与编码值域)
+  - [x] 接入共享 ObjectStream Variant 中的 BitMaskCodedValueDomain 对象体。[持久化入口](docs/mxd-10.1-fields.md#bitmaskcodedvaluedomain)
+  - [x] 按声明计数处理位掩码值域的标签数组回引。[标签循环取证](docs/mxd-10.1-fields.md#位掩码标签计数)
+  - [x] 保留位掩码值域非正计数及其 ExtraSafe 标签槽。[非正计数取证](docs/mxd-10.1-fields.md#位掩码标签计数)
+  - [x] 接入共享 ObjectStream Variant 中的 GeometryDef 与 RasterDef 对象体。[定义对象取证](docs/mxd-10.1-fields.md#几何定义与栅格定义)
+  - [x] 接入共享 ObjectStream Variant 中的 Field 与 Fields 对象体。[字段对象取证](docs/mxd-10.1-fields.md#variant-中的字段与字段集合)
+  - [x] 以登记对象的类标识返回 ObjectStream Variant 回引。[回引取证](docs/mxd-10.1-fields.md#variant-中的值域对象)
+  - [x] 接入共享 ObjectStream Variant 中的 FIDSet 与 FeatureIDSet。[对象体取证](docs/mxd-10.1-image-server-rules.md#variant-中的要素-id-集合)
+  - [x] 接入共享 ObjectStream Variant 中的 QueryFilter 与 SpatialFilter。[过滤器取证](docs/arcmap-10.1-dataset-name-slots.md#variant-中的查询过滤器)
+  - [x] 接入共享 ObjectStream Variant 中的 FilterDefs 与 XMLFilterDef。[过滤定义取证](docs/arcmap-10.1-dataset-name-slots.md#variant-中的查询过滤器)
+  - [x] 按有符号计数读取 FilterDefs 与 QueryFilter v2 内联列表。[列表计数取证](docs/arcmap-10.1-dataset-name-slots.md#过滤定义列表计数)
+  - [x] 对齐过滤器及过滤定义对象的原生版本门。[版本取证](docs/arcmap-10.1-dataset-name-slots.md#过滤器版本门)
+  - [x] 按登记类校验过滤定义集合成员及相关过滤器回引。[回引取证](docs/arcmap-10.1-dataset-name-slots.md#过滤器回引)
+  - [x] 按登记类校验查询过滤器的空间参考及几何回引。[回引取证](docs/arcmap-10.1-dataset-name-slots.md#过滤器回引)
+  - [x] 接入 SpatialFilter 几何槽的 GeometryBag 与 MultiPatch。[几何槽取证](docs/arcmap-10.1-dataset-name-slots.md#空间过滤器的复合几何)
+  - [x] 验证 SpatialFilter Variant 中 MultiPatch 的后继字段和截断回滚。
+  - [x] 按登记对象的类校验 Fields 的 IField 回引。[字段回引取证](docs/mxd-10.1-fields.md#字段集合回引)
+  - [x] 按登记对象的类校验 Field 的 IDomain 回引。[值域回引取证](docs/mxd-10.1-fields.md#字段值域回引)
+  - [x] 按登记对象的类校验 Field 的几何与栅格定义回引。[定义回引取证](docs/mxd-10.1-fields.md#字段定义回引)
+  - [x] 按登记对象的类校验字段定义中的 ISpatialReference 回引。[空间参考回引取证](docs/mxd-10.1-fields.md#字段定义的空间参考回引)
+  - [x] 复核 Fields 的负计数错误和空集合读取边界。[计数取证](docs/mxd-10.1-fields.md#字段集合计数)
+  - [x] 按 GdbCore 的有符号循环门读取 CodedValueDomain 计数。[计数取证](docs/mxd-10.1-fields.md#编码值域计数)
   - [x] 在共享 ObjectStream Variant 中接入投影、地理与未知坐标系三类对象体，并验证范围值域内包络的空间参考键回引。[取证](docs/arcmap-10.1-variant-propertyset-slots.md#geometrydll-的有键空间参考对象)
   - [x] 确认范围或编码值域的其余 Variant 数组元素分派，见 [AfCore 与 OLE 分发表](docs/arcmap-10.1-variant-propertyset-slots.md#值域数组的读写分发表复核)。
   - [x] 核对 Field 的非空 IDomain 实现并覆盖 10.1 Desktop 介质中确认的三类，见 [类型库与原生接口证据](docs/mxd-10.1-fields.md#field-的-idomain-实现范围)。
   - [x] 接入 Field 的 BitMaskCodedValueDomain 及其 ExtraSafe StrArray 标签槽，见 [位掩码值域取证](docs/mxd-10.1-fields.md#bitmaskcodedvaluedomain)。
   - [x] 接入 Field 非空 GeometryDef，读取网格列表与空间参考，见 [定义对象取证](docs/mxd-10.1-fields.md#几何定义与栅格定义)。
   - [x] 接入 Field 非空 RasterDef，支持原生 v1/v2 尾字段与空间参考，见 [定义对象取证](docs/mxd-10.1-fields.md#几何定义与栅格定义)。
+  - [x] 按 RasterCatalog.dll 的有符号版本门读取 RasterDef。[版本取证](docs/mxd-10.1-fields.md#variant-中的字段定义对象)
+  - [x] 按原生分配器的非正计数分支读取 GeometryDef 网格。[网格计数取证](docs/mxd-10.1-fields.md#几何定义的网格计数)
   - [x] 接入 ImageServerLayer 的 MosaicRule 及时间值、点、FIDSet 子槽的已知实现，见 [规则取证](docs/mxd-10.1-image-server-rules.md)。
   - [x] 接入 ImageServerLayer 的 RenderingRule 体，复用已闭合的 IRasterRenderer，见 [规则取证](docs/mxd-10.1-image-server-rules.md)。
   - [x] 接入 RenderingRule 的 IdentityFunction 和 CachedRasterFunctionArguments，见 [函数与参数取证](docs/mxd-10.1-image-server-rules.md#非空栅格函数与参数)。
@@ -332,6 +367,16 @@
   - [x] 接入 StandaloneTable 后续版本的 DisplayExpressionProperties、UID 和标注集合槽。[独立表槽位取证](docs/mxd-terra-round9-table.md#关系名称序列颜色和后续对象)
   - [x] 接入 StandaloneTable v14 的已支持 LayerLib 扩展类体及嵌套键。[独立表槽位取证](docs/mxd-terra-round9-table.md#关系名称序列颜色和后续对象)
   - [x] 修正 StandaloneTable 时间范围子槽未闭合时的停止位置与键回滚。[时间槽取证](docs/mxd-terra-round9-table.md#独立表中的-timeextent-停止点)
+  - [x] 按 10.1 有符号版本门读取 StandaloneTable 公共前缀。[独立表版本取证](docs/mxd-terra-round9-table.md#standalonetable-版本门)
+  - [x] 按已登记对象的类校验 StandaloneTable 字段表回引。[字段槽取证](docs/mxd-terra-round9-table.md#字段表回引)
+  - [x] 按 10.1 有符号计数读取独立表字段、关系名和压缩序列。[计数取证](docs/mxd-terra-round9-table.md#独立表的有符号计数)
+  - [x] 对独立表 PreJoin 表达式应用 LayerLib 的正计数循环门。[委派取证](docs/mxd-terra-round9-table.md#独立表的有符号计数)
+  - [x] 按长度保留独立表 v14 的未知扩展并继续读取后续条目。[扩展取证](docs/mxd-terra-round9-table.md#独立表的未知扩展)
+  - [x] 按 LayerLib 的有符号计数门读取独立表 v14 扩展列表。[扩展计数取证](docs/mxd-terra-round9-table.md#独立表的未知扩展)
+  - [x] 校验独立表三个尾部接口槽的回引类。[尾槽取证](docs/mxd-terra-round9-table.md#独立表尾槽回引)
+  - [x] 按已登记对象的类校验独立表颜色槽回引。[颜色槽取证](docs/mxd-terra-round9-table.md#独立表颜色槽回引)
+  - [x] 按已登记对象的类校验 TableName 工作空间回引。[工作空间槽取证](docs/mxd-terra-round8-tablename.md#工作空间回引)
+  - [x] 按 GdbCoreLib 的有符号版本门读取 TableName。[版本门取证](docs/mxd-terra-round8-tablename.md#tablename-版本门复核)
   - [x] 清点 10.1 介质类型库公开的 Map 坐标变换类，核对 14 个公开类及通用 GeoTransformation 均已接入。[实现清点](docs/mxd-terra-host-geo.md#101-安装介质的接口实现清点)
   - [x] 定性 Map 坐标变换条目的方向字段及 v12/v13 的缺省规则。[方向取证](docs/mxd-terra-chain-map.md#map-变换条目的存盘方向)
   - [ ] 定位额外组件提供的 Map 坐标变换持久化类。GEOCONTransformation 与 NADCON5Transformation 在 10.1 Desktop 介质中仅见注册声明。[实现清点](docs/mxd-terra-host-geo.md#101-安装介质的接口实现清点)

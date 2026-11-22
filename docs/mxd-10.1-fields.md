@@ -147,7 +147,7 @@ RasterCatalog.dll 10.1.0.3035 x86（ImageBase `0x7be30000`，SHA-256
   Load 的空间参考 IID 在 `0x70ab8504`；与 Save 字段逐项对称。主 QI
   `0x709ec770` 把 IPersist/IPersistStream 映射到 +0x20；+0x1c 的接口
   走另一套方法，不能用其入口推断该二进制体。
-- RasterDef：short 版本（原生有符号 >2 拒绝，本实现也拒绝负值）、AfCore
+- RasterDef：short 版本（有符号 >2 拒绝）、AfCore
   String、LoadObject(ISpatialReference)、short×2、版本 ≥2 再读 short。
   Load 的空间参考 IID 在 `0x7be4047c`；Save 版本表 `0x7be3f664`
   为 `[-1,1,1,1,2]`。
@@ -161,3 +161,123 @@ RasterCatalog.dll 10.1.0.3035 x86（ImageBase `0x7be30000`，SHA-256
 /Maps 参考档和已提取的 199 个介质流无上述两个 CLSID 命中。
 合成测试验证计数、RasterDef v1/v2 尾段区别、空间参考回引，以及异常计数或
 截断时外层 Fields 回退且不提交定义对象的新键。未做 ArcMap/QGIS 人工验收。
+
+### Variant 中的值域对象
+
+GdbCore.dll 10.1.0.3035 的 RangeDomain 与 CodedValueDomain
+分别经 IPersistStream 的 `0x70935390`、`0x708d5320` 读取。
+AfCore 对象 Variant 在同一 ObjectStream 中按持久化接口委派，
+因此共用两类值域对象体读取器，并将子 Variant 纳入同一递归限额。
+合成范围值域覆盖嵌套编码值域、同键回引和截断回滚。此组合尚缺
+真实 MXD 观测；ArcMap 10.1 与 QGIS 人工验收未进行。
+
+位掩码值域也通过 NetworkAnalystSolvers.dll 10.1.0.3035 的
+IPersistStream Load `0x7b0904c0` 进入共用 Variant 分派。合成用例
+验证 ExtraSafe 标签顺序、宿主键表、后继字段及截断回滚。尚缺真实
+MXD 中的 Variant 宿主观察，ArcMap 10.1 与 QGIS 人工验收未进行。
+
+### Variant 中的字段定义对象
+
+同版 GdbCore.dll 的 GeometryDef（Load `0x709ed730`）和
+RasterCatalog.dll 的 RasterDef（Load `0x7be37540`）均有
+IPersistStream 入口，ObjectStream Variant 复用 Field 槽的二进制体
+读取器。合成测试覆盖两类定义、引用键、宿主后继字节与短读回滚。
+尚缺真实 Variant 宿主观测，ArcMap 10.1 与 QGIS 人工验收未进行。
+
+
+RasterCatalog.dll 10.1.0.3035 的 RasterDef Load 经 objdump 复核，
+`0x7be3756f..0x7be37574` 用有符号 `jg` 拒绝大于 2 的版本，
+`0x7be375eb..0x7be375f0` 用 `jl` 跳过旧版第三个 short。共享读取器
+据此让负值走旧布局并保留版本位模式。合成用例覆盖两个负值和后续字节；
+尚无负版本实档或 ArcMap 10.1、QGIS 人工验收。
+
+### Variant 中的字段与字段集合
+
+GdbCore.dll 10.1.0.3035 的 Field 与 Fields 分别通过 IPersistStream
+Load `0x709e1730` 与 `0x709e8840` 读取。共享 ObjectStream Variant
+分派复用这两类体的读取器，字段默认值和字段值域继承当前递归深度。
+合成测试覆盖默认值中的 Fields 对象、共享键、边界及递归超限回滚。
+除已记录的 ImageServerLayer 专用槽外，通用 Variant 宿主尚缺实档观测。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+### 字段集合回引
+
+GdbCore.dll 10.1.0.3035 的 Fields Load `0x709e8840` 使用
+`0x70ac4ca8` 的 IField IID 读取成员。SystemCore 的对象流在
+`0x7ffd0063` 先按键取得实例，再查询所请求的接口。读取器以已登记
+的 Field 类分派回引。合成 v2 测试验证有效回引后的整数、错误回引
+的整体回滚及已有键保留。ArcMap 10.1 与 QGIS 人工验收仍待进行。
+
+
+### 字段集合计数
+
+对上述摘要的 GdbCore.dll 10.1.0.3035 用 objdump 复核。
+Fields Load 在 `0x709e88a1..0x709e88b4` 把有符号计数传到
+完整对象接口的 +0x1c 槽（虚表 `0x70ad63a4`，入口
+`0x709e7340`）。入口在 `0x709e7347..0x709e734b` 对负数返回
+`0x80070057`，Load 在 `0x709e88b6..0x709e88b8` 传播错误。
+零计数跳过字段循环及 v2 整数体。合成测试固定已有读取器的负数错误、
+引用表回滚及空集合后继边界。ArcMap 10.1 与 QGIS 人工验收未进行。
+
+### 编码值域计数
+
+对上述摘要的 GdbCore.dll 10.1.0.3035 用 objdump 复核。
+CodedValueDomain Load `0x708d5320` 在 `0x708d53e0` 将条目计数与
+零比较，在 `0x708d53e8` 用有符号 `jle` 跳过循环，随后
+`0x708d5487` 返回成功。共享读取器据此把非正计数解码为空集合。
+合成测试覆盖零、两个负值、计数短读和下一字节边界。负计数实档及
+ArcMap 10.1、QGIS 人工验收尚未验证。
+
+### 几何定义的网格计数
+
+对上述 GdbCore.dll 10.1.0.3035 用 objdump 复核。GeometryDef Load
+`0x709ed7ac..0x709ed7b9` 将原始计数传到完整对象 +0x10 视图的
+虚表 `0x70ad67d4` 的 +0x34 槽，即 `0x709ec9f0`。
+入口在 `0x709eca13` 以有符号 `jle` 分支到 `0x709eca45`，
+清零网格计数并返回成功。Load 随后跳过网格循环，继续读取余下字段。
+合成测试覆盖零和两个负值，核对后继整数、short 与引用键。
+负计数实档及 ArcMap 10.1、QGIS 人工验收尚未验证。
+
+### 字段值域回引
+
+Field Load（GdbCore.dll 10.1.0.3035，`0x709e1730`）请求
+IDomain。SystemCore 同版本在 `0x7ffd0063` 按键取得原对象后查询
+接口。值域槽对已知登记类使用已核对的三种 IDomain 实现分派。
+合成测试覆盖三类有效回引、伪装成值域的其他类以及失败回滚。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+### 字段定义回引
+
+GdbCore.dll 10.1.0.3035 的 Field Load（`0x709e1730`）在定义槽
+分别请求 IGeometryDef 与 IRasterDef。SystemCore 同版本按键取得原
+对象后查询接口。两个定义槽按各自已验证的登记类分派回引。合成测试
+覆盖有效回引、类型不匹配、游标和已有键。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+### 字段定义的空间参考回引
+
+GdbCore.dll 10.1.0.3035 的 GeometryDef（`0x709ed730`）和
+RasterCatalog.dll 同版的 RasterDef（`0x7be37540`）都请求
+ISpatialReference。SystemCore 在 `0x7ffd0063` 按键查询原实例；
+共享空间参考读取器据已登记类分派已知三种空间参考。合成 RasterDef
+验证有效回引后的字段边界及错误登记类导致的游标和键表回滚。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+对于通用对象 Variant，SystemCore.dll 10.1.0.3035 的
+`0x7ffd0063` 按键定位已登记对象。共享 Variant 分派以登记类标识
+返回回引，供下游识别实际对象。范围值域合成用例使用与编码值域登记
+类不同的回引头，仍恢复正确类和键。ArcMap 10.1 与 QGIS 人工验收未进行。
+
+### 位掩码标签计数
+
+用同摘要的 NetworkAnalystSolvers.dll 10.1.0.3035 复核。
+`0x7b090599..0x7b0905a2` 读取四字节计数，`0x7b090625` 按下标取标签，
+`0x7b090670..0x7b090674` 以声明计数结束循环。多出的标签不参与原生
+循环，Rust 保留完整原始数组，仍对已知标签不足的输入报错。合成测试
+覆盖回引数组有富余标签及标签不足时的回滚。ArcMap 10.1 与 QGIS 人工验收未进行。
+
+同一 Load 在 `0x7b0905c3` 先读取 ExtraSafe 标签对象；其后
+`0x7b0905f1..0x7b0905f9` 将声明计数与零比较，以有符号 `jle`
+跳过标签转换循环。Rust 对非正计数仍读取并保留原始标签对象和计数。
+合成测试用非空数组覆盖零和两个负值，验证数组键及后继 short 对位。
+负计数实档及 ArcMap 10.1、QGIS 人工验收尚未验证。

@@ -308,7 +308,7 @@ XMLFilterDef 的 QI 主入口分别为 `0x709fe890`、`0x70a00520`、
 - **FilterDefs** 读取 short v0/v1 和 int32 数量。循环中 `0x7090125c`
   经主虚表 `0x70abdfec` 的 `+0x2c` 到 `0x708fd250`，调用
   LoadObject，再对结果查询 IFilterDef。**XMLFilterDef** 读取 short
-  v0/v1，再调用自由函数 ReadString 两次。此路径保持宿主键表，复用
+  版本 1，再调用自由函数 ReadString 两次。此路径保持宿主键表，复用
   已有 ISpatialReference 和 FIDSet 读取器。
 
 构造测试覆盖两类过滤器的版本体边界、空间几何、非空 FIDSet 和 FilterDefs、
@@ -525,3 +525,53 @@ IID）。全部合成输入（样本 0 实例），通过不代表 MXD 格式已
   会话临时目录，未入库）。
 - 原始 MXD 样本与诊断输出可能包含敏感路径；本记录中的合成字符串已检查，
   公开分享前仍需复核脱敏。
+
+### Variant 中的查询过滤器
+
+GdbCore.dll 10.1.0.3035 的 QueryFilter Load `0x709ff8b0` 与
+SpatialFilter Load `0x70a007d0` 由 IPersistStream 虚表提供。
+共享 ObjectStream Variant 复用上述对象体；内部未知对象会使外层
+Variant 返回错误并回滚。合成测试验证两类过滤器、引用键、后继字节
+与截断回滚。尚缺真实 Variant 槽实档，ArcMap 10.1 与 QGIS 人工验收未进行。
+
+GdbCore.dll 同版 FilterDefs Load `0x709011c0` 与 XMLFilterDef Load
+`0x70a29fa0` 也经 IPersistStream 分派。共享 Variant 复用查询
+过滤器的集合与 XML 定义体读取器。合成测试验证独立定义、集合内子键、
+后继字节和截断回滚。真实 Variant 宿主及 ArcMap 10.1、QGIS 人工
+验收尚未验证。
+
+### 过滤定义列表计数
+
+对上述 GdbCore.dll 10.1.0.3035 用 objdump 交叉核验：
+FilterDefs Load 在 `0x70901232..0x70901235`，QueryFilter v2 内联
+列表在 `0x709ffa1f..0x709ffa28`，均用有符号 `jle` 跳过非正计数。
+共享列表读取器据此返回空列表。合成测试验证两个宿主的零与负数，
+以及后续字节边界。负计数实档和 ArcMap 10.1、QGIS 人工验收尚未验证。
+
+### 过滤器版本门
+
+GdbCore.dll 10.1.0.3035 的 objdump 指令在 `0x709ff8e9`、
+`0x70a00809` 和 `0x709011fc` 分别以有符号 `jle` 检查
+QueryFilter、SpatialFilter 和 FilterDefs 的版本上限。
+XMLFilterDef 在 `0x70a29fd0` 以 `je` 仅接受版本 1。
+读取器保留原始版本位模式。合成测试覆盖定义对象版本门及成功边界。
+ArcMap 10.1 与 QGIS 人工验收尚未进行。
+
+### 过滤器回引
+
+GdbCore.dll 10.1.0.3035 的 FilterDefs 成员读取路径
+`0x7090125c → 0x708fd250` 请求 IFilterDef。SystemCore 同版本
+在 `0x7ffd0063` 按键取得已有实例。过滤器、定义集合、XML 定义
+及 FIDSet 槽用已知登记类检查回引。输出空间参考与空间过滤器几何槽
+也按各自已接入的类分派。合成 QueryFilter 测试核对空间参考槽的停止边界。
+合成测试核对 XML 成员回引头与登记类不一致时的分派、停止点和键表。
+ArcMap 10.1 与 QGIS 人工验收未进行。
+
+### 空间过滤器的复合几何
+
+GdbCore.dll 10.1.0.3035 的 SpatialFilter Load `0x70a007d0` 请求
+IGeometry。Geometry.dll 同版本的 GeometryBag 和 MultiPatch 均实现
+该接口及 IPersistStream，见[类虚表与布局](mxd-round4-map-spatial-20261117.md)。
+空间过滤器复用两类对象体及引用表。合成宿主验证 GeometryBag 和后继
+字段对位；合成 Variant 宿主验证 MultiPatch、后继字段和几何短读回滚。空间过滤器实档待核对。
+ArcMap 10.1 与 QGIS 人工验收未进行。

@@ -330,6 +330,24 @@ pub enum PropertyValueObjectStream10_1 {
         key: u32,
         body: Box<PropertySetObjectStream10_1>,
     },
+    Domain {
+        class_id: [u8; 16],
+        key: u32,
+        body: Box<crate::objects::domain::DomainBody10_1>,
+    },
+    GeometryDef(Box<EncodedVariantObject10_1<crate::objects::field_defs::GeometryDef10_1>>),
+    RasterDef(Box<EncodedVariantObject10_1<crate::objects::field_defs::RasterDef10_1>>),
+    Field(Box<EncodedVariantObject10_1<crate::objects::fields::FieldBody10_1>>),
+    Fields(Box<EncodedVariantObject10_1<crate::objects::fields::FieldsBody10_1>>),
+    FeatureIdSet {
+        class_id: [u8; 16],
+        body: Box<crate::layers::feature_id_set::FeatureIdSetBody10_1>,
+    },
+    QueryFilter(Box<EncodedVariantObject10_1<crate::objects::query_filter::QueryFilterBody10_1>>),
+    FilterDefinitions(
+        Box<EncodedVariantObject10_1<crate::objects::query_filter::FilterDefinitionsBody10_1>>,
+    ),
+    XmlFilterDef(Box<EncodedVariantObject10_1<crate::objects::query_filter::XmlFilterDef10_1>>),
     /// 有对象头及会话键的 SystemCore 数组。
     ArrayObject {
         class_id: [u8; 16],
@@ -581,13 +599,84 @@ pub(crate) fn read_variant_object_body_10_1(
     entry: ObjectEntry10_1,
 ) -> io::Result<PropertyValueObjectStream10_1> {
     let depth = depth.max(table.raster_info_variant_depth());
+    use crate::layers::feature_id_set::{
+        FEATURE_ID_SET_CLASS_ID, FID_SET_CLASS_ID, read_feature_id_set_body_10_1,
+        read_fid_set_body_10_1,
+    };
+    use crate::objects::domain::{
+        BIT_MASK_CODED_VALUE_DOMAIN_CLASS_ID, CODED_VALUE_DOMAIN_CLASS_ID, RANGE_DOMAIN_CLASS_ID,
+        read_domain_body_10_1,
+    };
+    use crate::objects::field_defs::{GEOMETRY_DEF_CLASS_ID, RASTER_DEF_CLASS_ID};
+    use crate::objects::fields::{FIELD_CLASS_ID, FIELDS_CLASS_ID};
+    use crate::objects::query_filter::{
+        FILTER_DEFS_CLASS_ID, QUERY_FILTER_CLASS_ID, SPATIAL_FILTER_CLASS_ID,
+        XML_FILTER_DEF_CLASS_ID,
+    };
     Ok(match entry {
         ObjectEntry10_1::Null => {
             PropertyValueObjectStream10_1::Inline(PropertyValue10_1::NullObject)
         }
         ObjectEntry10_1::BackReference { class_id, key } => {
-            PropertyValueObjectStream10_1::BackReference { class_id, key }
+            PropertyValueObjectStream10_1::BackReference {
+                class_id: table.registered_class(key).unwrap_or(class_id),
+                key,
+            }
         }
+        ObjectEntry10_1::NewObject {
+            class_id:
+                class_id @ (RANGE_DOMAIN_CLASS_ID
+                | CODED_VALUE_DOMAIN_CLASS_ID
+                | BIT_MASK_CODED_VALUE_DOMAIN_CLASS_ID),
+            key,
+        } => {
+            check_variant_object_depth(depth)?;
+            PropertyValueObjectStream10_1::Domain {
+                class_id,
+                key,
+                body: Box::new(read_domain_body_10_1(
+                    reader,
+                    max_bytes,
+                    table,
+                    class_id,
+                    depth + 1,
+                )?),
+            }
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ (FIELD_CLASS_ID | FIELDS_CLASS_ID),
+            key,
+        } => return read_variant_field_object(reader, max_bytes, table, depth, class_id, key),
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ (GEOMETRY_DEF_CLASS_ID | RASTER_DEF_CLASS_ID),
+            key,
+        } => return read_variant_field_definition(reader, max_bytes, table, class_id, key),
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ (FEATURE_ID_SET_CLASS_ID | FID_SET_CLASS_ID),
+            key,
+        } => {
+            let mut wire = reader
+                .clone()
+                .read_region(reader.remaining().min(max_bytes))?;
+            let body = if class_id == FID_SET_CLASS_ID {
+                read_fid_set_body_10_1(&mut wire, table, key)?
+            } else {
+                read_feature_id_set_body_10_1(&mut wire, table, key)?
+            };
+            reader.read_bytes(wire.position())?;
+            PropertyValueObjectStream10_1::FeatureIdSet {
+                class_id,
+                body: Box::new(body),
+            }
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ (QUERY_FILTER_CLASS_ID | SPATIAL_FILTER_CLASS_ID),
+            key,
+        } => return read_variant_query_filter(reader, max_bytes, table, class_id, key),
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ (FILTER_DEFS_CLASS_ID | XML_FILTER_DEF_CLASS_ID),
+            key,
+        } => return read_variant_filter_definition(reader, max_bytes, table, class_id, key),
         ObjectEntry10_1::NewObject { class_id, key } if class_id == PROPERTY_SET_CLASS_ID => {
             check_variant_object_depth(depth)?;
             let body =
@@ -846,7 +935,11 @@ pub(crate) fn read_variant_object_body_10_1(
             use VariantArrayObjectValues10_1::{DoubleBits, Longs, Strings};
             let (version, values) = match class_id {
                 STR_ARRAY_CLASS_ID | VAR_STR_ARRAY_CLASS_ID => {
+                    let start = reader.position();
                     let (version, values) = read_string_array_body_10_1(reader, max_bytes)?;
+                    if class_id == STR_ARRAY_CLASS_ID {
+                        table.mark_string_array(key, version, reader.position() - start, &values);
+                    }
                     (version, Strings(values))
                 }
                 LONG_ARRAY_CLASS_ID => {
@@ -952,6 +1045,163 @@ fn read_variant_raster_input(
             body,
         }),
     ))
+}
+
+#[inline(never)]
+fn read_variant_filter_definition(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<PropertyValueObjectStream10_1> {
+    use crate::objects::query_filter::{
+        FILTER_DEFS_CLASS_ID, read_filter_defs_body_10_1, read_xml_filter_def_body_10_1,
+    };
+
+    let mut wire = reader
+        .clone()
+        .read_region(reader.remaining().min(max_bytes))?;
+    if class_id == FILTER_DEFS_CLASS_ID {
+        let mut stop = None;
+        let body = read_filter_defs_body_10_1(&mut wire, max_bytes, table, &mut stop)?;
+        if stop.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Variant 过滤定义集合含未支持对象",
+            ));
+        }
+        let bytes = Arc::from(reader.read_bytes(wire.position())?);
+        Ok(PropertyValueObjectStream10_1::FilterDefinitions(Box::new(
+            EncodedVariantObject10_1 {
+                class_id,
+                key,
+                bytes,
+                body,
+            },
+        )))
+    } else {
+        let body = read_xml_filter_def_body_10_1(&mut wire, max_bytes)?;
+        let bytes = Arc::from(reader.read_bytes(wire.position())?);
+        Ok(PropertyValueObjectStream10_1::XmlFilterDef(Box::new(
+            EncodedVariantObject10_1 {
+                class_id,
+                key,
+                bytes,
+                body,
+            },
+        )))
+    }
+}
+
+#[inline(never)]
+fn read_variant_query_filter(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<PropertyValueObjectStream10_1> {
+    let mut wire = reader
+        .clone()
+        .read_region(reader.remaining().min(max_bytes))?;
+    let mut stop = None;
+    let body = crate::objects::query_filter::read_query_filter_body_10_1(
+        &mut wire, max_bytes, table, class_id, &mut stop,
+    )?;
+    let body = body.filter(|_| stop.is_none()).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::Unsupported, "Variant 查询过滤器含未支持对象")
+    })?;
+    let bytes = Arc::from(reader.read_bytes(wire.position())?);
+    Ok(PropertyValueObjectStream10_1::QueryFilter(Box::new(
+        EncodedVariantObject10_1 {
+            class_id,
+            key,
+            bytes,
+            body,
+        },
+    )))
+}
+
+// 定义体只在对应分支分配栈空间，避免扩大共用递归分派的栈帧。
+#[inline(never)]
+fn read_variant_field_definition(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<PropertyValueObjectStream10_1> {
+    use crate::objects::field_defs::{GEOMETRY_DEF_CLASS_ID, read_geometry_def, read_raster_def};
+
+    let mut wire = reader
+        .clone()
+        .read_region(reader.remaining().min(max_bytes))?;
+    if class_id == GEOMETRY_DEF_CLASS_ID {
+        let body = read_geometry_def(&mut wire, max_bytes, table)?;
+        let bytes = Arc::from(reader.read_bytes(wire.position())?);
+        Ok(PropertyValueObjectStream10_1::GeometryDef(Box::new(
+            EncodedVariantObject10_1 {
+                class_id,
+                key,
+                bytes,
+                body,
+            },
+        )))
+    } else {
+        let body = read_raster_def(&mut wire, max_bytes, table)?;
+        let bytes = Arc::from(reader.read_bytes(wire.position())?);
+        Ok(PropertyValueObjectStream10_1::RasterDef(Box::new(
+            EncodedVariantObject10_1 {
+                class_id,
+                key,
+                bytes,
+                body,
+            },
+        )))
+    }
+}
+
+#[inline(never)]
+fn read_variant_field_object(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    depth: usize,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<PropertyValueObjectStream10_1> {
+    use crate::objects::fields::{
+        FIELD_CLASS_ID, read_field_body_10_1, read_fields_body_nested_10_1,
+    };
+
+    check_variant_object_depth(depth)?;
+    let mut wire = reader
+        .clone()
+        .read_region(reader.remaining().min(max_bytes))?;
+    if class_id == FIELD_CLASS_ID {
+        let body = read_field_body_10_1(&mut wire, max_bytes, table, depth + 1)?;
+        let bytes = Arc::from(reader.read_bytes(wire.position())?);
+        Ok(PropertyValueObjectStream10_1::Field(Box::new(
+            EncodedVariantObject10_1 {
+                class_id,
+                key,
+                bytes,
+                body,
+            },
+        )))
+    } else {
+        let body = read_fields_body_nested_10_1(&mut wire, max_bytes, table, depth + 1)?;
+        let bytes = Arc::from(reader.read_bytes(wire.position())?);
+        Ok(PropertyValueObjectStream10_1::Fields(Box::new(
+            EncodedVariantObject10_1 {
+                class_id,
+                key,
+                bytes,
+                body,
+            },
+        )))
+    }
 }
 
 fn read_argument_array_item(
@@ -1386,6 +1636,123 @@ mod tests {
         assert_eq!(reader.remaining(), 0);
         assert!(refs.contains(100));
         assert!(!refs.contains(101));
+    }
+
+    #[test]
+    fn variant_reads_fid_set_classes_and_keeps_their_distinct_id_rules() {
+        use crate::layers::feature_id_set::{FEATURE_ID_SET_CLASS_ID, FID_SET_CLASS_ID};
+
+        for (class_id, expected) in [
+            (FEATURE_ID_SET_CLASS_ID, &[-2, 7][..]),
+            (FID_SET_CLASS_ID, &[7][..]),
+        ] {
+            let mut bytes = 13_u16.to_le_bytes().to_vec();
+            bytes.extend([0; 14]);
+            object(&mut bytes, class_id, 18);
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(3_i32.to_le_bytes());
+            for id in [-2_i32, 7, 7] {
+                bytes.extend(id.to_le_bytes());
+            }
+            let end = bytes.len();
+            bytes.push(0xaa);
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let value =
+                read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).unwrap();
+            assert!(
+                matches!(value, PropertyValueObjectStream10_1::FeatureIdSet {
+                class_id: actual, body,
+            } if actual == class_id && body.key == 18 && body.count == 3 && body.ids == expected)
+            );
+            assert_eq!(reader.position(), end);
+            assert!(refs.contains(18));
+
+            let mut reader = Reader::new(&bytes[..end - 1]);
+            let mut refs = RefTable10_1::new();
+            assert!(read_padded_variant_object_stream_10_1(&mut reader, 128, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
+    fn field_variants_share_the_depth_budget_with_default_values() {
+        use crate::objects::fields::{FIELD_CLASS_ID, FIELDS_CLASS_ID};
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, FIELD_CLASS_ID, 11);
+        bytes.extend([0; 6]);
+        for (index, flag) in [true, true, false, true].into_iter().enumerate() {
+            bytes.extend([2, 0, 0, 0, 0, 0]);
+            if flag {
+                bytes.push(index as u8);
+            }
+        }
+        bytes.extend(13_u16.to_le_bytes());
+        object(&mut bytes, FIELDS_CLASS_ID, 12);
+        bytes.extend(2_u16.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend([0; 16 + 5 + 16 + 16]);
+        let end = bytes.len();
+        bytes.push(0xaa);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let parsed = read_padded_variant_object_stream_10_1(&mut reader, 1024, &mut refs).unwrap();
+        let PropertyValueObjectStream10_1::Field(field) = parsed else {
+            panic!("缺少字段对象");
+        };
+        assert_eq!(field.key, 11);
+        assert!(
+            matches!(&field.body().default, PropertyValueObjectStream10_1::Fields(fields)
+            if fields.key == 12 && fields.body().fields.is_empty())
+        );
+        assert!(refs.contains(11) && refs.contains(12));
+        assert_eq!(reader.position(), end);
+
+        for (input, depth) in [
+            (&bytes[..end - 1], 0),
+            (&bytes[..], MAX_NESTED_VARIANT_OBJECTS - 1),
+        ] {
+            let mut reader = Reader::new(input);
+            let mut refs = RefTable10_1::new();
+            assert!(
+                read_padded_variant_object_stream_nested_10_1(&mut reader, 1024, &mut refs, depth)
+                    .is_err()
+            );
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
+    fn property_set_str_array_can_be_resolved_from_a_typed_slot() {
+        use crate::objects::string_array::read_string_array_slot_10_1;
+
+        let mut bytes = 13_u16.to_le_bytes().to_vec();
+        bytes.extend([0; 14]);
+        object(&mut bytes, STR_ARRAY_CLASS_ID, 4);
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([4, 0, 0, 0, b'x', 0, 0, 0]);
+        let boundary = bytes.len();
+        object(&mut bytes, STR_ARRAY_CLASS_ID, 4);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        read_padded_variant_object_stream_10_1(&mut reader, 1024, &mut refs).unwrap();
+        assert_eq!(reader.position(), boundary);
+        let mut limited = reader.clone();
+        assert!(
+            read_string_array_slot_10_1(&mut limited, 13, &mut refs)
+                .unwrap()
+                .body
+                .is_none()
+        );
+        let array = read_string_array_slot_10_1(&mut reader, 14, &mut refs).unwrap();
+        assert_eq!(array.body, Some((1, vec!["x".to_owned()])));
+        assert_eq!(reader.position(), bytes.len());
     }
 
     #[test]
