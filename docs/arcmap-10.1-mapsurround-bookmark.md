@@ -160,8 +160,9 @@ Rust 保留原始位模式，`fixed_aspect_ratio()` 在版本 0/1 返回 `None`�
 虚表 `0x79481550`（COL `0x7948ffbc`，adjustor 0x14），GetClassID
 `0x793a2600` 写出 `{BBB1AE73-…}`。
 
-- Load `0x793a2cd0`：① int16 版本（`lVar4 < 0 || 1 < (short)v` 拒绝
-  `0x80004005`，即有符号 0..=1，**负值原生即拒绝**）→ ② `LoadObject`
+- Load `0x793a2cd0`：① int16 版本（Map.dll 10.1.0.3035 的 `0x793a2cf7 / 0x793a2cf9` 检查读取 HRESULT，
+  `0x793a2d05 / 0x793a2d0a` 以有符号 `cmpw / jg` 拒绝版本大于 1。
+  构造测试覆盖负值及旧布局消费，真实负版本工程与原生打开未验证）→ ② `LoadObject`
   （请求 IID `DAT_79481580` = `{1B077914-38C5-11D0-92D2-00805F7C28B0}`
   IEnvelope，位置包络）→ ③ `String::Read`（名称 → this+0x08）。到体尾。
 - Save `0x793a2d60`：恒写版本 short 1（`DAT_79480eac` = `01 00`）→
@@ -172,7 +173,7 @@ Rust 保留原始位模式，`fixed_aspect_ratio()` 在版本 0/1 返回 `None`�
 虚表 `0x79482be8`（COL `0x79490a88`，adjustor 0x14），GetClassID
 `0x793b5520` 写出 `{EC65B35B-…}`。
 
-- Load `0x793b5c50`：① int16 版本（有符号 0..=1）→ ② int32（→ this+0x04，
+- Load `0x793b5c50`：① int16 版本（有符号上限 1）→ ② int32（→ this+0x04，
   语义未定）→ ③ `LoadObject`（请求 IID `DAT_79482c08` =
   `{4BA33331-D55F-11D1-8882-0000F877762D}` IName，名称对象；装载后对其
   虚表 `+0x14` 直调并经 `FUN_793acdc0` 接线到 this+0x08）→ ④
@@ -219,7 +220,7 @@ Load ver=5 读全部尾段，读写一致（ver/docVersion 桥接经版本表闭
   不支持）。
 - `read_legend_prefix_10_1`：Legend 已确认前缀（ILegendFormat 槽与
   ILegendItem 条目新对象体处停止并保留剩余，停止是成功返回；版本门
-  0..=5，负值拒绝较原生更严）。
+  按有符号上限 5 读取，后缀也按有符号值选择）。
 - 事务性：trial 游标 + trial 登记表，成功（含停止）才提交；20 项单元
   测试（`tests/map_surround.rs`）覆盖版本边界（1/5/6/0x8000）、门字段、
   空/回引/新对象三分支、逐字节截断、失败游标不变、登记表事务性、计数
@@ -282,3 +283,34 @@ Rust 使用相同对象体与已登记的回引键，复核标题、两个 doubl
 两条带长度记录的原始输出 SHA-256 为
 `fd29a7fce5772897e7058e3a9e50810f8ad2aff33cae844d1d5d9e80e66649b9`。
 尚未找到真实旧 MXD 的 Legend 主体 v0/v1，也未进行 ArcMap/QGIS 人工验收。
+
+### AOIBookmark 位置包络回引
+
+Map.dll 10.1.0.3035 的 Load `0x793a2cd0` 请求 IEnvelope。
+同版 SystemCore 在 `0x7ffd0063` 按键查询登记实例上的接口。
+范围书签据此使用登记类检查回引，错引其他类时回滚整个书签。
+构造测试核对登记类、后继书签名称及回滚。原生宿主尚未人工验证。
+
+### Legend 的负版本边界
+
+Map.dll 10.1.0.3035 的 Load `0x793da250` 经 objdump 复核。
+`0x793da2ca / 0x793da2d0` 以有符号比较接受不大于 5 的版本，
+`0x793da376` 的旧 double 只在版本等于 1 时读取，
+`0x793da4ed`、`0x793da520`、`0x793da54a` 的后缀门均使用有符号条件。
+构造用例验证负值跳过这些字段、保留原始位模式及后继字节。
+真实负版本工程及 ArcMap 人工打开仍待验证。
+
+### Legend 的非正条目计数
+
+Map.dll 10.1.0.3035 的 Legend Load 在 `0x793da47c` 比较有符号
+LONG 计数与零，`0x793da489` 的 `jle` 直接转入
+`0x793da4e8` 的版本化尾段。Rust 保留声明计数，非正值不读取条目。
+构造 v5 用例覆盖最小负值、-1、零、完整尾段和截断回滚。
+实际非正计数工程尚未在 ArcMap 10.1 中核验。
+
+### Legend 的格式与条目回引
+
+Map.dll 10.1.0.3035 的 Legend Load `0x793da250` 请求
+ILegendFormat 和 ILegendItem。SystemCore 同版在 `0x7ffd0063`
+按对象键查询登记实例。构造测试覆盖两个槽使用登记类、误引 Envelope
+时整体回滚，以及有效回引后的字段和游标。真实回引工程尚未核验。

@@ -699,6 +699,37 @@ fn read_schematic_name_prefix(r: &mut Reader<'_>, max: usize) -> io::Result<(i16
     Ok((version, strings))
 }
 
+pub(crate) fn read_schematic_class_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: u32,
+) -> io::Result<(SchematicClassNameBody10_1, Option<DatasetNameMoreStop10_1>)> {
+    let mut trial = reader.clone();
+    let mut staged = table.clone();
+    let (version, strings) = read_schematic_name_prefix(&mut trial, max_bytes)?;
+    let mut stop = None;
+    let dataset = read_name_slot_with_depth_10_1(
+        &mut trial,
+        max_bytes,
+        &mut staged,
+        &mut stop,
+        0,
+        |class_id| class_id == SCHEMATIC_DATASET_NAME_CLASS_ID,
+    )?;
+    *reader = trial;
+    *table = staged;
+    Ok((
+        SchematicClassNameBody10_1 {
+            key,
+            version,
+            strings,
+            dataset,
+        },
+        stop,
+    ))
+}
+
 pub const REFERENCED_TABLE_NAME_CLASS_ID: [u8; 16] = [
     0x5e, 0x4e, 0x14, 0xab, 0x75, 0x94, 0x3e, 0x47, 0xb0, 0x78, 0x4e, 0x95, 0x44, 0x0c, 0x52, 0xfe,
 ];
@@ -709,6 +740,31 @@ pub struct ReferencedTableNameBody10_1 {
     /// MosaicDB 兼容版本表可写出 -1，后面仍有 IName 槽。
     pub version: i16,
     pub source: DatasetNameMoreSlot10_1,
+}
+
+/// MosaicDB.dll 0x7a59b300：有符号版本上限及一个普通 IName 槽。
+pub(crate) fn read_referenced_table_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max: usize,
+    table: &mut RefTable10_1,
+    key: u32,
+    stop: &mut Option<DatasetNameMoreStop10_1>,
+) -> io::Result<ReferencedTableNameBody10_1> {
+    let mut trial = reader.clone();
+    let version = trial.read_u16_le()? as i16;
+    if version > 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("ReferencedTableName 未支持架构版本 {version}"),
+        ));
+    }
+    let source = read_tabular_name_slot_10_1(&mut trial, max, table, stop)?;
+    *reader = trial;
+    Ok(ReferencedTableNameBody10_1 {
+        key,
+        version,
+        source,
+    })
 }
 
 pub const XY_EVENT_SOURCE_NAME_CLASS_ID: [u8; 16] = [
@@ -996,23 +1052,9 @@ fn read_dataset_name_object_body_10_1(
             ))
         }
         SCHEMATIC_DIAGRAM_CLASS_NAME_CLASS_ID | SCHEMATIC_ELEMENT_CLASS_NAME_CLASS_ID => {
-            let (version, strings) = read_schematic_name_prefix(reader, max_bytes)?;
-            let mut stop = None;
-            let dataset = read_name_slot_with_depth_10_1(
-                reader,
-                max_bytes,
-                table,
-                &mut stop,
-                0,
-                |class_id| class_id == SCHEMATIC_DATASET_NAME_CLASS_ID,
-            )?;
+            let (body, stop) = read_schematic_class_name_body_10_1(reader, max_bytes, table, key)?;
             Ok((
-                DatasetNameMoreBody10_1::SchematicClass(Box::new(SchematicClassNameBody10_1 {
-                    key,
-                    version,
-                    strings,
-                    dataset,
-                })),
+                DatasetNameMoreBody10_1::SchematicClass(Box::new(body)),
                 stop,
             ))
         }
@@ -1062,23 +1104,9 @@ fn read_dataset_name_object_body_10_1(
             Ok((DatasetNameMoreBody10_1::NetCdfTable(Box::new(body)), stop))
         }
         REFERENCED_TABLE_NAME_CLASS_ID => {
-            let mut trial = reader.clone();
-            let version = trial.read_u16_le()? as i16;
-            // 原生 Load 比较有符号上限，已知 Save 写 -1 或 1。
-            if !(-1..=1).contains(&version) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("ReferencedTableName 未支持架构版本 {version}"),
-                ));
-            }
             let mut stop = None;
-            let source = read_tabular_name_slot_10_1(&mut trial, max_bytes, table, &mut stop)?;
-            *reader = trial;
-            let body = ReferencedTableNameBody10_1 {
-                key,
-                version,
-                source,
-            };
+            let body =
+                read_referenced_table_name_body_10_1(reader, max_bytes, table, key, &mut stop)?;
             let stop = stop.map(|inner| DatasetNameMoreStop10_1::Nested {
                 class_id,
                 key,
@@ -1963,6 +1991,57 @@ mod tests {
         v.extend(str_bytes("几何网络"));
         v.extend_from_slice(tail);
         v
+    }
+
+    #[test]
+    fn shared_tabular_slot_dispatches_every_confirmed_name_class() {
+        let classes = [
+            FEATURE_CLASS_NAME_CLASS_ID,
+            FGDB_FEATURE_CLASS_NAME_CLASS_ID,
+            COVERAGE_FEATURE_CLASS_NAME_CLASS_ID,
+            TABLE_NAME_CLASS_ID,
+            OBJECT_CLASS_NAME_CLASS_ID,
+            FGDB_TABLE_NAME_CLASS_ID,
+            RASTER_BAND_NAME_CLASS_ID,
+            RASTER_CATALOG_NAME_CLASS_ID,
+            RELATIONSHIP_CLASS_NAME_CLASS_ID,
+            SCHEMATIC_DIAGRAM_CLASS_NAME_CLASS_ID,
+            SCHEMATIC_ELEMENT_CLASS_NAME_CLASS_ID,
+            NETCDF_TABLE_NAME_CLASS_ID,
+            REFERENCED_TABLE_NAME_CLASS_ID,
+            NETCDF_FEATURE_CLASS_NAME_CLASS_ID,
+            XY_EVENT_SOURCE_NAME_CLASS_ID,
+            ROUTE_EVENT_SOURCE_NAME_CLASS_ID,
+            AMS_DATASET_NAME_CLASS_ID,
+            QUERY_TABLE_NAME_CLASS_ID,
+            TABLE_QUERY_NAME_CLASS_ID,
+            FEATURE_QUERY_NAME_CLASS_ID,
+            REL_QUERY_TABLE_NAME_CLASS_ID,
+            DB_TABLE_NAME_CLASS_ID,
+        ];
+
+        for class_id in classes {
+            let bytes = entry(&class_id, 1);
+            let mut stop = None;
+            let result = read_tabular_name_slot_10_1(
+                &mut Reader::new(&bytes),
+                4096,
+                &mut RefTable10_1::new(),
+                &mut stop,
+            );
+            if let Ok(slot) = result {
+                assert!(
+                    !matches!(slot, DatasetNameMoreSlot10_1::Unsupported { .. }),
+                    "共享表名槽把已确认类 {} 判为未支持",
+                    crate::storage::class_id_hex(&class_id),
+                );
+            }
+            assert!(
+                !matches!(stop, Some(DatasetNameMoreStop10_1::SlotUnsupported { .. })),
+                "共享表名槽在类 {} 的对象头处停止",
+                crate::storage::class_id_hex(&class_id),
+            );
+        }
     }
 
     fn fcn_body(nested: &[u8]) -> Vec<u8> {

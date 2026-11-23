@@ -121,21 +121,24 @@ fn aoi_bookmark_reads_back_reference_envelope() {
 }
 
 #[test]
-fn aoi_bookmark_accepts_version_zero_null_envelope_and_empty_name() {
-    let mut bytes = 0_u16.to_le_bytes().to_vec();
-    push_null_marker(&mut bytes);
-    bytes.extend(string_bytes(""));
-    let mut reader = Reader::new(&bytes);
-    let bookmark =
-        read_aoi_bookmark_10_1(&mut reader, usize::MAX, &mut RefTable10_1::new()).unwrap();
-    assert_eq!(bookmark.version, 0);
-    assert_eq!(bookmark.envelope, BookmarkEnvelopeEntry10_1::Null);
-    assert_eq!(bookmark.name, "");
+fn aoi_bookmark_accepts_signed_old_versions_null_envelope_and_empty_name() {
+    for version in [i16::MIN, -1, 0] {
+        let mut bytes = version.to_le_bytes().to_vec();
+        push_null_marker(&mut bytes);
+        bytes.extend(string_bytes(""));
+        let mut reader = Reader::new(&bytes);
+        let bookmark =
+            read_aoi_bookmark_10_1(&mut reader, usize::MAX, &mut RefTable10_1::new()).unwrap();
+        assert_eq!(bookmark.version, version as u16);
+        assert_eq!(reader.remaining(), 0);
+        assert_eq!(bookmark.envelope, BookmarkEnvelopeEntry10_1::Null);
+        assert_eq!(bookmark.name, "");
+    }
 }
 
 #[test]
 fn aoi_bookmark_rejects_out_of_range_versions() {
-    for version in [2_u16, 0x8000, 0xFFFF] {
+    for version in [2_u16, i16::MAX as u16] {
         let bytes = version.to_le_bytes().to_vec();
         let mut reader = Reader::new(&bytes);
         let position = reader.position();
@@ -237,7 +240,7 @@ fn feature_bookmark_rejects_new_name_object_and_versions() {
     assert_eq!(error.kind(), ErrorKind::Unsupported);
     assert_eq!(reader.position(), 0);
 
-    for version in [2_u16, 0x8000] {
+    for version in [2_u16] {
         let error = read_feature_bookmark_10_1(
             &mut Reader::new(&version.to_le_bytes()),
             usize::MAX,
@@ -427,6 +430,30 @@ fn legend_version_one_reads_legacy_doubles_without_gates() {
 }
 
 #[test]
+fn legend_negative_versions_skip_versioned_fields() {
+    for version in [i16::MIN, -1, 0] {
+        let mut bytes = version.to_le_bytes().to_vec();
+        bytes.extend(common_prefix_bytes(0, "旧图例", None));
+        push_null_marker(&mut bytes);
+        bytes.extend(string_bytes("t"));
+        bytes.extend([0; 8 + 4]); // 四个 short 和零条目计数。
+        bytes.push(0x42);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let legend = read_legend_prefix_10_1(&mut reader, 1024, &mut refs).unwrap();
+        assert_eq!(legend.version, version as u16);
+        assert_eq!(legend.stop, LegendStop10_1::Completed);
+        assert!(legend.legacy_doubles.is_none());
+        assert!(legend.tail_short_1.is_none());
+        assert!(legend.tail_short_2.is_none());
+        assert!(legend.tail_group.is_none());
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0x42]);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
 fn legend_stops_at_new_format_object_and_commits_key() {
     // C 轮接线后 LegendFormat 类已整体消费（见下一测试）；本测试改用无闭
     // 合读取器的实现类，验证既有停止语义不变。
@@ -546,9 +573,9 @@ fn legend_stops_at_new_item_object() {
 }
 
 #[test]
-fn legend_rejects_version_overflow_negative_count_and_limit() {
-    // 版本 6：原生 >5 拒绝（有符号），负值位模式一并拒绝。
-    for version in [6_u16, 0x8000] {
+fn legend_rejects_version_overflow_and_count_over_limit() {
+    // 版本 6：原生按有符号值拒绝大于 5 的版本。
+    for version in [6_u16, i16::MAX as u16] {
         let bytes = version.to_le_bytes().to_vec();
         let error = read_legend_prefix_10_1(
             &mut Reader::new(&bytes),
@@ -558,21 +585,6 @@ fn legend_rejects_version_overflow_negative_count_and_limit() {
         .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData, "版本 {version:#x}");
     }
-
-    // 负计数拒绝（原生负数跳过循环，此处拒绝避免静默错位）。
-    let mut bytes = 5_u16.to_le_bytes().to_vec();
-    bytes.extend(common_prefix_bytes(3, "图例", None));
-    push_null_marker(&mut bytes);
-    bytes.extend(string_bytes("t"));
-    bytes.extend([0_u8; 8]);
-    bytes.extend((-1_i32).to_le_bytes());
-    let mut reader = Reader::new(&bytes);
-    let position = reader.position();
-    let mut table = RefTable10_1::new();
-    let error = read_legend_prefix_10_1(&mut reader, usize::MAX, &mut table).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::InvalidData);
-    assert_eq!(reader.position(), position, "失败不得推进游标");
-    assert_eq!(table.len(), 0, "失败不得修改登记表");
 
     // 计数 × 最小条目字节数超过限额：读取条目之前拒绝。
     let mut bytes = 5_u16.to_le_bytes().to_vec();
@@ -785,4 +797,132 @@ fn legend_horizontal_legend_item_internal_stop_propagates() {
     assert!(legend.tail_short_1.is_none(), "停止后不读版本门尾段");
     assert!(table.contains(21), "条目键登记（对象头已消费）");
     assert!(!table.contains(30), "嵌套未知键不保留");
+}
+
+#[test]
+fn aoi_bookmark_envelope_reference_checks_registration() {
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    for (registered, header) in [
+        (ENVELOPE_CLASS_ID, [0x42; 16]),
+        ([0x42; 16], ENVELOPE_CLASS_ID),
+    ] {
+        let mut definition = Vec::new();
+        push_entry_header(&mut definition, &registered, 5);
+        let mut refs = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&definition), &mut refs).unwrap();
+        let saved = refs.clone();
+
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        push_entry_header(&mut bytes, &header, 5);
+        bytes.extend(string_bytes("回引"));
+        let mut reader = Reader::new(&bytes);
+        let result = read_aoi_bookmark_10_1(&mut reader, 1024, &mut refs);
+        if registered == ENVELOPE_CLASS_ID {
+            let bookmark = result.unwrap();
+            assert_eq!(
+                bookmark.envelope,
+                BookmarkEnvelopeEntry10_1::BackReference {
+                    class_id: ENVELOPE_CLASS_ID,
+                    key: 5,
+                }
+            );
+            assert_eq!(bookmark.name, "回引");
+            assert_eq!(reader.remaining(), 0);
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            assert_eq!(reader.position(), 0);
+        }
+        assert_eq!(refs, saved);
+    }
+}
+
+#[test]
+fn legend_nonpositive_item_count_preserves_the_version_five_tail() {
+    for count in [i32::MIN, -1, 0] {
+        let mut bytes = 5_u16.to_le_bytes().to_vec();
+        bytes.extend(common_prefix_bytes(3, "图例", None));
+        push_null_marker(&mut bytes);
+        bytes.extend(string_bytes("t"));
+        bytes.extend([0; 8]);
+        bytes.extend(count.to_le_bytes());
+        for value in [11_u16, 12, 13, 14, 15] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(4.5_f64.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0x42);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let legend = read_legend_prefix_10_1(&mut reader, 1024, &mut refs).unwrap();
+        assert_eq!(legend.item_count, count);
+        assert!(legend.items.is_empty());
+        assert_eq!(legend.tail_short_1, Some(11));
+        assert_eq!(legend.tail_short_2, Some(12));
+        let tail = legend.tail_group.unwrap();
+        assert_eq!(tail.shorts, [13, 14, 15]);
+        assert_eq!(tail.value, 4.5);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0x42]);
+
+        let mut truncated = Reader::new(&bytes[..end - 1]);
+        let saved = refs.clone();
+        assert!(read_legend_prefix_10_1(&mut truncated, 1024, &mut refs).is_err());
+        assert_eq!(truncated.position(), 0);
+        assert_eq!(refs, saved);
+    }
+}
+
+#[test]
+fn legend_typed_references_use_registered_classes() {
+    use mxd2qgz::layers::legend_item::HORIZONTAL_LEGEND_ITEM_CLASS_ID;
+    use mxd2qgz::maps::map_surround::LegendItemSlot10_1;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    let mut bytes = 0_u16.to_le_bytes().to_vec();
+    bytes.extend(common_prefix_bytes(0, "", None));
+    push_entry_header(&mut bytes, &[0x42; 16], 10);
+    bytes.extend(string_bytes("图例"));
+    bytes.extend([0; 8]);
+    bytes.extend(1_i32.to_le_bytes());
+    push_entry_header(&mut bytes, &[0x42; 16], 11);
+    bytes.push(0x42);
+    for (format, item) in [
+        (LEGEND_FORMAT_CLASS_ID, HORIZONTAL_LEGEND_ITEM_CLASS_ID),
+        (ENVELOPE_CLASS_ID, HORIZONTAL_LEGEND_ITEM_CLASS_ID),
+        (LEGEND_FORMAT_CLASS_ID, ENVELOPE_CLASS_ID),
+    ] {
+        let mut refs = RefTable10_1::new();
+        for (class, key) in [(format, 10), (item, 11)] {
+            let mut header = Vec::new();
+            push_entry_header(&mut header, &class, key);
+            read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+        }
+        let saved = refs.clone();
+        let mut reader = Reader::new(&bytes);
+        let result = read_legend_prefix_10_1(&mut reader, 1024, &mut refs);
+        if format == ENVELOPE_CLASS_ID || item == ENVELOPE_CLASS_ID {
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+            assert_eq!(reader.position(), 0);
+        } else {
+            let legend = result.unwrap();
+            assert_eq!(legend.title, "图例");
+            assert!(matches!(
+                legend.legend_format,
+                LegendFormatEntry10_1::BackReference {
+                    class_id: LEGEND_FORMAT_CLASS_ID,
+                    key: 10,
+                }
+            ));
+            assert!(matches!(
+                legend.items[0].entry,
+                LegendItemSlot10_1::BackReference {
+                    class_id: HORIZONTAL_LEGEND_ITEM_CLASS_ID,
+                    key: 11,
+                }
+            ));
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0x42]);
+        }
+        assert_eq!(refs, saved);
+    }
 }

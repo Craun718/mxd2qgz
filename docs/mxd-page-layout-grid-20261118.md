@@ -110,3 +110,78 @@ RouteEventSourceName 和 AMSDatasetName 的名称体读取器。各名称的版�
 10.1/10.8 介质工程及仓库参考工程，135 份工程的 `/Maps` 与 `/PageLayout`
 均完整消费，其中无 CustomOverlayGrid CLSID 字节命中。扩展名称的原生
 工程保存、打开和显示仍待人工验证。
+
+### 叠加格网的关系查询名称
+
+在 MapElements.dll 10.1.0.3035 的 CustomOverlayGrid Load
+`0x7954ea70` 所请求的 IName 槽，对现有共享分派补充构造验证。
+构造 RelQueryTableName v3 及嵌套 RelationshipClassName，按同版
+GdbCore.dll 的 Load `0x70a5a530 / 0x70a3b330` 编码。
+测试经 MapFrame 入口确认两个对象键及后继格网字符串的位置。
+此测试验证持久化分派，SDK 和介质中仍待取得该格网的真实宿主，
+实际 Open 返回的接口及原生显示尚未验证。
+
+### 定位框的地图框回引
+
+MapElements.dll 10.1.0.3035 的 LocatorRectangle Load
+`0x7956ab40` 请求 IMapFrame。SystemCore `0x7ffd0063` 按键
+查询登记实例。MapFrame 读取器登记键及类，定位框据此恢复登记类。MilitaryPortrait 的
+`/PageLayout:0x2232` 引用键 158。修改构造副本的头部类标识仍能读到
+相同布局边界，改为 Graticule 键 159 则保留整个失败布局元素。
+新地图框递归分支见下节。ArcMap 人工验证仍待补充。
+
+### 定位框首次定义地图框
+
+MapElements.dll 10.1.0.3035 的 LocatorRectangle Load 在
+`0x7956ab9c / 0x7956aba8` 把 IMapFrame IID `0x7959c180`
+交给普通 LoadObject，成功后从 `0x7956abb9` 读取边框槽。
+首次出现的 MapFrame 复用布局地图框读取器、同一对象表和流偏移，
+嵌套新对象受现有图形深度预算约束。构造测试覆盖内联地图框、
+根 Map 回引、定位框后继字段、截断及超深回滚。
+MilitaryPortrait 仍提供回引分支实档。首次定义分支暂无实档及 ArcMap 人工验证。
+
+LocatorRectangle 的版本门也按有符号 short 比较。MapElements.dll
+10.1.0.3035 的 `0x7956ab75 / 0x7956ab7a` 拒绝大于 3 的值，
+`0x7956ac36 / 0x7956ac3a` 及 `0x7956ac65 / 0x7956ac6c`
+分别控制阴影槽与尾 short。构造测试覆盖负版本的内联地图框、
+后继字段边界及大于 3 时的回滚。真实负版本定位框仍待取证。
+
+### 网格标签与边框回引
+
+MapElements.dll 10.1.0.3035 的 MapGrid Load `0x79576ec0` 由
+`0x79576f83` 和 `0x795770a9` 读取 IGridLabel 与 IMapGridBorder。
+两槽按 SystemCore `0x7ffd0063` 的对象键查询使用登记类。
+构造地图框验证标签与边框回引保留已登记的类，误引填充符号时
+停止并回滚布局元素。ArcMap 人工验证尚未进行。
+
+### MapGrid 和 SimpleMapGridBorder 的版本上限
+
+MapElements.dll 10.1.0.3035 的 `0x79576efa / 0x79576eff`
+及 `0x7958ee45 / 0x7958ee4a` 均用有符号比较拒绝版本大于 1。
+构造 Graticule 覆盖两个负版本值的原始位模式和后续字段边界，
+并沿用逐前缀截断回滚检查。真实负版本工程尚未验证。
+
+### Graticule 与 DMSGridLabel 的旧版本字段
+
+MapElements.dll 10.1.0.3035 的 Graticule Load
+`0x79559171 / 0x79559176` 与 DMSGridLabel Load
+`0x7955143a / 0x7955143f` 都使用有符号版本上限。两套后缀
+比较分别位于 `0x7955924a..0x79559349` 与
+`0x79551534..0x79551575`，负值跳过版本化后缀。
+构造测试校验原始版本、后继字段边界和截断回滚。真实负版本尚未验证。
+
+### 经纬网标签的格式回引
+
+MapElements.dll 10.1.0.3035 的 DMSGridLabel Load `0x79551400`
+在 `0x79551501 / 0x7955150f` 请求 ILatLonFormat。
+按 SystemCore `0x7ffd0063` 的对象键查询规则，读取器保留登记的
+LatLonFormat 类。构造地图框验证格式回引头类标识不一致时继续读取，
+以及误引地图框自身时整体回滚。ArcMap 人工验证尚未进行。
+
+### 数值网格标签的格式回引
+
+MapElements.dll 10.1.0.3035 的三类数值标签加载路径请求
+`0x7959a334` 的 INumberFormat。按 SystemCore 同版 `0x7ffd0063`
+的规则，标签和 FieldInfo 共享已支持格式的登记类检查。
+构造测试覆盖三类标签的有效 CurrencyFormat 回引、误引标签自身及
+失败时的游标与对象键回滚。真实回引宿主和 ArcMap 人工验证尚待补充。

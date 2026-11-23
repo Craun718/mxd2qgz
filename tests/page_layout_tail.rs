@@ -544,6 +544,30 @@ fn ordinary_layout_elements_keep_cross_stream_references_and_body_boundaries() {
         ]
     );
 
+    // 回引头仍写 MapFrame 的 CLSID，但键实际指向 /Maps 的 Map。
+    let mut wrong_target = page.clone();
+    wrong_target[backref_offset + 16..backref_offset + 20].copy_from_slice(&map_key.to_le_bytes());
+    let report = parse_mxd_streams_10_1(&maps, Some(&wrong_target)).unwrap();
+    let layout = report.page_layout.unwrap();
+    assert_eq!(layout.consumed_elements, 3);
+    assert_eq!(layout.consumed_end_offset(), wrong_target.len());
+    assert!(layout.stop.is_none());
+    assert_eq!(
+        layout.unresolved_element_references,
+        [(
+            1,
+            backref_offset,
+            ObjectEntry10_1::BackReference {
+                class_id: MAP_FRAME_CLASS_ID,
+                key: map_key,
+            }
+        )]
+    );
+    assert_eq!(
+        layout.indirect_elements,
+        [(2, null_offset, ObjectEntry10_1::Null)]
+    );
+
     // 第一个已完成的体仍然可用，未知体及其后的字节一并保留。
     page[backref_offset..backref_offset + 16].fill(0xa5);
     page[backref_offset + 16..backref_offset + 20].copy_from_slice(&(frame_key + 1).to_le_bytes());
@@ -616,4 +640,273 @@ fn reads_short_devmode_only_with_matching_version_and_complete_emf() {
     }
     page.push(0);
     assert!(parse(&page, Some(&version)).print_settings.is_none());
+}
+
+#[test]
+#[ignore = "需要本地提取的 ArcGIS 10.1 Java SDK 工程"]
+fn reads_yellowstone_print_settings_from_sdk_documents() {
+    use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1_with_version;
+    use mxd2qgz::maps::print_settings::{EMF_PRINTER_CLASS_ID, PrinterBody10_1};
+    use mxd2qgz::version::mxd_version::identify_version;
+
+    for (file_name, paper_version, layout_end) in [
+        ("Yellowstone.mxd", 2, 0x960),
+        ("YellowstoneGDB.mxd", 3, 0x1296),
+    ] {
+        let path = format!(
+            "temp/terra-round8-old/sdk-java/{file_name}.4896861F_D89C_46BA_ABEC_17591162B2B1"
+        );
+        let mut document = cfb::open(path).unwrap();
+        let mut read = |name: &str| {
+            let mut bytes = Vec::new();
+            document
+                .open_stream(name)
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .unwrap();
+            bytes
+        };
+        let version = identify_version(&read("/Version")).unwrap();
+        let maps = read("/Maps");
+        let page = read("/PageLayout");
+        let parsed =
+            parse_mxd_streams_10_1_with_version(&maps, Some(&page), Some(&version)).unwrap();
+        assert!(
+            parsed
+                .map
+                .unknown_fields
+                .iter()
+                .all(|field| field.stream != "/PageLayout")
+        );
+        let layout = parsed.page_layout.unwrap();
+        assert_eq!(page.len(), layout_end);
+        assert_eq!(layout.consumed_end_offset(), layout_end);
+        let settings = layout.print_settings.unwrap();
+        assert_eq!(settings.paper.version, paper_version);
+        assert_eq!(settings.end_offset, layout_end);
+        if paper_version == 2 {
+            assert_eq!(settings.paper.declared_dev_mode_size, 1172);
+            assert_eq!(settings.paper.dev_mode, page[0x4be..0x94a]);
+            assert_eq!(
+                settings.printer,
+                ObjectEntry10_1::NewObject {
+                    class_id: EMF_PRINTER_CLASS_ID,
+                    key: 164,
+                }
+            );
+            assert_eq!(
+                settings.printer_body,
+                Some(PrinterBody10_1::Emf { version: 1 })
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "需要本地提取的 ArcGIS 10.1 SDK 工程"]
+fn reads_cross_stream_map_references_with_unmapped_version_headers() {
+    use mxd2qgz::maps::map_object::MAP_CLASS_ID;
+    use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1_with_version;
+    use mxd2qgz::version::mxd_version::identify_version;
+
+    for (path, text, short, layout_version, frame_version, frame_key, map_key) in [
+        (
+            "sdk-dotnet/GISForXMLSample.mxd.89833ED7_0681_4032_BE76_9AB6C721CEB2",
+            "9.4",
+            18,
+            14,
+            4,
+            236,
+            29,
+        ),
+        (
+            "sdk-java/World.mxd.4896861F_D89C_46BA_ABEC_17591162B2B1",
+            "9.3",
+            15,
+            9,
+            2,
+            332,
+            31,
+        ),
+    ] {
+        let mut document = cfb::open(format!("temp/terra-round8-old/{path}")).unwrap();
+        let mut read = |name: &str| {
+            let mut bytes = Vec::new();
+            document
+                .open_stream(name)
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .unwrap();
+            bytes
+        };
+        let version = identify_version(&read("/Version")).unwrap();
+        assert_eq!(
+            (version.text.as_str(), version.compatibility_short),
+            (text, short)
+        );
+        assert_eq!(version.candidate_save_index, None);
+        let maps = read("/Maps");
+        let page = read("/PageLayout");
+        let parsed =
+            parse_mxd_streams_10_1_with_version(&maps, Some(&page), Some(&version)).unwrap();
+        assert_eq!(parsed.confirmed_tail.unwrap().0 + 4, maps.len());
+        let mut root = Reader::new(&maps);
+        let mut refs = RefTable10_1::new();
+        assert_eq!(root.read_u32_le().unwrap(), 1);
+        assert_eq!(
+            mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut root, &mut refs).unwrap(),
+            ObjectEntry10_1::NewObject {
+                class_id: MAP_CLASS_ID,
+                key: map_key
+            }
+        );
+        let layout = parsed.page_layout.unwrap();
+        assert_eq!(layout.prefix.version, layout_version);
+        assert_eq!(layout.consumed_end_offset(), page.len());
+        let [frame] = layout.map_frames.as_slice() else {
+            panic!("预期一个 MapFrame");
+        };
+        assert_eq!(frame.prefix.version, frame_version);
+        assert_eq!(frame.prefix.frame_key, frame_key);
+        assert_eq!(frame.prefix.map_offset, 0x3c);
+        assert_eq!(
+            frame.prefix.map,
+            ObjectEntry10_1::BackReference {
+                class_id: MAP_CLASS_ID,
+                key: map_key,
+            }
+        );
+    }
+}
+
+#[test]
+fn old_layout_nonpositive_element_count_reaches_the_tail() {
+    use mxd2qgz::maps::page_layout_prefix::PAGE_LAYOUT_CLASS_ID;
+
+    for count in [i32::MIN, -1, 0] {
+        let mut page = PAGE_LAYOUT_CLASS_ID.to_vec();
+        page.extend(1_u32.to_le_bytes());
+        page.extend(6_u16.to_le_bytes());
+        page.extend(0_u32.to_le_bytes());
+        page.extend(count.to_le_bytes());
+        page.extend(layout_tail(6, 0));
+        page.extend(0_u16.to_le_bytes());
+        let report = parse_mxd_streams_10_1(&[0; 8], Some(&page)).unwrap();
+        let layout = report.page_layout.unwrap();
+        assert_eq!(layout.prefix.element_count_raw, count);
+        assert_eq!(layout.prefix.element_count, 0);
+        assert_eq!(layout.consumed_elements, 0);
+        assert_eq!(layout.print_settings_flag, Some(0));
+        assert_eq!(layout.consumed_end_offset(), page.len());
+    }
+}
+
+#[test]
+fn extra_safe_layout_preserves_wrong_map_reference_and_reads_the_next_element() {
+    use mxd2qgz::maps::page_layout_prefix::{MAP_FRAME_CLASS_ID, PAGE_LAYOUT_CLASS_ID};
+
+    let mut document = cfb::open("samples/测试底图.mxd").unwrap();
+    let mut maps = Vec::new();
+    document
+        .open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut maps)
+        .unwrap();
+    let version = 9_u16;
+    let mut page = PAGE_LAYOUT_CLASS_ID.to_vec();
+    page.extend(9_999_u32.to_le_bytes());
+    page.extend(version.to_le_bytes());
+    page.extend(0_u32.to_le_bytes());
+    page.extend(2_u32.to_le_bytes());
+    let wrong_offset = page.len();
+    page.extend(20_u64.to_le_bytes());
+    page.extend(MAP_FRAME_CLASS_ID);
+    page.extend(29_u32.to_le_bytes());
+    let next_offset = page.len();
+    page.extend(16_u64.to_le_bytes());
+    page.extend([0; 16]);
+    page.extend(layout_tail(version, 2));
+    page.extend(0_u16.to_le_bytes());
+
+    let report = parse_mxd_streams_10_1(&maps, Some(&page)).unwrap();
+    let layout = report.page_layout.unwrap();
+    let raw = &page[wrong_offset..next_offset];
+    assert_eq!(
+        layout.placeholder_elements,
+        [
+            (0, wrong_offset, raw.to_vec()),
+            (1, next_offset, page[next_offset..next_offset + 24].to_vec())
+        ]
+    );
+    assert!(layout.indirect_elements.is_empty());
+    assert_eq!(layout.consumed_end_offset(), page.len());
+    assert!(
+        report
+            .map
+            .unknown_fields
+            .iter()
+            .any(|field| field.stream == "/PageLayout"
+                && field.offset == wrong_offset as u64
+                && field.bytes == raw)
+    );
+
+    for end in wrong_offset..next_offset {
+        let report = parse_mxd_streams_10_1(&maps, Some(&page[..end])).unwrap();
+        let layout = report.page_layout.unwrap();
+        assert!(layout.placeholder_elements.is_empty());
+        assert_eq!(layout.consumed_end_offset(), wrong_offset);
+    }
+}
+
+#[test]
+fn extra_safe_empty_wrapper_and_null_header_are_placeholders() {
+    use mxd2qgz::maps::page_layout_prefix::PAGE_LAYOUT_CLASS_ID;
+
+    for version in 7_u16..=15 {
+        let mut page = PAGE_LAYOUT_CLASS_ID.to_vec();
+        page.extend(1_u32.to_le_bytes());
+        page.extend(version.to_le_bytes());
+        page.extend(0_u32.to_le_bytes());
+        page.extend(2_u32.to_le_bytes());
+        let empty_offset = page.len();
+        page.extend(0_u64.to_le_bytes());
+        let next_offset = page.len();
+        // 原生占位器复制完整声明范围，空对象头后也可带未解释字节。
+        let suffix = if version % 2 == 0 {
+            &[0xca, 0xfe][..]
+        } else {
+            &[]
+        };
+        page.extend((16 + suffix.len() as u64).to_le_bytes());
+        page.extend([0; 16]);
+        page.extend(suffix);
+        let tail_offset = page.len();
+        page.extend(layout_tail(version, 2));
+        page.extend(0_u16.to_le_bytes());
+
+        let report = parse_mxd_streams_10_1(&[0; 8], Some(&page)).unwrap();
+        let layout = report.page_layout.unwrap();
+        assert_eq!(
+            layout.placeholder_elements,
+            [
+                (0, empty_offset, vec![0; 8]),
+                (1, next_offset, page[next_offset..tail_offset].to_vec())
+            ]
+        );
+        assert!(layout.indirect_elements.is_empty());
+        assert_eq!(layout.consumed_end_offset(), page.len());
+
+        for end in next_offset..tail_offset {
+            let report = parse_mxd_streams_10_1(&[0; 8], Some(&page[..end])).unwrap();
+            let layout = report.page_layout.unwrap();
+            assert_eq!(layout.placeholder_elements.len(), 1);
+            assert_eq!(layout.consumed_end_offset(), next_offset);
+        }
+        for end in empty_offset..next_offset {
+            let report = parse_mxd_streams_10_1(&[0; 8], Some(&page[..end])).unwrap();
+            let layout = report.page_layout.unwrap();
+            assert!(layout.placeholder_elements.is_empty());
+            assert_eq!(layout.consumed_end_offset(), empty_offset);
+        }
+    }
 }

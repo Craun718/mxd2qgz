@@ -7,7 +7,7 @@ use super::scene_layer_properties::{
 use super::hatch_layer_extension::{
     HATCH_LAYER_EXTENSION_CLASS_ID, HatchLayerExtension10_1, read_bounded_hatch_layer_extension,
 };
-use super::image_server_rules::{RuleSlot10_1, slot, unsupported_class};
+use super::image_server_rules::{RuleSlot10_1, check_rule_reference, slot, unsupported_class};
 use super::route_layer_extension::{
     ROUTE_LAYER_EXTENSION_CLASS_ID, RouteLayerExtension10_1, read_bounded_route_layer_extension,
 };
@@ -181,7 +181,7 @@ pub(super) fn read_dynamic_tiled_layer_properties(
         ));
     }
     let first = read_string_10_1(r, max)?;
-    let properties = slot(r, refs, |r, refs, class, _| {
+    let mut properties = slot(r, refs, |r, refs, class, _| {
         if class != PROPERTY_SET_CLASS_ID {
             return Err(unsupported_class(
                 "DynamicTiledLayerProperties IPropertySet",
@@ -190,6 +190,12 @@ pub(super) fn read_dynamic_tiled_layer_properties(
         }
         read_property_set_object_stream_10_1(r, max, refs)
     })?;
+    check_rule_reference(
+        &mut properties.entry,
+        refs,
+        "DynamicTiledLayerProperties IPropertySet",
+        |class| class == PROPERTY_SET_CLASS_ID,
+    )?;
     Ok(DynamicTiledLayerProperties10_1 {
         version,
         strings: [first, read_string_10_1(r, max)?, read_string_10_1(r, max)?],
@@ -218,7 +224,7 @@ pub(super) fn read_server_layer_extension(
             format!("ServerLayerExtension 未支持版本 {version}"),
         ));
     }
-    let properties = slot(r, refs, |r, refs, class, _| {
+    let mut properties = slot(r, refs, |r, refs, class, _| {
         if class != PROPERTY_SET_CLASS_ID {
             return Err(unsupported_class(
                 "ServerLayerExtension IPropertySet",
@@ -227,6 +233,12 @@ pub(super) fn read_server_layer_extension(
         }
         read_property_set_object_stream_10_1(r, max, refs)
     })?;
+    check_rule_reference(
+        &mut properties.entry,
+        refs,
+        "ServerLayerExtension IPropertySet",
+        |class| class == PROPERTY_SET_CLASS_ID,
+    )?;
     Ok(ServerLayerExtension10_1 {
         version,
         properties,
@@ -566,6 +578,50 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert_eq!(budget, 23);
+    }
+
+    #[test]
+    fn confirmed_extension_classes_share_the_legacy_and_extra_safe_dispatch() {
+        let classes = [
+            super::super::scene_layer_properties::BASIC_3D_PROPERTIES_CLASS_ID,
+            super::super::scene_layer_properties::TIN_3D_PROPERTIES_CLASS_ID,
+            super::super::scene_layer_properties::RASTER_3D_PROPERTIES_CLASS_ID,
+            super::super::scene_layer_properties::FEATURE_3D_PROPERTIES_CLASS_ID,
+            DYNAMIC_TILED_LAYER_PROPERTIES_CLASS_ID,
+            GLOBE_LAYER_PROPERTIES_CLASS_ID,
+            TIME_LAYER_TRACK_EXTENSION_CLASS_ID,
+            FEATURE_SERVICE_LAYER_EDIT_EXTENSION_CLASS_ID,
+            E2_LAYER_EXTENSION_VALUES_CLASS_ID,
+            TRACKING_FILTER_LAYER_EXTENSION_CLASS_ID,
+            HATCH_LAYER_EXTENSION_CLASS_ID,
+            ROUTE_LAYER_EXTENSION_CLASS_ID,
+            REPRESENTATION_LAYER_EXTENSION_CLASS_ID,
+            SERVER_LAYER_EXTENSION_CLASS_ID,
+            PROPERTY_SET_CLASS_ID,
+            EDIT_TEMPLATE_MANAGER_CLASS_ID,
+        ];
+
+        for class_id in classes {
+            let mut bytes = 1_u64.to_le_bytes().to_vec();
+            bytes.extend(class_id);
+            bytes.push(0);
+            let mut refs = RefTable10_1::new();
+            let mut budget = 4096;
+            let result = read_layer_extension_entry_10_1(
+                &mut Reader::new(&bytes),
+                4096,
+                &mut refs,
+                &mut budget,
+                false,
+            );
+            if let Err(error) = result {
+                assert!(
+                    !error.to_string().contains("图层扩展 未支持的新对象类"),
+                    "扩展类 {} 未进入专属体读取器：{error}",
+                    crate::storage::class_id_hex(&class_id),
+                );
+            }
+        }
     }
 
     #[test]

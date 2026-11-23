@@ -19,7 +19,7 @@ fn push_element(layout: &mut Vec<u8>, element: &[u8]) {
     layout.extend(element);
 }
 
-fn surround_frame(version: u16) -> Vec<u8> {
+fn surround_frame(version: i16) -> Vec<u8> {
     let mut body = MAP_SURROUND_FRAME_CLASS_ID.to_vec();
     body.extend(7_u32.to_le_bytes());
     body.extend(version.to_le_bytes());
@@ -40,7 +40,7 @@ fn surround_frame(version: u16) -> Vec<u8> {
 
 #[test]
 fn surround_frame_uses_version_gates_and_indirect_entries_occupy_whole_slots() {
-    for version in 0..=3 {
+    for version in [i16::MIN, -1, 0, 1, 2, 3] {
         let mut page = layout_root(3);
         push_element(&mut page, &surround_frame(version));
         let backref_offset = page.len();
@@ -57,7 +57,7 @@ fn surround_frame_uses_version_gates_and_indirect_entries_occupy_whole_slots() {
         assert_eq!(layout.end_offset, page.len());
         assert_eq!(layout.surround_frames.len(), 1);
         let frame = &layout.surround_frames[0];
-        assert_eq!(frame.version, version);
+        assert_eq!(frame.version, version as u16);
         assert!(matches!(frame.bounds, SurroundFrameBounds10_1::Geometry(_)) == (version < 2));
         assert_eq!(
             frame.version_three_double_bits,
@@ -65,38 +65,58 @@ fn surround_frame_uses_version_gates_and_indirect_entries_occupy_whole_slots() {
         );
         assert_eq!(
             layout.indirect_elements,
-            [
-                (
-                    1,
-                    backref_offset,
-                    ObjectEntry10_1::BackReference {
-                        class_id: MAP_SURROUND_FRAME_CLASS_ID,
-                        key: 7
-                    }
-                ),
-                (2, null_offset, ObjectEntry10_1::Null)
-            ]
+            [(
+                1,
+                backref_offset,
+                ObjectEntry10_1::BackReference {
+                    class_id: MAP_SURROUND_FRAME_CLASS_ID,
+                    key: 7
+                }
+            ),]
+        );
+        assert_eq!(
+            layout.placeholder_elements,
+            [(2, null_offset, page[null_offset..].to_vec())]
         );
     }
 }
 
 #[test]
-fn layout_does_not_consume_a_back_reference_with_trailing_object_bytes() {
-    let mut page = layout_root(2);
+fn layout_preserves_extra_safe_reference_suffix_and_reads_next_element() {
+    let mut page = layout_root(3);
     push_element(&mut page, &surround_frame(2));
     let offset = page.len();
-    let mut bad_slot = MAP_SURROUND_FRAME_CLASS_ID.to_vec();
-    bad_slot.extend(7_u32.to_le_bytes());
-    bad_slot.push(0x99);
-    push_element(&mut page, &bad_slot);
+    let mut slot = MAP_SURROUND_FRAME_CLASS_ID.to_vec();
+    slot.extend(7_u32.to_le_bytes());
+    slot.push(0x99);
+    push_element(&mut page, &slot);
+    let next_offset = page.len();
+    push_element(&mut page, &[0; 16]);
     let report = parse_mxd_streams_10_1(&[0; 8], Some(&page)).unwrap();
     let layout = report.page_layout.unwrap();
+    assert_eq!(layout.consumed_elements, 3);
+    assert_eq!(layout.end_offset, page.len());
+    assert_eq!(
+        layout.element_reference_suffixes,
+        [(1, next_offset - 1, vec![0x99])]
+    );
+    assert_eq!(
+        layout.placeholder_elements,
+        [(2, next_offset, page[next_offset..].to_vec())]
+    );
+    let suffix = report
+        .map
+        .unknown_fields
+        .iter()
+        .find(|field| field.offset == (next_offset - 1) as u64)
+        .unwrap();
+    assert_eq!(suffix.bytes, [0x99]);
+
+    let truncated = parse_mxd_streams_10_1(&[0; 8], Some(&page[..next_offset - 1])).unwrap();
+    let layout = truncated.page_layout.unwrap();
     assert_eq!(layout.consumed_elements, 1);
     assert_eq!(layout.end_offset, offset);
-    assert_eq!(
-        report.map.unknown_fields.last().unwrap().bytes,
-        page[offset..]
-    );
+    assert!(layout.element_reference_suffixes.is_empty());
 }
 
 #[test]
@@ -181,7 +201,18 @@ fn military_portrait_reads_graticule_label_border_and_locator_reference() {
     use mxd2qgz::maps::map_grid::{
         DMS_GRID_LABEL_CLASS_ID, GRATICULE_CLASS_ID, SIMPLE_MAP_GRID_BORDER_CLASS_ID,
     };
-    let report = parse_media_document("MilitaryPortrait.mxd");
+    let mut doc = cfb::open("temp/arcmap101-media-mxd/MilitaryPortrait.mxd").unwrap();
+    let mut read = |name: &str| {
+        let mut bytes = Vec::new();
+        doc.open_stream(name)
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        bytes
+    };
+    let maps = read("/Maps");
+    let mut page = read("/PageLayout");
+    let report = parse_mxd_streams_10_1(&maps, Some(&page)).unwrap();
     let layout = report.page_layout.unwrap();
     assert_eq!(layout.consumed_elements, 11);
     assert!(layout.stop.is_none(), "{:?}", layout.stop);
@@ -235,6 +266,30 @@ fn military_portrait_reads_graticule_label_border_and_locator_reference() {
             class_id: MAP_FRAME_CLASS_ID,
             key: 158
         }
+    );
+
+    let reference = 0x2232;
+    assert_eq!(page[reference..reference + 16], MAP_FRAME_CLASS_ID);
+    assert_eq!(page[reference + 16..reference + 20], 158_u32.to_le_bytes());
+    page[reference..reference + 16].fill(0x42);
+    let edited = parse_mxd_streams_10_1(&maps, Some(&page))
+        .unwrap()
+        .page_layout
+        .unwrap();
+    assert_eq!(edited.end_offset, layout.end_offset, "{:?}", edited.stop);
+    assert_eq!(edited.map_frames, layout.map_frames);
+    assert_eq!(edited.surround_frames, layout.surround_frames);
+
+    // 键 159 是前面已经读取的 Graticule。
+    page[reference..reference + 16].copy_from_slice(&MAP_FRAME_CLASS_ID);
+    page[reference + 16..reference + 20].copy_from_slice(&159_u32.to_le_bytes());
+    let edited = parse_mxd_streams_10_1(&maps, Some(&page)).unwrap();
+    let stopped = edited.page_layout.unwrap();
+    assert!(stopped.stop.is_some());
+    assert!(stopped.end_offset < reference);
+    assert_eq!(
+        edited.map.unknown_fields.last().unwrap().bytes,
+        page[stopped.end_offset..]
     );
 }
 
@@ -450,7 +505,7 @@ fn scene_graphics_consumes_surround_frames_and_references() {
                 .unwrap();
         assert_eq!(
             layer.elements[0].surround_frame.as_ref().unwrap().version,
-            version
+            version as u16
         );
         assert!(matches!(
             layer.elements[1].element.entry,
@@ -524,4 +579,52 @@ fn standalone_layout_reads_new_map_inside_map_frame() {
     assert!(read_page_layout_map_frame_10_1(&mut reader, 4_000_000, &mut refs).is_err());
     assert!(refs.is_empty());
     assert_eq!(reader.position(), 0);
+}
+
+#[test]
+fn surround_frame_rejects_map_frame_reference_to_another_class() {
+    let mut page = layout_root(2);
+    push_element(&mut page, &surround_frame(2));
+    let boundary = page.len();
+
+    let mut second = surround_frame(2);
+    second[16..20].copy_from_slice(&8_u32.to_le_bytes());
+    let mut frame_reference = MAP_FRAME_CLASS_ID.to_vec();
+    frame_reference.extend(7_u32.to_le_bytes());
+    second.splice(38..54, frame_reference);
+    push_element(&mut page, &second);
+
+    let report = parse_mxd_streams_10_1(&[0; 8], Some(&page)).unwrap();
+    let layout = report.page_layout.unwrap();
+    assert_eq!(layout.consumed_elements, 1);
+    assert_eq!(layout.end_offset, boundary);
+    assert_eq!(
+        report.map.unknown_fields.last().unwrap().bytes,
+        page[boundary..]
+    );
+}
+
+#[test]
+fn surround_frame_rejects_surround_reference_to_another_class() {
+    use mxd2qgz::maps::map_surround_family::MARKER_NORTH_ARROW_CLASS_ID;
+
+    let mut page = layout_root(2);
+    push_element(&mut page, &surround_frame(2));
+    let boundary = page.len();
+
+    let mut second = surround_frame(2);
+    second[16..20].copy_from_slice(&8_u32.to_le_bytes());
+    let mut reference = MARKER_NORTH_ARROW_CLASS_ID.to_vec();
+    reference.extend(7_u32.to_le_bytes());
+    second.splice(22..38, reference);
+    push_element(&mut page, &second);
+
+    let report = parse_mxd_streams_10_1(&[0; 8], Some(&page)).unwrap();
+    let layout = report.page_layout.unwrap();
+    assert_eq!(layout.consumed_elements, 1);
+    assert_eq!(layout.end_offset, boundary);
+    assert_eq!(
+        report.map.unknown_fields.last().unwrap().bytes,
+        page[boundary..]
+    );
 }

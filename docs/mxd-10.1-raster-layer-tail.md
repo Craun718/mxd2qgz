@@ -212,6 +212,12 @@ RasterBandName 的 Save 写 int32 版本 1，Load 在首 int32 不等于 1 时
 的请求共用同一对象体分派。
 
 RasterBandCollectionName 依次读 short 版本、String、IName 和 ILongArray。
+在 RasterDB.dll 10.1.0.3035（SHA-256
+`97207d5cc5307bfe126e030792b5e92c085668953a736a6875d35e72d7e86400`）
+的 Load `0x7c052da0` 中，objdump 显示 `0x7c052dcb / 0x7c052dd0`
+用 `cmpw $0 / jge` 排除负版本，随后各槽均直接读取。构造测试覆盖
+0、2、32767 的相同体边界和 LongArray 回引，以及负版本拒绝。
+这些版本的真实宿主及原生打开仍待验证。
 Save 版本表 `0x7c123680` 为 `[-1,-1,-1,-1,1]`。末槽请求
 `{54F9FFB6-E91F-11D2-9F81-00C04F8ECE27}`，由同版 esriSystem TypeInfo 92
 定名 ILongArray。SystemCore.dll（10.1.0.3035，SHA-256
@@ -220,6 +226,12 @@ LongArray 的 CLSID 为 `{98BFB808-E91F-11D2-9F81-00C04F8ECE27}`。
 已有导出中 IPersistStream 表 `0x8007c32c` 的 Load `0x80042aa0` /
 Save `0x800422f0` 读写 short 版本、int32 数量，逐项委派
 `0x800407c0` / `0x80040790` 消费 int32。
+
+同一 SystemCore.dll（10.1.0.3035）的 objdump 指令显示，共用 Load
+在 `0x80042ad7` 执行 `cmpw $1`，随后在 `0x80042adc` 以有符号
+`jle` 进入数量读取。LongArray 与 StrArray 均按有符号 short 判断，
+返回值保留原始 16 位位模式。构造测试覆盖最高位置位的版本、
+后继字节及正版本 2 的拒绝。最高位置位的真实旧档及原生打开尚未验证。
 
 名称递归沿用宿主引用表，最多读取 16 层新对象。回引无需再读对象体。
 合成图层覆盖新旧名称形态、带键 WorkspaceName、LongArray、名称后缀及
@@ -258,7 +270,10 @@ String、IWorkspaceName，再依次读取 v2 起的 short、v3 起的 int32
 和 v4 起的 IStringArray。IStringArray 的 IID 在 `0x7a5ff048`，
 与介质 esriSystem.tlb 的 TypeInfo 94 一致。Save `0x7a3f5c80` 的
 目标版本表位于 `0x7a5f8754`，可写版本为 2、4，v4 追加 int32
-和字符串数组。Rust 对超出已支持版本范围的值保留原槽位并报告停止。
+和字符串数组。Load 在 `0x7a3f5b64 / 0x7a3f5b69` 以 `cmpw / jle` 接受有符号
+short ≤4，并在 `0x7a3f5bcb`、`0x7a3f5beb`、`0x7a3f5c25` 以
+有符号 `jl` 跳过尚未引入的字段。Rust 保留原始版本位模式，正版本
+超限时保留原槽位并报告停止。
 
 SystemCore.dll 10.1.0.3035 的 StrArray
 `{A7F92065-36CE-47B6-A463-4763DA947CC2}` 使用 IPersistStream 表
@@ -323,6 +338,10 @@ short 版本、六条 AfCore String、int32、IWorkspaceName、IName。
 v2 起追加一条 String，v3 起再追加一条 String，v4 起追加 IGeodataXform。
 读侧三个请求 IID 分别在 `0x78031e64`、`0x78030630`、`0x78031e54`。
 Save 版本表 `0x7802ca7c` 的有效项为 1、3、4。
+objdump 显示 `0x78012bdf / 0x78012be4` 以 `cmpw / jle` 接受有符号
+short ≤4，`0x78012caa`、`0x78012cbf`、`0x78012cd4` 的有符号
+`jl` 控制后缀。两类名称均用构造数据验证负值、零、正版本 5
+和后继图层字段边界。负值版本的真实旧档尚未在 ArcMap 中验证。
 ImageServer.dll 中 ImageServerName 的 QI `0x77f4f4e0` 使用
 `0x77f9b200` 处的 IName IID，解析复用
 [已证的 ImageServerName 体](mxd-10.1-image-server-layer-tail.md#imageservername-对象体)。
@@ -453,6 +472,18 @@ RasterLayer.dll `0x7c73ded0` 的请求 GUID `0x7c76775c` 为 IID_IUnknown
 CLSID 创建对象，直接调用 IPersistStream，零长度时跳过对象体。
 两条路径都没有在读取前按具体扩展类筛选。
 
+两代包装现已共用同一个类分派器。对 10.1 中已确认具有 IPersistStream
+对象体的内置扩展，测试逐项送入 SceneFilters 四类 3DProperties、
+DynamicTiledLayerProperties、GlobeLayerProperties、
+TimeLayerTrackExtension、FeatureServiceLayerEditExtension、
+E2LayerExtensionValues、TrackingFilterLayerExtension、HatchLayerExtension、
+RouteLayerExtension、RepresentationLayerExtension、ServerLayerExtension、
+PropertySet 和 EditTemplateManager。每个类标识都必须进入专属体读取器，
+不能再落到“未支持的图层扩展”分支。各类正常体、嵌套键、长度不符和截断
+回滚仍由本页对应小节的专用测试覆盖；E2LayerDescriptionValues 没有二进制
+持久化接口，GlobeLayerExtensionsImporter 也没有 IPersistStream，二者不会
+作为首次定义对象体进入列表。ArcMap 10.1 与 QGIS 人工验证尚未进行。
+
 EditTemplateManager `{A0162E85-E170-4B10-A370-CEE08D8D4B8C}`
 沿用 FeatureLayer.dll 10.1.0.3035 的 Load `0x6f6d0a80` /
 Save `0x6f6d0bc0` 和[模板键取证](arcmap-10.1-featurelayer-tail.md#扩展段格式修正第九轮记录撤销)。
@@ -462,6 +493,12 @@ ObjectStream 表。Rust 在声明体边界内读取，并在截断、长度不�
 ExtraSafe 跨条目的嵌套键回引。
 
 ServerLayerExtension（CLSID `F7FD0EC9-F215-4E7F-B1F8-94BA0EB603B9`）由 LayerLib 在 `0x786c2d16` 创建。MapServer.dll 10.1.0.3035（SHA-256 `1da625c8b314283b9fed35b3118d1637bf7dade21a973cadc78173000edd0270`）的主 QI `0x79dcb320` 将 IPersistStream 映射至 `+0x14`。GetClassID `0x79dcb5e0` 和虚表 `0x79df65ec` 对位 Load/Save `0x79dcb620 / 0x79dcb6a0`。体为版本 short（≤1）和 IPropertySet 普通对象槽（IID `F0BA6ABC-8E9F-11D0-B4AB-0000F8037368`，常量 `0x79df6634`）。两代 RasterLayer 扩展及共享 LayerLib 扩展读取器都按声明长度读取，保留属性集的新键与回引。构造测试验证两种包装内跨条目回引、对象体截断和多余字节回滚。
+
+ServerLayerExtension 的属性回引沿用同版 SystemCore 的按键查询规则
+（`0x7ffd0063`）。结合 MapServer Load `0x79dcb620` 请求的
+IPropertySet，读取器按登记实例的类校验回引。两种构造包装均验证头部
+CLSID 不同而登记类匹配时恢复登记类，以及错引其他类时回滚整段。
+ArcMap 真实扩展宿主尚未验证。
 
 ### RepresentationLayerExtension
 
@@ -690,6 +727,12 @@ RasterLayer 宿主仍须实档验证。
 全量 Rust 测试含忽略项共 1071 项通过。参考工程与 134 份介质工程的
 `/Maps` 和 `/PageLayout` 均读至流末尾，两个流中未命中本类 CLSID。
 ArcMap 与 QGIS 人工验收未做。
+
+objdump 复核同一 DynamicDisplay.dll，`0x6ef8792d` 将 IPropertySet
+IID 地址 `0x6efc1b0c` 传入 `0x6ef8793b` 的 LoadObject 调用。
+同版 SystemCore 在 `0x7ffd0063` 按键查询登记实例的接口。两代
+RasterLayer 扩展的构造测试覆盖登记类匹配时采用登记类，以及错引
+非属性集对象时回滚整个尾段。真实宿主仍待 ArcMap 10.1 验证。
 
 ### GlobeLayerProperties
 
@@ -1021,6 +1064,21 @@ IRasterBand 和 IDataset 检索，补查 GridCore、RasterCoreLib、RasterLayer
 ### WCS 名称与 GDAL 数据集全名
 
 OGCClient.dll 10.1.0.3035（SHA-256 `4a7a3a39eafa295677ccf8b1de5ffbab50544bc4c43b6aba343992a21ab28fca`）的 WCSCoverageName（CLSID `C6A467CF-262D-47F0-BF56-DD3A29C56B5F`）主 QI `0x7b424610` 把 IName 映射到 `+0x14`，IPersistStream 由 `+0x18` 的虚表提供。Load/Save `0x7b424bd0 / 0x7b424d00` 读取版本 short（≤1）、AfCore 自由函数 ReadString 的覆盖标识和 IWCSConnectionName 槽。CoverageContentsHandler 在 `0x7b4298ff` 创建该类。连接名 CLSID `B96CFE9E-44C7-4616-8A2A-F1FBA8642AF6`，Load/Save `0x7b420ee0 / 0x7b421090`，读取版本 short（≤3）、IPropertySet，v2 起追加第二个 IPropertySet 槽。接入共享栅格名称分派，构造 tag 30 覆盖连接名 v1/v3、属性集键回引、后续记录边界与逐前缀截断回滚。
+
+同版 RTTI 另把 WMSConnectionName
+（CLSID `98B0E997-F21D-4195-8E06-F9CD2AD97165`）和
+WMTSConnectionName（CLSID `93B061BB-DB92-4E90-9927-48C031B33FE8`）
+的 IName 与 IPersistStream 接口分别映射到完整对象 `+0x18`、`+0x1c`。
+两者的持久化入口与 WCSConnectionName 相同，均跳到
+`0x7b420ee0 / 0x7b421090`；`0x7b420f1c..0x7b420f23`
+对 short 版本作有符号 `≤3` 判断，`0x7b420f64..0x7b420fe0`
+先读 IPropertySet，版本 ≥2 时再读第二个 IPropertySet。
+CLSID 与 IName 关系由同批 10.1 Desktop 类型库
+`esriGISClient` 条目互证。读取器保留端类型 CLSID、版本及两个槽，
+因此同一分派同时覆盖 RasterLayer 名称列表、RasterRGBRenderer tag 18
+的 LoadRaster 和 RasterLayer tag 30。构造用例分别验证 v1/v2/v3、
+属性集回引、后继记录和截断回滚；两套介质未命中 WMS 或 WMTS
+连接名 CLSID，实际宿主数据源及 ArcMap/QGIS 人工检查仍待验证。
 
 RasterLayer.dll 的 WCSLayer 有独立 Load/Save `0x7c75b9b0 / 0x7c75bbb0`。其连接入口 `0x7c75bd00` 从服务参数构造 `<WCS_GDAL` 描述，创建 GdalRasterDataset（CLSID `51298BDE-B405-446C-8A12-3EABC2716B0B`，常量 `0x7c769050`）并将其交给底层图层。GdalRasterDB.dll 10.1.0.3035（SHA-256 `d43b9307eb8c87210d825195722c53104def726967366f4a7f9109adfa4432c4`）的 GdlRasterDataset 主 QI `0x7085f4b0` 在 `0x7085f537` 匹配 IDataset，返回 `+0x64`。虚表 `0x7089f13c` 的 `+0x10` 即 get_FullName `0x70861d20`。当名称缓存为空时，它在 `0x70861d43` 以已接入的 RasterDatasetName CLSID `75BCE6E2-8AF5-478E-8892-FA45CA50AF4D` 调用创建助手 `0x7085d5c0`。该链给出标准 WCSLayer 路径上的 GDAL 数据集名称来源。WCSCoverageName 出现在普通 RasterLayer tag 30 的实际写入证据仍缺。
 

@@ -11,7 +11,7 @@
 ## 构造、虚表、读写与语义
 
 1. Map `0x793b5560` 构造完整对象，在 +0x10 安装 `0x79482bac`、+0x14 安装 `0x79482be8`；后者虚表 +0x14/+0x18 分别指向 Load `0x793b5c50` / Save `0x793b5d70`，+0x0c 的 `0x793b5520` 写出 FeatureBookmark CLSID。构造初始化完整对象 +0x18/+0x1c 为零，+0x20 初始化字符串；Load 的 this 是 +0x14 视图，因此 Load this+4/+8/+0xc 正好对应完整对象 +0x18/+0x1c/+0x20。
-2. Load 依次读 short、int32、请求 IName `{4BA33331-D55F-11D1-8882-0000F877762D}` 的 LoadObject 和字符串。Save 写版本 1、int32、名称对象和字符串。`0x793b5c8c..91` 是有符号 `cmp 1; jg`：**负值也通过原生版本门**；旧文档称负值拒绝是错误的。读取器仍拒绝负值位模式和大于 1 的值，是保守子集，不是原生全部接受范围。
+2. Load 依次读 short、int32、请求 IName `{4BA33331-D55F-11D1-8882-0000F877762D}` 的 LoadObject 和字符串。Save 写版本 1、int32、名称对象和字符串。`0x793b5c8c..91` 是有符号 `cmp 1; jg`：**负值也通过原生版本门**；旧文档称负值拒绝是错误的。读取器按同样的有符号上限比较，并保留原始位模式。构造用例覆盖负值、版本 2 拒绝及后继字段边界。负值版本尚无真实旧档验证。
 3. +0x10 视图虚表 `0x79482bac` 的 +0x1c/+0x20 指向 `0x793b5ba0`/`0x793b5bd0`；两者分别读取/写入该视图 +8，即完整对象 +0x18，与持久化 int32 同一成员。尚未把访问器与类型库成员名可靠对位，因此不把它命名为特定业务属性。
 4. Load `0x793b5d13..2a` 对加载的 IName 指针调用其 +0x14 槽，传入输出指针；结果经 `0x793acdc0` / `0x793ad1c0` 对返回对象查询 IFeatureClass `{D4803EE6-79F4-11D0-97FC-0080C7F79481}`，成功保存该接口，失败或空值使目标引用为空。该调用的 HRESULT 未被此处用于终止读取。旧 [Legend 记录](arcmap-10.1-legend-family.md)声称 IName 只有 get_NameString、该槽越过接口的方法数，这一判断不成立；QI 是针对调用所得对象，而非直接对 IName 本身。
 5. GdbCore `0x709b9330` 构造 FdbTableName：完整对象 +0x10 安装 `0x70ad071c`；QI `0x709b9647..64` 将 IName 映射到该视图。该虚表 +0x0c/+0x10 为跳板 `0x70a63626`/`0x70a6362c`，导入符号分别为 `FdbDatasetName::put_NameString` 和 `get_NameString`；+0x14 为 `0x709b9910`。新反编译显示后者检查工作空间引用、对名称对象再调用 +0x14 并在得到的对象上按字符串访问，最后向输出参数查询接口；主审提供的 CLR COM 元数据提取经本轮复核：`dotnet temp/terra-round9-iid/probe.dll third_party/ForestRight/vendor/ESRI.ArcGIS.System.dll 4ba33331-d55f-11d1-8882-0000f877762d` 输出 IName 的 GuidAttribute 与方法顺序 `set_NameString`、`get_NameString`、`Open`；结合 IUnknown 三槽和 x86 虚表，+0x14 确认为 IName::Open。不保证该路径返回 IFeatureClass；TableName 可持久化为 IName 这一事实不证明其能形成有效要素书签。
@@ -63,9 +63,7 @@ v3 尾字段、后续书签名、未知关系类与截断回滚。合成 MapFram
 
 - FgdbFeatureClassName（`75E10086-4226-42AC-AFEC-CBB9B748F847`）构造器
   在 `0x6fa31731..0x6fa31745` 以外层对象为聚合者，创建 GdbCore
-  FeatureClassName 并保存其非委派 IUnknown。外层 QI 在
-  `0x6fa3317d..0x6fa3318d` 将 IName 请求交给该内置对象。
-  外层 IPersistStream 仍使用独立的 `0x6fafe0c4` 虚表和
+  FeatureClassName 并保存其非委派 IUnknown。外层 IPersistStream 仍使用独立的 `0x6fafe0c4` 虚表和
   `0x6fa33290` Load，因此书签直接复用读取 FileGDB 包装和内嵌名称体的入口。
 - TableQueryName 的 QI `0x708f4960` 在 `0x708f4967` 比对
   `0x70ab84e4` 的 IName IID，返回对象 +0x10；该视图的 Open 槽
@@ -180,3 +178,110 @@ IDatasetName，但没有直接实现 IFeatureClass。FeatureBookmark Load 的
 持久化对象体可完整读取并完成宿主接线，不证明 Open 成功、返回对象提供
 IFeatureClass，也不证明真实书签中一定出现这两类名称。仓库参考样本没有
 提供这两类的非空书签实例，ArcMap 10.1 和 QGIS 中也未做运行或目视验证。
+
+## IName 回引与 FileGDB 接口复核
+
+Map.dll 10.1.0.3035 的书签 Load `0x793b5c50` 使用普通 IName 槽。
+同版 SystemCore 在 `0x7ffd0063` 按对象键查询登记实例的接口。
+合成测试以 FgdbFeatureClassName 登记键，使用不同类标识的回引头，
+验证书签保留登记类并正确读取后继名称。该测试未执行 IName::Open。
+
+复查上述摘要的 FileGDB.dll 时，发现 `0x6fa3317d..0x6fa3318d`
+所属函数是 FgdbTableName 主虚表 `0x6fafeca4` 的 QI
+`0x6fa33080`。该分支比较的 `0x6fafe10c` 字节对应
+`{9F9650F1-5F49-4041-BA0F-D10BAFF1D7BC}`。此前把这段指令
+归为 FgdbFeatureClassName 的 IName 分支有误。FgdbFeatureClassName
+的持久化虚表及 Load 由其自身类体证据确认。FgdbTableName 的 IName
+路径以及两类名称在书签里的真实宿主仍待核对。
+
+后续接线将 FgdbTableName `{846C88C5-6CC5-49C7-A6FE-8FA03D79BD07}`
+直接加入书签名称分派。FileGDB.dll Load `0x6fa33290` 先读包装版本和
+一个 short，再把同一流交给内联 TableName；`read_fgdb_table_name_body_10_1`
+沿用该已闭合布局。合成书签验证包装字段、空工作空间、后继书签名、
+版本越界和每个截断前缀的整书签回滚。真实书签实例、IName::Open 的
+返回对象及 IFeatureClass 查询仍未运行验证。
+
+同一轮把共享表名分派中已闭合、但书签入口漏掉的
+RasterBandName `{9F9650F1-5F49-4041-BA0F-D10BAFF1D7BC}`、
+SchematicDiagramClassName 与 SchematicElementClassName 接入书签。
+RasterBandName 沿用版本标记、三串、选择子及工作空间/父名称槽；
+两个 Schematic 类沿用版本、三串及 SchematicDatasetName 槽，并由
+`read_schematic_class_name_body_10_1` 保持嵌套读取的事务边界。
+合成书签覆盖两类 Schematic、栅格波段名称、共享键和逐前缀截断回滚。
+仍未执行这些名称的 IName::Open、IFeatureClass 查询或目标软件验收。
+
+### 公开 IName 实现全集审计
+
+在同一套 10.1 Desktop 的 79 份 OLB 中枚举全部 MSFT 类型库，按
+`IName {4BA33331-D55F-11D1-8882-0000F877762D}` 的接口继承筛选，
+共得到 65 个公开 coclass。书签现有实现已经覆盖其中所有有证据可
+产生要素类或表的名称：FeatureClassName、FgdbFeatureClassName、
+CoverageFeatureClassName、RasterCatalogName、RasterBandName、
+TableName、FgdbTableName、ObjectClassName、QueryTableName、
+TableQueryName、FeatureQueryName、RelQueryTableName、
+DBTableName、NetCDFTableName、NetCDFFeatureClassName、
+XYEventSourceName、RouteEventSourceName、AMSDatasetName、
+SchematicDiagramClassName、SchematicElementClassName、
+CadDrawingName、GeometricNetworkName、RelationshipClassName 与
+MemoryRelationshipClassName。
+
+其余 41 个公开类由既有对象流研究归入以下非 IFeatureClass 来源：
+WorkspaceName / CoverageName / FeatureDatasetName / TopologyName、
+RasterDatasetName 系与 NetCDFRasterDatasetName、TinName /
+TerrainName / LasDatasetName / CadastralFabricName /
+NetworkDatasetName、AGS/IMS/WMS/WMTS/WCS 连接名、GP 名称、
+LocatorName 系、SchematicWorkspaceName / FolderName /
+DatasetName / DiagramName、RepresentationClassName、
+UnknownDatasetName、FileName、ShortcutName 等。它们不代表书签
+能打开要素；名称体若未接入时仍按未知新对象停在对象头，不跨对象推断。
+该分类闭合的是公开实现清点，不替代原生 IName::Open、返回对象 QI
+及真实非空书签的运行验证。
+
+## NetCDF 表名称
+
+NetCDFDB.dll 10.1.0.3035（SHA-256
+`e78ea582fdd66f45dfa717eb22346e9f691e1bb4e26587a1d09f72b0d1bc5ebd`）
+的 NetCDFTableName QI `0x7ae2eff0` 首先比较 `0x7ae5ffac` 的
+IName IID，命中后在 `0x7ae2f015` 返回完整对象的 `+0x10`。
+书签复用 Load `0x7ae2fdc0` 对应的已知表名读取器。
+构造测试覆盖对象键、五个空子槽、后继书签字符串和截断回滚。
+真实书签宿主和 Open 结果仍待 ArcMap 10.1 验证。
+
+## 数据库表名称
+
+GdbCore.dll 10.1.0.3035（摘要见 FileGDB 与查询名称段）的
+DBTableName QI `0x708d7cc0` 在 `0x708d7d0b` 比较
+`0x70ab84e4` 的 IName IID，命中后由 `0x708d7d25` 返回
+完整对象的 `+0x10`。书签复用 Load `0x708d7a40` 对应的读取器。
+构造测试从无版本字段的首串读到书签名称，并检查截断后游标和键回滚。
+DBTableName 的实际书签宿主、Open 结果及 ArcMap 10.1 人工验证尚待补充。
+
+## CAD 图纸名称
+
+CadFDB.dll 10.1.0.3035（摘要及持久化入口见
+[旧表名称取证](mxd-terra-round9-old.md#caddrawingname)）的
+CadDrawingName 主虚表 `0x6cad93d4` 指向 QI `0x6cab6b60`。
+该函数在 `0x6cab6b67` 取 `0x6cad911c` 的 IName IID，
+命中后在 `0x6cab6b85` 返回对象 `+0x10`。
+书签复用 Load `0x6cab7030` 对应的名称读取器。构造测试验证
+三串、名称键、后继书签名及逐前缀截断的回滚。
+原生 Open 的结果和实际书签工程仍待 ArcMap 10.1 验证。
+
+## ReferencedTableName
+
+MosaicDB.dll 10.1.0.3035 的 QI `0x7a59a9eb..0x7a59aa05`
+返回 IName，书签复用 Load `0x7a59b300` 对应的包装体读取器。
+同版 objdump 在 `0x7a59b32b / 0x7a59b330` 确认其版本上限
+为有符号 short 1，共享读取器据此接受所有非正版本。
+详见[模块摘要及子槽取证](mxd-terra-round9-old.md#referencedtablename)。
+构造书签验证负版本、子表键、后继字符串及失败回滚。
+实际书签宿主和原生 Open 结果仍待验证。
+
+## 几何网络名称
+
+GdbCore.dll 10.1.0.3035（摘要同数据库表名称）的
+GeometricNetworkName 构造路径 `0x709b8633` 安装主虚表
+`0x70ad05b8`。QI `0x709b87d0` 比较 `0x70ab84e4` 的 IName
+IID，命中后在 `0x709b87f5` 返回对象 `+0x10`。书签复用 Load
+`0x709b8ca0` 对应的读取器。构造测试覆盖名称键、空数据集槽、后继
+书签字符串及截断回滚。实际书签工程和原生 Open 结果仍待验证。

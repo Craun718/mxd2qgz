@@ -1,11 +1,13 @@
 use mxd2qgz::{
     layers::{
         feature_layer::FGDB_FEATURE_CLASS_NAME_CLASS_ID,
-        raster_dataset_name::RASTER_CATALOG_NAME_CLASS_ID,
+        raster_dataset_name::{RASTER_BAND_NAME_CLASS_ID, RASTER_CATALOG_NAME_CLASS_ID},
     },
     maps::{
         map_surround::{BookmarkNameEntry10_1, read_feature_bookmark_10_1},
-        standalone_table::{OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID},
+        standalone_table::{
+            FGDB_TABLE_NAME_CLASS_ID, OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID,
+        },
     },
     objects::{
         dataset_name::WorkspaceNameSlot10_1,
@@ -13,7 +15,9 @@ use mxd2qgz::{
             DatasetNameMoreBody10_1, DatasetNameMoreSlot10_1, FEATURE_QUERY_NAME_CLASS_ID,
             MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID, QUERY_TABLE_NAME_CLASS_ID,
             REL_QUERY_TABLE_NAME_CLASS_ID, RELATIONSHIP_CLASS_NAME_CLASS_ID,
-            RelationshipClassTail10_1, TABLE_QUERY_NAME_CLASS_ID, UnknownSlot10_1,
+            RelationshipClassTail10_1, SCHEMATIC_DATASET_NAME_CLASS_ID,
+            SCHEMATIC_DIAGRAM_CLASS_NAME_CLASS_ID, SCHEMATIC_ELEMENT_CLASS_NAME_CLASS_ID,
+            TABLE_QUERY_NAME_CLASS_ID, UnknownSlot10_1,
         },
         workspace_name::WorkspaceNameEntry10_1,
     },
@@ -528,6 +532,142 @@ fn object_class_name_keeps_distinct_identity_and_transaction_boundary() {
     );
     assert_eq!(reader.position(), 0);
     assert_eq!(refs, RefTable10_1::new());
+}
+
+#[test]
+fn bookmark_reads_fgdb_table_name_wrapper() {
+    let mut data = bookmark_header_10_1(&FGDB_TABLE_NAME_CLASS_ID, 17);
+    let wrapper_offset = data.len();
+    data.extend(1_u16.to_le_bytes());
+    data.extend(0x1234_u16.to_le_bytes());
+    data.extend(1_u16.to_le_bytes());
+    data.extend(BOOKMARK_EMPTY_STRING.repeat(3));
+    data.extend([0; 16]);
+    data.extend(bookmark_string_10_1("X"));
+    let end = data.len();
+    data.push(0x6d);
+
+    let mut reader = Reader::new(&data);
+    let mut refs = RefTable10_1::new();
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    let BookmarkNameEntry10_1::FgdbTableName(body) = bookmark.name_object else {
+        panic!("FgdbTableName 不得折叠为普通 TableName");
+    };
+    assert_eq!(body.version, 1);
+    assert_eq!(body.fgdb_wrapper, Some((1, 0x1234)));
+    assert_eq!(body.strings, [String::new(), String::new(), String::new()]);
+    assert!(matches!(body.workspace, WorkspaceNameEntry10_1::Null));
+    assert_eq!(bookmark.name, "X");
+    assert_eq!(reader.position(), end);
+    assert_eq!(reader.read_bytes(1).unwrap(), [0x6d]);
+    assert!(refs.contains(17));
+
+    for cut in 0..end {
+        let mut reader = Reader::new(&data[..cut]);
+        let mut refs = RefTable10_1::new();
+        assert!(
+            read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err(),
+            "FgdbTableName 前缀 {cut} 应失败"
+        );
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    let mut bad_version = data.clone();
+    bad_version[wrapper_offset..wrapper_offset + 2].copy_from_slice(&2_u16.to_le_bytes());
+    let mut reader = Reader::new(&bad_version);
+    let mut refs = RefTable10_1::new();
+    assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+}
+
+#[test]
+fn bookmark_reads_raster_band_and_schematic_names() {
+    let mut raster = bookmark_header_10_1(&RASTER_BAND_NAME_CLASS_ID, 17);
+    raster.extend(1_u32.to_le_bytes());
+    for text in ["image\\Band_1", "", ""] {
+        raster.extend(bookmark_string_10_1(text));
+    }
+    raster.extend(0_u16.to_le_bytes());
+    raster.extend([0; 16]);
+    raster.extend(bookmark_string_10_1("R"));
+    let raster_end = raster.len();
+
+    let mut reader = Reader::new(&raster);
+    let mut refs = RefTable10_1::new();
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    let BookmarkNameEntry10_1::RasterBandName(body) = bookmark.name_object else {
+        panic!("RasterBandName 未进入书签分派");
+    };
+    assert!(matches!(
+        *body,
+        mxd2qgz::layers::raster_dataset_name::RasterDatasetNameEntryBody10_1::Band(_)
+    ));
+    assert_eq!(bookmark.name, "R");
+    assert_eq!(reader.position(), raster_end);
+    assert!(refs.contains(17));
+
+    for class_id in [
+        SCHEMATIC_DIAGRAM_CLASS_NAME_CLASS_ID,
+        SCHEMATIC_ELEMENT_CLASS_NAME_CLASS_ID,
+    ] {
+        let mut data = bookmark_header_10_1(&class_id, 17);
+        data.extend(1_i16.to_le_bytes());
+        for text in ["图表", "元素", "名称"] {
+            data.extend(bookmark_string_10_1(text));
+        }
+        data.extend(SCHEMATIC_DATASET_NAME_CLASS_ID);
+        data.extend(18_u32.to_le_bytes());
+        data.extend(1_i16.to_le_bytes());
+        for text in ["数据集", "", "类别"] {
+            data.extend(bookmark_string_10_1(text));
+        }
+        data.extend([0; 16]);
+        data.extend(bookmark_string_10_1("S"));
+        let end = data.len();
+
+        let mut reader = Reader::new(&data);
+        let mut refs = RefTable10_1::new();
+        let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+        let BookmarkNameEntry10_1::SchematicClassName(body) = bookmark.name_object else {
+            panic!("Schematic 名称未进入书签分派");
+        };
+        assert_eq!(body.version, 1);
+        assert_eq!(
+            body.strings,
+            ["图表".to_string(), "元素".to_string(), "名称".to_string()]
+        );
+        assert!(matches!(
+            body.dataset,
+            DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::SchematicDataset(_))
+        ));
+        assert_eq!(bookmark.name, "S");
+        assert_eq!(reader.position(), end);
+        assert!(refs.contains(17) && refs.contains(18));
+
+        for cut in 0..end {
+            let mut reader = Reader::new(&data[..cut]);
+            let mut refs = RefTable10_1::new();
+            assert!(
+                read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err(),
+                "Schematic 名称前缀 {cut} 应失败"
+            );
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    for cut in 0..raster_end {
+        let mut reader = Reader::new(&raster[..cut]);
+        let mut refs = RefTable10_1::new();
+        assert!(
+            read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err(),
+            "RasterBandName 前缀 {cut} 应失败"
+        );
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
 }
 
 #[test]
@@ -1347,4 +1487,235 @@ fn ams_bookmark_reads_ole_workspace_and_preserves_object_stream_keys() {
     let mut null_workspace = data;
     null_workspace[workspace_offset..workspace_offset + 16].fill(0);
     assert_eq!(verify_failure(&null_workspace, 4096), InvalidData);
+}
+
+#[test]
+fn bookmark_name_reference_retains_the_registered_class() {
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    let mut definition = FGDB_FEATURE_CLASS_NAME_CLASS_ID.to_vec();
+    definition.extend(17_u32.to_le_bytes());
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&definition), &mut refs).unwrap();
+    let saved = refs.clone();
+
+    let mut body = 1_u16.to_le_bytes().to_vec();
+    body.extend(42_i32.to_le_bytes());
+    body.extend(TABLE_NAME_CLASS_ID);
+    body.extend(17_u32.to_le_bytes());
+    body.extend([4, 0, 0, 0, b'X', 0, 0, 0, 0x42]);
+    let mut reader = Reader::new(&body);
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert_eq!(
+        bookmark.name_object,
+        BookmarkNameEntry10_1::BackReference {
+            class_id: FGDB_FEATURE_CLASS_NAME_CLASS_ID,
+            key: 17,
+        }
+    );
+    assert_eq!(bookmark.name, "X");
+    assert_eq!(reader.read_bytes(1).unwrap(), &[0x42]);
+    assert_eq!(refs, saved);
+}
+
+#[test]
+fn bookmark_reads_a_netcdf_table_name() {
+    use mxd2qgz::objects::dataset_name_more::NETCDF_TABLE_NAME_CLASS_ID;
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(42_i32.to_le_bytes());
+    bytes.extend(NETCDF_TABLE_NAME_CLASS_ID);
+    bytes.extend(17_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend([2, 0, 0, 0, 0, 0]);
+    }
+    bytes.extend([0; 16 * 5]);
+    bytes.extend([4, 0, 0, 0, b'X', 0, 0, 0]);
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert!(
+        matches!(bookmark.name_object, BookmarkNameEntry10_1::NetCdfTableName(body)
+        if body.version == 1 && body.arrays.is_some())
+    );
+    assert_eq!(bookmark.name, "X");
+    assert_eq!(reader.remaining(), 0);
+    assert!(refs.contains(17));
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes[..bytes.len() - 9]);
+    assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+}
+
+#[test]
+fn bookmark_reads_db_table_name_without_a_version() {
+    use mxd2qgz::objects::dataset_name_more::DB_TABLE_NAME_CLASS_ID;
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(DB_TABLE_NAME_CLASS_ID);
+    bytes.extend(17_u32.to_le_bytes());
+    for value in [b'D', b'T', b'C'] {
+        bytes.extend([4, 0, 0, 0, value, 0, 0, 0]);
+    }
+    bytes.extend([0; 16]);
+    bytes.extend([4, 0, 0, 0, b'G', 0, 0, 0]);
+    bytes.extend(7_i32.to_le_bytes());
+    bytes.extend([0; 16]);
+    bytes.extend([4, 0, 0, 0, b'X', 0, 0, 0]);
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert!(
+        matches!(bookmark.name_object, BookmarkNameEntry10_1::DbTableName(body)
+        if body.strings_a == ["D", "T", "C"] && body.int_a == 7)
+    );
+    assert_eq!(bookmark.name, "X");
+    assert_eq!(reader.remaining(), 0);
+    assert!(refs.contains(17));
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes[..bytes.len() - 9]);
+    assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+}
+
+#[test]
+fn bookmark_reads_cad_drawing_name() {
+    use mxd2qgz::objects::dataset_name_more::CAD_DRAWING_NAME_CLASS_ID;
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(CAD_DRAWING_NAME_CLASS_ID);
+    bytes.extend(17_u32.to_le_bytes());
+    let name_start = bytes.len();
+    bytes.extend(1_u16.to_le_bytes());
+    for value in [b'D', b'N', b'C'] {
+        bytes.extend([4, 0, 0, 0, value, 0, 0, 0]);
+    }
+    bytes.extend([0; 16]);
+    bytes.extend([4, 0, 0, 0, b'X', 0, 0, 0]);
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert!(
+        matches!(bookmark.name_object, BookmarkNameEntry10_1::CadDrawingName(body)
+        if body.key == 17 && body.strings == ["D", "N", "C"])
+    );
+    assert_eq!(bookmark.name, "X");
+    assert_eq!(reader.remaining(), 0);
+    assert!(refs.contains(17));
+
+    for end in name_start..bytes.len() {
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes[..end]);
+        assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
+fn bookmark_reads_a_referenced_table_and_its_child_key() {
+    use mxd2qgz::objects::dataset_name_more::REFERENCED_TABLE_NAME_CLASS_ID;
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(REFERENCED_TABLE_NAME_CLASS_ID);
+    bytes.extend(17_u32.to_le_bytes());
+    let version_offset = bytes.len();
+    bytes.extend(i16::MIN.to_le_bytes());
+    bytes.extend(TABLE_NAME_CLASS_ID);
+    bytes.extend(18_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend([2, 0, 0, 0, 0, 0]);
+    }
+    bytes.extend([0; 16]);
+    bytes.extend([4, 0, 0, 0, b'X', 0, 0, 0]);
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert!(
+        matches!(bookmark.name_object, BookmarkNameEntry10_1::ReferencedTableName(body)
+        if body.version == i16::MIN && matches!(body.source,
+            DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::Table(_))))
+    );
+    assert_eq!(bookmark.name, "X");
+    assert_eq!(reader.remaining(), 0);
+    assert!(refs.contains(17) && refs.contains(18));
+
+    let mut newer = bytes.clone();
+    newer[version_offset..version_offset + 2].copy_from_slice(&2_u16.to_le_bytes());
+    for invalid in [&bytes[..bytes.len() - 9], newer.as_slice()] {
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(invalid);
+        assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
+fn bookmark_reads_geometric_network_name_before_its_label() {
+    use mxd2qgz::objects::dataset_name_more::GEOMETRIC_NETWORK_NAME_CLASS_ID;
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(GEOMETRIC_NETWORK_NAME_CLASS_ID);
+    bytes.extend(17_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    for value in [b'N', b'D', b'C'] {
+        bytes.extend([4, 0, 0, 0, value, 0, 0, 0]);
+    }
+    bytes.extend([0; 16]);
+    bytes.extend([4, 0, 0, 0, b'X', 0, 0, 0]);
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert!(
+        matches!(bookmark.name_object, BookmarkNameEntry10_1::GeometricNetworkName(body)
+        if body.key == 17 && body.string_a == "N" && body.dataset == DatasetNameMoreSlot10_1::Null)
+    );
+    assert_eq!(bookmark.name, "X");
+    assert_eq!(reader.remaining(), 0);
+    assert!(refs.contains(17));
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes[..bytes.len() - 9]);
+    assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+}
+
+#[test]
+fn bookmark_uses_signed_version_comparison() {
+    for version in [i16::MIN, -1, 0, 1, 2] {
+        let mut bytes = version.to_le_bytes().to_vec();
+        bytes.extend(42_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+        bytes.extend([4, 0, 0, 0, b'X', 0, 0, 0, 0x42]);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let result = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs);
+        if version <= 1 {
+            let bookmark = result.unwrap();
+            assert_eq!(bookmark.version, version as u16);
+            assert_eq!(bookmark.raw_int32, 42);
+            assert_eq!(bookmark.name, "X");
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0x42]);
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(reader.position(), 0);
+        }
+        assert!(refs.is_empty());
+    }
 }

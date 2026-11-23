@@ -26,7 +26,11 @@ use super::image_server_rules::{
 };
 use super::raster_layer_tail::{RasterLayerEnvelopeSlot10_1, read_envelope_slot};
 use super::raster_renderer::{raster_io_record, read_raster_io_end};
-use super::wcs_name::{WCS_COVERAGE_NAME_CLASS_ID, WcsCoverageName10_1, read_wcs_coverage_name};
+use super::wcs_name::{
+    OgcConnectionName10_1, WCS_COVERAGE_NAME_CLASS_ID, WMS_CONNECTION_NAME_CLASS_ID,
+    WMTS_CONNECTION_NAME_CLASS_ID, WcsCoverageName10_1, read_ogc_connection_name,
+    read_wcs_coverage_name,
+};
 use crate::objects::geodata_xform::{GeodataXformSlot10_1, read_geodata_xform_slot_with_depth};
 use crate::objects::geometry::{GeometryBody10_1, read_geometry_body_10_1};
 use crate::objects::property_set::{
@@ -280,6 +284,7 @@ pub enum RasterDatasetNameEntryBody10_1 {
     Dataset(Box<RasterDatasetNameBody10_1>),
     Cache(Box<CacheRasterDatasetName10_1>),
     WcsCoverage(Box<WcsCoverageName10_1>),
+    OgcConnection(Box<OgcConnectionName10_1>),
     Dataset83 {
         name: Box<RasterDatasetNameBody10_1>,
         records: Option<RasterDatasetName83Records10_1>,
@@ -525,6 +530,8 @@ pub(super) fn read_name_slot(
                 RASTER_DATASET_NAME_CLASS_ID
                 | CACHE_RASTER_DATASET_NAME_CLASS_ID
                 | WCS_COVERAGE_NAME_CLASS_ID
+                | WMS_CONNECTION_NAME_CLASS_ID
+                | WMTS_CONNECTION_NAME_CLASS_ID
                 | RASTER_DATASET_NAME83_CLASS_ID
                 | FGDB_RASTER_DATASET_NAME_CLASS_ID
                 | RASTER_BAND_NAME_CLASS_ID
@@ -742,6 +749,11 @@ pub(super) fn read_name_body(
         WCS_COVERAGE_NAME_CLASS_ID => Ok(RasterDatasetNameEntryBody10_1::WcsCoverage(Box::new(
             read_wcs_coverage_name(reader, max_bytes, table)?,
         ))),
+        WMS_CONNECTION_NAME_CLASS_ID | WMTS_CONNECTION_NAME_CLASS_ID => {
+            Ok(RasterDatasetNameEntryBody10_1::OgcConnection(Box::new(
+                read_ogc_connection_name(reader, max_bytes, table, class_id)?,
+            )))
+        }
         RASTER_TYPE_NAME_CLASS_ID => {
             let version = reader.read_u16_le()?;
             if version != 1 {
@@ -994,7 +1006,7 @@ fn read_is_raster_dataset_name(
     table: &mut RefTable10_1,
     child_depth: usize,
 ) -> io::Result<IsRasterDatasetName10_1> {
-    let version = reader.read_u16_le()?;
+    let version = reader.read_u16_le()? as i16;
     if version > 4 {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -1006,7 +1018,7 @@ fn read_is_raster_dataset_name(
         *string = read_string_10_1(reader, max)?;
     }
     Ok(IsRasterDatasetName10_1 {
-        version,
+        version: version as u16,
         strings,
         long_44: reader.read_u32_le()? as i32,
         workspace: read_complete_workspace_slot(reader, max, table, "ISRasterDatasetName")?,
@@ -1214,7 +1226,7 @@ fn read_mosaic_dataset_name(
     max: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<MosaicDatasetName10_1> {
-    let version = reader.read_u16_le()?;
+    let version = reader.read_u16_le()? as i16;
     if version > 4 {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -1222,7 +1234,7 @@ fn read_mosaic_dataset_name(
         ));
     }
     Ok(MosaicDatasetName10_1 {
-        version,
+        version: version as u16,
         strings: [
             read_string_10_1(reader, max)?,
             read_string_10_1(reader, max)?,
@@ -1245,7 +1257,7 @@ fn read_band_collection_name(
     child_depth: usize,
 ) -> io::Result<RasterBandCollectionName10_1> {
     let version = reader.read_u16_le()?;
-    if version > 1 {
+    if (version as i16) < 0 {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             format!("未支持的 RasterBandCollectionName 版本 {version}"),
@@ -1318,7 +1330,7 @@ pub(crate) fn read_long_array_body(
     max: usize,
 ) -> io::Result<(u16, Vec<i32>)> {
     let version = reader.read_u16_le()?;
-    if version > 1 {
+    if version as i16 > 1 {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             format!("未支持的 LongArray 版本 {version}"),
@@ -1371,6 +1383,41 @@ mod tests {
             bytes.extend(0x5566_7788_i32.to_le_bytes());
         }
         bytes
+    }
+
+    #[test]
+    fn system_core_arrays_use_signed_version_gate() {
+        let mut longs = vec![0xff, 0xff, 1, 0, 0, 0];
+        longs.extend_from_slice(&42i32.to_le_bytes());
+        longs.push(0xaa);
+        let mut reader = Reader::new(&longs);
+        assert_eq!(
+            read_long_array_body(&mut reader, 1024).unwrap(),
+            (0xffff, vec![42])
+        );
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xaa]);
+
+        let strings = [0, 0x80, 0, 0, 0, 0, 0xaa];
+        let mut reader = Reader::new(&strings);
+        use crate::objects::string_array::read_string_array_body_10_1;
+        assert_eq!(
+            read_string_array_body_10_1(&mut reader, 1024).unwrap(),
+            (0x8000, vec![])
+        );
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xaa]);
+
+        assert_eq!(
+            read_long_array_body(&mut Reader::new(&[2, 0]), 1024)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Unsupported
+        );
+        assert_eq!(
+            read_string_array_body_10_1(&mut Reader::new(&[2, 0]), 1024)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Unsupported
+        );
     }
 
     #[test]
@@ -1445,6 +1492,21 @@ mod tests {
         assert_eq!(body.array, Some((1, vec![2, 0, 2])));
         assert_eq!(reader.position(), bytes.len());
 
+        for version in [0_u16, 2, i16::MAX as u16] {
+            bytes[..2].copy_from_slice(&version.to_le_bytes());
+            let mut reader = Reader::new(&bytes);
+            let body = read_band_collection_name(&mut reader, 1024, &mut refs, 16).unwrap();
+            assert_eq!(body.version, version);
+            assert_eq!(body.array, Some((1, vec![2, 0, 2])));
+            assert_eq!(reader.remaining(), 0);
+        }
+
+        bytes[..2].copy_from_slice(&(-1_i16).to_le_bytes());
+        let err =
+            read_band_collection_name(&mut Reader::new(&bytes), 1024, &mut refs, 16).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+
+        bytes[..2].copy_from_slice(&1_u16.to_le_bytes());
         bytes[array_offset..array_offset + 16].fill(0x42);
         let body =
             read_band_collection_name(&mut Reader::new(&bytes), 1024, &mut refs, 16).unwrap();

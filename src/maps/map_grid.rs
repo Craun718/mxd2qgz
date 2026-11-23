@@ -225,7 +225,22 @@ pub(super) fn read_grid_slot_10_1(
     limit: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<GridSlot10_1> {
-    let entry = read_object_entry_10_1(r, refs)?;
+    let mut entry = read_object_entry_10_1(r, refs)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = refs.registered_class(*key)
+    {
+        if !matches!(
+            registered,
+            GRATICULE_CLASS_ID
+                | MEASURED_GRID_CLASS_ID
+                | INDEX_GRID_CLASS_ID
+                | CUSTOM_OVERLAY_GRID_CLASS_ID
+                | MGRS_GRID_CLASS_ID
+        ) {
+            return Err(unsupported("IMapGrid", entry));
+        }
+        *class_id = registered;
+    }
     let mut grid = GridSlot10_1 {
         entry,
         graticule: None,
@@ -400,7 +415,7 @@ fn read_graticule(
     limit: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<Graticule10_1> {
-    let version = read_version(r, 5, "Graticule")?;
+    let version = read_signed_version(r, 5, "Graticule")?;
     let base = read_base_grid(r, limit, refs)?;
     let short_1d0 = r.read_u16_le()?;
     let doubles_1cc = doubles(r)?;
@@ -426,7 +441,7 @@ fn read_graticule(
         None
     };
     Ok(Graticule10_1 {
-        version,
+        version: version as u16,
         base,
         short_1d0,
         doubles_1cc,
@@ -438,16 +453,42 @@ fn read_graticule(
     })
 }
 
+fn read_grid_member_entry(
+    r: &mut Reader<'_>,
+    refs: &mut RefTable10_1,
+    interface: &str,
+    supports: impl FnOnce([u8; 16]) -> bool,
+) -> io::Result<ObjectEntry10_1> {
+    let mut entry = read_object_entry_10_1(r, refs)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = refs.registered_class(*key)
+    {
+        if !supports(registered) {
+            return Err(unsupported(interface, entry));
+        }
+        *class_id = registered;
+    }
+    Ok(entry)
+}
+
 fn read_base_grid(
     r: &mut Reader<'_>,
     limit: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<MapGrid10_1> {
-    let version = read_version(r, 1, "MapGrid")?;
+    let version = read_signed_version(r, 1, "MapGrid")? as u16;
     let name = read_string_10_1(r, limit)?;
     let line_64 = symbol(r, limit, refs, Kind::LineSymbol)?;
     let marker_60 = symbol(r, limit, refs, Kind::MarkerSymbol)?;
-    let label = read_object_entry_10_1(r, refs)?;
+    let label = read_grid_member_entry(r, refs, "IGridLabel", |class| {
+        matches!(
+            class,
+            DMS_GRID_LABEL_CLASS_ID
+                | FORMATTED_GRID_LABEL_CLASS_ID
+                | MIXED_FONT_GRID_LABEL_CLASS_ID
+                | CORNER_GRID_LABEL_CLASS_ID
+        )
+    })?;
     let mut dms_label = None;
     let mut numeric_label = None;
     match label {
@@ -471,7 +512,12 @@ fn read_base_grid(
     let line_48 = symbol(r, limit, refs, Kind::LineSymbol)?;
     let double_44 = r.read_f64_le()?.to_bits();
     let shorts_3c = shorts(r)?;
-    let border = read_object_entry_10_1(r, refs)?;
+    let border = read_grid_member_entry(r, refs, "IMapGridBorder", |class| {
+        matches!(
+            class,
+            SIMPLE_MAP_GRID_BORDER_CLASS_ID | CALIBRATED_MAP_GRID_BORDER_CLASS_ID
+        )
+    })?;
     let mut simple_border = None;
     let mut calibrated_border = None;
     match border {
@@ -480,7 +526,7 @@ fn read_base_grid(
             ..
         } => {
             simple_border = Some(Box::new(SimpleMapGridBorder10_1 {
-                version: read_version(r, 1, "SimpleMapGridBorder")?,
+                version: read_signed_version(r, 1, "SimpleMapGridBorder")? as u16,
                 line: symbol(r, limit, refs, Kind::LineSymbol)?,
             }))
         }
@@ -535,7 +581,12 @@ fn read_numeric_label(
     };
     let version = read_signed_version(r, max, name)?;
     let text_symbol = symbol(r, limit, refs, Kind::Symbol)?;
-    let format_entry = read_object_entry_10_1(r, refs)?;
+    let format_entry = read_grid_member_entry(
+        r,
+        refs,
+        "INumberFormat",
+        crate::layers::feature_layer_tail::supports_number_format_class,
+    )?;
     let format = match format_entry {
         ObjectEntry10_1::Null => NumberFormatSlot10_1::Null,
         ObjectEntry10_1::BackReference { class_id, key } => {
@@ -587,7 +638,7 @@ fn read_dms_label(
     limit: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<DmsGridLabel10_1> {
-    let version = read_version(r, 4, "DMSGridLabel")?;
+    let version = read_signed_version(r, 4, "DMSGridLabel")?;
     let long_08 = r.read_u32_le()?;
     let text_symbols = [
         symbol(r, limit, refs, Kind::Symbol)?,
@@ -595,7 +646,9 @@ fn read_dms_label(
         symbol(r, limit, refs, Kind::Symbol)?,
     ];
     let shorts_18 = shorts(r)?;
-    let format = read_object_entry_10_1(r, refs)?;
+    let format = read_grid_member_entry(r, refs, "ILatLonFormat", |class| {
+        class == LATLON_FORMAT_CLASS_ID
+    })?;
     let format_body = match format {
         ObjectEntry10_1::NewObject {
             class_id: LATLON_FORMAT_CLASS_ID,
@@ -605,7 +658,7 @@ fn read_dms_label(
         _ => None,
     };
     Ok(DmsGridLabel10_1 {
-        version,
+        version: version as u16,
         long_08,
         text_symbols,
         shorts_18,
@@ -666,17 +719,6 @@ fn symbol(
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "网格符号类与槽的接口不相符",
-        ));
-    }
-    Ok(value)
-}
-
-fn read_version(r: &mut Reader<'_>, max: u16, name: &str) -> io::Result<u16> {
-    let value = r.read_u16_le()?;
-    if value > max {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            format!("不支持的 {name} 版本 {value}"),
         ));
     }
     Ok(value)

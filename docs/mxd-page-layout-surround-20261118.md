@@ -39,3 +39,21 @@ GraphicElements.dll 10.1.0.3035 的 GroupElement Load `0x75035ef0` 在子元素�
 读取器复用几何框架、ElementProperties 及有长度的 StdPicture 体。仅在对象完整消费后提交游标和登记表。通用元素分派覆盖布局顶层、布局组内、图形子层和元素集合。图片按原始字节保留。类名仅说明元素类，例如 CMY_PlotterCalibrate 的 JpgPictureElement 内嵌 StdPicture 的有效载荷以 BMP 标识开头。外部图片路径只作为字符串读取。特殊旧兼容路径 `0x7c593180`、带外部状态的宿主、其他新 IPicture 类及无长度头的 StdPicture 尚未接入。
 
 构造测试覆盖普通 v0–v9、旧名称门、八类分派、图片与元素回引、全部截断边界、过大声明和未知 IPicture 的回退。实档回归中，10.8 介质 19 份原停止工程各读出一项 v4 图片元素（EMF 9、BMP 9、JPG 1）。按根尾偏移加四字节和布局实际消费终点分别与流长度比较，10.8 的 68 份、10.1 的 66 份及仓库样例的两个流都到达精确终点。该检查覆盖对象流边界，未知的有界子对象仍可能保留。ArcMap 和 QGIS 人工验收未做。
+
+MapElements.dll 10.1.0.3035 的 `0x7957b95f` 请求 IMapFrame，
+SystemCore 同版在 `0x7ffd0063` 按键查询登记实例。装饰框按登记类
+识别回引。构造用例将 IMapFrame 头指向此前登记的 MapSurroundFrame，
+验证保留整个 ExtraSafe 元素及后续字节。Utilities 实档继续用于复核
+内联地图框与跨流 Map 回引。ArcMap 人工验证尚未进行。
+
+MapElements.dll 10.1.0.3035 的 objdump 指令确认版本上限与后缀均
+按有符号 short 比较。`0x7957b8ac / 0x7957b8b1` 拒绝大于 3，
+`0x7957b96b / 0x7957b97c` 在版本不小于 2 时进入 IEnvelope 分支，
+`0x7957ba58 / 0x7957ba5c` 在版本小于 3 时跳过两个 double。
+合成布局验证负值选择旧 IGeometry 槽、保留版本位模式以及后继元素。
+真实负版本装饰框仍待 ArcMap 10.1 验证。
+
+MapElements.dll 10.1.0.3035 的 `0x7957b8f9` 请求 IMapSurround，
+按 SystemCore `0x7ffd0063` 的规则对登记实例查询接口。布局装饰框据此
+按登记类校验回引。构造用例验证伪装成指北针的装饰框键使当前条目回滚，
+LandscapeClassic 实档覆盖同键指北针回引。ArcMap 人工验证待补。

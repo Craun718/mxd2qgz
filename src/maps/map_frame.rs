@@ -1,6 +1,11 @@
 //! 10.1 MapFrame 及其委派的 BaseFrameElement 对象体。
 //! MapElements.dll 0x79570a20、LayerLib.dll 0x7869b410 及其助手 0x786d00d0。
 
+use crate::layers::feature_layer::{
+    FEATURE_LAYER_CLASS_ID, FeatureLayerPrefix10_1, FeatureLayerStop10_1,
+    read_feature_layer_prefix_10_1,
+};
+use crate::layers::feature_layer_tail::SuccessorStop10_1;
 use crate::maps::page_layout_prefix::PageLayoutMapFramePrefix10_1;
 use crate::objects::element_body::{
     ElementPropertiesPrefix10_1, PrefixOutcome10_1, read_element_properties_prefix_10_1,
@@ -29,6 +34,8 @@ pub struct MapFrame10_1 {
     >,
     pub extent_settings: Option<MapFrameExtent10_1>,
     pub legacy_frame: Option<MapFrameLegacy10_1>,
+    pub grid_count_raw: i32,
+    pub locator_count_raw: i32,
     pub grids: Vec<super::map_grid::GridSlot10_1>,
     pub locator_rectangles: Vec<LocatorRectangleSlot10_1>,
     pub base: BaseFrameElement10_1,
@@ -53,10 +60,12 @@ pub struct MapFrameLegacy10_1 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapFrameVersionThree10_1 {
     pub map_frame: ObjectEntry10_1,
+    pub map_frame_body: Option<Box<MapFrame10_1>>,
     pub mode_bits: u32,
     pub scale_bits: u64,
     pub extra_bits: u32,
     pub layer: ObjectEntry10_1,
+    pub layer_body: Option<Box<FeatureLayerPrefix10_1>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,8 +94,10 @@ pub(super) fn read_map_frame_tail(
     limit: usize,
     refs: &mut RefTable10_1,
     prefix: PageLayoutMapFramePrefix10_1,
+    region_offset: usize,
+    is_root_map: &impl Fn(u32) -> bool,
 ) -> io::Result<MapFrame10_1> {
-    let version = prefix.version;
+    let version = prefix.version as i16;
     let extent_settings = if version < 4 {
         let mode_bits = r.read_u32_le()?;
         let scale_bits = r.read_f64_le()?.to_bits();
@@ -109,22 +120,30 @@ pub(super) fn read_map_frame_tail(
     } else {
         None
     };
-    let grid_count = collection_count(r, limit, "IMapGrid")?;
+    let (grid_count_raw, grid_count) = collection_count(r, limit, "IMapGrid")?;
     let grids = (0..grid_count)
         .map(|_| super::map_grid::read_grid_slot_10_1(r, limit, refs))
         .collect::<io::Result<_>>()?;
-    let locator_count = collection_count(r, limit, "ILocatorRectangle")?;
+    let (locator_count_raw, locator_count) = collection_count(r, limit, "ILocatorRectangle")?;
     let locator_rectangles = (0..locator_count)
-        .map(|_| read_locator_rectangle_slot(r, limit, refs))
+        .map(|_| read_locator_rectangle_slot(r, limit, refs, region_offset, is_root_map))
         .collect::<io::Result<_>>()?;
     let base = base_frame(r, limit, refs)?;
     let version_three_tail = if version == 3 {
+        let (map_frame, map_frame_body) =
+            read_nested_map_frame(r, limit, refs, region_offset, is_root_map)?;
+        let mode_bits = r.read_u32_le()?;
+        let scale_bits = r.read_f64_le()?.to_bits();
+        let extra_bits = r.read_u32_le()?;
+        let (layer, layer_body) = read_feature_layer_slot(r, limit, refs)?;
         Some(MapFrameVersionThree10_1 {
-            map_frame: reference_slot(r, refs, "IMapFrame")?,
-            mode_bits: r.read_u32_le()?,
-            scale_bits: r.read_f64_le()?.to_bits(),
-            extra_bits: r.read_u32_le()?,
-            layer: reference_slot(r, refs, "IFeatureLayer")?,
+            map_frame,
+            map_frame_body,
+            mode_bits,
+            scale_bits,
+            extra_bits,
+            layer,
+            layer_body,
         })
     } else {
         None
@@ -134,6 +153,8 @@ pub(super) fn read_map_frame_tail(
         embedded_map: None,
         extent_settings,
         legacy_frame,
+        grid_count_raw,
+        locator_count_raw,
         grids,
         locator_rectangles,
         base,
@@ -146,7 +167,7 @@ pub(super) fn base_frame(
     limit: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<BaseFrameElement10_1> {
-    let version = r.read_u16_le()?;
+    let version = r.read_u16_le()? as i16;
     if version > 2 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
@@ -172,7 +193,7 @@ pub(super) fn base_frame(
         .then(|| decor(r, limit, refs, DecorKind10_1::Shadow))
         .transpose()?;
     Ok(BaseFrameElement10_1 {
-        version,
+        version: version as u16,
         geometry_version,
         geometry,
         geometry_long,
@@ -199,7 +220,7 @@ pub(super) fn read_rect_shape_10_1(
     limit: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<RectShapeGeometry10_1> {
-    let geometry_version = r.read_u16_le()?;
+    let geometry_version = r.read_u16_le()? as i16;
     if geometry_version > 3 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
@@ -214,7 +235,7 @@ pub(super) fn read_rect_shape_10_1(
         .then(|| r.read_u16_le())
         .transpose()?;
     Ok(RectShapeGeometry10_1 {
-        geometry_version,
+        geometry_version: geometry_version as u16,
         geometry,
         geometry_long,
         geometry_short,
@@ -226,7 +247,15 @@ pub(super) fn envelope_slot(
     limit: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<(ObjectEntry10_1, Option<Envelope10_1>)> {
-    let entry = read_object_entry_10_1(r, refs)?;
+    let mut entry = read_object_entry_10_1(r, refs)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = refs.registered_class(*key)
+    {
+        if registered != ENVELOPE_CLASS_ID {
+            return Err(unsupported("IEnvelope", entry));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::NewObject { class_id, .. } if class_id == ENVELOPE_CLASS_ID => {
             Some(read_envelope_10_1(r, limit, refs)?)
@@ -242,7 +271,12 @@ pub(super) fn geometry_slot(
     limit: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<FrameGeometrySlot10_1> {
-    let entry = read_object_entry_10_1(r, refs)?;
+    let mut entry = read_object_entry_10_1(r, refs)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = refs.registered_class(*key)
+    {
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::NewObject { class_id, .. } => Some(Box::new(read_geometry_body_10_1(
             &class_id, r, limit, refs,
@@ -278,6 +312,7 @@ pub struct LocatorRectangleSlot10_1 {
 pub struct LocatorRectangle10_1 {
     pub version: u16,
     pub map_frame: ObjectEntry10_1,
+    pub map_frame_body: Option<Box<MapFrame10_1>>,
     pub border: DecorSlot10_1,
     pub background: DecorSlot10_1,
     pub symbol: crate::objects::display_symbol::SymbolSlotFull10_1,
@@ -286,37 +321,40 @@ pub struct LocatorRectangle10_1 {
     pub short_24: Option<u16>,
 }
 
-// MapElements.dll 0x7956ab40；继承宿主事务，不递归读取新的 IMapFrame。
+// MapElements.dll 0x7956ab40；继承宿主事务。
 fn read_locator_rectangle_slot(
     r: &mut Reader<'_>,
     limit: usize,
     refs: &mut RefTable10_1,
+    region_offset: usize,
+    is_root_map: &impl Fn(u32) -> bool,
 ) -> io::Result<LocatorRectangleSlot10_1> {
     use crate::objects::display_symbol::{
         DisplaySlotKind10_1, read_symbol_slot_full_10_1, slot_full_stop_10_1,
     };
-    let entry = read_object_entry_10_1(r, refs)?;
+    let mut entry = read_object_entry_10_1(r, refs)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = refs.registered_class(*key)
+    {
+        if !matches!(registered, LOCATOR_RECTANGLE_CLASS_ID) {
+            return Err(unsupported("ILocatorRectangle", entry));
+        }
+        *class_id = registered;
+    }
     let body = match entry {
         ObjectEntry10_1::NewObject {
             class_id: LOCATOR_RECTANGLE_CLASS_ID,
             ..
         } => {
-            let version = r.read_u16_le()?;
+            let version = r.read_u16_le()? as i16;
             if version > 3 {
                 return Err(io::Error::new(
                     ErrorKind::InvalidData,
                     "不支持的 LocatorRectangle 版本",
                 ));
             }
-            let map_frame = reference_slot(r, refs, "LocatorRectangle IMapFrame")?;
-            if matches!(map_frame, ObjectEntry10_1::BackReference { class_id, .. }
-                if class_id != super::page_layout_prefix::MAP_FRAME_CLASS_ID)
-            {
-                return Err(io::Error::new(
-                    ErrorKind::Unsupported,
-                    "LocatorRectangle 的 IMapFrame 类不受支持",
-                ));
-            }
+            let (map_frame, map_frame_body) =
+                read_nested_map_frame(r, limit, refs, region_offset, is_root_map)?;
             let border = decor(r, limit, refs, DecorKind10_1::Border)?;
             let background = decor(r, limit, refs, DecorKind10_1::Background)?;
             let symbol = read_symbol_slot_full_10_1(r, limit, refs, 16)?;
@@ -332,8 +370,9 @@ fn read_locator_rectangle_slot(
                 .transpose()?;
             let short_24 = (version >= 3).then(|| r.read_u16_le()).transpose()?;
             Some(Box::new(LocatorRectangle10_1 {
-                version,
+                version: version as u16,
                 map_frame,
+                map_frame_body,
                 border,
                 background,
                 symbol,
@@ -348,10 +387,40 @@ fn read_locator_rectangle_slot(
     Ok(LocatorRectangleSlot10_1 { entry, body })
 }
 
-fn collection_count(r: &mut Reader<'_>, limit: usize, name: &str) -> io::Result<usize> {
-    let count = r.read_u32_le()? as i32;
-    let count = usize::try_from(count)
-        .map_err(|_| io::Error::new(ErrorKind::InvalidData, format!("{name} 计数为负")))?;
+fn read_nested_map_frame(
+    r: &mut Reader<'_>,
+    limit: usize,
+    refs: &mut RefTable10_1,
+    region_offset: usize,
+    is_root_map: &impl Fn(u32) -> bool,
+) -> io::Result<(ObjectEntry10_1, Option<Box<MapFrame10_1>>)> {
+    let mut probe = r.clone();
+    let mut staged = refs.clone();
+    let mut map_frame = read_object_entry_10_1(&mut probe, &mut staged)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut map_frame {
+        *class_id = refs.registered_class(*key).unwrap_or(*class_id);
+    }
+    if matches!(map_frame,
+        ObjectEntry10_1::BackReference { class_id, .. }
+        | ObjectEntry10_1::NewObject { class_id, .. }
+        if class_id != super::page_layout_prefix::MAP_FRAME_CLASS_ID)
+    {
+        return Err(unsupported("IMapFrame", map_frame));
+    }
+    let map_frame_body = if matches!(map_frame, ObjectEntry10_1::NewObject { .. }) {
+        Some(Box::new(refs.with_nested_graphics(|refs| {
+            super::page_layout_prefix::read_map_frame(r, region_offset, limit, refs, is_root_map)
+        })?))
+    } else {
+        *r = probe;
+        None
+    };
+    Ok((map_frame, map_frame_body))
+}
+
+fn collection_count(r: &mut Reader<'_>, limit: usize, name: &str) -> io::Result<(i32, usize)> {
+    let raw = r.read_u32_le()? as i32;
+    let count = raw.max(0) as usize;
     let min = count
         .checked_mul(16)
         .filter(|&n| n <= limit)
@@ -362,19 +431,42 @@ fn collection_count(r: &mut Reader<'_>, limit: usize, name: &str) -> io::Result<
             format!("{name} 集合超出地图框范围"),
         ));
     }
-    Ok(count)
+    Ok((raw, count))
 }
 
-fn reference_slot(
+fn read_feature_layer_slot(
     r: &mut Reader<'_>,
+    limit: usize,
     refs: &mut RefTable10_1,
-    name: &str,
-) -> io::Result<ObjectEntry10_1> {
-    let entry = read_object_entry_10_1(r, refs)?;
-    if matches!(entry, ObjectEntry10_1::NewObject { .. }) {
-        return Err(unsupported(name, entry));
-    }
-    Ok(entry)
+) -> io::Result<(ObjectEntry10_1, Option<Box<FeatureLayerPrefix10_1>>)> {
+    let mut entry = read_object_entry_10_1(r, refs)?;
+    let body = match &mut entry {
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { class_id, key } => {
+            if let Some(registered) = refs.registered_class(*key) {
+                if registered != FEATURE_LAYER_CLASS_ID {
+                    return Err(unsupported("IFeatureLayer", entry));
+                }
+                *class_id = registered;
+            }
+            None
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: FEATURE_LAYER_CLASS_ID,
+            ..
+        } => {
+            let body = read_feature_layer_prefix_10_1(r, limit, refs)?;
+            if body.stop != FeatureLayerStop10_1::Successor(SuccessorStop10_1::TailCompleted) {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("MapFrame 的 IFeatureLayer 未读完：{:?}", body.stop),
+                ));
+            }
+            Some(Box::new(body))
+        }
+        _ => return Err(unsupported("IFeatureLayer", entry)),
+    };
+    Ok((entry, body))
 }
 
 pub(super) fn unsupported(name: &str, entry: ObjectEntry10_1) -> io::Error {

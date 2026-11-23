@@ -4,7 +4,9 @@ use crate::maps::map_frame::{
     BaseFrameElement10_1, FrameGeometrySlot10_1, MapFrame10_1, base_frame, envelope_slot,
     geometry_slot,
 };
-use crate::maps::map_object::{MapSurroundElement10_1, read_map_surround_body_10_1};
+use crate::maps::map_object::{
+    MapSurroundElement10_1, read_map_surround_body_10_1, supports_map_surround_class,
+};
 use crate::maps::page_layout_prefix::{MAP_FRAME_CLASS_ID, read_map_frame};
 use crate::objects::envelope::Envelope10_1;
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
@@ -57,14 +59,25 @@ pub(crate) fn read_surround_frame_10_1(
             "此槽不是新 MapSurroundFrame 对象",
         ));
     };
-    let version = reader.read_u16_le()?;
+    let version = reader.read_u16_le()? as i16;
     if version > 3 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "不支持的 MapSurroundFrame 版本",
         ));
     }
-    let surround = read_object_entry_10_1(reader, refs)?;
+    let mut surround = read_object_entry_10_1(reader, refs)?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut surround
+        && let Some(registered) = refs.registered_class(*key)
+    {
+        if !supports_map_surround_class(registered) {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!("IMapSurround 回引键 {key} 的登记类不受支持"),
+            ));
+        }
+        *class_id = registered;
+    }
     let surround_body = if let ObjectEntry10_1::NewObject { class_id, key } = surround {
         let (body, stop) = read_map_surround_body_10_1(class_id, key, reader, limit, refs)?;
         if let Some(stop) = stop {
@@ -80,27 +93,22 @@ pub(crate) fn read_surround_frame_10_1(
     let mut probe = reader.clone();
     let map_frame = match read_header_10_1(&mut probe)? {
         ObjectHeader::Null => ObjectEntry10_1::Null,
-        ObjectHeader::Object {
-            class_id: MAP_FRAME_CLASS_ID,
-            key,
-        } => {
+        ObjectHeader::Object { class_id, key } => {
+            let registered = refs.registered_class(key).unwrap_or(class_id);
+            if registered != MAP_FRAME_CLASS_ID {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("不支持的 IMapFrame 类，键 {key}"),
+                ));
+            }
             if refs.contains(key) {
                 ObjectEntry10_1::BackReference {
-                    class_id: MAP_FRAME_CLASS_ID,
+                    class_id: registered,
                     key,
                 }
             } else {
-                ObjectEntry10_1::NewObject {
-                    class_id: MAP_FRAME_CLASS_ID,
-                    key,
-                }
+                ObjectEntry10_1::NewObject { class_id, key }
             }
-        }
-        _ => {
-            return Err(io::Error::new(
-                ErrorKind::Unsupported,
-                "不支持的 IMapFrame 类",
-            ));
         }
     };
     let map_frame_body = if matches!(map_frame, ObjectEntry10_1::NewObject { .. }) {
@@ -135,7 +143,7 @@ pub(crate) fn read_surround_frame_10_1(
     };
     Ok(MapSurroundFrame10_1 {
         key,
-        version,
+        version: version as u16,
         surround,
         surround_body,
         map_frame,

@@ -175,7 +175,7 @@ Save `0x79444ca0`。两级版本（自身 + BaseNorthArrow 基类段）：
 
 | # | 字段 | 版本门 | 备注 |
 | --- | --- | --- | --- |
-| 1 | int16 自身版本 | **无拒绝门**（负值通过；分支用） | Save 恒写 2（`DAT_79480d44` = `02 00`）；本读取器仅接受 0..=2 较原生更严 |
+| 1 | int16 自身版本 | **无拒绝门**（负值通过；分支用） | Save 恒写 2（`DAT_79480d44` = `02 00`） |
 | 2 | int16 BaseNorthArrow 版本 | 有符号 `4 < v` 拒绝 | Save `AfStreamGetSaveVersion(docVer, 6, DAT_79480ea0)`，表 `[3,3,3,3,3,4]` → 10.1 恒写 4 |
 | 3 | 共同前缀 | 恒有 | `FUN_794413d0(this−0x40)` |
 | 4 | double → −0x2c；double → −0x24 | 恒有 | 基类 |
@@ -491,3 +491,29 @@ FeatureBookmark::Load `0x793b5c50` 的名称对象槽（第 ③ 步，请求 IID
    mapsurround-bookmark 记录，本轮未新增证据。
 7. 全部结论为静态反编译观察；ArcMap 10.1 与 QGIS 的人工打开与目视核对均
    未进行，不声称已验证。
+
+### MarkerNorthArrow 版本分支复核
+
+Map.dll 10.1.0.3035 的 `0x79444bd1 / 0x79444bd8` 以有符号
+比较选择旧符号槽或标记元素槽。自身版本无单独上限。
+BaseNorthArrow 在 `0x793a3bca / 0x793a3bcf` 按有符号上限 4 拒绝超限值。
+构造测试验证负版本走旧符号槽、版本 3 走标记元素槽和基类版本 5 拒绝。
+旧槽之前被弃读的 LONG 的历史用途及真实工程仍待取证。
+
+MarkerNorthArrow 的旧标记分支在 `0x79444be5` 将 LONG 读入
+栈局部 `[ebp-0xc]`，随后只检查此次读取的 HRESULT。
+`0x79444c0e` 加载标记符号，`0x79444c33 / 0x79444c3d`
+将另一栈槽 `[ebp-4]` 中的符号接口交给 setter。旧 LONG
+未参与设置，解析结果保留它的原始值以便比对旧档。
+10.1 保存端恒写自身版本 2，历史写侧用途及真实旧档仍待核对。
+
+从本地 142 份按 SHA-256 去重的 OLE MXD/MXT 成功提取 280 条
+`/Maps` 和 `/PageLayout` 流。MarkerNorthArrow 类标识在两类流各有
+26 处命中。Maps 命中后的 +20 两字节均为 2，布局命中后的 +20 值
+均为 55152。扫描值只用于筛选，不能当作对象版本。
+
+10.1 Desktop 的 LandscapeClassic 实档通过 Map 根入口定位
+`/Maps:0x885` 的 MarkerNorthArrow v2，确认无旧 LONG。
+随后从双流入口读至布局流末尾，同键 MapSurroundFrame 插槽解析为
+回引，因而该处 +20 两字节属于后续字段。早期写侧用途仍待取证，
+ArcMap 10.1 人工验证未进行。

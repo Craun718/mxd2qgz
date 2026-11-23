@@ -1449,6 +1449,89 @@ mod tests {
     }
 
     #[test]
+    fn wms_and_wmts_names_share_layer_keys_and_reach_renderer() {
+        use super::super::raster_renderer::{
+            RasterRendererPrefix10_1, SIMPLE_RASTER_RENDERER_CLASS_ID,
+        };
+        use crate::layers::wcs_name::{
+            WMS_CONNECTION_NAME_CLASS_ID, WMTS_CONNECTION_NAME_CLASS_ID,
+        };
+        use crate::objects::property_set::PROPERTY_SET_CLASS_ID;
+
+        let mut bytes = body_prefix(17, 2);
+        bytes.extend(WMS_CONNECTION_NAME_CLASS_ID);
+        bytes.extend(60_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(PROPERTY_SET_CLASS_ID);
+        bytes.extend(61_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(encoded_string("WMS"));
+
+        bytes.extend(WMTS_CONNECTION_NAME_CLASS_ID);
+        bytes.extend(62_u32.to_le_bytes());
+        bytes.extend(2_u16.to_le_bytes());
+        bytes.extend(PROPERTY_SET_CLASS_ID);
+        bytes.extend(61_u32.to_le_bytes()); // WMS 属性集回引。
+        bytes.extend(PROPERTY_SET_CLASS_ID);
+        bytes.extend(63_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(encoded_string("WMTS"));
+
+        bytes.extend(SIMPLE_RASTER_RENDERER_CLASS_ID);
+        bytes.extend(64_u32.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let result = read_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert_eq!(result.names_stop, None);
+        let Some(RasterDatasetNameEntryBody10_1::OgcConnection(wms)) = &result.names[0].body else {
+            panic!("首项应为 WMSConnectionName");
+        };
+        assert_eq!(wms.class_id, WMS_CONNECTION_NAME_CLASS_ID);
+        assert_eq!(wms.version, 1);
+        assert_eq!(wms.properties.body.as_ref().unwrap().count, 0);
+        assert!(wms.extra_properties.is_none());
+        let Some(RasterDatasetNameEntryBody10_1::OgcConnection(wmts)) = &result.names[1].body
+        else {
+            panic!("次项应为 WMTSConnectionName");
+        };
+        assert_eq!(wmts.class_id, WMTS_CONNECTION_NAME_CLASS_ID);
+        assert_eq!(wmts.version, 2);
+        assert_eq!(
+            wmts.properties.entry,
+            ObjectEntry10_1::BackReference {
+                class_id: PROPERTY_SET_CLASS_ID,
+                key: 61,
+            }
+        );
+        assert_eq!(
+            wmts.extra_properties
+                .as_ref()
+                .map(|slot| slot.entry.clone()),
+            Some(ObjectEntry10_1::NewObject {
+                class_id: PROPERTY_SET_CLASS_ID,
+                key: 63,
+            })
+        );
+        assert_eq!(result.names[0].suffix.as_deref(), Some("WMS"));
+        assert_eq!(result.names[1].suffix.as_deref(), Some("WMTS"));
+        assert!(matches!(
+            result.renderer.unwrap().body,
+            Some(RasterRendererPrefix10_1::Simple { .. })
+        ));
+        assert_eq!(refs.len(), 5);
+        for key in [60, 61, 62, 63, 64] {
+            assert!(refs.contains(key));
+        }
+        assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
     fn bounded_sai_renderer_reaches_raster_layer_tail() {
         use super::super::raster_renderer::{RasterRendererPrefix10_1, SAI_RENDERER_CLASS_ID};
 
@@ -1653,7 +1736,7 @@ mod tests {
         use crate::objects::geodata_xform::IDENTITY_XFORM_CLASS_ID;
         use crate::objects::property_set::PROPERTY_SET_CLASS_ID;
 
-        for version in 1_u16..=4 {
+        for version in [i16::MIN, -1, 0, 1, 2, 3, 4] {
             let mut bytes = body_prefix(1, 1);
             let start = bytes.len();
             bytes.extend(IS_RASTER_DATASET_NAME_CLASS_ID);
@@ -1687,6 +1770,16 @@ mod tests {
             bytes.extend(encoded_string("图层后缀"));
             let end = bytes.len();
             bytes.extend([0; 16 + 22]);
+            let mut unsupported = bytes.clone();
+            unsupported[start + 20..start + 22].copy_from_slice(&5_u16.to_le_bytes());
+            let mut unsupported_reader = Reader::new(&unsupported);
+            let mut unsupported_refs = RefTable10_1::new();
+            let unsupported_result =
+                read_bounded_raster_body_10_1(&mut unsupported_reader, 4096, &mut unsupported_refs)
+                    .unwrap();
+            assert!(unsupported_result.names_stop.is_some());
+            assert_eq!(unsupported_reader.position(), start);
+            assert!(unsupported_refs.is_empty());
             let mut reader = Reader::new(&bytes);
             let mut refs = RefTable10_1::new();
             let result = read_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
@@ -1701,6 +1794,7 @@ mod tests {
             };
             assert_eq!(server.text, "影像服务");
             assert!(server.new_properties.is_some());
+            assert_eq!(name.version, version as u16);
             assert_eq!(name.long_44, 7);
             assert_eq!(
                 name.string_50.as_deref(),
@@ -2221,7 +2315,7 @@ mod tests {
         use super::super::raster_dataset_name::MOSAIC_DATASET_NAME_CLASS_ID;
         use crate::objects::string_array::STR_ARRAY_CLASS_ID;
 
-        for version in 1_u16..=4 {
+        for version in [i16::MIN, -1, 0, 1, 2, 3, 4] {
             let mut bytes = body_prefix(1, 1);
             let name_start = bytes.len();
             bytes.extend(MOSAIC_DATASET_NAME_CLASS_ID);
@@ -2265,6 +2359,9 @@ mod tests {
                 assert_eq!(reader.position(), name_start);
                 assert!(refs.is_empty());
             };
+            let mut unsupported = bytes.clone();
+            unsupported[name_start + 20..name_start + 22].copy_from_slice(&5_u16.to_le_bytes());
+            assert_rollback(&unsupported);
             for cut in name_start..name_end {
                 assert_rollback(&bytes[..cut]);
             }
@@ -2281,7 +2378,7 @@ mod tests {
             let Some(RasterDatasetNameEntryBody10_1::Mosaic(name)) = &parsed.names[0].body else {
                 panic!("预期 MosaicDatasetName");
             };
-            assert_eq!(name.version, version);
+            assert_eq!(name.version, version as u16);
             assert_eq!(name.strings, ["镶嵌数据集", "数据表"]);
             let source = parsed.names[0].source_reference.as_ref().unwrap();
             assert_eq!(source.name.as_ref(), "镶嵌数据集");

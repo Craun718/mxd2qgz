@@ -48,10 +48,11 @@ pub fn read_page_layout_map_frame_prefix_10_1(
     table: &mut RefTable10_1,
 ) -> io::Result<PageLayoutMapFramePrefix10_1> {
     let (mut prefix, mut region) = read_extra_safe_element_region(reader, max_bytes)?;
+    let mut header = region.clone();
     let frame = read_map_frame_prefix(&mut region, prefix.position(), table)?;
     prefix.read_bytes(region.position())?;
     *reader = prefix;
-    table.register(frame.frame_key);
+    read_object_entry_10_1(&mut header, table)?;
     Ok(frame)
 }
 
@@ -111,7 +112,7 @@ fn read_map_frame_prefix_inner(
         ));
     }
     let version = region.read_u16_le()?;
-    if version > 4 {
+    if version as i16 > 4 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "不支持的 MapFrame 版本",
@@ -121,14 +122,24 @@ fn read_map_frame_prefix_inner(
     let map = match read_header_10_1(region)? {
         ObjectHeader::Null => ObjectEntry10_1::Null,
         ObjectHeader::Object { class_id, key }
-            if class_id == MAP_CLASS_ID && table.contains(key) =>
+            if table.contains(key)
+                && table.registered_class(key).unwrap_or_else(|| {
+                    if table.contains_map(key) {
+                        MAP_CLASS_ID
+                    } else {
+                        class_id
+                    }
+                }) == MAP_CLASS_ID =>
         {
-            ObjectEntry10_1::BackReference { class_id, key }
+            ObjectEntry10_1::BackReference {
+                class_id: MAP_CLASS_ID,
+                key,
+            }
         }
         ObjectHeader::Object {
             class_id: MAP_CLASS_ID,
             key,
-        } if allow_new_map => ObjectEntry10_1::NewObject {
+        } if allow_new_map && !table.contains(key) => ObjectEntry10_1::NewObject {
             class_id: MAP_CLASS_ID,
             key,
         },
@@ -153,15 +164,14 @@ fn read_extra_safe_element_region<'a>(
     max_bytes: usize,
 ) -> io::Result<(Reader<'a>, Reader<'a>)> {
     let mut prefix = reader.clone();
-    let size = prefix.read_u32_le()? as usize;
-    let seek = prefix.read_u32_le()?;
-    if seek != 0 || size < 16 || size > max_bytes {
+    let size = u64::from_le_bytes(prefix.read_bytes(8)?.try_into().unwrap());
+    if (1..16).contains(&size) || size > max_bytes as u64 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "不支持的页面元素范围",
         ));
     }
-    let region = prefix.clone().read_region(size)?;
+    let region = prefix.clone().read_region(size as usize)?;
     Ok((prefix, region))
 }
 
@@ -169,6 +179,7 @@ fn read_extra_safe_element_region<'a>(
 pub struct PageLayoutPrefix10_1 {
     pub version: u16,
     pub raw_member: u32,
+    pub element_count_raw: i32,
     pub element_count: u32,
     pub extra_safe: bool,
 }
@@ -188,7 +199,8 @@ pub fn read_page_layout_prefix_10_1(
     }
     let raw_member = u32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
     let count = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-    if count < 0 || count as u32 > max_elements {
+    let element_count = count.max(0) as u32;
+    if element_count > max_elements {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "PageLayout 元素数量无效或超过限额",
@@ -197,7 +209,8 @@ pub fn read_page_layout_prefix_10_1(
     let prefix = PageLayoutPrefix10_1 {
         version,
         raw_member,
-        element_count: count as u32,
+        element_count_raw: count,
+        element_count,
         extra_safe: version >= 7,
     };
     *reader = trial;
@@ -206,9 +219,8 @@ pub fn read_page_layout_prefix_10_1(
 
 /// 读取一个页面元素的 ExtraSafe 包装和已支持的元素体。
 ///
-/// 仅支持 B 为零且 A 等于对象头加对象体长度的已观察形态；该长度解释
-/// 尚属样本推定。遇到不支持的类、内层停止或范围不匹配时整体回滚，绝不
-/// 跳过对象体或虚构引用登记。调用者负责按原文档的跨流顺序提供引用表。
+/// 此入口需要包装内存在一个新对象。遇到不支持的类、内层停止或范围
+/// 不匹配时整体回滚。调用者负责按原文档的跨流顺序提供引用表。
 pub fn read_page_layout_element_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -253,6 +265,12 @@ pub struct PageLayoutElements10_1 {
     pub surround_frames: Vec<super::surround_frame::MapSurroundFrame10_1>,
     /// 不带对象体的元素槽，保存其序号、槽起点和条目。
     pub indirect_elements: Vec<(u32, usize, ObjectEntry10_1)>,
+    /// 普通元素槽查询 IElement 后得到空输出，保留序号、偏移和原回引。
+    pub unresolved_element_references: Vec<(u32, usize, ObjectEntry10_1)>,
+    /// 已确认走占位恢复的元素，保留序号、包装起点及完整包装字节。
+    pub placeholder_elements: Vec<(u32, usize, Vec<u8>)>,
+    /// ExtraSafe 回引头之后的原始字节，保存序号与流偏移。
+    pub element_reference_suffixes: Vec<(u32, usize, Vec<u8>)>,
     pub rectangles: Vec<super::rectangle_element::RectangleElement10_1>,
     pub frame_elements: Vec<(u32, super::map_frame::BaseFrameElement10_1)>,
     pub paragraphs: Vec<(u32, ParagraphTextElement10_1)>,
@@ -395,6 +413,9 @@ fn read_page_layout_body(
         map_frames: Vec::new(),
         surround_frames: Vec::new(),
         indirect_elements: Vec::new(),
+        unresolved_element_references: Vec::new(),
+        placeholder_elements: Vec::new(),
+        element_reference_suffixes: Vec::new(),
         rectangles: Vec::new(),
         frame_elements: Vec::new(),
         paragraphs: Vec::new(),
@@ -410,6 +431,7 @@ fn read_page_layout_body(
     };
     for index in 0..result.prefix.element_count {
         let offset = reader.position();
+        let mut original = reader.clone();
         match read_element_or_map_frame(
             reader,
             max_bytes,
@@ -417,12 +439,30 @@ fn read_page_layout_body(
             is_root_map,
             result.prefix.extra_safe,
         ) {
-            Ok(element) => {
+            Ok((element, suffix)) => {
+                if !suffix.is_empty() {
+                    result.element_reference_suffixes.push((
+                        index,
+                        reader.position() - suffix.len(),
+                        suffix,
+                    ));
+                }
                 match element {
                     PageFrame::Map(frame) => result.map_frames.push(*frame),
                     PageFrame::Surround(frame) => result.surround_frames.push(*frame),
                     PageFrame::Indirect(entry) => {
                         result.indirect_elements.push((index, offset, entry))
+                    }
+                    PageFrame::UnresolvedReference(entry) => {
+                        result
+                            .unresolved_element_references
+                            .push((index, offset, entry));
+                    }
+                    PageFrame::Placeholder => {
+                        let bytes = original.read_bytes(reader.position() - offset)?;
+                        result
+                            .placeholder_elements
+                            .push((index, offset, bytes.to_vec()));
                     }
                     PageFrame::Rectangle(rect) => result.rectangles.push(*rect),
                     PageFrame::Base(key, body) => result.frame_elements.push((key, *body)),
@@ -460,6 +500,8 @@ enum PageFrame {
     Map(Box<super::map_frame::MapFrame10_1>),
     Surround(Box<super::surround_frame::MapSurroundFrame10_1>),
     Indirect(ObjectEntry10_1),
+    UnresolvedReference(ObjectEntry10_1),
+    Placeholder,
     Rectangle(Box<super::rectangle_element::RectangleElement10_1>),
     Base(u32, Box<super::map_frame::BaseFrameElement10_1>),
     Paragraph(u32, Box<ParagraphTextElement10_1>),
@@ -474,7 +516,7 @@ fn read_element_or_map_frame(
     refs: &mut RefTable10_1,
     is_root_map: &impl Fn(u32) -> bool,
     extra_safe: bool,
-) -> io::Result<PageFrame> {
+) -> io::Result<(PageFrame, Vec<u8>)> {
     let (mut prefix, mut region) = if extra_safe {
         read_extra_safe_element_region(reader, max_bytes)?
     } else {
@@ -484,28 +526,57 @@ fn read_element_or_map_frame(
             reader.clone().read_region(reader.remaining())?,
         )
     };
+    if extra_safe && region.remaining() == 0 {
+        // ExtraSafeReadObject 对零长度返回 S_FALSE，布局用占位对象接续。
+        *reader = prefix;
+        return Ok((PageFrame::Placeholder, Vec::new()));
+    }
     let start = prefix.position();
     let mut staged = refs.clone();
-    let element = read_page_frame(&mut region, start, max_bytes, &mut staged, is_root_map)
-        .map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!(
-                    "页面元素 /PageLayout:0x{:x}：{error}",
-                    start + region.position()
-                ),
-            )
-        })?;
+    let element = read_page_frame(
+        &mut region,
+        start,
+        max_bytes,
+        &mut staged,
+        is_root_map,
+        extra_safe,
+    )
+    .map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "页面元素 /PageLayout:0x{:x}：{error}",
+                start + region.position()
+            ),
+        )
+    })?;
+    let mut suffix = Vec::new();
     if extra_safe && region.remaining() != 0 {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            "页面元素未完整消费声明范围",
-        ));
+        if let PageFrame::Indirect(ObjectEntry10_1::BackReference { key, .. }) = &element
+            && (refs.contains_page_element(*key)
+                || matches!(
+                    refs.registered_class(*key),
+                    Some(
+                        MAP_FRAME_CLASS_ID
+                            | super::surround_frame::MAP_SURROUND_FRAME_CLASS_ID
+                            | super::rectangle_element::RECTANGLE_ELEMENT_CLASS_ID
+                            | super::group_element::GROUP_ELEMENT_CLASS_ID
+                    )
+                ))
+        {
+            // 已确认的元素回引没有新对象体，ExtraSafe 按声明边界接续。
+            suffix = region.read_bytes(region.remaining())?.to_vec();
+        } else {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "页面元素未完整消费声明范围",
+            ));
+        }
     }
     prefix.read_bytes(region.position())?;
     *reader = prefix;
     *refs = staged;
-    Ok(element)
+    Ok((element, suffix))
 }
 
 fn read_page_frame(
@@ -514,36 +585,54 @@ fn read_page_frame(
     max_bytes: usize,
     refs: &mut RefTable10_1,
     is_root_map: &impl Fn(u32) -> bool,
+    extra_safe: bool,
 ) -> io::Result<PageFrame> {
     use super::surround_frame::{MAP_SURROUND_FRAME_CLASS_ID, read_surround_frame_10_1};
 
     let mut probe = reader.clone();
     let header = read_header_10_1(&mut probe)?;
-    match header {
+    let new_key = match header {
+        ObjectHeader::Object { key, .. } if !refs.contains(key) && !is_root_map(key) => Some(key),
+        _ => None,
+    };
+    let element = match header {
         ObjectHeader::Null => {
+            if extra_safe {
+                // 占位对象复制整个包装，并定位到声明范围末尾。
+                probe.read_bytes(probe.remaining())?;
+                *reader = probe;
+                PageFrame::Placeholder
+            } else {
+                *reader = probe;
+                PageFrame::Indirect(ObjectEntry10_1::Null)
+            }
+        }
+        ObjectHeader::Object { class_id, key } if refs.contains_map(key) || is_root_map(key) => {
+            // IElement 查询输出为空，普通槽仍插入空元素，新版则恢复为占位。
             *reader = probe;
-            Ok(PageFrame::Indirect(ObjectEntry10_1::Null))
+            if extra_safe {
+                PageFrame::Placeholder
+            } else {
+                PageFrame::UnresolvedReference(ObjectEntry10_1::BackReference { class_id, key })
+            }
         }
         ObjectHeader::Object { class_id, key } if refs.contains(key) => {
             *reader = probe;
-            Ok(PageFrame::Indirect(ObjectEntry10_1::BackReference {
-                class_id,
-                key,
-            }))
+            PageFrame::Indirect(ObjectEntry10_1::BackReference { class_id, key })
         }
         ObjectHeader::Object {
             class_id: MAP_FRAME_CLASS_ID,
             ..
         } => {
             let frame = read_map_frame(reader, start, max_bytes, refs, is_root_map)?;
-            Ok(PageFrame::Map(Box::new(frame)))
+            PageFrame::Map(Box::new(frame))
         }
         ObjectHeader::Object {
             class_id: MAP_SURROUND_FRAME_CLASS_ID,
             ..
         } => {
             let frame = read_surround_frame_10_1(reader, start, max_bytes, refs, is_root_map)?;
-            Ok(PageFrame::Surround(Box::new(frame)))
+            PageFrame::Surround(Box::new(frame))
         }
         ObjectHeader::Object {
             class_id: super::rectangle_element::RECTANGLE_ELEMENT_CLASS_ID,
@@ -551,7 +640,7 @@ fn read_page_frame(
         } => {
             let rect =
                 super::rectangle_element::read_rectangle_element_10_1(reader, max_bytes, refs)?;
-            Ok(PageFrame::Rectangle(Box::new(rect)))
+            PageFrame::Rectangle(Box::new(rect))
         }
         ObjectHeader::Object {
             class_id: FRAME_ELEMENT_CLASS_ID,
@@ -560,7 +649,7 @@ fn read_page_frame(
             *reader = probe;
             refs.register(key);
             let body = super::map_frame::base_frame(reader, max_bytes, refs)?;
-            Ok(PageFrame::Base(key, Box::new(body)))
+            PageFrame::Base(key, Box::new(body))
         }
         ObjectHeader::Object {
             class_id: super::group_element::GROUP_ELEMENT_CLASS_ID,
@@ -573,17 +662,21 @@ fn read_page_frame(
                 refs,
                 is_root_map,
             )?;
-            Ok(PageFrame::Group(Box::new(body)))
+            PageFrame::Group(Box::new(body))
         }
         ObjectHeader::Object { key, .. } => {
             let (_, body) = read_complete_element_body(reader, max_bytes, refs)?;
-            Ok(match body {
+            match body {
                 ElementBody10_1::ParagraphTextElement(body) => PageFrame::Paragraph(key, body),
                 ElementBody10_1::PictureElement(body) => PageFrame::Picture(key, body),
                 _ => PageFrame::Other,
-            })
+            }
         }
+    };
+    if let Some(key) = new_key {
+        refs.mark_page_element(key);
     }
+    Ok(element)
 }
 
 /// 在宿主已建立的读事务中读取地图框，校验回引后使用同一张引用表。
@@ -598,7 +691,7 @@ pub(crate) fn read_map_frame(
     let mut staged = refs.clone();
     let mut prefix = read_map_frame_prefix_inner(&mut trial, start, &staged, true)?;
     check_root_map_link(&prefix, &|key| is_root_map(key) || staged.contains_map(key))?;
-    staged.register(prefix.frame_key);
+    read_object_entry_10_1(&mut reader.clone(), &mut staged)?;
     let embedded_map = if let ObjectEntry10_1::NewObject { key, .. } = prefix.map {
         if staged.contains(key) {
             return Err(io::Error::new(
@@ -622,8 +715,14 @@ pub(crate) fn read_map_frame(
         None
     };
     prefix.remaining_in_element = trial.remaining();
-    let mut frame =
-        super::map_frame::read_map_frame_tail(&mut trial, max_bytes, &mut staged, prefix)?;
+    let mut frame = super::map_frame::read_map_frame_tail(
+        &mut trial,
+        max_bytes,
+        &mut staged,
+        prefix,
+        start,
+        is_root_map,
+    )?;
     frame.embedded_map = embedded_map;
     *reader = trial;
     *refs = staged;

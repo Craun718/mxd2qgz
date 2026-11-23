@@ -143,3 +143,130 @@ dmDriverExtra 952。按 220 字节固定体计算会落到 `0x952`。按
 212 字节布局。只有完整读出流尾的 EmfPrinter v1 才提交游标和对象键。
 构造测试覆盖短体、缺少版本上下文、截断和流尾附加字节。通过 `parse`
 命令验证 Yellowstone 的布局到达流尾。ArcMap 10.1 和 QGIS 尚未人工核验。
+
+Java SDK 的两份实档已加入按需运行的测试。Yellowstone
+（SHA-256 `05ff0f36d97048eef5f241659664a57e24b3ce822212205ad0bbdbf9a6307e73`）
+校验 Paper v2 的原始 DEVMODE 区间及 EmfPrinter 键 164。
+YellowstoneGDB
+（SHA-256 `f758b58fbad9275bd4a9491f2d3ae424d70cb85a7df674247bfe3739fc49ee89`）
+校验 Paper v3 及打印设置结束于 `0x1296`。两份工程均从
+`/Version`、`/Maps`、`/PageLayout` 入口验证，布局无未解析区间。
+这两份工程仍缺显式设置 ObjectStream 版本文本为 9.0 的运行期证据。
+
+### 分流 IPrinter 回引
+
+PageLayout.dll 10.1.0.3035 的 `0x7b7095af` 通过共享
+ObjectStream 请求 IPrinter。SystemCore.dll 同版本的 `0x7ffd0063`
+按键找到登记实例后查询接口。因此分流读取器用登记类校验 IPrinter
+回引。构造测试覆盖引用头与登记类不同但接口匹配时的读取边界，
+以及错引 Map 时的游标和对象键回滚。真实 IPrinter 回引宿主待验证。
+
+### 打印设置对象的版本比较与实档检索
+
+对前述 10.1.0.3035 PE32 映像补查 objdump 指令。PrintOut.dll
+的 Paper 在 `0x7bcd6c34 / 0x7bcd6c39` 以 `cmpw / jbe` 接受
+无符号版本 0–3；EmfPrinter 和 PsPrinter 共用入口在
+`0x7bcd1d4d / 0x7bcd1d51` 以低 16 位比较的借位标志拒绝版本大于 1。
+ArcPressPlugin.dll（SHA-256
+`547cbef6e256f78af2ed3518f534848039a6212600071cc11b3ea662226ca9a3`）
+的 `0x100021c1 / 0x100021c7` 同样以无符号比较接受 0–2，
+`0x10002382 / 0x1000238e` 跳过 v0/v1 的驱动段。Rust 的原有
+无符号读取规则与上述指令一致，构造测试补验高位值拒绝及打印设置回滚。
+
+从本地 `temp/` 下按 SHA-256 去重后的 142 份 OLE MXD/MXT
+提取到 140 条 `/PageLayout` 流。扫描 PsPrinter 和 ArcPressPrinter
+的 CLSID 内存序，两类均无命中。此检索限于可提取的分流布局。
+两类打印机的真实宿主和 ArcMap 人工验证仍待补充。
+
+### 布局元素的非正计数
+
+PageLayout.dll 10.1.0.3035 的 Load `0x7b6e4e30` 在
+`0x7b6e4eee / 0x7b6e4ef1` 以有符号比较判断循环下标是否
+达到元素计数。下标从零开始，非正计数直接进入对象尾段。
+读取器保留有符号声明值并只在正值时读取元素，版本门仍按
+`0x7b6e4e70` 的零扩展值判断。合成 v6 通过分流入口验证
+负计数后的对象尾段和打印设置标记。真实负计数工程尚未验证。
+
+### 旧版布局元素错引 Map
+
+PageLayout.dll 10.1.0.3035 的 `0x7b6e4f25` 在 v0–v6
+调用普通 LoadObject 请求 IElement。SystemCore.dll 同版本
+`0x7ffd0063` 向登记实例查询接口后交还 S_OK。Map 的 IElement
+输出为空。PageLayout 的 `0x7b6dcfd0` 跳过空元素的接口调用，
+`0x7b6c9540` 构造 SuperElement 时调用 `0x7b6c9720`，该函数
+允许保存空内部指针。随后 `0x7b6eead0` 插入该包装，循环继续。
+因此原先在此槽停止的 Rust 处理已改为保留未解析的回引信息并接续。
+测试使用参考工程的 `/Maps` 和构造布局，验证下一元素与布局尾段。
+真实错引工程及 ArcMap 人工验证仍待补充。
+
+### ExtraSafe 元素占位恢复
+
+PageLayout.dll 10.1.0.3035 在 `0x7b6e4f9e` 加载 ExtraSafe IElement，
+并在返回值非零或 IsValidElement 失败时转到 `0x7b6e4fd0`。
+`0x7b71fd64` 的 CLSID 为 `{EC5114AF-4933-4629-91DE-A1C073E400C9}`，
+与同版本 GraphicElements.dll 中 PlaceholderElement 的 GetClassID
+`0x75053de0` 一致。占位对象接收当前流和包装起点，其虚表入口
+`0x75071f0c` 指向 `0x75055050`。此函数回到包装起点，复制 8 字节
+前缀及对象字节，并在 `0x75055171–0x7505518b` 将流定位到包装结束。
+AfCore 对应读写器的低高字运算佐证前缀是单个 64 位长度。
+
+当受支持的包装内只有一个指向已确认 Map 的回引头时，该键已有实例，
+IElement 查询失败不会引入新对象键。读取器在 v7–v15 保存包装原始字节，
+通过常规解析入口报告占位并继续读取下一个元素。测试使用参考工程
+的 `/Maps` 配合构造布局，覆盖错引后读取下一元素、读完布局尾段及截断回滚。
+未知新对象可能已改变原生键表，其恢复及实际占位工程仍待验证。
+未做 ArcMap 人工验证。
+
+#### 零长度包装
+
+AfCore.dll 10.1.0.3035 在 `0x68a7be89–0x68a7be95` 对完整的零长度
+前缀返回 S_FALSE，PageLayout.dll 的 `0x7b6e4fae` 据此进入占位路径。
+同版本 GraphicElements.dll 的 `0x75054e9b–0x75054e9e` 对零长度
+直接跳过类标识和版本探读，复制和重定位仍按前缀起点加 8 字节完成。
+Rust 记录这 8 字节的占位包装并接续，不向共享键表登记空槽。
+v7–v15 的构造布局验证后一元素、布局尾段和截断前缀。
+真实零长度包装及 ArcMap 人工验收待补充。
+
+#### 包装内的空对象头
+
+SystemCore.dll 10.1.0.3035 的 `0x7ffcff70` 对全零 CLSID
+返回 S_FALSE 并保留空输出。即使调用包装将空输出归一为 S_OK，
+PageLayout.dll 的 `0x7b6e4fc0` 仍用 IsValidElement 检查该指针。
+该导入指向 LayerLib.dll 10.1.0.3035（SHA-256
+`55514f054c9e4827d773cf1a9b9a83e7c41c483f73758965244625165f330e02`）
+的 `0x786bd090`，空指针在 `0x786bd173` 跳到
+`0x786bd1b3` 返回 false。宿主据此进入 PlaceholderElement 恢复。
+GraphicElements.dll 的 `0x75054ecd–0x75054ed4` 在全零 CLSID 时
+跳过键与版本探读。构造测试覆盖 v7–v15 的完整 24 字节包装、
+截断及之后的布局尾段。v0–v6 的普通空引用由原有测试覆盖。
+真实实档与 ArcMap 人工验证待补充。
+
+#### 空对象头之后的占位字节
+
+用已对照摘要的 GraphicElements.dll 10.1.0.3035 补查 objdump。
+`0x75054ed4` 在零 CLSID 时跳过键、类版本与类专用探读。
+占位入口 `0x75055078–0x7505509f` 回到包装起点并重读长度，
+`0x750550c3–0x75055130` 以长度加八为复制范围，
+`0x75055171–0x7505518b` 将宿主流定位到包装末尾。因此即使
+零 CLSID 后还有包装内字节，也可保留这些字节并接续布局。
+构造输入覆盖恰好一个空头、带额外字节的空头及逐字节截断。
+带此形态的实档与 ArcMap 人工验证仍待补充。
+
+#### 已登记元素回引的声明边界
+
+SystemCore.dll 10.1.0.3035 的 `0x7ffd0063–0x7ffd007d`
+在读完键并命中登记表后查询接口，随即返回，无后续持久化体。
+AfCore.dll 10.1.0.3035 的 `0x68a7bef3–0x68a7bf0f` 在
+实际位置与 64 位声明长度计算出的终点不一致时按声明位置 Seek。
+PageLayout.dll 主元素循环随后做 IsValidElement 检查并继续。
+Rust 对登记类已经明确的地图框、装饰框、矩形及组元素回引记录额外
+字节，按声明位置继续。合成装饰框测试覆盖回引、额外字节、
+下一元素和截断回滚。未知登记类型、其他新对象的区间差异、
+真实带尾字节的回引及 ArcMap 人工验证仍待补查。
+
+装饰框等四类已有跨宿主登记类的证据。对已经完整从布局元素槽
+读出的其他对象，Rust 也记录键，在同一 ObjectStream 会话中
+沿用这一证据。新键随试读事务提交，避免声明范围校验失败时
+传播元素判定。SystemCore 的 `0x7ffd0063–0x7ffd007d` 查询的是
+键命中的实例，因此图片回归测试使用与首次登记不同的回引头 CLSID，
+验证仍以该图片的已确认键处理尾字节。ArcMap 人工验证仍待补充。

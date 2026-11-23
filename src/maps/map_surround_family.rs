@@ -197,7 +197,7 @@ const MAX_SCALEBAR_TAIL_VERSION: i16 = 2;
 pub enum SlotEntry10_1<T> {
     /// 16 字节全零类标识：空引用，无键、无对象体。
     Null,
-    /// 键已见：回引条目，无对象体。类标识原样保留、不校验。
+    /// 键已见：回引条目，无对象体。字体槽优先保留该键的登记类。
     BackReference { class_id: [u8; 16], key: u32 },
     /// 新对象且类标识为分派目标类：已整体消费其对象体。
     Body(Box<T>),
@@ -269,6 +269,29 @@ fn read_typed_slot_10_1<T>(
     read_checked_family_slot(reader, table, slot, target_class, |r, t, k| {
         read_body(r, t, k).map(Some)
     })
+}
+
+fn read_scalebar_font_slot(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    slot: &'static str,
+) -> io::Result<(SlotEntry10_1<StdFontBody10_1>, Option<FamilyStop10_1>)> {
+    let (mut entry, stop) = read_typed_slot_10_1(
+        reader,
+        max_bytes,
+        table,
+        slot,
+        &STDFONT_CLASS_ID,
+        |reader, _, _| read_std_font_body_10_1(reader, max_bytes),
+    )?;
+    if let SlotEntry10_1::BackReference { class_id, key } = &mut entry
+        && let Some(registered) = table.registered_class(*key)
+    {
+        // ObjectStream 查询的是键命中的实例，记录其已知登记类。
+        *class_id = registered;
+    }
+    Ok((entry, stop))
 }
 
 fn read_family_text_slot(
@@ -458,14 +481,8 @@ pub fn read_scalebar_body_10_1(
 
     let _ = key;
     // 4. IFont 槽（−0x6c）。
-    let (font_a, mut stop) = read_typed_slot_10_1(
-        &mut trial,
-        max_bytes,
-        &mut staged,
-        "font_a(IFont)",
-        &STDFONT_CLASS_ID,
-        |reader, _table, _key| read_std_font_body_10_1(reader, max_bytes),
-    )?;
+    let (font_a, mut stop) =
+        read_scalebar_font_slot(&mut trial, max_bytes, &mut staged, "font_a(IFont)")?;
 
     // 5. uint32 + int32（−0x5c/−0x58）。
     let mut mid_pair = [0_u32; 2];
@@ -478,14 +495,8 @@ pub fn read_scalebar_body_10_1(
     // 6. IFont 槽（−0x54）。
     let mut font_b = SlotEntry10_1::Null;
     if stop.is_none() {
-        let (slot, reason) = read_typed_slot_10_1(
-            &mut trial,
-            max_bytes,
-            &mut staged,
-            "font_b(IFont)",
-            &STDFONT_CLASS_ID,
-            |reader, _table, _key| read_std_font_body_10_1(reader, max_bytes),
-        )?;
+        let (slot, reason) =
+            read_scalebar_font_slot(&mut trial, max_bytes, &mut staged, "font_b(IFont)")?;
         font_b = slot;
         stop = reason;
     }
@@ -503,14 +514,8 @@ pub fn read_scalebar_body_10_1(
         for slot in &mut tail_ints {
             *slot = u32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
         }
-        let (slot, reason) = read_typed_slot_10_1(
-            &mut trial,
-            max_bytes,
-            &mut staged,
-            "font_c(IFont)",
-            &STDFONT_CLASS_ID,
-            |reader, _table, _key| read_std_font_body_10_1(reader, max_bytes),
-        )?;
+        let (slot, reason) =
+            read_scalebar_font_slot(&mut trial, max_bytes, &mut staged, "font_c(IFont)")?;
         font_c = slot;
         if reason.is_none() {
             last_uint = Some(u32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
@@ -794,24 +799,10 @@ pub fn read_marker_north_arrow_body_10_1(
         )
     };
 
-    // 1. 自身版本 short：原生无拒绝门；仅接受 0..=2（Save 恒写 2，>2 与
-    //    负值无字节佐证，一并拒绝较原生更严）。
-    let version = trial.read_u16_le()?;
-    if version > 2 {
-        return Err(invalid(format!(
-            "版本位模式 {version}（0x{version:04x}）超出本读取器接受范围 0..=2（Load \
-             0x79444b80 无拒绝门；Save 恒写 2，其余值无字节佐证，拒绝）"
-        )));
-    }
-
-    // 2. BaseNorthArrow 基类段。
-    let base_version = trial.read_u16_le()?;
-    if (base_version as i16) > MAX_BASE_NORTH_ARROW_VERSION || (base_version as i16) < 0 {
-        return Err(invalid(format!(
-            "BaseNorthArrow 版本位模式 {base_version}（0x{base_version:04x}）超出接受范围 \
-             0..=4（Load 0x793a3b90 有符号 >4 拒绝 0x80004005；Save 版本表 DAT_79480ea0 \
-             = [3,3,3,3,3,4]，10.1 恒写 4）"
-        )));
+    let version = trial.read_u16_le()? as i16;
+    let base_version = trial.read_u16_le()? as i16;
+    if base_version > MAX_BASE_NORTH_ARROW_VERSION {
+        return Err(invalid(format!("不支持的指北针基类版本 {base_version}")));
     }
     let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, table)?;
     let base_double_a = trial.read_f64_le()?;
@@ -840,12 +831,12 @@ pub fn read_marker_north_arrow_body_10_1(
     }
 
     // 3. 自身版本分支。
+    let mut legacy_marker_long = None;
     let mut legacy_marker = SymbolSlotFull10_1::Null;
     let mut marker_element: SlotEntry10_1<MarkerElementBody10_1> = SlotEntry10_1::Null;
     if stop.is_none() {
         if version < 2 {
-            // 10.1 写侧不可达：int32 读入即丢，再归约符号槽内停止。
-            let _ = trial.read_bytes(4)?;
+            legacy_marker_long = Some(trial.read_u32_le()? as i32);
             legacy_marker =
                 read_symbol_slot_full_10_1(&mut trial, max_bytes, table, MAX_SYMBOL_NESTING_DEPTH)?;
             stop = slot_full_stop_10_1(&legacy_marker, DisplaySlotKind10_1::Symbol)
@@ -874,14 +865,15 @@ pub fn read_marker_north_arrow_body_10_1(
     *reader = trial;
     Ok(MarkerNorthArrowBody10_1 {
         key,
-        version,
-        base_version,
+        version: version as u16,
+        base_version: base_version as u16,
         common,
         base_double_a,
         base_double_b,
         base_double_c,
         base_point,
         base_int32,
+        legacy_marker_long,
         legacy_marker,
         marker_element,
         stop,
@@ -894,11 +886,9 @@ pub fn read_marker_north_arrow_body_10_1(
 pub struct MarkerNorthArrowBody10_1 {
     /// 对象头键。
     pub key: u32,
-    /// int16 自身版本的无符号位模式（原生无拒绝门；Save 恒写 2；读取器
-    /// 仅接受 0..=2，较原生更严）。
+    /// 自身版本位模式，按有符号值选择标记槽。
     pub version: u16,
-    /// BaseNorthArrow 基类版本的无符号位模式（有符号 >4 拒绝；10.1 恒写
-    /// 4；负值拒绝较原生更严）。
+    /// 基类版本位模式，有符号上限为 4。
     pub base_version: u16,
     /// MapSurround 族共同前缀。
     pub common: MapSurroundCommonPrefix10_1,
@@ -913,6 +903,8 @@ pub struct MarkerNorthArrowBody10_1 {
     /// 基类版本 ≥4 的 int32（`−0x34`，位模式；<4 不读流）。
     pub base_int32: Option<i32>,
     /// 自身版本 <2 的 IMarkerSymbol 槽（10.1 写侧不可达；停止向外传播）。
+    /// 旧标记符号前的 LONG 原值。10.1 Load 读入后弃用。
+    pub legacy_marker_long: Option<i32>,
     pub legacy_marker: SymbolSlotFull10_1,
     /// 自身版本 ≥2 的 IMarkerElement 槽（`−0x1c`；标记元素候选）。
     pub marker_element: SlotEntry10_1<MarkerElementBody10_1>,
@@ -1170,23 +1162,12 @@ pub fn read_scalebar_subclass_body_10_1(
         )
     };
 
-    // 1. 自身版本 short：有符号 `1 < v` 拒绝。
-    let version = trial.read_u16_le()?;
-    if (version as i16) > MAX_OWN_VERSION_1 || (version as i16) < 0 {
-        return Err(invalid(format!(
-            "版本位模式 {version}（0x{version:04x}）超出比例尺子类 Load 接受范围（有符号 \
-             >1 拒绝 0x80004005；Save 恒写 1；负值位模式原生通过，此处一并拒绝）"
-        )));
-    }
+    let version = read_scale_version(&mut trial, MAX_OWN_VERSION_1, "填充比例尺")? as u16;
 
     // 2. 基类段。
-    let base_version = trial.read_u16_le()?;
-    if (base_version as i16) > MAX_SCALEBAR_BASE_VERSION || (base_version as i16) < 0 {
-        return Err(invalid(format!(
-            "基类段版本位模式 {base_version}（0x{base_version:04x}）超出接受范围 0..=6 \
-             （Load 0x79451120 有符号 >6 拒绝 0x80004005；Save 版本表 DAT_79480d28 = \
-             [3,3,3,3,4,6]，10.1 恒写 6）"
-        )));
+    let base_version = trial.read_u16_le()? as i16;
+    if base_version > MAX_SCALEBAR_BASE_VERSION {
+        return Err(invalid(format!("不支持的比例尺基类版本 {base_version}")));
     }
     let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, &mut staged)?;
     let base_double_a = trial.read_f64_le()?;
@@ -1257,14 +1238,8 @@ pub fn read_scalebar_subclass_body_10_1(
     let mut mid_double = None;
     let mut fill_symbols: Vec<SymbolSlotFull10_1> = Vec::new();
     if stop.is_none() {
-        let mid = trial.read_u16_le()?;
-        if (mid as i16) > MAX_SCALEBAR_MID_VERSION || (mid as i16) < 0 {
-            return Err(invalid(format!(
-                "中段版本位模式 {mid}（0x{mid:04x}）超出接受范围 0..=1（Load 0x793b3bf0/\
-                 0x79459000 有符号 >1 拒绝 0x80004005；Save 恒写 1）"
-            )));
-        }
-        mid_version = Some(mid);
+        let mid = read_scale_version(&mut trial, MAX_SCALEBAR_MID_VERSION, "填充比例尺中段")?;
+        mid_version = Some(mid as u16);
         mid_double = Some(trial.read_f64_le()?);
         stop = read_scalebar_symbols(
             &mut trial,
@@ -1283,14 +1258,8 @@ pub fn read_scalebar_subclass_body_10_1(
     let mut tail_doubles: Option<[f64; 2]> = None;
     let mut tail_ints: Option<[i32; 2]> = None;
     if stop.is_none() {
-        let tail = trial.read_u16_le()?;
-        if (tail as i16) > MAX_SCALEBAR_TAIL_VERSION || (tail as i16) < 0 {
-            return Err(invalid(format!(
-                "尾段版本位模式 {tail}（0x{tail:04x}）超出接受范围 0..=2（Load 0x79454ee0 \
-                 有符号 >2 拒绝 0x80004005；Save 恒写 2）"
-            )));
-        }
-        tail_version = Some(tail);
+        let tail = read_scale_version(&mut trial, MAX_SCALEBAR_TAIL_VERSION, "填充比例尺尾段")?;
+        tail_version = Some(tail as u16);
         if tail < 2 {
             legacy_flag = Some(trial.read_u16_le()?);
         }
@@ -1323,7 +1292,7 @@ pub fn read_scalebar_subclass_body_10_1(
         key,
         kind,
         version,
-        base_version,
+        base_version: base_version as u16,
         common,
         base_double_a,
         base_shorts,
@@ -1487,7 +1456,7 @@ pub struct ScaleMarkProperties10_1 {
 
 // 基类 v4 起优先使用非零覆盖值。原生只在恰等于零时回退。
 fn scale_bar_division(version: u16, base: f64, override_value: Option<f64>) -> Option<f64> {
-    if version < 4 {
+    if (version as i16) < 4 {
         return Some(base);
     }
     let value = override_value?;
@@ -1549,8 +1518,8 @@ impl ScaleLineBody10_1 {
 
     /// 两个刻度符号及其后继标量读完后可用。
     pub fn scale_mark_properties(&self) -> Option<ScaleMarkProperties10_1> {
-        let mark_frequency = match u16::from_le_bytes(self.raw_field("tail_version")?) {
-            0 | 1 => {
+        let mark_frequency = match i16::from_le_bytes(self.raw_field("tail_version")?) {
+            ..=1 => {
                 let flag = u16::from_le_bytes(self.raw_field("tail_legacy_flag")?);
                 if flag == 0 { 0 } else { 5 }
             }
@@ -1571,14 +1540,13 @@ impl ScaleLineBody10_1 {
     }
 }
 
-fn scale_line_version(reader: &mut Reader<'_>, max: u16, label: &str) -> io::Result<u16> {
+fn read_scale_version(reader: &mut Reader<'_>, max: i16, label: &str) -> io::Result<i16> {
     let offset = reader.position();
-    let value = reader.read_u16_le()?;
-    // 负值原生比较可通过，但不属于已确认的写侧版本。
-    if (value as i16) < 0 || value > max {
+    let value = reader.read_u16_le()? as i16;
+    if value > max {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
-            format!("{label} 版本 {value} 在 0x{offset:x} 超出 0..={max}"),
+            format!("{label} 版本 {value} 在 0x{offset:x} 超出上限 {max}"),
         ));
     }
     Ok(value)
@@ -1679,8 +1647,8 @@ pub fn read_scale_line_body_10_1(
 ) -> io::Result<ScaleLineBody10_1> {
     let mut trial = reader.clone();
     let mut staged = table.clone();
-    let version = scale_line_version(&mut trial, 1, "ScaleLine")?;
-    let base_version = scale_line_version(&mut trial, 6, "ScaleLine 基类")?;
+    let version = read_scale_version(&mut trial, 1, "ScaleLine")?;
+    let base_version = read_scale_version(&mut trial, 6, "ScaleLine 基类")?;
     let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, &mut staged)?;
     let mut fields = Vec::new();
     let mut stop = None;
@@ -1789,7 +1757,7 @@ pub fn read_scale_line_body_10_1(
         if base_version >= 6 {
             raw!("base_tail_short_b", 2);
         }
-        let mid = scale_line_version(&mut trial, 1, "ScaleLineImpl")?;
+        let mid = read_scale_version(&mut trial, 1, "ScaleLineImpl")?;
         fields.push(ScaleLineField10_1::Raw {
             name: "line_version",
             bytes: mid.to_le_bytes().to_vec(),
@@ -1798,7 +1766,7 @@ pub fn read_scale_line_body_10_1(
             scale_line_symbol(&mut trial, &mut staged, max_bytes, "line_symbol"),
             LineSymbol
         );
-        let tail = scale_line_version(&mut trial, 2, "ScaleLine 尾段")?;
+        let tail = read_scale_version(&mut trial, 2, "ScaleLine 尾段")?;
         fields.push(ScaleLineField10_1::Raw {
             name: "tail_version",
             bytes: tail.to_le_bytes().to_vec(),
@@ -1832,8 +1800,8 @@ pub fn read_scale_line_body_10_1(
     Ok(ScaleLineBody10_1 {
         key,
         kind,
-        version,
-        base_version,
+        version: version as u16,
+        base_version: base_version as u16,
         common,
         fields,
         stop,
@@ -2214,6 +2182,36 @@ mod tests {
     }
 
     #[test]
+    fn scalebar_font_references_use_registered_class() {
+        let mut data = scalebar_full_bytes();
+        let slot_c = data.len() - 4 - std_font_bytes().len() - 20;
+        let slot_b = 20
+            + 2
+            + common_prefix_bytes().len()
+            + 12
+            + 8
+            + 6
+            + 80
+            + 20
+            + std_font_bytes().len()
+            + 8;
+        let mut reference = [0xa5; 20];
+        reference[16..].copy_from_slice(&11_u32.to_le_bytes());
+        data.splice(slot_c..data.len() - 4, reference);
+        data.splice(slot_b..slot_b + 16, reference);
+
+        let body = read_body(&data, read_scalebar_body_10_1).unwrap();
+        let registered = SlotEntry10_1::BackReference {
+            class_id: STDFONT_CLASS_ID,
+            key: 11,
+        };
+        assert_eq!(body.font_b, registered);
+        assert_eq!(body.font_c, registered);
+        assert_eq!(body.last_uint, Some(0x44444444));
+        assert_eq!(body.remaining_bytes, 0);
+    }
+
+    #[test]
     fn scalebar_font_slot_unsupported_stops_at_slot_start() {
         let mut data = scalebar_full_bytes();
         // 把槽 A 类标识换成未知类。
@@ -2477,11 +2475,31 @@ mod tests {
     }
 
     #[test]
-    fn rejects_marker_north_arrow_version_out_of_range() {
-        // 自身版本 3 拒绝（>2 无写侧来源）。
+    fn marker_north_arrow_follows_native_signed_version_branches() {
         let mut data = mna_v2_bytes();
         data[20] = 3;
-        assert!(read_body(&data, read_marker_north_arrow_body_10_1).is_err());
+        let arrow = read_body(&data, read_marker_north_arrow_body_10_1).unwrap();
+        assert_eq!(arrow.version, 3);
+        assert_eq!(arrow.legacy_marker_long, None);
+        assert_eq!(arrow.remaining_bytes, 0);
+
+        let mut data = vec![0xaa; 16];
+        data.extend(9_u32.to_le_bytes());
+        data.extend((-1_i16).to_le_bytes());
+        data.extend(i16::MIN.to_le_bytes());
+        data.extend(common_prefix_bytes());
+        data.extend([0; 16]); // 基类的两个 double。
+        data.extend(42_i32.to_le_bytes()); // 旧布局弃读的 LONG。
+        data.extend([0; 16]); // 空标记符号。
+        let arrow = read_body(&data, read_marker_north_arrow_body_10_1).unwrap();
+        assert_eq!(arrow.version, u16::MAX);
+        assert_eq!(arrow.base_version, 0x8000);
+        assert_eq!(arrow.legacy_marker_long, Some(42));
+        assert!(arrow.base_double_c.is_none());
+        assert!(arrow.base_int32.is_none());
+        assert_eq!(arrow.stop, None);
+        assert_eq!(arrow.remaining_bytes, 0);
+
         // 基类版本 5 拒绝（>4 原生 0x80004005）。
         let mut data = mna_v2_bytes();
         data[22] = 5;
@@ -2600,7 +2618,7 @@ mod tests {
     }
 
     /// 比例尺子类完身体（SingleDivision：中段 1 个填充槽）。
-    fn subclass_full_bytes(base_version: u16) -> Vec<u8> {
+    fn subclass_full_bytes(base_version: i16) -> Vec<u8> {
         let mut data = vec![0xaau8; 16];
         data.extend_from_slice(&9u32.to_le_bytes());
         data.extend(1u16.to_le_bytes()); // 自身版本
@@ -2616,13 +2634,24 @@ mod tests {
         data.extend(5.0f64.to_le_bytes()); // −0x15c
         data.extend_from_slice(&[0u8; 16]); // TextSymbol 槽 −0x154（空标记）
         data.extend(6i32.to_le_bytes()); // −0x150
+        if base_version < 2 {
+            data.extend(42i32.to_le_bytes());
+        }
         data.extend(7i32.to_le_bytes()); // −0x148
         data.extend(8.0f64.to_le_bytes()); // −0x144
         data.extend_from_slice(&[0u8; 16]); // TextSymbol 槽 −0x13c（空标记）
-        data.extend_from_slice(&[0u8; 16]); // NumberFormat 槽 −0x14c（空标记）
-        data.extend(9i32.to_le_bytes()); // −0x138（≥3）
-        data.extend(10.0f64.to_le_bytes()); // −0xec（≥4）
-        data.extend(11u16.to_le_bytes()); // −0xbc（≥5）
+        if base_version >= 2 {
+            data.extend_from_slice(&[0u8; 16]); // NumberFormat 槽。
+        }
+        if base_version >= 3 {
+            data.extend(9i32.to_le_bytes());
+        }
+        if base_version >= 4 {
+            data.extend(10.0f64.to_le_bytes());
+        }
+        if base_version >= 5 {
+            data.extend(11u16.to_le_bytes());
+        }
         if base_version >= 6 {
             data.extend(12u16.to_le_bytes()); // −0xba（≥6）
         }
@@ -2652,6 +2681,62 @@ mod tests {
         out.extend_from_slice(&[0u8; 16]); // 第二个填充槽
         out.extend_from_slice(&data[insert_at..]);
         out
+    }
+
+    #[test]
+    fn filled_scale_bar_reads_negative_base_versions_with_legacy_fields() {
+        for version in [i16::MIN, -1, 0] {
+            let body = read_body(
+                &subclass_full_bytes(version),
+                |reader, limit, table, key| {
+                    read_scalebar_subclass_body_10_1(
+                        reader,
+                        limit,
+                        table,
+                        key,
+                        ScalebarSubclassKind10_1::SingleDivision,
+                    )
+                },
+            )
+            .unwrap();
+            assert_eq!(body.stop, None);
+            assert_eq!(body.base_version, version as u16);
+            assert_eq!(body.legacy_discard, Some(42));
+            assert_eq!(body.division(), Some(1.0));
+            assert_eq!(body.tail_short_a, None);
+            assert_eq!(body.bar_height(), Some(13.0));
+            assert_eq!(body.tail_version, Some(2));
+        }
+    }
+
+    #[test]
+    fn filled_scale_bar_uses_signed_subclass_versions() {
+        let mut bytes = subclass_full_bytes(6);
+        let tail = bytes.len() - 58;
+        let mid = tail - 26;
+        bytes[20..22].copy_from_slice(&(-1_i16).to_le_bytes());
+        bytes[mid..mid + 2].copy_from_slice(&i16::MIN.to_le_bytes());
+        bytes[tail..tail + 2].copy_from_slice(&(-1_i16).to_le_bytes());
+        bytes.truncate(bytes.len() - 4);
+        bytes.splice(tail + 2..tail + 2, 1_u16.to_le_bytes());
+
+        let body = read_body(&bytes, |reader, limit, table, key| {
+            read_scalebar_subclass_body_10_1(
+                reader,
+                limit,
+                table,
+                key,
+                ScalebarSubclassKind10_1::SingleDivision,
+            )
+        })
+        .unwrap();
+        assert_eq!(body.stop, None);
+        assert_eq!(body.version, u16::MAX);
+        assert_eq!(body.mid_version, Some(0x8000));
+        assert_eq!(body.tail_version, Some(u16::MAX));
+        assert_eq!(body.legacy_flag, Some(1));
+        assert_eq!(body.tail_ints, Some([16, 5]));
+        assert_eq!(body.remaining_bytes, 0);
     }
 
     #[test]
@@ -2854,7 +2939,7 @@ mod tests {
     }
 
     // 返回各对象槽与版本字段的位置，供边界和回滚测试定位。
-    fn scale_line_fixture(base: u16, tail: u16, stepped: bool) -> (Vec<u8>, Vec<usize>) {
+    fn scale_line_fixture(base: i16, tail: i16, stepped: bool) -> (Vec<u8>, Vec<usize>) {
         let mut data = vec![0xabu8; 3];
         let mut positions = Vec::new();
         data.extend(1u16.to_le_bytes());
@@ -2963,10 +3048,15 @@ mod tests {
 
     #[test]
     fn scale_line_reads_all_legacy_and_current_boundaries() {
-        for base in 0..=6 {
-            for tail in 0..=2 {
+        for base in [i16::MIN, -1, 0, 1, 2, 3, 4, 5, 6] {
+            for tail in [i16::MIN, -1, 0, 1, 2] {
                 for stepped in [false, true] {
-                    let (mut data, _) = scale_line_fixture(base, tail, stepped);
+                    let (mut data, offsets) = scale_line_fixture(base, tail, stepped);
+                    let line_offset = offsets[if base >= 2 { 3 } else { 2 }];
+                    if base < 0 {
+                        data[3..5].copy_from_slice(&base.to_le_bytes());
+                        data[line_offset..line_offset + 2].copy_from_slice(&base.to_le_bytes());
+                    }
                     let end = data.len();
                     data.extend([0xde, 0xad, 0xbe, 0xef]);
                     let mut reader = Reader::new(&data);
@@ -2979,6 +3069,11 @@ mod tests {
                     };
                     let body =
                         read_scale_line_body_10_1(&mut reader, 4096, &mut table, 9, kind).unwrap();
+                    let own = if base < 0 { base } else { 1 };
+                    assert_eq!(body.version, own as u16);
+                    assert_eq!(body.base_version, base as u16);
+                    assert_eq!(body.raw_field("line_version"), Some(own.to_le_bytes()));
+                    assert_eq!(body.raw_field("tail_version"), Some(tail.to_le_bytes()));
                     assert_eq!(body.stop, None);
                     assert_eq!(
                         reader.position(),

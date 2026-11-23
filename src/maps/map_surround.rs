@@ -47,7 +47,7 @@
 //!
 //! CLSID `{BBB1AE73-41E3-11D2-AE1E-080009EC732A}`（esri.clsid 声明 Map.dll；
 //! GetClassID `0x793a2600` 写出该 CLSID，虚表 `0x79481550`，adjustor 0x14）。
-//! Load `0x793a2cd0`：① int16 版本（原生有符号比较仅拒绝 >1；本读取器仅接受 0..=1）→ ② `LoadObject`（请求 IID `{1B077914-…}` IEnvelope，
+//! Load `0x793a2cd0`：① int16 版本（有符号比较仅拒绝 >1）→ ② `LoadObject`（请求 IID `{1B077914-…}` IEnvelope，
 //! 位置包络）→ ③ String（书签名称）。Save `0x793a2d60` 恒写版本 1
 //! （`DAT_79480eac`）+ `SaveObject` + `String::Write`，读写对称。
 //!
@@ -127,26 +127,38 @@ use crate::layers::legend_item_family::{
     read_nested_legend_item_body_10_1, read_vertical_legend_item_body_10_1,
 };
 use crate::layers::raster_dataset_name::RASTER_CATALOG_NAME_CLASS_ID;
+use crate::layers::raster_dataset_name::{
+    RASTER_BAND_NAME_CLASS_ID, RasterDatasetNameEntryBody10_1, read_supported_raster_name_body_10_1,
+};
 use crate::maps::map_surround_family::{
     FamilyStop10_1, LEGEND_FORMAT_CLASS_ID as FAMILY_LEGEND_FORMAT_CLASS_ID, LegendFormatBody10_1,
     read_legend_format_body_10_1,
 };
 use crate::maps::standalone_table::{
-    OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID, read_table_name_body_10_1,
+    FGDB_TABLE_NAME_CLASS_ID, OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID,
+    read_fgdb_table_name_body_10_1, read_table_name_body_10_1,
 };
 use crate::objects::ams_dataset_name::{
     AMS_DATASET_NAME_CLASS_ID, AmsDatasetName10_1, read_ams_dataset_name_10_1,
 };
 use crate::objects::dataset_name_more::{
-    FEATURE_QUERY_NAME_CLASS_ID, FeatureQueryNameBody10_1, MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID,
+    CAD_DRAWING_NAME_CLASS_ID, CadDrawingNameBody10_1, DB_TABLE_NAME_CLASS_ID, DbTableNameBody10_1,
+    FEATURE_QUERY_NAME_CLASS_ID, FeatureQueryNameBody10_1, GEOMETRIC_NETWORK_NAME_CLASS_ID,
+    GeometricNetworkNameBody10_1, MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID,
     MemoryRelationshipClassNameBody10_1, NETCDF_FEATURE_CLASS_NAME_CLASS_ID,
-    NetCdfFeatureClassNameBody10_1, QUERY_TABLE_NAME_CLASS_ID, QueryTableNameBody10_1,
-    REL_QUERY_TABLE_NAME_CLASS_ID, RELATIONSHIP_CLASS_NAME_CLASS_ID, RelQueryTableNameBody10_1,
-    RelationshipClassNameBody10_1, TABLE_QUERY_NAME_CLASS_ID, TableQueryNameBody10_1,
-    XY_EVENT_SOURCE_NAME_CLASS_ID, XyEventSourceNameBody10_1, read_feature_query_name_body_10_1,
-    read_memory_relationship_class_name_body_10_1, read_netcdf_feature_class_name_body_10_1,
-    read_query_table_name_body_10_1, read_rel_query_table_name_body_10_1,
-    read_relationship_class_name_body_10_1, read_table_query_name_body_10_1,
+    NETCDF_TABLE_NAME_CLASS_ID, NetCdfFeatureClassNameBody10_1, NetCdfTableNameBody10_1,
+    QUERY_TABLE_NAME_CLASS_ID, QueryTableNameBody10_1, REFERENCED_TABLE_NAME_CLASS_ID,
+    REL_QUERY_TABLE_NAME_CLASS_ID, RELATIONSHIP_CLASS_NAME_CLASS_ID, ReferencedTableNameBody10_1,
+    RelQueryTableNameBody10_1, RelationshipClassNameBody10_1,
+    SCHEMATIC_DIAGRAM_CLASS_NAME_CLASS_ID, SCHEMATIC_ELEMENT_CLASS_NAME_CLASS_ID,
+    SchematicClassNameBody10_1, TABLE_QUERY_NAME_CLASS_ID, TableQueryNameBody10_1,
+    XY_EVENT_SOURCE_NAME_CLASS_ID, XyEventSourceNameBody10_1, read_cad_drawing_name_body_10_1,
+    read_db_table_name_body_10_1, read_feature_query_name_body_10_1,
+    read_geometric_network_name_body_10_1, read_memory_relationship_class_name_body_10_1,
+    read_netcdf_feature_class_name_body_10_1, read_netcdf_table_name_body_10_1,
+    read_query_table_name_body_10_1, read_referenced_table_name_body_10_1,
+    read_rel_query_table_name_body_10_1, read_relationship_class_name_body_10_1,
+    read_schematic_class_name_body_10_1, read_table_query_name_body_10_1,
     read_xy_event_source_name_body_10_1,
 };
 use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
@@ -261,7 +273,7 @@ pub enum BookmarkEnvelopeEntry10_1 {
 /// AOIBookmark 对象体（Load `0x793a2cd0` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct AoiBookmark10_1 {
-    /// int16 版本位模式（本读取器接受 0..=1；原生有符号比较也接受负值；Save 恒写 1）。
+    /// int16 版本位模式（按有符号上限 1 读取，Save 恒写 1）。
     pub version: u16,
     /// IAOIBookmark.Location 位置包络（第 2 字段）。
     pub envelope: BookmarkEnvelopeEntry10_1,
@@ -288,6 +300,12 @@ pub enum BookmarkNameEntry10_1 {
     RasterCatalogName(Box<FeatureClassNamePrefix10_1>),
     /// 内联表名称对象；不代表能够打开为要素类。
     TableName(Box<crate::maps::standalone_table::TableNameBody10_1>),
+    /// FileGDB 表名称包装；内联 TableName 体沿用同一读取器。
+    FgdbTableName(Box<crate::maps::standalone_table::TableNameBody10_1>),
+    /// 栅格波段名称。
+    RasterBandName(Box<RasterDatasetNameEntryBody10_1>),
+    /// Schematic 图表类或元素类名称；内层数据源名称共享对象表。
+    SchematicClassName(Box<SchematicClassNameBody10_1>),
     /// ObjectClassName 工厂实际创建的 FdbTableName；持久化体与 TableName
     /// 相同，但保留流内身份。
     ObjectClassName(Box<crate::maps::standalone_table::TableNameBody10_1>),
@@ -295,6 +313,11 @@ pub enum BookmarkNameEntry10_1 {
     QueryTableName(Box<QueryTableNameBody10_1>),
     FeatureQueryName(Box<FeatureQueryNameBody10_1>),
     NetCdfFeatureClassName(Box<NetCdfFeatureClassNameBody10_1>),
+    NetCdfTableName(Box<NetCdfTableNameBody10_1>),
+    DbTableName(Box<DbTableNameBody10_1>),
+    GeometricNetworkName(Box<GeometricNetworkNameBody10_1>),
+    CadDrawingName(Box<CadDrawingNameBody10_1>),
+    ReferencedTableName(Box<ReferencedTableNameBody10_1>),
     XyEventSourceName(Box<XyEventSourceNameBody10_1>),
     RouteEventSourceName(Box<RouteEventSourceNameBody10_1>),
     TableQueryName(Box<TableQueryNameBody10_1>),
@@ -310,7 +333,7 @@ pub enum BookmarkNameEntry10_1 {
 /// FeatureBookmark 对象体（Load `0x793b5c50` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct FeatureBookmark10_1 {
-    /// int16 版本位模式（本读取器接受 0..=1；原生有符号比较也接受负值）。
+    /// int16 版本位模式（按有符号上限 1 读取）。
     pub version: u16,
     /// 第 2 字段原值（`this+4`，IFeatureBookmark.FeatureId）；不检查要素是否存在。
     pub raw_int32: i32,
@@ -470,8 +493,7 @@ impl LegendStop10_1 {
 /// Legend 对象体已确认前缀（Load `0x793da250`，至版本门尾段止）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegendPrefix10_1 {
-    /// int16 Legend 版本的无符号位模式（原生有符号 `>5` 拒绝、负值通过；
-    /// 本读取器仅接受 0..=5，负值一并拒绝较原生更严。10.1 写侧恒写 5）。
+    /// 原始版本位模式，读取时按有符号值判断。
     pub version: u16,
     /// MapSurround 族共同前缀（第 2 字段起）。
     pub common: MapSurroundCommonPrefix10_1,
@@ -486,7 +508,7 @@ pub struct LegendPrefix10_1 {
     pub shorts: [u16; 3],
     /// 第 7 字段 int16 原样位模式；10.1 Load 不使用该值，Save 恒写 `0xFFFF`。
     pub selection_short: u16,
-    /// 条目循环 int32 计数原始值（第 8 字段；负数拒绝，较原生更严）。
+    /// 条目循环的 int32 计数原始值。非正值不读取条目。
     pub item_count: i32,
     /// 已消费的条目（按流内顺序；末位可能是触发停止的新对象头）。
     pub items: Vec<LegendItemEntry10_1>,
@@ -599,12 +621,9 @@ pub fn read_aoi_bookmark_10_1(
     let mut trial = reader.clone();
     let mut trial_table = table.clone();
 
-    // 1. int16 版本：原生有符号比较只拒绝 >1；本读取器同时拒绝负值位模式。
     let version = trial.read_u16_le()?;
-    if version > 1 {
-        return Err(invalid(format!(
-            "版本位模式 {version}（0x{version:04x}）超出读取器支持范围 0..=1"
-        )));
+    if version as i16 > 1 {
+        return Err(invalid(format!("不支持的版本 {version}")));
     }
 
     // 2. LoadObject(IEnvelope {1B077914-…})：位置包络。
@@ -612,7 +631,19 @@ pub fn read_aoi_bookmark_10_1(
     let envelope = match read_object_entry_10_1(&mut trial, &mut trial_table)? {
         ObjectEntry10_1::Null => BookmarkEnvelopeEntry10_1::Null,
         ObjectEntry10_1::BackReference { class_id, key } => {
-            BookmarkEnvelopeEntry10_1::BackReference { class_id, key }
+            let registered = trial_table.registered_class(key);
+            if registered.is_some_and(|class| class != ENVELOPE_CLASS_ID) {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "AOIBookmark 位置包络槽 offset 0x{envelope_offset:x}: 回引键 {key} 的登记类不受支持"
+                    ),
+                ));
+            }
+            BookmarkEnvelopeEntry10_1::BackReference {
+                class_id: registered.unwrap_or(class_id),
+                key,
+            }
         }
         ObjectEntry10_1::NewObject { class_id, key } if class_id == ENVELOPE_CLASS_ID => {
             // Envelope 全部版本分支已闭合：整体消费对象体（含嵌套空间参考）。
@@ -666,12 +697,10 @@ pub fn read_feature_bookmark_10_1(
     let mut trial = reader.clone();
     let mut trial_table = table.clone();
 
-    // 1. 原生有符号比较只拒绝大于 1；本安全子集也拒绝负值位模式。
+    // 原生按有符号 short 比较，保留流内版本位模式。
     let version = trial.read_u16_le()?;
-    if version > 1 {
-        return Err(invalid(format!(
-            "版本位模式 {version}（0x{version:04x}）超出读取器支持的 0..=1（原生有符号比较只拒绝大于 1；Save 恒写 1）"
-        )));
+    if version as i16 > 1 {
+        return Err(invalid(format!("不支持的版本 {version}")));
     }
 
     // 2. IFeatureBookmark.FeatureId（this+4）。
@@ -681,9 +710,10 @@ pub fn read_feature_bookmark_10_1(
     let name_offset = trial.position();
     let name_object = match read_object_entry_10_1(&mut trial, &mut trial_table)? {
         ObjectEntry10_1::Null => BookmarkNameEntry10_1::Null,
-        ObjectEntry10_1::BackReference { class_id, key } => {
-            BookmarkNameEntry10_1::BackReference { class_id, key }
-        }
+        ObjectEntry10_1::BackReference { class_id, key } => BookmarkNameEntry10_1::BackReference {
+            class_id: trial_table.registered_class(key).unwrap_or(class_id),
+            key,
+        },
         ObjectEntry10_1::NewObject {
             class_id:
                 class_id @ (FEATURE_CLASS_NAME_CLASS_ID
@@ -724,28 +754,34 @@ pub fn read_feature_bookmark_10_1(
             }
         }
         ObjectEntry10_1::NewObject {
-            class_id: class_id @ (TABLE_NAME_CLASS_ID | OBJECT_CLASS_NAME_CLASS_ID),
+            class_id:
+                class_id @ (TABLE_NAME_CLASS_ID | FGDB_TABLE_NAME_CLASS_ID | OBJECT_CLASS_NAME_CLASS_ID),
             ..
         } => {
-            let (body, stopped) =
-                read_table_name_body_10_1(&mut trial, &mut trial_table, max_bytes)?;
+            let (body, stopped) = if class_id == FGDB_TABLE_NAME_CLASS_ID {
+                read_fgdb_table_name_body_10_1(&mut trial, &mut trial_table, max_bytes)?
+            } else {
+                read_table_name_body_10_1(&mut trial, &mut trial_table, max_bytes)?
+            };
             if stopped {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
                     format!(
                         "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: {} 未读完",
-                        if class_id == OBJECT_CLASS_NAME_CLASS_ID {
-                            "ObjectClassName"
-                        } else {
-                            "TableName"
+                        match class_id {
+                            OBJECT_CLASS_NAME_CLASS_ID => "ObjectClassName",
+                            FGDB_TABLE_NAME_CLASS_ID => "FgdbTableName",
+                            _ => "TableName",
                         }
                     ),
                 ));
             }
-            if class_id == OBJECT_CLASS_NAME_CLASS_ID {
-                BookmarkNameEntry10_1::ObjectClassName(Box::new(body))
-            } else {
-                BookmarkNameEntry10_1::TableName(Box::new(body))
+            match class_id {
+                OBJECT_CLASS_NAME_CLASS_ID => {
+                    BookmarkNameEntry10_1::ObjectClassName(Box::new(body))
+                }
+                FGDB_TABLE_NAME_CLASS_ID => BookmarkNameEntry10_1::FgdbTableName(Box::new(body)),
+                _ => BookmarkNameEntry10_1::TableName(Box::new(body)),
             }
         }
         ObjectEntry10_1::NewObject {
@@ -763,6 +799,94 @@ pub fn read_feature_bookmark_10_1(
                 ));
             }
             BookmarkNameEntry10_1::QueryTableName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: REFERENCED_TABLE_NAME_CLASS_ID,
+            key,
+        } => {
+            let mut stop = None;
+            let body = read_referenced_table_name_body_10_1(
+                &mut trial,
+                max_bytes,
+                &mut trial_table,
+                key,
+                &mut stop,
+            )?;
+            if let Some(stop) = stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: ReferencedTableName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::ReferencedTableName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: CAD_DRAWING_NAME_CLASS_ID,
+            key,
+        } => {
+            let body =
+                read_cad_drawing_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: CadDrawingName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::CadDrawingName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: GEOMETRIC_NETWORK_NAME_CLASS_ID,
+            key,
+        } => {
+            let body = read_geometric_network_name_body_10_1(
+                &mut trial,
+                max_bytes,
+                &mut trial_table,
+                key,
+            )?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: GeometricNetworkName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::GeometricNetworkName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: DB_TABLE_NAME_CLASS_ID,
+            key,
+        } => {
+            let body = read_db_table_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: DBTableName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::DbTableName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: NETCDF_TABLE_NAME_CLASS_ID,
+            ..
+        } => {
+            let body = read_netcdf_table_name_body_10_1(&mut trial, max_bytes, &mut trial_table)?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: NetCDFTableName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::NetCdfTableName(Box::new(body))
         }
         ObjectEntry10_1::NewObject {
             class_id: NETCDF_FEATURE_CLASS_NAME_CLASS_ID,
@@ -916,6 +1040,42 @@ pub fn read_feature_bookmark_10_1(
             max_bytes,
             &mut trial_table,
         )?)),
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ RASTER_BAND_NAME_CLASS_ID,
+            key,
+        } => {
+            let body = read_supported_raster_name_body_10_1(
+                &mut trial,
+                max_bytes,
+                &mut trial_table,
+                class_id,
+                key,
+            )?;
+            BookmarkNameEntry10_1::RasterBandName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id:
+                class_id @ (SCHEMATIC_DIAGRAM_CLASS_NAME_CLASS_ID
+                | SCHEMATIC_ELEMENT_CLASS_NAME_CLASS_ID),
+            key,
+        } => {
+            let (body, stopped) =
+                read_schematic_class_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            if let Some(stop) = stopped {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: {} 未读完（{stop:?}）",
+                        if class_id == SCHEMATIC_DIAGRAM_CLASS_NAME_CLASS_ID {
+                            "SchematicDiagramClassName"
+                        } else {
+                            "SchematicElementClassName"
+                        }
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::SchematicClassName(Box::new(body))
+        }
         ObjectEntry10_1::NewObject { class_id, key } => {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,
@@ -965,15 +1125,9 @@ pub fn read_legend_prefix_10_1(
     let mut trial = reader.clone();
     let mut trial_table = table.clone();
 
-    // 1. int16 Legend 版本：汇编 `CMP word,5; JLE` 有符号（>5 拒绝
-    //    0x80004005，负值原生通过）；仅接受 0..=5，负值一并拒绝较原生更严。
-    let version = trial.read_u16_le()?;
+    let version = trial.read_u16_le()? as i16;
     if version > 5 {
-        return Err(invalid(format!(
-            "版本位模式 {version}（0x{version:04x}）超出原生接受范围 0..=5（Load \
-             0x793da250 有符号比较，>5 拒绝 0x80004005；写侧版本表 DAT_79480dc4 = \
-             [3,4,4,4,4,5]，10.1 恒写 5；负值位模式原生通过，此处一并拒绝，较原生更严）"
-        )));
+        return Err(invalid(format!("不支持的版本 {version}")));
     }
 
     // 2. MapSurround 族共同前缀（含 IMap 槽新对象的Unsupported 转发）。
@@ -991,7 +1145,19 @@ pub fn read_legend_prefix_10_1(
             None
         }
         ObjectEntry10_1::BackReference { class_id, key } => {
-            legend_format = LegendFormatEntry10_1::BackReference { class_id, key };
+            let registered = trial_table.registered_class(key);
+            if registered.is_some_and(|class| class != FAMILY_LEGEND_FORMAT_CLASS_ID) {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "Legend 格式槽 offset 0x{format_offset:x}: 回引键 {key} 的登记类不受支持"
+                    ),
+                ));
+            }
+            legend_format = LegendFormatEntry10_1::BackReference {
+                class_id: registered.unwrap_or(class_id),
+                key,
+            };
             None
         }
         ObjectEntry10_1::NewObject { class_id, key }
@@ -1049,14 +1215,9 @@ pub fn read_legend_prefix_10_1(
         // 8. int32 条目计数 + 循环 LoadObject(ILegendItem {52AA5BC0-…})。
         let count_offset = trial.position();
         let count = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
-        if count < 0 {
-            return Err(invalid(format!(
-                "条目计数 offset 0x{count_offset:x}: 计数为负数（{count}）；原生读取仅\
-                 正数进入循环（负数跳过），本读取器拒绝以避免静默错位"
-            )));
-        }
         item_count = count;
-        let count_usize = usize::try_from(count).expect("计数已确认为非负");
+        // 原生在计数非正时直接进入版本化尾段。
+        let count_usize = usize::try_from(count.max(0)).expect("计数已确认为非负");
         let min_total = count_usize
             .checked_mul(MIN_ENTRY_BYTES)
             .ok_or_else(|| invalid("条目计数 × 最小条目字节数溢出".to_string()))?;
@@ -1072,7 +1233,27 @@ pub fn read_legend_prefix_10_1(
             let entry = match raw {
                 ObjectEntry10_1::Null => LegendItemSlot10_1::Null,
                 ObjectEntry10_1::BackReference { class_id, key } => {
-                    LegendItemSlot10_1::BackReference { class_id, key }
+                    let registered = trial_table.registered_class(key);
+                    if registered.is_some_and(|class| {
+                        !matches!(
+                            class,
+                            HORIZONTAL_LEGEND_ITEM_CLASS_ID
+                                | HORIZONTAL_BAR_LEGEND_ITEM_CLASS_ID
+                                | NESTED_LEGEND_ITEM_CLASS_ID
+                                | VERTICAL_LEGEND_ITEM_CLASS_ID
+                        )
+                    }) {
+                        return Err(io::Error::new(
+                            ErrorKind::Unsupported,
+                            format!(
+                                "Legend 条目槽 offset 0x{offset:x}: 回引键 {key} 的登记类不受支持"
+                            ),
+                        ));
+                    }
+                    LegendItemSlot10_1::BackReference {
+                        class_id: registered.unwrap_or(class_id),
+                        key,
+                    }
                 }
                 ObjectEntry10_1::NewObject { class_id, key }
                     if class_id == HORIZONTAL_LEGEND_ITEM_CLASS_ID =>
@@ -1184,7 +1365,7 @@ pub fn read_legend_prefix_10_1(
 
     let stop = stop.unwrap_or(LegendStop10_1::Completed);
     let result = LegendPrefix10_1 {
-        version,
+        version: version as u16,
         common,
         legend_format,
         title,

@@ -51,3 +51,81 @@ LoadObject，调用方未限制其必须为回引。完整 MapFrame 读取器现
 见[子层类证据](mxd-luna-deep-layer-masking-20261118.md#sdk-mole_data-的未识别子图层)。
 已进入的布局没有地图框停点。此次样本仅验证现有路径的解析边界，
 首次定义仍由构造回归覆盖。ArcMap/QGIS 人工核验未做。
+
+### MapFrame v3 尾段的内联地图框
+
+MapElements.dll 10.1.0.3035 的 MapFrame Load `0x79570a20`
+在 v3 尾段通过普通 LoadObject 请求 IMapFrame。该槽与 LocatorRectangle
+共用地图框分派、登记类检查和图形深度限额。构造数据验证首次定义的
+地图框、其后的标量，以及误引根 Map 时整个外层地图框回滚。
+真实内联地图框仍待取证。
+
+### MapFrame v3 尾段的内联要素图层
+
+MapElements.dll 10.1.0.3035 的 MapFrame Load `0x79570a20`
+反编译中在三个标量后调用普通 LoadObject，请求 `0x7959c8b0`
+的 IFeatureLayer IID。已接入普通 FeatureLayer 的首次定义及登记类回引，
+只在图层完整消费后提交外层地图框。构造测试验证旧版图层体、
+对象键及短读回滚。其他 IFeatureLayer 实现、真实宿主与 ArcMap
+人工验证仍待补充。
+
+### MapFrame 的有符号版本判断
+
+MapElements.dll 10.1.0.3035（SHA-256
+`67a6cbb2dfd1fe2626d32a8fbb1835b38e26b9543833b52628a85e7330d98768`）
+的 MapFrame Load 在 `0x79570a66 / 0x79570a6c` 拒绝有符号值大于 4。
+`0x79570b1b / 0x79570b21` 和 `0x79570c16 / 0x79570c1c`
+分别控制两个旧字段组。构造用例验证负版本包含两个旧字段组、保留原始版本
+位模式，并与版本 5 的拒绝边界区分。真实负版本地图框尚待验证。
+
+### MapFrame 的 IMap 回引
+
+MapElements.dll 10.1.0.3035 的 MapFrame Load 在 `0x79570a9b..0x79570ab0`
+调用普通 LoadObject 请求 IMap。同版 SystemCore 在 `0x7ffd0063`
+按键找到登记实例后查询接口。读取器按登记类识别回引，已确认为 Map
+但仅登记键的内联对象也能参与回引。构造测试验证回引头类标识不同
+时仍能解析已登记的 Map，以及实际登记为其他类时回滚外层地图框。
+目标软件人工验证仍待补充。
+
+### 边框基类和矩形几何基类的版本门
+
+LayerLib.dll 10.1.0.3035（SHA-256
+`55514f054c9e4827d773cf1a9b9a83e7c41c483f73758965244625165f330e02`）
+的 `0x7869b44c / 0x7869b451` 与 `0x786d0105 / 0x786d010a`
+分别按有符号 short 拒绝 BaseFrameElement >2 和 RectShapeElement >3。
+阴影门 `0x7869b4ec`、几何 LONG 门 `0x786d0163` 和 short 门
+`0x786d0184` 同样采用有符号条件。构造地图框验证两级负版本
+保留原始位模式、跳过后增字段并读完 DraftMode。真实负版本与原生打开仍待验证。
+
+### 布局包络回引
+
+MapElements.dll 10.1.0.3035 的 MapFrame Load `0x79570a20` 在
+旧范围设置内请求 IEnvelope。MapSurroundFrame Load `0x7957ba14`
+也请求此接口。共享包络槽按 SystemCore `0x7ffd0063` 的对象键
+查询规则恢复登记类。构造 MapFrame 验证回引头类标识不同时仍能
+读取登记的 Envelope，以及误引 Map 时整体回滚。
+ArcMap 人工验证尚未进行。
+
+### 布局几何回引
+
+LayerLib.dll 10.1.0.3035 的 RectShapeElement Load `0x786d00d0`
+通过普通对象槽请求 IGeometry，配合 SystemCore `0x7ffd0063` 的
+按键查询规则。共享布局几何槽在已有类标识时用登记类返回回引。
+构造地图框以已登记 Envelope 验证回引头不一致时的登记类恢复，
+并检查后继几何字段的对位。ArcMap 人工验证尚未进行。
+
+### 两个集合的非正计数
+
+MapElements.dll 10.1.0.3035 的 `0x79570cfe / 0x79570d0b`
+在网格计数非正时跳到定位框计数；`0x79570d98 / 0x79570da5`
+在定位框计数非正时直接进入 BaseFrameElement。读取器保留两个
+原始有符号计数，仅正值进入循环。构造用例验证负计数后的边框字段与
+外层边界。真实负计数工程和 ArcMap 人工验证仍待补充。
+
+### 网格与定位框集合的对象回引
+
+MapElements.dll 10.1.0.3035 的 `0x79570d25 / 0x79570db4`
+分别请求 IMapGrid 和 ILocatorRectangle。SystemCore 同版的
+`0x7ffd0063` 按对象键找到登记实例再查询接口。两个集合据此
+保留支持的登记类。构造 MapFrame 测试覆盖有效回引后的边框字段
+及误引 Map 时的整体回滚。原生宿主尚待人工验证。

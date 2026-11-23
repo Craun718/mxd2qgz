@@ -353,6 +353,32 @@ fn parse_mxd_streams_10_1_with_limits(
                         layout.map_frames.len(),
                         layout.surround_frames.len()
                     ));
+                    for (index, offset, _) in &layout.unresolved_element_references {
+                        diagnostics.push(format!(
+                            "/PageLayout:0x{offset:x} 元素 {index} 回引 Map，IElement 输出为空"
+                        ));
+                    }
+                    for (index, offset, bytes) in &layout.placeholder_elements {
+                        diagnostics.push(format!(
+                            "/PageLayout:0x{offset:x} 元素 {index} 使用 ExtraSafe 占位恢复"
+                        ));
+                        map_unknown.push(UnknownField {
+                            stream: "/PageLayout".into(),
+                            offset: *offset as u64,
+                            bytes: bytes.clone(),
+                        });
+                    }
+                    for (index, offset, bytes) in &layout.element_reference_suffixes {
+                        diagnostics.push(format!(
+                            "/PageLayout:0x{offset:x} 元素 {index} 的 ExtraSafe 回引后有 {} 字节",
+                            bytes.len()
+                        ));
+                        map_unknown.push(UnknownField {
+                            stream: "/PageLayout".into(),
+                            offset: *offset as u64,
+                            bytes: bytes.clone(),
+                        });
+                    }
                     for frame in layout.map_frames.iter().chain(
                         layout
                             .surround_frames
@@ -3055,7 +3081,7 @@ mod tests {
             let prefix =
                 read_feature_layer_prefix_10_1(&mut reader, 1024, &mut refs.clone()).unwrap();
             let source = feature_layer_source(&prefix, 0, &mut Vec::new()).unwrap();
-            assert_eq!(source.path, None);
+            assert_eq!(source.path.as_deref(), Some("..\\data.gdb"));
         }
     }
 
