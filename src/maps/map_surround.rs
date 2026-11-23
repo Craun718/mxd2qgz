@@ -110,12 +110,19 @@
 //! 调用语义仍未闭合（见 `docs/mxd-terra-integrate-page.md`）；共同前缀版本 0/1
 //! （docVersion 83..93 写 2）无门字段差异之外的真实流字节佐证。
 
+use crate::layers::cache_tile_reader::{
+    AGS_SERVER_CONNECTION_NAME, AGS_SERVER_OBJECT_NAME, AgsServerConnectionName10_1,
+    AgsServerObjectName10_1, read_ags_server_connection_name_body,
+    read_ags_server_object_name_body,
+};
 use crate::layers::feature_layer::{
     COVERAGE_FEATURE_CLASS_NAME_CLASS_ID, FEATURE_CLASS_NAME_CLASS_ID,
     FGDB_FEATURE_CLASS_NAME_CLASS_ID, FeatureClassNamePrefix10_1,
     read_coverage_feature_class_name_body_10_1, read_feature_class_name_body_10_1,
     read_fgdb_feature_class_name_body_10_1,
 };
+use crate::layers::fgdb_raster_dataset_name::FGDB_RASTER_DATASET_NAME_CLASS_ID;
+use crate::layers::image_server_layer_tail::IMAGE_SERVER_NAME_CLASS_ID;
 use crate::layers::legend_item::{
     HORIZONTAL_LEGEND_ITEM_CLASS_ID, HorizontalLegendItemBody10_1, HorizontalLegendItemStop10_1,
     read_horizontal_legend_item_body_10_1,
@@ -126,9 +133,29 @@ use crate::layers::legend_item_family::{
     VerticalLegendItemBody10_1, read_horizontal_bar_legend_item_body_10_1,
     read_nested_legend_item_body_10_1, read_vertical_legend_item_body_10_1,
 };
+use crate::layers::na_layer::{
+    NETWORK_DATASET_NAME_CLASS_ID, NetworkDatasetName10_1, read_network_dataset_name,
+};
 use crate::layers::raster_dataset_name::RASTER_CATALOG_NAME_CLASS_ID;
+use crate::layers::raster_dataset_name::RasterDatasetWorkspaceSlot10_1;
 use crate::layers::raster_dataset_name::{
-    RASTER_BAND_NAME_CLASS_ID, RasterDatasetNameEntryBody10_1, read_supported_raster_name_body_10_1,
+    ACCESS_RASTER_DATASET_NAME_CLASS_ID, AIS_IMAGE_SERVICE_NAME_CLASS_ID,
+    CACHE_RASTER_DATASET_NAME_CLASS_ID, FUNCTION_RASTER_DATASET_NAME_CLASS_ID,
+    INTERNET_TILED_LAYER_NAME_CLASS_ID, IS_RASTER_DATASET_NAME_CLASS_ID,
+    MOSAIC_DATASET_NAME_CLASS_ID, NETCDF_RASTER_DATASET_NAME_CLASS_ID,
+    RASTER_BAND_COLLECTION_NAME_CLASS_ID, RASTER_BAND_NAME_CLASS_ID, RASTER_DATASET_NAME_CLASS_ID,
+    RASTER_DATASET_NAME83_CLASS_ID, RASTER_TYPE_NAME_CLASS_ID, RasterDatasetNameEntryBody10_1,
+    SDE_RASTER_DATASET_NAME_CLASS_ID, read_supported_raster_name_body_10_1,
+};
+use crate::layers::scene_layer_properties::{
+    TIN_NAME_CLASS_ID, TinName10_1, read_surface_workspace_name_10_1, read_tin_name_body_10_1,
+};
+use crate::layers::terrain_layer::{
+    TERRAIN_NAME_CLASS_ID, TerrainName10_1, read_terrain_name_body_10_1,
+};
+use crate::layers::wcs_name::{
+    WCS_CONNECTION_NAME_CLASS_ID, WCS_COVERAGE_NAME_CLASS_ID, WMS_CONNECTION_NAME_CLASS_ID,
+    WMTS_CONNECTION_NAME_CLASS_ID,
 };
 use crate::maps::map_surround_family::{
     FamilyStop10_1, LEGEND_FORMAT_CLASS_ID as FAMILY_LEGEND_FORMAT_CLASS_ID, LegendFormatBody10_1,
@@ -140,6 +167,11 @@ use crate::maps::standalone_table::{
 };
 use crate::objects::ams_dataset_name::{
     AMS_DATASET_NAME_CLASS_ID, AmsDatasetName10_1, read_ams_dataset_name_10_1,
+};
+use crate::objects::dataset_name::{
+    COVERAGE_NAME_CLASS_ID, FEATURE_DATASET_NAME_CLASS_ID, FeatureDatasetNameBody10_1,
+    TOPOLOGY_NAME_CLASS_ID, TopologyNameBody10_1, read_coverage_name_body_10_1,
+    read_feature_dataset_name_body_10_1, read_topology_name_body_10_1,
 };
 use crate::objects::dataset_name_more::{
     CAD_DRAWING_NAME_CLASS_ID, CadDrawingNameBody10_1, DB_TABLE_NAME_CLASS_ID, DbTableNameBody10_1,
@@ -161,10 +193,19 @@ use crate::objects::dataset_name_more::{
     read_schematic_class_name_body_10_1, read_table_query_name_body_10_1,
     read_xy_event_source_name_body_10_1,
 };
+use crate::objects::dataset_name_more::{DatasetNameMoreSlot10_1, read_dataset_name_slot_10_1};
+use crate::objects::dataset_name_more::{
+    SCHEMATIC_DATASET_NAME_CLASS_ID, SchematicDatasetNameBody10_1,
+    read_schematic_dataset_name_body_10_1,
+};
 use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
 use crate::objects::route_event_name::{
-    ROUTE_EVENT_SOURCE_NAME_CLASS_ID, RouteEventSourceNameBody10_1,
-    read_route_event_source_name_body_10_1,
+    ROUTE_EVENT_SOURCE_NAME_CLASS_ID, ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID,
+    RouteEventSourceNameBody10_1, RouteMeasureLocatorName10_1,
+    read_route_event_source_name_body_10_1, read_route_measure_locator_name_body_10_1,
+};
+use crate::objects::workspace_name::{
+    WORKSPACE_NAME_CLASS_ID, WorkspaceNamePrefix10_1, read_workspace_name_body_10_1,
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
@@ -283,6 +324,50 @@ pub struct AoiBookmark10_1 {
     pub remaining_bytes: usize,
 }
 
+const MAX_SHORTCUT_NAME_NESTING: usize = 16;
+
+pub const SHORTCUT_NAME_CLASS_ID: [u8; 16] = [
+    0xe4, 0x09, 0xeb, 0x3b, 0x41, 0x39, 0x07, 0x4a, 0x9d, 0x1a, 0xec, 0x2b, 0x43, 0xba, 0x7d, 0x50,
+];
+
+pub const FILE_NAME_CLASS_ID: [u8; 16] = [
+    0xdf, 0x75, 0xda, 0x53, 0x1a, 0xd0, 0xd2, 0x11, 0x9f, 0x27, 0x00, 0xc0, 0x4f, 0x6b, 0xc6, 0x9e,
+];
+
+pub const CADASTRAL_FABRIC_NAME_CLASS_ID: [u8; 16] = [
+    0x20, 0x72, 0x94, 0x5c, 0xb5, 0xff, 0x71, 0x4e, 0xa0, 0x59, 0xaf, 0x20, 0x1a, 0xe0, 0x81, 0xa6,
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CadastralFabricName10_1 {
+    pub version: i16,
+    pub strings: [String; 2],
+    pub dataset: DatasetNameMoreSlot10_1,
+    pub workspace: RasterDatasetWorkspaceSlot10_1,
+}
+
+pub const REPRESENTATION_CLASS_NAME_CLASS_ID: [u8; 16] = [
+    0x22, 0xaa, 0x74, 0x4e, 0xb6, 0xa1, 0xd4, 0x47, 0x99, 0x14, 0x20, 0xf8, 0xc6, 0xc2, 0xb6, 0x99,
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RepresentationClassName10_1 {
+    pub version: i16,
+    pub strings: [String; 3],
+    pub workspace: RasterDatasetWorkspaceSlot10_1,
+}
+
+pub const LAS_DATASET_NAME_CLASS_ID: [u8; 16] = [
+    0x94, 0xa9, 0x29, 0x20, 0xc0, 0x9b, 0x94, 0x40, 0xa1, 0xc7, 0xe5, 0x38, 0x18, 0x69, 0xe4, 0xe3,
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LasDatasetName10_1 {
+    pub version: i16,
+    pub strings: [String; 3],
+    pub workspace: crate::layers::raster_dataset_name::RasterDatasetWorkspaceSlot10_1,
+}
+
 /// FeatureBookmark 名称对象槽（请求 IID `{4BA33331-…}` IName）的分类结果。
 ///
 /// 支持已取证且完整消费的名称体。
@@ -304,8 +389,10 @@ pub enum BookmarkNameEntry10_1 {
     FgdbTableName(Box<crate::maps::standalone_table::TableNameBody10_1>),
     /// 栅格波段名称。
     RasterBandName(Box<RasterDatasetNameEntryBody10_1>),
+    RasterDatasetName(Box<RasterDatasetNameEntryBody10_1>),
     /// Schematic 图表类或元素类名称；内层数据源名称共享对象表。
     SchematicClassName(Box<SchematicClassNameBody10_1>),
+    SchematicDatasetName(Box<SchematicDatasetNameBody10_1>),
     /// ObjectClassName 工厂实际创建的 FdbTableName；持久化体与 TableName
     /// 相同，但保留流内身份。
     ObjectClassName(Box<crate::maps::standalone_table::TableNameBody10_1>),
@@ -316,10 +403,32 @@ pub enum BookmarkNameEntry10_1 {
     NetCdfTableName(Box<NetCdfTableNameBody10_1>),
     DbTableName(Box<DbTableNameBody10_1>),
     GeometricNetworkName(Box<GeometricNetworkNameBody10_1>),
+    NetworkDatasetName(Box<NetworkDatasetName10_1>),
+    TinName(Box<TinName10_1>),
+    LasDatasetName(Box<LasDatasetName10_1>),
+    RepresentationClassName(Box<RepresentationClassName10_1>),
+    ShortcutName {
+        version: i16,
+        name_string: String,
+        target: Box<BookmarkNameEntry10_1>,
+    },
+    FileName {
+        version: i16,
+        name_string: String,
+    },
+    AgsServerObjectName(Box<AgsServerObjectName10_1>),
+    AgsServerConnectionName(Box<AgsServerConnectionName10_1>),
+    CadastralFabricName(Box<CadastralFabricName10_1>),
+    TerrainName(Box<TerrainName10_1>),
+    TopologyName(Box<TopologyNameBody10_1>),
+    FeatureDatasetName(Box<FeatureDatasetNameBody10_1>),
+    CoverageName(Box<FeatureDatasetNameBody10_1>),
+    WorkspaceName(Box<WorkspaceNamePrefix10_1>),
     CadDrawingName(Box<CadDrawingNameBody10_1>),
     ReferencedTableName(Box<ReferencedTableNameBody10_1>),
     XyEventSourceName(Box<XyEventSourceNameBody10_1>),
     RouteEventSourceName(Box<RouteEventSourceNameBody10_1>),
+    RouteMeasureLocatorName(Box<RouteMeasureLocatorName10_1>),
     TableQueryName(Box<TableQueryNameBody10_1>),
     RelQueryTableName(Box<RelQueryTableNameBody10_1>),
     /// 关系类名称；可完整读取持久化体，不表示原生 IName::Open 后能取得
@@ -707,11 +816,35 @@ pub fn read_feature_bookmark_10_1(
     let raw_int32 = i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
 
     // 3. LoadObject(IName {4BA33331-…})。
-    let name_offset = trial.position();
-    let name_object = match read_object_entry_10_1(&mut trial, &mut trial_table)? {
+    let name_object = read_bookmark_name_slot_10_1(&mut trial, max_bytes, &mut trial_table, 0)?;
+
+    // 4. 书签名称（String::Read → this+0xc）。
+    let name = read_string_10_1(&mut trial, max_bytes)?;
+
+    let result = FeatureBookmark10_1 {
+        version,
+        raw_int32,
+        name_object,
+        name,
+        remaining_bytes: trial.remaining(),
+    };
+    *reader = trial;
+    *table = trial_table;
+    Ok(result)
+}
+
+// 调用者负责将名称槽及其宿主的读取作为同一事务提交。
+fn read_bookmark_name_slot_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    shortcut_depth: usize,
+) -> io::Result<BookmarkNameEntry10_1> {
+    let name_offset = reader.position();
+    Ok(match read_object_entry_10_1(reader, table)? {
         ObjectEntry10_1::Null => BookmarkNameEntry10_1::Null,
         ObjectEntry10_1::BackReference { class_id, key } => BookmarkNameEntry10_1::BackReference {
-            class_id: trial_table.registered_class(key).unwrap_or(class_id),
+            class_id: table.registered_class(key).unwrap_or(class_id),
             key,
         },
         ObjectEntry10_1::NewObject {
@@ -723,21 +856,13 @@ pub fn read_feature_bookmark_10_1(
             key,
         } => {
             let body = match class_id {
-                FGDB_FEATURE_CLASS_NAME_CLASS_ID => read_fgdb_feature_class_name_body_10_1(
-                    &mut trial,
-                    max_bytes,
-                    &mut trial_table,
-                    key,
-                )?,
-                COVERAGE_FEATURE_CLASS_NAME_CLASS_ID => read_coverage_feature_class_name_body_10_1(
-                    &mut trial,
-                    max_bytes,
-                    &mut trial_table,
-                    key,
-                )?,
-                _ => {
-                    read_feature_class_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?
+                FGDB_FEATURE_CLASS_NAME_CLASS_ID => {
+                    read_fgdb_feature_class_name_body_10_1(reader, max_bytes, table, key)?
                 }
+                COVERAGE_FEATURE_CLASS_NAME_CLASS_ID => {
+                    read_coverage_feature_class_name_body_10_1(reader, max_bytes, table, key)?
+                }
+                _ => read_feature_class_name_body_10_1(reader, max_bytes, table, key)?,
             };
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
@@ -759,9 +884,9 @@ pub fn read_feature_bookmark_10_1(
             ..
         } => {
             let (body, stopped) = if class_id == FGDB_TABLE_NAME_CLASS_ID {
-                read_fgdb_table_name_body_10_1(&mut trial, &mut trial_table, max_bytes)?
+                read_fgdb_table_name_body_10_1(reader, table, max_bytes)?
             } else {
-                read_table_name_body_10_1(&mut trial, &mut trial_table, max_bytes)?
+                read_table_name_body_10_1(reader, table, max_bytes)?
             };
             if stopped {
                 return Err(io::Error::new(
@@ -788,8 +913,7 @@ pub fn read_feature_bookmark_10_1(
             class_id: QUERY_TABLE_NAME_CLASS_ID,
             key,
         } => {
-            let body =
-                read_query_table_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            let body = read_query_table_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -805,13 +929,8 @@ pub fn read_feature_bookmark_10_1(
             key,
         } => {
             let mut stop = None;
-            let body = read_referenced_table_name_body_10_1(
-                &mut trial,
-                max_bytes,
-                &mut trial_table,
-                key,
-                &mut stop,
-            )?;
+            let body =
+                read_referenced_table_name_body_10_1(reader, max_bytes, table, key, &mut stop)?;
             if let Some(stop) = stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -826,8 +945,7 @@ pub fn read_feature_bookmark_10_1(
             class_id: CAD_DRAWING_NAME_CLASS_ID,
             key,
         } => {
-            let body =
-                read_cad_drawing_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            let body = read_cad_drawing_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -839,15 +957,63 @@ pub fn read_feature_bookmark_10_1(
             BookmarkNameEntry10_1::CadDrawingName(Box::new(body))
         }
         ObjectEntry10_1::NewObject {
+            class_id: TOPOLOGY_NAME_CLASS_ID,
+            key,
+        } => {
+            let body = read_topology_name_body_10_1(reader, max_bytes, table, key)?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: TopologyName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::TopologyName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: WORKSPACE_NAME_CLASS_ID,
+            key,
+        } => {
+            let body = read_workspace_name_body_10_1(reader, max_bytes, table, key)?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: WorkspaceName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::WorkspaceName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ (FEATURE_DATASET_NAME_CLASS_ID | COVERAGE_NAME_CLASS_ID),
+            key,
+        } => {
+            let body = if class_id == COVERAGE_NAME_CLASS_ID {
+                read_coverage_name_body_10_1(reader, max_bytes, table, key)?
+            } else {
+                read_feature_dataset_name_body_10_1(reader, max_bytes, table, key)?
+            };
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: FeatureDatasetName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            if class_id == COVERAGE_NAME_CLASS_ID {
+                BookmarkNameEntry10_1::CoverageName(Box::new(body))
+            } else {
+                BookmarkNameEntry10_1::FeatureDatasetName(Box::new(body))
+            }
+        }
+        ObjectEntry10_1::NewObject {
             class_id: GEOMETRIC_NETWORK_NAME_CLASS_ID,
             key,
         } => {
-            let body = read_geometric_network_name_body_10_1(
-                &mut trial,
-                max_bytes,
-                &mut trial_table,
-                key,
-            )?;
+            let body = read_geometric_network_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -862,7 +1028,7 @@ pub fn read_feature_bookmark_10_1(
             class_id: DB_TABLE_NAME_CLASS_ID,
             key,
         } => {
-            let body = read_db_table_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            let body = read_db_table_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -877,7 +1043,7 @@ pub fn read_feature_bookmark_10_1(
             class_id: NETCDF_TABLE_NAME_CLASS_ID,
             ..
         } => {
-            let body = read_netcdf_table_name_body_10_1(&mut trial, max_bytes, &mut trial_table)?;
+            let body = read_netcdf_table_name_body_10_1(reader, max_bytes, table)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -892,12 +1058,7 @@ pub fn read_feature_bookmark_10_1(
             class_id: NETCDF_FEATURE_CLASS_NAME_CLASS_ID,
             key,
         } => {
-            let body = read_netcdf_feature_class_name_body_10_1(
-                &mut trial,
-                max_bytes,
-                &mut trial_table,
-                key,
-            )?;
+            let body = read_netcdf_feature_class_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -912,8 +1073,7 @@ pub fn read_feature_bookmark_10_1(
             class_id: XY_EVENT_SOURCE_NAME_CLASS_ID,
             key,
         } => {
-            let body =
-                read_xy_event_source_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            let body = read_xy_event_source_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -925,15 +1085,27 @@ pub fn read_feature_bookmark_10_1(
             BookmarkNameEntry10_1::XyEventSourceName(Box::new(body))
         }
         ObjectEntry10_1::NewObject {
+            class_id: ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID,
+            ..
+        } => {
+            let mut stop = None;
+            let body =
+                read_route_measure_locator_name_body_10_1(reader, max_bytes, table, &mut stop)?;
+            if let Some(stop) = stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: RouteMeasureLocatorName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::RouteMeasureLocatorName(Box::new(body))
+        }
+        ObjectEntry10_1::NewObject {
             class_id: ROUTE_EVENT_SOURCE_NAME_CLASS_ID,
             key,
         } => {
-            let body = read_route_event_source_name_body_10_1(
-                &mut trial,
-                max_bytes,
-                &mut trial_table,
-                key,
-            )?;
+            let body = read_route_event_source_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -948,8 +1120,7 @@ pub fn read_feature_bookmark_10_1(
             class_id: FEATURE_QUERY_NAME_CLASS_ID,
             key,
         } => {
-            let body =
-                read_feature_query_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            let body = read_feature_query_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.table.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -964,8 +1135,7 @@ pub fn read_feature_bookmark_10_1(
             class_id: TABLE_QUERY_NAME_CLASS_ID,
             key,
         } => {
-            let body =
-                read_table_query_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            let body = read_table_query_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -980,8 +1150,7 @@ pub fn read_feature_bookmark_10_1(
             class_id: REL_QUERY_TABLE_NAME_CLASS_ID,
             key,
         } => {
-            let body =
-                read_rel_query_table_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+            let body = read_rel_query_table_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -996,12 +1165,7 @@ pub fn read_feature_bookmark_10_1(
             class_id: RELATIONSHIP_CLASS_NAME_CLASS_ID,
             key,
         } => {
-            let body = read_relationship_class_name_body_10_1(
-                &mut trial,
-                max_bytes,
-                &mut trial_table,
-                key,
-            )?;
+            let body = read_relationship_class_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -1016,12 +1180,8 @@ pub fn read_feature_bookmark_10_1(
             class_id: MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID,
             key,
         } => {
-            let body = read_memory_relationship_class_name_body_10_1(
-                &mut trial,
-                max_bytes,
-                &mut trial_table,
-                key,
-            )?;
+            let body =
+                read_memory_relationship_class_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = &body.stop {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -1033,25 +1193,187 @@ pub fn read_feature_bookmark_10_1(
             BookmarkNameEntry10_1::MemoryRelationshipClassName(Box::new(body))
         }
         ObjectEntry10_1::NewObject {
+            class_id: TERRAIN_NAME_CLASS_ID,
+            ..
+        } => BookmarkNameEntry10_1::TerrainName(Box::new(read_terrain_name_body_10_1(
+            reader, max_bytes, table,
+        )?)),
+        ObjectEntry10_1::NewObject {
+            class_id: SHORTCUT_NAME_CLASS_ID,
+            ..
+        } => {
+            if shortcut_depth == MAX_SHORTCUT_NAME_NESTING {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "ShortcutName 嵌套层数超限",
+                ));
+            }
+            let version = reader.read_u16_le()? as i16;
+            if version > 1 {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("ShortcutName 版本 {version} 超出 10.1 上限"),
+                ));
+            }
+            let name_string =
+                crate::stream::native_string::read_bstr_string_10_1(reader, max_bytes)?;
+            let target =
+                read_bookmark_name_slot_10_1(reader, max_bytes, table, shortcut_depth + 1)?;
+            BookmarkNameEntry10_1::ShortcutName {
+                version,
+                name_string,
+                target: Box::new(target),
+            }
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: FILE_NAME_CLASS_ID,
+            ..
+        } => {
+            let version = reader.read_u16_le()? as i16;
+            if version > 1 {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("FileName 版本 {version} 超出 10.1 上限"),
+                ));
+            }
+            BookmarkNameEntry10_1::FileName {
+                version,
+                name_string: crate::stream::native_string::read_bstr_string_10_1(
+                    reader, max_bytes,
+                )?,
+            }
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: AGS_SERVER_OBJECT_NAME,
+            ..
+        } => BookmarkNameEntry10_1::AgsServerObjectName(Box::new(
+            read_ags_server_object_name_body(reader, max_bytes, table)?,
+        )),
+        ObjectEntry10_1::NewObject {
+            class_id: AGS_SERVER_CONNECTION_NAME,
+            ..
+        } => BookmarkNameEntry10_1::AgsServerConnectionName(Box::new(
+            read_ags_server_connection_name_body(reader, max_bytes, table)?,
+        )),
+        ObjectEntry10_1::NewObject {
+            class_id: CADASTRAL_FABRIC_NAME_CLASS_ID,
+            ..
+        } => {
+            let version = reader.read_u16_le()? as i16;
+            if version > 1 {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("CadastralFabricName 版本 {version} 超出 10.1 上限"),
+                ));
+            }
+            let strings = [
+                read_string_10_1(reader, max_bytes)?,
+                read_string_10_1(reader, max_bytes)?,
+            ];
+            let mut stop = None;
+            let dataset = read_dataset_name_slot_10_1(reader, max_bytes, table, &mut stop)?;
+            if let Some(stop) = stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("CadastralFabricName 数据集名称槽未读完（{stop:?}）"),
+                ));
+            }
+            let workspace =
+                read_surface_workspace_name_10_1(reader, max_bytes, table, "CadastralFabricName")?;
+            BookmarkNameEntry10_1::CadastralFabricName(Box::new(CadastralFabricName10_1 {
+                version,
+                strings,
+                dataset,
+                workspace,
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ (LAS_DATASET_NAME_CLASS_ID | REPRESENTATION_CLASS_NAME_CLASS_ID),
+            ..
+        } => {
+            let class_name = if class_id == LAS_DATASET_NAME_CLASS_ID {
+                "LasDatasetName"
+            } else {
+                "RepresentationClassName"
+            };
+            let version = reader.read_u16_le()? as i16;
+            if version > 1 {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("{class_name} 版本 {version} 超出 10.1 上限"),
+                ));
+            }
+            let strings = [
+                read_string_10_1(reader, max_bytes)?,
+                read_string_10_1(reader, max_bytes)?,
+                read_string_10_1(reader, max_bytes)?,
+            ];
+            let workspace = read_surface_workspace_name_10_1(reader, max_bytes, table, class_name)?;
+            if class_id == LAS_DATASET_NAME_CLASS_ID {
+                BookmarkNameEntry10_1::LasDatasetName(Box::new(LasDatasetName10_1 {
+                    version,
+                    strings,
+                    workspace,
+                }))
+            } else {
+                BookmarkNameEntry10_1::RepresentationClassName(Box::new(
+                    RepresentationClassName10_1 {
+                        version,
+                        strings,
+                        workspace,
+                    },
+                ))
+            }
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: TIN_NAME_CLASS_ID,
+            ..
+        } => BookmarkNameEntry10_1::TinName(Box::new(read_tin_name_body_10_1(
+            reader, max_bytes, table,
+        )?)),
+        ObjectEntry10_1::NewObject {
+            class_id: NETWORK_DATASET_NAME_CLASS_ID,
+            ..
+        } => BookmarkNameEntry10_1::NetworkDatasetName(Box::new(read_network_dataset_name(
+            reader, max_bytes, table,
+        )?)),
+        ObjectEntry10_1::NewObject {
             class_id: AMS_DATASET_NAME_CLASS_ID,
             key: _,
         } => BookmarkNameEntry10_1::AmsDatasetName(Box::new(read_ams_dataset_name_10_1(
-            &mut trial,
-            max_bytes,
-            &mut trial_table,
+            reader, max_bytes, table,
         )?)),
         ObjectEntry10_1::NewObject {
-            class_id: class_id @ RASTER_BAND_NAME_CLASS_ID,
+            class_id:
+                class_id @ (RASTER_BAND_NAME_CLASS_ID
+                | RASTER_BAND_COLLECTION_NAME_CLASS_ID
+                | RASTER_DATASET_NAME_CLASS_ID
+                | RASTER_DATASET_NAME83_CLASS_ID
+                | NETCDF_RASTER_DATASET_NAME_CLASS_ID
+                | CACHE_RASTER_DATASET_NAME_CLASS_ID
+                | MOSAIC_DATASET_NAME_CLASS_ID
+                | RASTER_TYPE_NAME_CLASS_ID
+                | FGDB_RASTER_DATASET_NAME_CLASS_ID
+                | FUNCTION_RASTER_DATASET_NAME_CLASS_ID
+                | IS_RASTER_DATASET_NAME_CLASS_ID
+                | IMAGE_SERVER_NAME_CLASS_ID
+                | ACCESS_RASTER_DATASET_NAME_CLASS_ID
+                | SDE_RASTER_DATASET_NAME_CLASS_ID
+                | INTERNET_TILED_LAYER_NAME_CLASS_ID
+                | AIS_IMAGE_SERVICE_NAME_CLASS_ID
+                | WCS_COVERAGE_NAME_CLASS_ID
+                | WCS_CONNECTION_NAME_CLASS_ID
+                | WMS_CONNECTION_NAME_CLASS_ID
+                | WMTS_CONNECTION_NAME_CLASS_ID),
             key,
         } => {
-            let body = read_supported_raster_name_body_10_1(
-                &mut trial,
-                max_bytes,
-                &mut trial_table,
-                class_id,
-                key,
-            )?;
-            BookmarkNameEntry10_1::RasterBandName(Box::new(body))
+            let body =
+                read_supported_raster_name_body_10_1(reader, max_bytes, table, class_id, key)?;
+            if class_id == RASTER_BAND_NAME_CLASS_ID {
+                BookmarkNameEntry10_1::RasterBandName(Box::new(body))
+            } else {
+                BookmarkNameEntry10_1::RasterDatasetName(Box::new(body))
+            }
         }
         ObjectEntry10_1::NewObject {
             class_id:
@@ -1060,7 +1382,7 @@ pub fn read_feature_bookmark_10_1(
             key,
         } => {
             let (body, stopped) =
-                read_schematic_class_name_body_10_1(&mut trial, max_bytes, &mut trial_table, key)?;
+                read_schematic_class_name_body_10_1(reader, max_bytes, table, key)?;
             if let Some(stop) = stopped {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -1076,6 +1398,22 @@ pub fn read_feature_bookmark_10_1(
             }
             BookmarkNameEntry10_1::SchematicClassName(Box::new(body))
         }
+        ObjectEntry10_1::NewObject {
+            class_id: SCHEMATIC_DATASET_NAME_CLASS_ID,
+            key,
+        } => {
+            let (body, stop) =
+                read_schematic_dataset_name_body_10_1(reader, max_bytes, table, key)?;
+            if let Some(stop) = stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "FeatureBookmark 名称对象槽 offset 0x{name_offset:x}: SchematicDatasetName 未读完（{stop:?}）"
+                    ),
+                ));
+            }
+            BookmarkNameEntry10_1::SchematicDatasetName(Box::new(body))
+        }
         ObjectEntry10_1::NewObject { class_id, key } => {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,
@@ -1085,21 +1423,7 @@ pub fn read_feature_bookmark_10_1(
                 ),
             ));
         }
-    };
-
-    // 4. 书签名称（String::Read → this+0xc）。
-    let name = read_string_10_1(&mut trial, max_bytes)?;
-
-    let result = FeatureBookmark10_1 {
-        version,
-        raw_int32,
-        name_object,
-        name,
-        remaining_bytes: trial.remaining(),
-    };
-    *reader = trial;
-    *table = trial_table;
-    Ok(result)
+    })
 }
 
 /// 从对象头之后的位置读取 Legend 对象体的已确认前缀，失败时不推进游标、

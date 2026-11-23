@@ -285,3 +285,361 @@ GeometricNetworkName 构造路径 `0x709b8633` 安装主虚表
 IID，命中后在 `0x709b87f5` 返回对象 `+0x10`。书签复用 Load
 `0x709b8ca0` 对应的读取器。构造测试覆盖名称键、空数据集槽、后继
 书签字符串及截断回滚。实际书签工程和原生 Open 结果仍待验证。
+
+## TopologyName
+
+GdbCore.dll 10.1.0.3035（摘要同数据库表名称）的 TopologyName
+RTTI 给出主虚表 `0x70aca364`，其 QI `0x7095e160` 在
+`0x7095e167` 比较 IName IID，命中后在 `0x7095e185`
+返回对象 +0x10。Load `0x7095e5c0` 的
+`0x7095e5e7–0x7095e5ec` 采用有符号版本上限 1。
+书签复用现有名称体读取器，并与其他宿主共用有符号版本门。
+构造测试覆盖负版本、两个名称串、空 IDatasetName、后继书签
+字符串和截断回滚。真实书签宿主、Open 返回对象和 ArcMap
+人工验证仍待补充。
+
+## FeatureDatasetName
+
+GdbCore.dll 10.1.0.3035（摘要同 TopologyName）的
+FeatureDatasetName 主虚表 `0x70ad03e8` 指向 QI `0x709b6560`，
+命中 IName 时在 `0x709b6581` 返回对象 +0x10。
+Load `0x709b7c90` 在 `0x709b7cc2–0x709b7cc7` 使用有符号
+上限 1，接受负版本。书签复用原有名称体，包括四串、标志、
+WorkspaceName 槽及子槽停止语义。构造测试覆盖负版本、空工作
+空间、后继书签字符串以及逐字节截断回滚。实际书签宿主、
+Open 返回对象和 ArcMap 人工验证仍待补充。
+
+## CoverageName
+
+CoverageFDB.dll 10.1.0.3035 的 CoverageName 主虚表
+`0x6e181324` 指向 QI `0x6e0c2f30`。IName IID 不命中
+外层专用分支，`0x6e0c2ff7–0x6e0c3007` 转交完整对象
++0x1c 的聚合接口。该成员连接由 `0x6e0c2e2b` 创建的
+GdbCore FeatureDatasetName，后者已确认支持 IName。
+外层 Load `0x6e0c3360` 在 `0x6e0c338e/0x6e0c3393`
+使用有符号上限 1。详见[模块摘要及委派 Load](mxd-terra-round9-old.md#coveragefeatureclassname-与-coveragename)。
+
+书签复用 CoverageName 读取器。构造测试覆盖负外层版本、原始 LONG、
+委派的名称体、后继书签名和逐字节截断回滚。只登记外层实际对象键。
+真实书签宿主和原生 Open 结果仍待 ArcMap 10.1 验证。
+
+## WorkspaceName
+
+同版 GdbCore.dll 的 WorkspaceName 主虚表 `0x70ada828`
+指向 QI `0x70a26e30`。`0x70a26e37` 比较 IName IID，
+`0x70a26e55` 返回对象 +0x10。Load `0x70a27950` 在
+`0x70a2799d/0x70a279a2` 通过有符号 short 判断上限 1。
+书签复用现有 WorkspaceName 读取器，包括路径缓存及子槽停止。
+构造测试覆盖负版本、空属性集、后继书签字段及截断回滚。
+真实书签宿主、原生 Open 结果和 ArcMap 人工验证仍待补充。
+
+## RasterDatasetName
+
+用 RasterDB.dll 10.1.0.3035 原始 PE 复核
+`0x7c1335b8` 的 IName 虚表。类的主 QI 返回完整对象 +0x10，
+持久化 Load `0x7c0ba5b0` 对应已确认的共享栅格名称体。
+模块摘要、类标识及[原生字段顺序](mxd-luna-followup-rasterdatasetname-20261118.md)
+与栅格图层分派相同。书签复用该体读取器及工作空间子槽处理。
+构造测试覆盖控制值 4、四串、空工作空间、两个后继 LONG、
+书签名及每个截断前缀的回滚。真实书签宿主和原生 Open
+结果仍待 ArcMap 10.1 验证。
+
+## RasterDatasetName83
+
+同一 RasterDB.dll 10.1.0.3035 的 RasterDatasetName83 主虚表
+`0x7c133858` 指向 QI `0x7c0bc8f0`。普通接口查询在
+`0x7c0bc974` 委派给 `0x7c0b9af0`，IName 返回完整对象 +0x10。
+书签复用 [Load 及可选 RasterIO 记录读取器](mxd-10.1-raster-layer-tail.md#rasterdatasetname83)。
+构造测试覆盖有无记录、记录后的书签文本与对象边界、逐字节截断回滚。
+真实书签宿主和原生 Open 返回对象仍待 ArcMap 10.1 验证。
+
+## RasterBandCollectionName
+
+复用同版 RasterDB.dll 的 IName 与 IPersistStream 取证，见
+[波段名称与集合](mxd-10.1-raster-layer-tail.md#波段名称与集合)。
+Load `0x7c052da0` 的共用读取器已接入 FeatureBookmark。
+构造书签读取集合版本 2、内联 RasterDatasetName 和 LongArray，
+确认波段索引按顺序保留重复项，三个键在同一对象表登记；
+后继书签字符串及逐字节截断回滚均纳入测试。
+真实书签宿主及原生 Open 结果仍待 ArcMap 10.1 验证。
+
+## NetCDFRasterDatasetName
+
+NetCDFDB.dll 10.1.0.3035（摘要同 NetCDF 表名称）中，
+主 QI `0x7ae28bf0` 在 `0x7ae28bf7` 比较 IName IID，
+命中后在 `0x7ae28c15` 返回对象 +0x10。Load
+`0x7ae29e30` 在 `0x7ae29e74/0x7ae29e78` 按有符号 LONG
+判断上限 2。书签复用[共享名称体](mxd-10.1-raster-layer-tail.md)，
+该读取器据此允许负版本通过版本门。构造书签覆盖变量名、v1
+特有字符串与包络槽、维度标签对象键、后继书签名及逐字节回滚。
+真实书签宿主和原生 Open 返回值仍待 ArcMap 10.1 验证。
+
+## CacheRasterDatasetName
+
+MapServerLayer.dll 10.1.0.3035 的 CacheRasterDatasetName
+主 QI `0x79e21ec0` 接受 IName，Load `0x79e22a40`
+对应[共享栅格名称体](mxd-10.1-raster-layer-tail.md)。书签复用
+该读取器。构造测试覆盖原始版本字、两串、空工作空间和瓦片读取器、
+非空包络与后继书签字段，以及逐字节截断回滚。真实书签宿主和
+原生 Open 结果仍待 ArcMap 10.1 验证。
+
+## MosaicDatasetName
+
+同版 MosaicDB.dll 的主虚表 `0x7a6026ac` 指向 QI
+`0x7a3f4ab0`。`0x7a3f4af1` 引用 `0x7a5ff008` 的
+IName IID，命中后在 `0x7a3f4b0c` 返回对象 +0x10。
+书签复用 [Load `0x7a3f5b30` 对应的共享名称体](mxd-10.1-raster-layer-tail.md#mosaicdatasetname)。
+构造测试覆盖负版本、v4 标量与字符串数组子键、后继书签名和逐字节截断。
+真实宿主及原生 Open 结果仍待 ArcMap 10.1 验证。
+
+## FgdbRasterDatasetName
+
+FgdbRasterDB.dll 10.1.0.3035 的构造指令 `0x6f933a5a`
+安装主虚表 `0x6f9474d0`。其 QI `0x6f933c50` 在委派名称
+已经建立时，于 `0x6f933c84` 比较 IName IID，命中后
+在 `0x6f933c94` 返回完整对象 +0x10。书签复用 Load
+`0x6f934910` 对应的委派名称和 RasterIO 读取器。
+见[模块摘要、记录边界和样本来源](mxd-luna-deep-fgdb-raster-20261118.md)。
+
+回归测试将参考工程 /Maps 中 `0x500a..0x51d9` 的真实名称对象
+装入构造书签，验证委派名称键、工作空间键、RasterIO 结束对、
+后继书签名以及每个截断前缀的回滚。真实书签宿主及原生
+Open 结果仍待 ArcMap 10.1 验证。
+
+## FunctionRasterDatasetName
+
+FunctionRasterDB.dll 10.1.0.3035 的主虚表 `0x6fd45750` 指向
+QI `0x6fc9d8a0`，在 `0x6fc9d8b9` 比较 `0x6fd4422c`
+的 IName IID，命中后在 `0x6fc9d8d4` 返回对象 +0x10。
+书签复用 [Load `0x6fc9dcf0` 对应的名称体](mxd-10.1-raster-layer-tail.md#函数栅格名称)。
+构造测试覆盖 IdentityFunction 新键及 v7 后置字符串，验证
+后继书签文本和逐字节截断回滚。真实宿主和原生 Open
+结果仍待 ArcMap 10.1 验证。
+
+## ISRasterDatasetName
+
+ImageServerLayer.dll 10.1.0.3035 的 ISRasterDatasetName RTTI
+对应主虚表 `0x78031cb4`。QI `0x780123b0` 在
+`0x780123c9` 比较 `0x78030630` 的 IName IID，命中后
+于 `0x780123e4` 返回对象 +0x10。书签复用
+[Load `0x78012bb0` 对应的共享读取器](mxd-10.1-raster-layer-tail.md)。
+构造用例验证 v4 名称中的后置字符串、IdentityXform 新键、
+后继书签名及逐字节截断回滚。真实书签宿主和原生 Open
+结果仍待 ArcMap 10.1 验证。
+
+## ImageServerName
+
+同版 ImageServer.dll 的主 QI `0x77f4f4e0` 在
+`0x77f4f529` 比较 IName IID，命中后于
+`0x77f4f544` 返回完整对象 +0x14。书签复用
+[Load `0x77f4f7f0` 的共享读取器](mxd-10.1-image-server-layer-tail.md#imageservername-对象体)。
+构造测试覆盖普通属性集新键、书签名和逐字节截断回滚。
+真实书签宿主和原生 Open 结果仍待 ArcMap 10.1 验证。
+
+## AccessRasterDatasetName 与 SdeRasterDatasetName
+
+同版 RasterJET.dll 的主虚表 `0x7c6fce38` 指向 QI
+`0x7c6f5ac0`，在 `0x7c6f5b09` 比较 IName IID。
+SdeRasterDB.dll 的主虚表 `0x7f62fce8` 指向 QI
+`0x7f61d890`，委派成员建立后在 `0x7f61d8c4` 比较
+`0x7f62e918` 的同一 IID。两类均返回完整对象 +0x10。
+书签复用[各自的委派名称和可选 RasterIO 读取器](mxd-10.1-raster-layer-tail.md#access-与-sde-栅格名称)。
+构造测试覆盖各类有无记录、Access 有 tag 7、SDE 直接结束、
+后继书签名以及逐字节截断回滚。真实书签宿主及原生 Open
+结果仍待 ArcMap 10.1 验证。
+
+## InternetTiledLayerName 与 AISImageServiceName
+
+MapServerLayer.dll 10.1.0.3035 的 InternetTiledLayerName QI
+`0x79e36b30` 与同版 ImageServer.dll 的 AISImageServiceName QI
+`0x77f011f0` 均把 IName 映到完整对象 +0x14。
+[模块摘要、Load 与接口证据](mxd-10.1-raster-layer-tail.md#瓦片图层与-ais-影像服务名称)
+已用于栅格名称读取器，FeatureBookmark 复用同一分派。
+构造测试验证瓦片名称的 short、LONG 和空 ITileReader 及 AIS
+名称的 LONG 和三串，检查后继书签文本、边界和逐字节截断回滚。
+真实书签宿主及 Open 结果仍待 ArcMap 10.1 验证。
+
+## WCSCoverageName
+
+OGCClient.dll 10.1.0.3035 的 WCSCoverageName 主 QI
+`0x7b424610` 将 IName 映到完整对象 +0x14。书签复用
+[Load `0x7b424bd0` 的覆盖名称及连接槽读取器](mxd-10.1-raster-layer-tail.md)。
+构造书签验证 BSTR 覆盖标识、v3 连接名称、属性集回引、书签文本和
+逐字节截断回滚。真实书签宿主及原生 Open 结果仍待 ArcMap 10.1 验证。
+
+## WMSConnectionName 与 WMTSConnectionName
+
+同一 OGCClient.dll 10.1.0.3035 的 RTTI 和 esriGISClient 类型库
+确认两类的 IName 视图均位于完整对象 +0x18，IPersistStream 位于
++0x1c 并委派给共用 Load `0x7b420ee0`。FeatureBookmark 复用
+[现有 OGC 连接名称分派](mxd-10.1-raster-layer-tail.md)，保留原类标识。
+构造两类 v3 连接，验证属性集新键和回引、后续书签名及逐字节截断回滚。
+真实宿主、原生 Open 结果和 ArcMap 人工验证仍待补充。
+
+## WCSConnectionName
+
+OGCClient.dll 10.1.0.3035 的 WCSConnectionName RTTI 对应
+主虚表 `0x7b44fb50`。QI `0x7b420a40` 的通用分支在
+`0x7b420c1e` 委派给 `0x7b414c90`，后者在 `0x7b414d03`
+比较 `0x7b453460` 的 IName IID，命中后于 `0x7b414d38`
+返回完整对象 +0x18。直接书签槽沿用共用连接名 Load
+`0x7b420ee0` 的读取规则。构造 v3 连接验证原 CLSID、
+属性集新键与回引、后继字段和逐字节截断回滚。真实书签
+宿主和 Open 结果仍待 ArcMap 10.1 验证。
+
+## RasterTypeName
+
+MosaicDB.dll 10.1.0.3035 的 QueryInterface `0x7a45b890` 将
+RasterTypeName 的 IName 映到完整对象 +0x18。FeatureBookmark
+复用[已确认的 Load `0x7a45c590` 读取规则](mxd-10.1-raster-layer-tail.md#rastertypename)。
+构造书签验证两个字符串、有符号 InstanceID、内嵌 MosaicDatasetName、
+后继书签文本和逐字节截断回滚。真实书签宿主、原生 Open 结果和
+QGIS 人工检查待验证。
+
+## NetworkDatasetName
+
+ArcMap 10.1.0.3035 的 NALayer 通过同一 IName IID 读取真实
+NetworkDatasetName 对象。GdbNetwork.dll 的 GetClassID `0x71044240`
+和 Load `0x71044ff0` 已由[原生取证](mxd-luna-deep-layer-masking-20261118.md)
+确认。书签复用 NALayer 已使用的对象体读取器，保留 IDatasetName
+和 IWorkspaceName 槽。构造测试验证字段、后继书签文本和逐字节
+截断回滚。真实书签宿主、原生 Open 结果和 QGIS 人工检查待验证。
+
+## TinName 与 TerrainName
+
+ArcMap 10.1.0.3035 的 3D 图层属性和 TerrainLayer 都通过
+IName 装载地表名称。书签复用 [TinDB.dll Load `0x803540e0`](mxd-10.1-raster-layer-tail.md)
+及 [Terrain.dll Load `0x80170130`](mxd-luna-deep-layer-masking-20261118.md#terrainname)
+的读取规则。两类都读版本和三条字符串，TinName 的尾槽是
+IWorkspaceName，TerrainName 的尾槽是 IDatasetName。构造测试覆盖
+两类分派、空子槽、后继书签文本和逐字节截断回滚。真实书签宿主、
+原生 Open 结果和 QGIS 人工检查待验证。
+
+## LasDatasetName
+
+使用 objdump 补查 10.1.0.3035 的 LasDataset.dll PE32，SHA-256 为
+`2f116940021eb5264dcc578f0e42385b0e4f4fa6e0acfac62ced4cced4ca1f3d`。
+RTTI `0x78604720` 指向 LasDatasetName。QI `0x785adc20` 比较
+`0x785f4650` 的 IName IID，匹配后在 `0x785adc45` 返回完整对象
++0x10。IPersistStream 视图位于 +0x18，虚表 `0x785f45d4` 的
+GetClassID `0x785ad990` 从 `0x785f38c0` 复制
+`2029A994-9BC0-4094-A1C7-E5381869E4E3`，与类型库一致。
+
+Load `0x785ae120` 读取 short，并在 `0x785ae14b` 以有符号上限 1
+校验。在 `0x785ae16b / 0x785ae175 / 0x785ae17f` 读取三个 AfCore
+String，再在 `0x785ae196` 调用 LoadObject，所请求 IID 为
+`FADD975C-E36F-11D1-AA81-00C04FA33A15`（IWorkspaceName）。
+Save `0x785ae080` 对称写出上述字段。构造测试覆盖负版本、
+超上限版本、新建工作空间、后继书签文本与逐字节截断回滚。
+三个字符串的业务含义、真实书签宿主、原生 Open 与 QGIS
+人工检查待验证。
+
+## CadastralFabricName
+
+核对 CadastralFabric.dll PE32 10.1.0.3035，SHA-256 为
+`ccaff2b3cd3379b7a7630ea6f2a41c06c75ef6f68969e8ec8f51f2f05133bfd6`。
+objdump 与 PE RTTI 共同定位类描述符 `0x6c2d12e0`。
+QI `0x6c1fa440` 在 `0x6c1fa4f7` 比较 IName IID，匹配时
+于 `0x6c1fa515` 返回完整对象 +0x18。持久化虚表 `0x6c29d63c`
+的 GetClassID `0x6c1fae00` 写出 `0x6c296400` 的
+`5C947220-FFB5-4E71-A059-AF201AE081A6`，与同版类型库一致。
+
+Load `0x6c1fae40` 依次读取有符号上限为 1 的 short、两个
+AfCore String，再由 `0x6c1faed4` 和 `0x6c1faefe` 读取
+IDatasetName（`89E75917-C287-11D1-AA77-00C04FA33A15`）和
+IWorkspaceName（`FADD975C-E36F-11D1-AA81-00C04FA33A15`）。
+Save `0x6c1faf20` 确认字段顺序。构造测试覆盖空数据集槽、
+新建工作空间、后继书签文本、未知数据集类与逐字节截断回滚。
+字符串业务含义、真实书签宿主、原生 Open 和 QGIS 人工验收待查。
+
+## AGSServerObjectName 与 AGSServerConnectionName
+
+ArcMap 10.1 的 esriGISClient 类型库列出两个 AGS 名称类的 IName，
+CLSID 分别为 `6C22971C-D450-4B4D-9422-EE96A40FACC5` 和
+`CBA35C3F-EDEF-408F-8B51-510784C78EB9`。书签复用
+[AGSClient.dll 10.1.0.3035 的持久化布局](mxd-10.1-raster-layer-tail.md)
+和瓦片读取器使用的对象体分派。objdump 核对对象名的 `0x697e85be`
+与连接名的 `0x697e5335` 都比较 `0x698e8174` 的 IName IID，
+分别在 `0x697e85f3` 和 `0x697e536a` 返回完整对象 +0x18。对象名 Load `0x697e9b30` 读取 BSTR
+字段与连接名称槽，连接名 Load `0x697e6070` 读取属性集及 v2 的
+AfCore 成员 String。构造测试覆盖直接连接、嵌入连接、对象键、
+后继书签文本及逐字节截断回滚。真实书签宿主、原生 Open 和
+QGIS 人工验收待验证。
+
+## FileName
+
+在[已核对身份的 SystemCore.dll 10.1.0.3035](mxd-terra-round9-old.md#filename-与-shortcutname-的旧表槽判定)
+中，PE RTTI `0x800a62e4` 指向 FileName，持久化虚表
+`0x8006f8dc` 关联 Load `0x7ffc3730` 和 Save `0x7ffc37b0`。
+objdump 显示 Load 在 `0x7ffc376a` 比较有符号 short 上限 1，
+再在 `0x7ffc3783` 调用 AfCore 自由函数 ReadString
+（导入槽 `0x8006b228`，输出 BSTR）。Save 在 `0x7ffc37f7`
+调用对应的 WriteString。构造测试覆盖负版本、超上限版本、
+UTF-16 BSTR、后继书签字段及逐字节截断回滚。静态证据显示
+FileName 的 Open 写空输出并返回 S_FALSE，真实书签出现情况
+与 ArcMap/QGIS 人工检查待验证。
+
+## ShortcutName
+
+同版 SystemCore.dll 的 RTTI `0x800a6b78` 和持久化虚表
+`0x800727fc` 将 ShortcutName 的 Load、Save 定位到
+`0x7ffdc250`、`0x7ffdc310`。Load 对 short 使用有符号上限 1，
+在 `0x7ffdc2a4` 读取 BSTR，在 `0x7ffdc2e4` 以
+`0x8006f8fc` 的 IName IID 调用 LoadObject。Save 在
+`0x7ffdc359` 写字符串，并于 `0x7ffdc387` 写出子对象。
+GetClassID `0x7ffdbe50` 从 `0x8007282c` 复制
+`3BEB09E4-3941-4A07-9D1A-EC2B43BA7D50`。
+
+子槽沿用书签 IName 分派和同一引用表。为限制解析栈，Rust
+对连续的新建 ShortcutName 设置 16 层上限。构造测试覆盖
+FileName 子对象、登记类回引、书签文本边界和事务回滚。
+静态证据显示 ShortcutName 的 Open 返回 S_FALSE 且输出为空。
+真实书签出现情况及 ArcMap/QGIS 人工验收待验证。
+
+## RepresentationClassName
+
+objdump 补查 [RepresentationDB.dll 10.1.0.3035](mxd-terra-round9-old.md#representationclassname-在旧表槽中的-open)。
+GetClassID `0x7cb284d0` 返回 `4E74AA22-A1B6-47D4-9914-20F8C6C2B699`。
+持久化虚表 `0x7cb425e4` 的 Load `0x7cb29260` 在 `0x7cb2928b`
+校验 short 的有符号上限 1，在 `0x7cb292ab / 0x7cb292b5 /
+0x7cb292bf` 读取三个 AfCore String。LoadObject 调用
+`0x7cb292ec` 使用 `0x7cb4262c` 的 IWorkspaceName IID。
+Save `0x7cb29310` 同序写出。构造测试覆盖负版本、三条字符串、
+空工作空间槽、后继书签字段和逐字节截断回滚。
+真实书签宿主及 ArcMap/QGIS 人工验收待验证。
+
+## SchematicDatasetName
+
+ArcMap 10.1 的 esriSchematic 类型库将
+`333DAE77-1AEB-447D-8E83-FE043E84A671` 列为 IName 实现。SchematicDB.dll 的 QI `0x7d6947b0` 比较
+`0x7d7092f0` 的 IName IID，匹配时于 `0x7d6947d1` 返回对象 +0x10。
+书签复用[由 SchematicDB.dll 10.1.0.3035 Load `0x7d695340` 确认的布局](mxd-terra-round9-table.md)，
+读取有符号版本、三条 AfCore String 和 IWorkspaceName 槽。
+构造测试覆盖后继书签名称、未知工作空间类和逐字节截断回滚。
+真实书签宿主、原生 Open 和 QGIS 人工验收待验证。
+
+## RouteMeasureLocatorName
+
+ArcMap 10.1 的 esriLocation 类型库将
+`8CC373A6-2121-11D4-9FC2-00C04F6BDF06` 列为 IName 实现。
+书签复用[路线事件名称取证](mxd-terra-round9-old.md)所确认的
+Load `0x7cc7cad0` 和基类 Load `0x7cc52540` 布局。基类的路线名称
+沿用既有分派，遇未闭合子体时回滚整个书签。构造测试覆盖 v2
+基类特有尾段、后继书签字段和逐字节截断。真实书签宿主、
+原生 Open 和 QGIS 人工验收待验证。
+
+## UnknownDatasetName
+
+按 [GdbCore.dll 10.1.0.3035 镜像身份及既有 Open 取证](mxd-terra-round9-old.md#unknowndatasetname-在旧表槽中的-open)
+复核 PE RTTI 和 objdump。类描述符 `0x70b34bd0` 属于
+FdbUnknownDatasetName，注册 CLSID `06783DB1-E5EE-11D1-B0A2-0000F878082E`
+位于 `0x70ac322c`。QI `0x709ba910` 的局部分支比较 IName 和
+IDatasetName。回退 `0x70a60800` 比较的三个 IID 常量位于
+`0x70a8841c`、`0x70a8846c`、`0x70ac8cd0`，均与
+ObjectStream 普通对象请求的 IPersistStream IID `00000109-0000-0000-C000-000000000046`
+不同。未匹配分支在 `0x70a608ec` 清空输出并返回 E_NOINTERFACE。
+因此该内置实现的新对象没有可供普通书签对象流调用的 Load。
+
+构造用例使用注册 CLSID 并紧接可解码的书签字符串，确认读取仍返回
+Unsupported，回滚书签游标和新键，保留先前登记的键。
+结论限于该镜像的内置实现。ArcMap/QGIS 人工验收未进行。
