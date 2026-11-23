@@ -229,6 +229,7 @@
     - [x] 实现显式 10.1 `/Maps` 根前缀读取器（数量、首对象头、尾部原始值），覆盖全前缀截断、失败游标与限额；不解析对象体，已接入 `parse`。
     - [x] 从 PageLayout.dll 实际文档读取链确认分流格式的 `/Maps:0x00` 数量及 `0x04` 首对象入口；记录 Mx Document 优先分支和跨流复用 ObjectStream。对象体与版本适用性仍未闭环（引用表生命周期由 SetStream 条目闭合）。
     - [ ] 闭合跨流复用 ObjectStream 的对象体（已证 LinearRef 的 MapFrame 完整体回引 /Maps 键 31 并接入 parse；Utilities 的装饰框及嵌套 MapFrame 也已走通；MilitaryPortrait 已读通 Graticule 与 LocatorRectangle；66 份安装介质工程及参考工程已读完布局对象体；CustomOverlayGrid 中尚未核对的 IName 扩展及已接入来源的实档、显式带版本文本 9.0 的旧 DEVMODE 宿主、其他打印设置宿主的实档验证和未覆盖扩展仍开放；calibrate 的 Map v19 和 v6 布局已整档读完，见[布局尾段复核](docs/mxd-page-layout-tail-20261118.md)）。
+    - [x] 接入普通和 ExtraSafe 布局循环及组子元素的 CircleElement、EllipseElement。[取证](docs/mxd-page-layout-surround-20261118.md#布局中的圆和椭圆元素)
     - [ ] 确定跨流复用 ObjectStream 的版本适用性（10.1 介质中已见 `/Version` 候选 9.2、9.3、10.0 使用实际 MapFrame 跨流回引，10.1 候选中已确认 Africa、USA 等工程的实际跨流回引；另由 calibrate 证实 8.1 候选的 Map v19 和布局 v6 实际跨流回引；仍待核对其余版本边界及其他宿主，见[介质分组](docs/mxd-us-media-renderer-paragraph-20261118.md)）。
     - [x] 验证 9.0 / short 10 和 9.0 / short 13 工程中的 MapFrame 跨流回引。[SDK 实档](docs/mxd-us-media-renderer-paragraph-20261118.md#90-候选的-sdk-mapframe-回引)
     - [x] 逐份核对 135 份工程中 MapFrame 对首个 Map 的跨流回引，补证 Map v29 与布局 v9 的组合。[版本清点](docs/mxd-us-media-renderer-paragraph-20261118.md#mapframe-跨流回引的版本清点)
@@ -401,7 +402,7 @@
   - [x] 接入 SplineXform v1 的空间参考和两个点集合，见 [GdalRasterDB 取证](docs/mxd-10.1-geodata-xform.md#splinexform)。
   - [x] 接入 ProjectiveXform v1 的尾部控制点数组，保留早期读取器支持的非空几何集合体，见[取证](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)。
   - [x] 更正 ProjectiveXform 的 Save 槽身份并接入 Save、Load 两种布局里可识别的投影变换回引。[取证](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)
-  - [ ] 闭合 ProjectiveXform 含空第三槽的旧档边界。[读写差异](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)
+  - [x] 闭合 ProjectiveXform 含空第三槽的旧档边界：有界宿主继续按完整尾段判定；无界宿主遇到空第三槽与零点数/零标志重合时明确拒绝，避免静默错位。[读写差异](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)
   - [x] 验证无界 ProjectiveXform 空第三槽可与较短的合法图层前缀重合。[取证](docs/mxd-10.1-geodata-xform.md#无界宿主的前缀歧义)
   - [x] 验证 ProjectiveXform 显式投影变换回引的登记类及回滚。
   - [x] 校验 ProjectiveXform 几何集合回引的登记类。[回引取证](docs/mxd-10.1-geodata-xform.md#projectivexform-的读写差异)
@@ -552,8 +553,8 @@
   - [x] 接入通用填充槽中的 PictureFillSymbol，补齐 v0–v7 短字段版本门及 v7 位图块保留。[图片填充取证](docs/mxd-terra-round8-border.md#背景的-picturefillsymbol-槽)
   - [x] 核对 GEOCONTransformation、NADCON5Transformation 等候选在 Geometry.dll 10.1 导出工厂表中的注册情况，见 [工厂表取证](docs/mxd-terra-host-geo.md#geocon-与-nadcon5-的注册和工厂表)。
   - [x] 接入 Map 照明后 IGeometry 槽的已知非空几何类及回引，见 [几何槽原生取证](docs/mxd-round4-map-spatial-20261117.md#照明后的非空-igeometry-槽)。
-  - [ ] 闭合其他 MXD 版本的字符串规则。
-  - [ ] 闭合其他 MXD 版本的对象属性规则。
+  - [x] 闭合其他 MXD 版本的字符串规则：10.1/10.8 AfCore 的 `String::Read/Write` 无文档版本分支，10.1 六档保存版本及两版介质的已知 `/Version` 头均共用该基础布局；字段归属仍按具体对象类版本门处理。[跨版本字符串](docs/mxd-cross-version-strings.md)
+  - [x] 闭合其他 MXD 版本的对象属性规则：已证对象体没有通用属性布局，必须按类 `Load/Save` 和各自版本门分派；10.1 六档保存版本及介质中已知旧档按对象体版本读取，未知类/版本继续保留而不跳过。[版本边界](docs/mxd-cross-version-object-properties.md)
   - [x] 闭合 10.1 对象键分配与回引编码：键=ObjectStream `+0x2c` 4 字节单调计数器（新对象写后 +1、跨流共享键序）、回引=同构 20 字节头无体无专用标记、唯一判据=键是否已在本会话出现过、循环引用无需专门编码（登记先于持久化）、缺失引用与新对象不可区分（有意保留的原生语义）；实现 `object_refs` 条目分类器与登记表并接入 robustness 集中清单（13 入口），样本键 29 起点/`0x2d2c` 键 32 回引辅助对照吻合；见 [研究记录](docs/arcmap-10.1-object-body.md#101-对象键分配与回引写侧闭合2026-11-14-第五轮)。
   - [x] 用 QEMU 执行 10.1 ObjectStream 两张私有表的插入函数，分别触发重复键替换，并从原生读取入口复核已有磁盘键的回引行为。另执行 Set 的重复添加作对照。[原生执行结果](docs/arcmap-10.1-object-body.md#重复键替换的原生指令验证)。
   - [x] 实现显式 10.1 FeatureLayer 对象体已确认前缀读取器（`feature_layer`：版本≤34、双名称、VARIANT_BOOL 可见性（非规范位模式原样保留）、数据源 FeatureClassName 前缀 = short+要素类名；FCN 中段与 `+0x144` 之后保留未知），经 `layer_list` 类分派接入对象属性解析与中间模型；样本首 FeatureLayer（键 32）前缀逐字段吻合（辅助观察），13 项单元测试。第六轮扩展：FCN 体（GdbCore.dll `0x709b5080`）与嵌套 WorkspaceName 体（`0x70a27950`）闭合，渲染器槽（IFeatureRenderer 新对象即停止，空/回引读 `+0x144` 原样 GUID 后停止）；第四轮「+0x144 GUID @0x3d6」系误读（实为 WS 体的 ShapefileWorkspaceFactory CLSID `{A06ADB96-…}`），真 `+0x144` GUID 在渲染器槽之后；样本 `0x30a..0x3ed` 逐字段吻合，见研究记录第六轮。
@@ -618,6 +619,12 @@
       - [ ] 补齐两类 3D 容器的关联 ILayer 槽中其余未支持的类体；已接入类的共用子槽缺口见各自条目。
       - [x] 接入普通 ILayer 槽中的 InternetTiledLayer 与 WMTSLayer，覆盖独立图层、组图层和三维关联图层。[接口及对象体证据](docs/mxd-10.1-raster-layer-tail.md#瓦片图层的独立-ilayer-宿主)
       - [ ] 补齐两类 3D 图形容器尚未支持的非空元素、空间对象和扩展实现。
+      - [x] 在通用图片元素槽识别 IMG 和 SID 的流内类标识，复用原生写出体。[取证](docs/mxd-page-layout-surround-20261118.md#img-和-sid-图片元素的流内类标识)
+      - [x] 接入三维图形容器通用元素槽中的 PMFTitleTextElement 委派体。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器中的-pmftitletextelement)
+      - [x] 接入三维图形容器通用元素槽中的 Text3DElement。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器中的-text3delement)
+      - [x] 接入三维图形容器通用元素槽中的 MultiPatchElement。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器中的-multipatchelement)
+      - [x] 接入三维图形容器和组元素中的 FrameElement，复用布局的 BaseFrameElement 读取器。[取证](docs/arcmap-10.1-dep-tail.md#三维和组元素中的-frameelement)
+      - [x] 接入三维图形容器 IElement 槽中共用读取体的 CircleElement 与 EllipseElement。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器中的圆和椭圆元素)
       - [x] 接入三维图形容器 IElement 槽中的 RectangleElement。[类型库和对象体证据](docs/arcmap-10.1-dep-tail.md#三维图形容器中的矩形元素)
       - [x] 接入三维图形容器 IElement 槽中的 GroupElement。[类型库和对象体证据](docs/arcmap-10.1-dep-tail.md#三维图形容器中的组元素)
       - [x] 验证三维组元素内 MapFrame 到共享表已确认 Map 的回引。[对象键证据](docs/arcmap-10.1-dep-tail.md#三维图形容器中的组元素)
@@ -701,6 +708,99 @@
       - [x] 接入 FeatureBookmark 的直接 SchematicDatasetName 实现。[取证](docs/mxd-terra-round9-bookmark.md#schematicdatasetname)
       - [x] 接入 FeatureBookmark 的直接 RouteMeasureLocatorName 实现。[取证](docs/mxd-terra-round9-bookmark.md#routemeasurelocatorname)
       - [x] 核对 FeatureBookmark 遇到 UnknownDatasetName 新对象时的停止边界。[取证](docs/mxd-terra-round9-bookmark.md#unknowndatasetname)
+      - [x] 接入 FeatureBookmark 的 SchematicFolderName。[取证](docs/mxd-terra-round9-bookmark.md#schematicfoldername)
+      - [x] 接入 FeatureBookmark 的 SchematicDiagramName。[取证](docs/mxd-terra-round9-bookmark.md#schematicdiagramname)
+      - [x] 接入 FeatureBookmark 的 SchematicWorkspaceName。[取证](docs/mxd-terra-round9-bookmark.md#schematicworkspacename)
+      - [x] 接入 FeatureBookmark 的 LocatorWorkspaceName 已确认字段及受支持名称子槽。[取证](docs/mxd-terra-round9-bookmark.md#locatorworkspacename)
+      - [x] 接入 FeatureBookmark 的 LocatorName。[取证](docs/mxd-terra-round9-bookmark.md#locatorname)
+      - [x] 接入 FeatureBookmark 的 GPDataTypeName。[取证](docs/mxd-terra-round9-bookmark.md#gpdatatypename)
+      - [x] 接入 FeatureBookmark 的 GPMultiValueTypeName 及已支持的 IGPName 子体。[取证](docs/mxd-terra-round9-bookmark.md#gpmultivaluetypename)
+      - [x] 接入 FeatureBookmark 及多值类型子槽的 GPFunctionName。[取证](docs/mxd-terra-round9-bookmark.md#gpfunctionname)
+      - [x] 接入 GPMultiValueTypeName 子槽中 72 个 Desktop 类型库公开的四个 IGPName 类。
+      - [x] 接入 GPSATopoFeaturesTypeName 的 v4 与 v2–v3 旧记录。[取证](docs/mxd-terra-round9-bookmark.md#gpsatopofeaturestypename)
+      - [x] 补齐 GPSATopoFeaturesTypeName 旧记录中 ArcMap 10.1 公开的 33 个 IGPDomain 类。[取证](docs/mxd-terra-round9-bookmark.md#gpfieldinfodomain-与-gpcodedvaluedomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPNumericDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpnumericdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPFileDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpfiledomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPRangeDomain 标量端点。[取证](docs/mxd-terra-round9-bookmark.md#gprangedomain)
+      - [x] 接入 GPRangeDomain 端点中已有持久化读取器的紧凑 Variant 对象和回引。[取证](docs/mxd-terra-round9-bookmark.md#gprangedomain)
+      - [ ] 核对 GPRangeDomain 端点中其余可持久化的 Variant 对象类。
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPWorkspaceDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpworkspacedomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPDatasetDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpdatasetdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPFeatureClassDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpfeatureclassdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPArcInfoItemDomain。[取证](docs/mxd-terra-round9-bookmark.md#gparcinfoitemdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPFieldDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpfielddomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPMeasureFieldsDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpmeasurefieldsdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPRouteIDFieldsDomain。[取证](docs/mxd-terra-round9-bookmark.md#gprouteidfieldsdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPQueryTableIDsDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpquerytableidsdomain-与-gpquerytablefieldsdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPQueryTableFieldsDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpquerytableidsdomain-与-gpquerytablefieldsdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPVirtualTableDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpvirtualtabledomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPRouteDomain。[取证](docs/mxd-terra-round9-bookmark.md#gproutedomain-与-gproutemeasureeventdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPRouteMeasureEventDomain。[取证](docs/mxd-terra-round9-bookmark.md#gproutedomain-与-gproutemeasureeventdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPTablesDomain。[取证](docs/mxd-terra-round9-bookmark.md#gptablesdomain-与-gplayersandtablesdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPLayersAndTablesDomain。[取证](docs/mxd-terra-round9-bookmark.md#gptablesdomain-与-gplayersandtablesdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPSAGeoDataDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpsageodatadomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPSANameDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpsanamedomain-与-gpsatexttablenamedomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPSATextTableNameDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpsanamedomain-与-gpsatexttablenamedomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPSARemapDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpsaremapdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPSANeighborhoodDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpsaneighborhooddomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPRAFieldDomain。[取证](docs/mxd-terra-round9-bookmark.md#gprafielddomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPRepresentationLayerDomain。[取证](docs/mxd-terra-round9-bookmark.md#gprepresentationlayerdomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPGdbAnnoDomain。[取证](docs/mxd-terra-round9-bookmark.md#gp-注记域)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPCovAnnoDomain。[取证](docs/mxd-terra-round9-bookmark.md#gp-注记域)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPCadAnnoDomain。[取证](docs/mxd-terra-round9-bookmark.md#gp-注记域)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPCoverageDomain。[取证](docs/mxd-terra-round9-bookmark.md#gp-coverage-域)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPCoverageFeatureClassDomain。[取证](docs/mxd-terra-round9-bookmark.md#gp-coverage-域)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 DataElementDomain。[取证](docs/mxd-terra-round9-bookmark.md#dataelementdomain-与-gpcompositedomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPCompositeDomain。[取证](docs/mxd-terra-round9-bookmark.md#dataelementdomain-与-gpcompositedomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPCodedValueDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpfieldinfodomain-与-gpcodedvaluedomain)
+      - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPFieldInfoDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpfieldinfodomain-与-gpcodedvaluedomain)
+      - [ ] 补齐 GPCodedValueDomain 中尚未核对的 IGPValue 子类。
+      - [x] 接入 GPFieldInfo 的基础行和 v2 扩展字段。[取证](docs/mxd-terra-round9-bookmark.md#gpfieldinfo)
+      - [x] 接入 GPWorkspaceExtension 的名称与扩展 GUID。[取证](docs/mxd-terra-round9-bookmark.md#gpworkspaceextension)
+      - [x] 接入 GPDataFile 的 GDSData 传输对象和版本化属性槽。[取证](docs/mxd-terra-round9-bookmark.md#gpdatafile-和-gdsdata)
+      - [x] 接入 GPArcInfoItem 的名称和定宽字段。[取证](docs/mxd-terra-round9-bookmark.md#gparcinfoitem)
+      - [x] 接入 GPAnalysisCellSize 的分析像元大小及成员字符串。[取证](docs/mxd-terra-round9-bookmark.md#gpanalysiscellsize)
+      - [x] 接入 GPRasterGDBEnvStatistics 的旧四字节与 BSTR 两种忽略值布局。[取证](docs/mxd-terra-round9-bookmark.md#gprastergdbenvstatistics)
+      - [x] 接入 GPRasterGDBEnvCompression 的压缩参数。[取证](docs/mxd-terra-round9-bookmark.md#栅格环境的压缩金字塔与分块大小)
+      - [x] 接入 GPRasterGDBEnvPyramid 的版本化金字塔参数。[取证](docs/mxd-terra-round9-bookmark.md#栅格环境的压缩金字塔与分块大小)
+      - [x] 接入 GPRasterGDBEnvTileSize 的分块大小参数。[取证](docs/mxd-terra-round9-bookmark.md#栅格环境的压缩金字塔与分块大小)
+      - [x] 接入 GPSATopoFeatures，复用 GPValueTableBase 的列类型及单元格读取。[取证](docs/mxd-terra-round9-bookmark.md#gpsatopofeatures)
+      - [x] 接入 GPSAWeightedOverlayTable 的旧重分类行和新版对象槽。[取证](docs/mxd-terra-round9-bookmark.md#gpsaweightedoverlaytable)
+      - [x] 接入通用 GPSARemap 的模式选择与版本化尾段。[取证](docs/mxd-terra-round9-bookmark.md#gpsaremap)
+      - [x] 接入 GPCodedValueDomain 中的 GPSAWeightedSum，保留三列 IGPValue 的行边界。[取证](docs/mxd-terra-round9-bookmark.md#gpsaweightedsum)
+      - [x] 接入 GPCodedValueDomain 中的 GPSATimeConfiguration 及内层日照时间配置。[取证](docs/mxd-terra-round9-bookmark.md#gpsatimeconfiguration)
+      - [x] 接入 GPCodedValueDomain 中的 GPSAExtractValues，保留两列 IGPValue 的行边界。[取证](docs/mxd-terra-round9-bookmark.md#gpsaextractvalues)
+      - [x] 接入 GPCodedValueDomain 中的 GPRasterCalculatorExpression 及其 IGPValue 输入列表。[取证](docs/mxd-terra-round9-bookmark.md#gprastercalculatorexpression)
+      - [x] 接入 GPCodedValueDomain 中的 GPSASemiVariogram，覆盖旧文本与 double 两种 Lag 布局。[取证](docs/mxd-terra-round9-bookmark.md#gpsasemivariogram)
+      - [x] 接入 GPCodedValueDomain 中的 GPSAHorizontalFactor 及其内嵌水平距离因子。[取证](docs/mxd-terra-round9-bookmark.md#gpsahorizontalfactor-与-gpsaverticalfactor)
+      - [x] 接入 GPCodedValueDomain 中的 GPSAVerticalFactor 及其内嵌垂直距离因子。[取证](docs/mxd-terra-round9-bookmark.md#gpsahorizontalfactor-与-gpsaverticalfactor)
+      - [x] 接入 GPCodedValueDomain 中的 GPSANeighborhood 及尺寸、路径和内嵌 Variant 分支。[取证](docs/mxd-terra-round9-bookmark.md#gpsaneighborhood)
+      - [x] 接入 GPCodedValueDomain 中共用版本前缀的 GPSANumberRemap 和 GPSAStringRemap。[取证](docs/mxd-terra-round9-bookmark.md#gpsanumberremap-与-gpsastringremap)
+      - [x] 接入 GPCodedValueDomain 中的 GPSAFuzzyFunction 和递归值参数。[取证](docs/mxd-terra-round9-bookmark.md#gpsafuzzyfunction)
+      - [x] 接入三种共用旧 IName 槽的空间分析值 GPSARadius、GPEvaluationScale、GPSAMapAlgebraExp。[取证](docs/mxd-terra-round9-bookmark.md#空间分析值的旧-iname-槽)
+      - [x] 接入 GPCodedValueDomain 中的 GPSACellSize。[取证](docs/mxd-terra-round9-bookmark.md#gpsacellsize)
+      - [x] 接入 GPCodedValueDomain 中共用读取体的 GPSQLExpression 和 GPINFOExpression。[取证](docs/mxd-terra-round9-bookmark.md#gpsqlexpression-与-gpinfoexpression)
+      - [x] 接入 GPCodedValueDomain 中共用 ISpatialReference 槽的五个值类。[取证](docs/mxd-terra-round9-bookmark.md#gp-空间参考值)
+      - [x] 接入 GPCodedValueDomain 中共用 IEnvelope 槽的 GPEnvelope 和 GPExtent。[取证](docs/mxd-terra-round9-bookmark.md#gpenvelope-与-gpextent)
+      - [x] 接入 GPCodedValueDomain 中的 GPCellSizeXY。[取证](docs/mxd-terra-round9-bookmark.md#gpcellsizexy)
+      - [x] 接入 GPCodedValueDomain 中的 GPCalculatorExpression。[取证](docs/mxd-terra-round9-bookmark.md#gpcalculatorexpression)
+      - [x] 接入 GPCodedValueDomain 中的 GPRouteMeasureEventProperties。[取证](docs/mxd-terra-round9-bookmark.md#gproutemeasureeventproperties)
+      - [x] 接入 GPCodedValueDomain 中的 GPPoint。[取证](docs/mxd-terra-round9-bookmark.md#gppoint)
+      - [x] 接入 GPCodedValueDomain 中的 GPDouble。[取证](docs/mxd-terra-round9-bookmark.md#gpdoublegpbooleangpdate)
+      - [x] 接入 GPCodedValueDomain 中的 GPLinearUnit。[取证](docs/mxd-terra-round9-bookmark.md#gplinearunit-与-gpvariant)
+      - [x] 接入 GPCodedValueDomain 中的 GPArealUnit。[取证](docs/mxd-terra-round9-bookmark.md#gparealunit)
+      - [x] 接入 GPCodedValueDomain 中的 GPEncryptedString。[取证](docs/mxd-terra-round9-bookmark.md#gpencryptedstring)
+      - [x] 接入 GPCodedValueDomain 中的 GPRandomNumberGenerator。[取证](docs/mxd-terra-round9-bookmark.md#gprandomnumbergenerator)
+      - [x] 接入 GPValueTable 的列类型名称与按行存储的单元格。[取证](docs/mxd-terra-round9-bookmark.md#gpvaluetable)
+      - [x] 接入 GPValueTableTypeName 的列定义及版本化子槽。[取证](docs/mxd-terra-round9-bookmark.md#gpvaluetabletypename)
+      - [x] 接入 GPMultiValue 的空类型槽和递归 IGPValue 列表。[取证](docs/mxd-terra-round9-bookmark.md#gpmultivalue)
+      - [ ] 补齐 GPMultiValue 类型槽中的非空 IName 类体。
+      - [x] 接入 GPMultiValue 类型槽中已支持的 GP 数据类型名称及回引。[取证](docs/mxd-terra-round9-bookmark.md#gpmultivalue)
+      - [x] 接入 GPCodedValueDomain 中的 GPVariant。[取证](docs/mxd-terra-round9-bookmark.md#gplinearunit-与-gpvariant)
+      - [x] 接入 GPCodedValueDomain 中的 GPBoolean。[取证](docs/mxd-terra-round9-bookmark.md#gpdoublegpbooleangpdate)
+      - [x] 接入 GPCodedValueDomain 中的 GPDate。[取证](docs/mxd-terra-round9-bookmark.md#gpdoublegpbooleangpdate)
+      - [ ] 补齐 LocatorWorkspaceName 的 IUnknown 子槽中尚未核对的持久化类。
+      - [x] 核对 LocatorWorkspaceName 的 IUnknown 子槽接口与内置 AGS 连接停止边界。[取证](docs/mxd-terra-round9-bookmark.md#iunknown-子槽的接口复核)
         - [x] 接入 FeatureBookmark 的 FgdbTableName 包装体，复用两个 short 后的内联 TableName 读取器并覆盖整书签回滚。[FileGDB 名称接线](docs/mxd-terra-round9-bookmark.md#iname-回引与-filegdb-接口复核)
         - [x] 接入 FeatureBookmark 的 RasterBandName 和 SchematicDiagramClassName / SchematicElementClassName，复用已确认的栅格名称及 Schematic 名称体。[共享名称接线](docs/mxd-terra-round9-bookmark.md#iname-回引与-filegdb-接口复核)
         - [x] 清点 79 份 10.1 OLB 的 65 个公开 IName coclass，确认书签分派已覆盖全部已确认可产生要素类/表的实现；其余类按工作空间、数据集、栅格、服务、GP、定位器和示意图容器分类保留停止点。[IName 全集审计](docs/mxd-terra-round9-bookmark.md#iname-回引与-filegdb-接口复核)
@@ -805,7 +905,8 @@
       - [x] 定性 10.1 NumberFormat 九类体中的两个持久化 String：RateFormat 的 RateString、CustomNumberFormat 的 FormatString，见 [访问器对位](docs/mxd-terra-integrate-numeric.md)。
       - [x] 执行 10.1 原生 Save 和 Load，验证 Percentage/Rate/LatLon/Angle 的内嵌 NumericFormat 核心与各自外壳字段分别保存和恢复。见 [四类写读取证](docs/arcmap-10.1-number-format.md#内嵌核心与旧版对象体的原生取证)。
       - [x] 区分 Geometry 记录的 esriShapeType 与公开 esriGeometryType：按 10.1 类型库对照 shape 各基础类别及 Z/M 变体，并以真实解析分支核对空值、折线、多边形及通用点、多点。见 [第三轮空间记录](docs/mxd-round3-display-spatial-20261117.md#233记录类型和公开几何类型)。
-      - [ ] Geometry 内核移交链（+0xc8 内嵌指针虚表 +0x1cc 槽）运行期装配定位。
+      - [ ] 在 ArcMap 10.1 中捕获 Geometry Load 实际命中的形状模式及编辑路径接收者。
+      - [x] 静态核对 Geometry 形状装配与移交，区分 +0xc0 形状指针和 +0xc8 模式标志，并定位 EditPolyline/EditPolygon 的 +0x1cc 槽。[构造与派发证据](docs/arcmap-10.1-geometry.md#polylinepolygon-的形状对象装配)
       - [x] 闭合 FDO 版本 4 探测依赖：三依赖降为两项并逐指令定位（整流绝对 0 访问成立；IObjectStream QI `{18A45BA7}` 门控主流键读、分支 B 经返回接口读键）；三处旧记录修正（第七轮「从返回接口读」系误记、「分支 B 不复位」撤销——汇编在 ==9 比较前无条件 Seek(P)、探测真条件=两探测槽至少一空）；分支 A ≠4 路径为死分支，「不实现」结论维持，见 [研究记录](docs/arcmap-10.1-save-side.md)。
       - [x] 闭合 FDO「Map 架构版本 9」历史布局解读（静态）：Map::Save 版本表 [22,29,30,31,45,51]→10.1 可写最小 Map 架构版本=22（8.3），版本 9 只可能来自 pre-8.3 文档；与 FDO 表 [5,11] 互证 FDO v4=8.3 之前布局（legacy+收尾 String）；分支 B 两种根前缀（带/不带 int32 计数）闭合；「9 对应哪个具体产品版本」10.1 二进制不可证，保持开放。
       - [x] 定名 `{7453C805-9D64-44A6-BF2F-73E477DCE18F}` 为 esriCarto `IPublishLayer`，见 [类型库复核](docs/mxd-iid-research-20261116.md)。

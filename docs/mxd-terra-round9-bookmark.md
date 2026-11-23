@@ -643,3 +643,1191 @@ ObjectStream 普通对象请求的 IPersistStream IID `00000109-0000-0000-C000-0
 构造用例使用注册 CLSID 并紧接可解码的书签字符串，确认读取仍返回
 Unsupported，回滚书签游标和新键，保留先前登记的键。
 结论限于该镜像的内置实现。ArcMap/QGIS 人工验收未进行。
+
+## SchematicFolderName
+
+在已核对 SHA-256 的 SchematicDB.dll 10.1.0.3035 中，PE RTTI
+`0x7d72a128` 关联持久化虚表 `0x7d70d574`。GetClassID
+`0x7d6e7fd0` 返回 `9DAB0502-6139-4310-9FA0-1A0EDCB91C7B`，
+与 esriSchematic 类型库一致。QI `0x7d6e7250` 比较
+`0x7d7092f0` 的 IName IID，匹配时返回对象 +0x10。Load `0x7d6e80c0`
+检查有符号 short 上限 1，于 `0x7d6e810b / 0x7d6e8115 /
+0x7d6e811f / 0x7d6e8129` 读取四条 AfCore String，
+在 `0x7d6e8140` 请求 `0x7d709370` 的 ISchematicDatasetName。
+Save `0x7d6e8030` 的字段顺序与之对应。
+
+书签复用已有的示意图数据集名称槽读取器。构造测试覆盖内嵌数据集、
+两级对象键、后继书签字段边界和逐字节截断回滚。
+字段业务语义、真实书签宿主、原生 Open 和 QGIS 人工验收待验证。
+
+## SchematicDiagramName
+
+同版 SchematicDB.dll 的 RTTI `0x7d729ba8` 对应
+SchematicDiagramName，持久化虚表为 `0x7d70c2c0`。
+GetClassID `0x7d6d7e00` 对应 CLSID
+`E6B54966-9B84-42EE-B456-2E0DEB8159BC`，主 QI
+`0x7d6d80f0` 对 IName 返回完整对象 +0x10。
+Load `0x7d6d88c0` 检查有符号 short 上限 1，读取三个
+AfCore String。随后调用 String::Empty 清空运行时字段，
+并于 `0x7d6d8944` 以 `0x7d709380` 的 IID
+`4560DEDE-1591-4699-BF88-D856FD46F194` 调用 LoadObject。
+同版 SchematicDiagramClassName 的接口查询在 `0x7d6d6091`
+引用该 IID。Save `0x7d6d8840` 写出三串和子对象。
+
+构造用例覆盖三串、嵌套图表类名、后继书签字段以及错类和逐字节截断
+回滚。真实书签宿主、原生 Open 和 QGIS 人工验收待验证。
+
+## SchematicWorkspaceName
+
+同版 SchematicDB.dll 的 RTTI `0x7d72a5f4` 关联持久化虚表
+`0x7d70ebe4`。GetClassID `0x7d6f5ba0` 对应
+`AF54E472-0A8A-4CDA-A9ED-B350A0BA9EBB`。QI `0x7d6f5520`
+比较 `0x7d7092f0` 的 IName IID，在 `0x7d6f5545` 返回对象 +0x10。
+Load `0x7d6f5c00` 检查有符号 short 上限 1，在
+`0x7d6f5c4b / 0x7d6f5c55 / 0x7d6f5c5f` 读取三个 AfCore String，
+然后在 `0x7d6f5c76` 用 `0x7d709350` 指向的 IWorkspaceName IID
+调用 LoadObject。Save `0x7d6f5ca0` 对称写出三串和子对象。
+书签复用与 SchematicDatasetName 相同的字段布局，保留类身份。
+构造测试覆盖有符号版本、工作空间新键、后继书签字段及逐字节
+截断回滚。真实书签宿主、原生 Open 和 QGIS 人工验收待验证。
+
+## LocatorWorkspaceName
+
+Geocoding.dll 10.1.0.3035 的 SHA-256 为
+`e5dc7d6cf515b7c7e9fd9e0342780818d261c2762ebbd348c5c2fc318c71819c`。
+PE RTTI `0x71550e98` 关联持久化虚表 `0x714fa8a0`，
+注册 CLSID 为 `9685CAF0-BF13-4283-B388-A5730352C778`。
+QI `0x71367150` 比较 `0x714f6454` 的 IName IID，匹配时返回
+对象 +0x10。Load `0x71367ac0` 检查有符号 short 上限 2，
+在 `0x71367b4f / 0x71367b5d` 读取两个 AfCore String。
+v1 在 `0x71367b97` 通过 IName IID 读取普通对象，其余版本
+在 `0x71367bcf` 请求 IUnknown。后续接口转换使用已读取的对象。
+
+书签共用现有名称分派，消费空槽、回引或已支持名称的新对象。
+LocatorWorkspaceName 与 ShortcutName 共用 16 层嵌套限制。
+构造测试覆盖有符号版本、v1 内嵌 FileName、其余版本空槽、
+后继书签字段边界和截断回滚。v2 IUnknown 槽的其他持久化类、
+真实书签宿主、原生 Open 和 QGIS 人工验收待验证。
+
+### IUnknown 子槽的接口复核
+
+沿 Geocoding.dll 10.1.0.3035 的 Load `0x71367ac0` 跟踪
+IUnknown 子对象的后续 QueryInterface。以同版 72 个 Desktop
+类型库核对帮助函数的 IID 名称。
+
+| QI 帮助函数 | 请求接口 |
+| --- | --- |
+| `0x71368170` | IWorkspaceName |
+| `0x71368220` | IName |
+| `0x713682d0` | IAGSServerConnectionName |
+| `0x71368380` | IAGSServerConnection |
+| `0x71368430` | IAGSServerObjectName |
+
+后三个接口的公开内置类分别为 AGSServerConnectionName、
+AGSServerConnection、AGSServerObjectName。前后两个名称类已有
+持久化读取器。AGSClient.dll 10.1.0.3035（SHA-256
+`3bebe94f58b3aed1dca1294aecaf8e080f235a92b9c6aa51376e16ae7cbe351c`）
+中的 AGSServerConnection（CLSID `B49DEFD0-85C0-46F4-918B-1FB7E02A8C70`）
+由 RTTI `0x6990d3d4` 定位。QI `0x697c83c0` 及其回退
+`0x697c1230` 均无 IPersistStream 分支。普通对象流要求此接口，
+所以读取器保持该类的新对象停止点。
+
+构造 v2 书签验证可持久化的 AGSServerConnectionName 能读到
+后继书签文本，将同一子槽改为 AGSServerConnection 则回滚。
+原生转换路径、其他注册实现和真实书签中的子类仍待运行取证。
+
+## LocatorName
+
+同版 Geocoding.dll 的 PE RTTI `0x71550d68` 对应持久化虚表
+`0x714f8978` 与注册类 `C24FFE64-88BE-11D3-9F66-00C04F6BDF06`。
+GetClassID `0x7135d870` 从 `0x714f8a88` 复制该 CLSID。
+QI `0x7135dbd0` 比较 `0x714f6454` 的 IName IID，在 `0x7135dbf1`
+返回对象 +0x10。Load `0x7135e1e0` 检查有符号版本上限 1，
+读取四条 AfCore String 后在 `0x7135e260` 以同一 IName IID
+调用 LoadObject。Save `0x7135e280` 写出对应字段。
+
+书签子槽复用已有名称分派及其 16 层深度上限。构造测试覆盖新建
+LocatorWorkspaceName 子对象、后续书签文本、超上限版本和逐字节
+截断回滚。四条字符串的业务含义、真实书签宿主、原生 Open
+及 ArcMap/QGIS 人工验收待验证。
+
+## GPDataTypeName
+
+objdump 与 PE RTTI 复核使用 10.1.0.3035 的 FeatureDataElements.dll
+（SHA-256 `7cd1153712d8af23f6c2263b6444c1a77e16b818fb5fb946d0c3d9106be5f429`）
+及 DECoreLib.dll（SHA-256
+`a57d35741decebe0765e8942268a934990763f52813b55eadf126de7d3042c2f`）。
+RTTI `0x6f680704` 对应持久化虚表 `0x6f66102c`，CLSID
+`960CB02A-8CAF-442B-ACF7-6B6256FC19F9` 由 GetClassID `0x6f6226c0`
+从 `0x6f6595a4` 复制。QI `0x6f6228b0`
+匹配 `0x6f65b8ec` 的 IName IID，返回对象 +0x10。
+
+外层 Load `0x6f622b90` 读取有符号上限为 2 的 short，再委派
+DECoreLib 的 GPName::Load `0x6e954a00`。外层版本小于 2
+时，在基类之后于 `0x6f622c03` 额外读取 IUID 槽。
+GPName::Load 检查有符号上限 3，读取四个 AfCore 自由函数
+ReadString 的 BSTR。基类版本 3 于 `0x6e954ad8` 读取 IUID 槽，
+版本小于 2 于 `0x6e954b34` 读取第五个 BSTR。两个 UID 槽
+均请求 `1714D59B-FB22-11D1-94A2-080009EEBECB`。
+Save `0x6f622c60` 和 GPName::Save `0x6e954c00` 对应新版布局。
+
+构造测试覆盖版本组合、UID 新键和回引、后继书签字段和截断回滚。
+字段业务含义、真实书签宿主、原生 Open 和 QGIS 人工验收待验证。
+
+## GPMultiValueTypeName
+
+GpObjects.dll 10.1.0.3035 的 SHA-256 为
+`c9da22687b40e070d7178538846f707c04d26474d2fa835acb01ceaa46d2f896`。
+PE RTTI `0x74800b5c` 关联持久化虚表 `0x747b25a4`，
+GetClassID `0x746f0ca0` 对应
+`35DE3370-678E-40FB-9B7E-FFAF08224B99`。QI `0x746f0810`
+于 `0x746f0817` 比较 IName IID，于 `0x746f0835` 返回 +0x10。
+Load `0x746f0d00` 读取有符号上限为 1 的 short，
+再于 `0x746f0d68` 以 `0x747ab0ec` 的 IGPName IID
+`17A47938-E1ED-4D82-A1D1-D274465FCBC4` 调用 LoadObject。
+Save `0x746f0d90` 写出版本和同一个子槽。
+
+书签共用名称读取和深度预算，并按 IGPName 类型约束接受已支持的
+GPDataTypeName 和 GPMultiValueTypeName。构造测试覆盖内嵌 GP
+数据类型、后继书签字段、错类及逐字节截断回滚。
+其余 IGPName 实现、真实书签宿主、原生 Open 和 QGIS 人工验收待查。
+
+## GPFunctionName
+
+同版 GpObjects.dll 的 RTTI `0x7480046c` 对应持久化虚表
+`0x747b01f4`，GetClassID `0x746e0ee0` 对应
+`9A332F42-377F-4213-954B-B68CC8B9CE46`。esriGeoprocessing 类型库
+声明该类实现 IName 与 IGPName。
+
+Load `0x746e0f20` 读取有符号上限为 4 的 short，通过导入槽
+`0x747a3650` 调用 DECoreLib 的 GPName::Load。外层版本小于 2 时在
+`0x746e0f99` 读取 IUID。v3 起在 `0x746e101d / 0x746e1051`
+读取两个 32 位值，中间在 `0x746e1039` 调用 ReadString 读取 BSTR。v4 在 `0x746e1080` 再读一个 32 位值。
+Save `0x746e10e0` 对应新版布局。截断时回滚整个书签及引用表。
+
+构造测试覆盖外层 v1–v4、共享 GPName 基类和 GPMultiValueTypeName
+中的嵌套 v4 对象。数值业务含义、真实书签宿主、原生 Open
+和 ArcMap/QGIS 人工验收待验证。
+
+## GPSATopoFeaturesTypeName
+
+GPSACore.dll PE32 10.1.0.3035 的 SHA-256 为
+`0aa35b1be22c61742f36a651679e3028c363c40eebe859cda285fa6c6c2a5292`。
+PE RTTI `0x74946cd8` 对应持久化虚表 `0x749319a8`。
+GetClassID `0x748f9960` 对应
+`AA10557F-0B72-4335-90AD-00655B0D8BBE`。QI `0x748f9600`
+对 IName、IGPName、IGPDataTypeName 分别返回 +0x10、+0x14、+0x18。
+
+Load `0x748f99c0` 的有符号版本上限为 4，v4 仅消费版本。
+较早版本读取有符号记录数，非正数跳过循环。每条在
+`0x748f9a43` 请求 IGPDataTypeName，版本小于 2 在
+`0x748f9a6d` 另请求 IGPDomain，随后读 AfCore 成员 String
+与 LONG。v3 在 `0x748f9ad3` 追加 IUID。Save `0x748f9b70`
+写 v4。当前 v2–v3 分派支持已确认的数据类型和 UID，
+更早版本已支持空域以及下述 GPNumericDomain、GPFileDomain、GPRangeDomain 与 GPWorkspaceDomain 的已确认布局，遇其余未确认类时回滚。
+
+构造书签验证多值名称中的 v2–v4 子对象、旧记录、后继字段边界
+和逐字节截断回滚。旧域子体、真实书签宿主、原生 Open 及
+ArcMap/QGIS 人工验收仍待验证。
+
+同版 72 个 Desktop 类型库共列出四个公开 IGPName 类，
+GPMultiValueTypeName 子槽已接入这四类。GPSATopoFeaturesTypeName
+内部旧 IGPDomain 槽作为独立缺口继续跟踪。
+
+### GPNumericDomain
+
+同版 GpObjects.dll 的 RTTI `0x74800ecc` 对应持久化虚表
+`0x747b296c`，类标识为 `ADDDE180-3922-48F7-87C8-342FFAE41161`。
+QI `0x746f2390` 在 `0x746f23c9` 比较 IGPDomain IID，匹配时
+返回完整对象 +0x10。Load `0x746f2800` 接受有符号版本 <=1，
+随后按 short、double、short、short、double 读取，
+两个 double 的导入槽为 `0x747a31b0`。Save `0x746f28c0` 同序写出。
+
+书签旧记录读取空、新建 GPNumericDomain 或登记类匹配的回引，
+保留 double 的磁盘位。构造测试覆盖三种槽值、后继字段边界及
+逐字节截断回滚。其余域类以及 ArcMap/QGIS 人工验收待查。
+
+### GPFileDomain
+
+同版 GpObjects.dll 的 PE RTTI `0x7480041c` 对应持久化虚表
+`0x747b0068`，类型库 CLSID 为 `3EDC8E3A-FF87-47E1-AF34-09BB4CB22DA9`。
+QI `0x746df850` 于 `0x746df889` 比较 IGPDomain IID，
+匹配时返回 +0x10。Load `0x746e0490` 检查有符号 short 上限 1，
+于 `0x746e04dc` 读取有符号 int32 字符串计数，非正数跳过循环。
+循环在 `0x746e0516` 调用 AfCore 成员 String::Read。
+Save `0x746e0560` 对应同一字段顺序。
+
+构造旧版拓扑记录验证有符号计数、多个字符串、后继字段边界及
+截断和超量计数回滚。真实 ArcMap 书签及 QGIS 人工验收待验证。
+
+### GPRangeDomain
+
+同版 GpObjects.dll 的 RTTI `0x74800ecc` 对应持久化虚表
+`0x747b3e20`，类型库 CLSID 为 `5B2241C0-A61C-11D5-931D-0080C71A3226`。
+Load `0x746f7020` 检查有符号 short 上限 1，随后读取一个
+LONG，再于 `0x746f70fb` 和 `0x746f711e` 调用 AfCore 全局
+Variant Read（IAT `0x747a32bc`）。Save `0x746f71e0` 同序写出。
+端点复用[紧凑 VariantStream 布局](arcmap-10.1-variant-stream.md)；
+非空对象端点的宿主行为见下段。构造旧版拓扑记录验证 LONG、两个
+紧凑数值端点、后继字段边界及逐字节截断时的回滚。
+真实 ArcMap 书签及 QGIS 人工验收待验证。
+
+GPRangeDomain 的两个全局 Read 调用直接传入宿主 IStream。
+AfCore 全局 Read `0x68a7b9a0` 对 VT_DISPATCH、VT_UNKNOWN
+转发 LoadObject，使用宿主 ObjectStream 键表。Rust 共用现有
+Variant 对象体分派。构造测试以 PropertySet 验证新键、第二端点
+回引、未知类停止和逐字节截断回滚。真实工程中非空端点的类分布
+及其在 ArcMap 中的语义待验证。
+
+### GPWorkspaceDomain
+
+同版 GpObjects.dll 的 RTTI `0x74801e84` 对应持久化虚表
+`0x747b9c94`，类标识为 `0238381E-083F-4D29-933D-09B46ECCCF73`。
+QI `0x7475a090` 在 `0x7475a0fb` 比较 IGPDomain IID，
+匹配时返回 +0x10。Load `0x7475a7c0` 接受有符号 short 版本
+<=1，然后在 `0x7475a80c` 读有符号 int32 计数。正计数逐项
+由 `0x7475a839` 读取 LONG。Save `0x7475a880` 对称写出。
+
+构造旧记录覆盖负计数、有符号列表值、后继字段边界以及截断和
+超量计数回滚。列表值的业务含义、真实 ArcMap 书签和 QGIS
+人工验收待验证。
+
+### GPDatasetDomain
+
+同版 GpObjects.dll 的 RTTI `0x747ff86c` 对应持久化虚表
+`0x747ac768`，类标识为 `507CDA98-CEFD-4BFC-BF14-21A41B773E2D`。
+QI `0x746ab560` 在 `0x746ab5cb` 比较 IGPDomain IID，匹配时
+返回 +0x10。Load `0x746abec0` 检查有符号 short 上限 1，
+在 `0x746abf0c` 读取有符号 int32 计数，正计数逐项读取 LONG。
+随后无条件读取四个 short（`0x746abf6d / 0x746abf7f /
+0x746abf91 / 0x746abfa3`）。Save `0x746abfd0` 同序写出。
+
+构造测试覆盖正计数、负计数时仍读取四个 short、后继书签文本
+及逐字节截断回滚。字段含义、真实书签及 ArcMap/QGIS 人工验收待验证。
+
+### GPFeatureClassDomain
+
+同版 GpObjects.dll 的 RTTI `0x747ffb38` 对应持久化虚表
+`0x747adeb8`，CLSID 为 `652EC5FF-1772-49AB-B7C7-439143D44D56`。
+QI `0x746c63f0` 在 `0x746c645b` 比较 IGPDomain IID，匹配时返回 +0x10。
+Load `0x746c71e0` 检查有符号 short 上限 3，读取带有符号
+计数的 LONG 列表和两个 short。v2 起在 `0x746c72d6` 至
+`0x746c7314` 读取四个附加 short。v3 在 `0x746c7335` 起
+读取第二个带有符号计数的 LONG 列表。Save `0x746c73a0`
+对应 v3 布局。构造测试覆盖 v1–v3、后续书签字段和截断回滚。
+字段业务含义、真实书签及 ArcMap/QGIS 人工验收待验证。
+
+### GPArcInfoItemDomain
+
+GpObjects.dll 10.1.0.3035 的 RTTI `0x747feeb4` 对应持久化虚表
+`0x747a9618`，CLSID 为 `01C5FF8C-E01B-4A6D-A965-E7E30249E641`。
+QI `0x74692c00` 在 `0x74692c39` 比较 IGPDomain IID，匹配时
+返回 +0x10。Load `0x746935c0` 检查有符号 short 上限 1，
+随后读取有符号计数与 LONG 列表。计数为非正时跳过列表，
+仍在 `0x74693667` 读取一个 LONG，再在 `0x74693683` 至
+`0x746936b9` 读取四个 short。Save 入口为 `0x746936e0`。
+
+构造测试覆盖正负计数、尾部字段、后续书签文本和逐字节截断回滚。
+字段含义、真实书签及 ArcMap/QGIS 人工验收待验证。
+
+### GPFieldDomain
+
+同版 GpObjects.dll 的 RTTI `0x7480011c` 对应持久化虚表
+`0x747af028`，注册 CLSID 为 `D7FFAFF1-5990-4828-8263-AA93C1C0BD6A`。
+Load `0x746d15b0` 使用有符号版本上限 4，先读有符号计数、
+LONG 列表和两个 short。v2、v3 分别在 `0x746d1694`、
+`0x746d1702` 起追加带有符号计数的 AfCore 成员 String 列表，
+v4 在 `0x746d176c` 再读一个 short。Save 入口为 `0x746d17a0`。
+
+构造测试覆盖 v1–v4、负计数字符串列表、后续书签字段和逐字节截断
+回滚。字段业务含义、真实书签及 ArcMap/QGIS 人工验收待验证。
+
+### GPMeasureFieldsDomain
+
+GpObjects.dll 10.1.0.3035 的 RTTI `0x74804a08` 对应持久化虚表
+`0x747bc378`，类标识为 `C06E2425-30D9-4C9D-8CD3-7FE243B3AFCB`。
+QI `0x747792a0` 于 `0x7477930b` 比较 IGPDomain IID，匹配时
+返回 +0x10。Load `0x74779a00` 只读取有符号 short，拒绝大于 1
+的版本，并清除运行时脏标记。Save `0x74779a50` 只写版本。
+构造测试覆盖负版本、超限版本、后继字段及逐字节截断回滚。
+真实 ArcMap 书签和 QGIS 人工验收待验证。
+
+### GPRouteIDFieldsDomain
+
+同版 GpObjects.dll 的 RTTI `0x74804a2c` 对应独立 CLSID
+`4A4F70B0-913C-4A82-A33F-E190FFA409EA` 和持久化虚表
+`0x747bc278`。主 QI `0x74778990` 在 `0x747789fb`
+比较 IGPDomain IID，匹配时返回 +0x10。该虚表与
+GPMeasureFieldsDomain 共用 Load `0x74779a00`，
+Save `0x74778fb0` 同样只写一个 short。
+
+构造测试分别核对两种类的身份、负版本、超限版本、后继字段及
+逐字节截断回滚。真实 ArcMap 书签和 QGIS 人工验收待验证。
+
+### GPQueryTableIDsDomain 与 GPQueryTableFieldsDomain
+
+GpObjects.dll 10.1.0.3035 的 PE RTTI 和持久化虚表对应关系如下。
+
+| 类 | CLSID | RTTI | 持久化虚表 | Save |
+| --- | --- | --- | --- | --- |
+| GPQueryTableIDsDomain | `74F6B060-5EB6-4851-8FFD-8B188A845F37` | `0x74804a74` | `0x747bc0c8` | `0x74777eb0` |
+| GPQueryTableFieldsDomain | `9CC43668-43D8-4182-9820-B2D620305BED` | `0x74804a98` | `0x747bbfc4` | `0x747772d0` |
+
+两个虚表共用 Load `0x74779a00`，只读取有符号版本 short，
+上限为 1。各自 Save 也只写一个 short。
+构造测试核对各自的类身份、负版本、超限版本、后继字段边界
+和逐字节截断回滚。真实 ArcMap 书签及 QGIS 人工验收待验证。
+
+### GPVirtualTableDomain
+
+同版 GpObjects.dll 的 RTTI `0x74804a50` 对应持久化虚表
+`0x747bc1c8` 和 CLSID `BE355340-B5A9-4432-B2F4-497A50E05115`。
+该虚表复用 Load `0x74779a00`，只读有符号 short，版本上限为 1。
+Save `0x74778650` 在 `0x7477866d` 写出两个字节。构造测试
+核对类身份、负版本、超限版本、后继书签字段和截断回滚。
+真实 ArcMap 书签及 QGIS 人工验收待验证。
+
+### GPRouteDomain 与 GPRouteMeasureEventDomain
+
+同版 GpObjects.dll 中，两类的 IPersistStream 虚表共用 Load
+`0x74779a00`，只读取有符号 short，版本上限为 1。
+
+| 类 | CLSID | 持久化虚表 | Save |
+| --- | --- | --- | --- |
+| GPRouteDomain | `193FFF2F-C923-430B-879F-50BF65F61703` | `0x747bbe34` | `0x74775df0` |
+| GPRouteMeasureEventDomain | `5B7D4CF9-95E0-4990-AD6E-D25EF89BAEA8` | `0x747bbefc` | `0x74776630` |
+
+各 Save 只写两个字节。构造测试覆盖两类身份、负版本、超限版本、
+后续书签字段及逐字节截断回滚。真实 ArcMap 书签和 QGIS 人工验收待验证。
+
+### GPTablesDomain 与 GPLayersAndTablesDomain
+
+GpCoreFunctions.dll 10.1.0.3035 的 SHA-256 为
+`7048e718213b98fceae3f57267fcaa52d000287bcd94de42a5d32c27a0dee381`。
+PE RTTI 和原生虚表对应如下。
+
+| 类 | CLSID | RTTI | 持久化虚表 | Save |
+| --- | --- | --- | --- | --- |
+| GPTablesDomain | `5BDA0002-2574-492E-A397-8255FDFF2D58` | `0x7411074c` | `0x73feb6c0` | `0x7382b530` |
+| GPLayersAndTablesDomain | `ECE7A40D-C09C-4DA1-BE5D-1A6D17FE6A82` | `0x74110608` | `0x73feaab0` | `0x7381e6e0` |
+
+共用 Load `0x7381e690` 只读有符号 short，版本上限为 1。
+两个 Save 均只写 short。构造测试覆盖两类身份、负版本、超限、
+后继书签字段与逐字节截断回滚。真实书签及 ArcMap/QGIS 人工验收待验证。
+
+### GPSAGeoDataDomain
+
+GpRasterFunctions.dll 10.1.0.3035 的 SHA-256 为
+`2922bd518dedfb15444de5a57fffb22f21c38432cea9b323e4ba931f12eed964`。
+RTTI `0x748ba028` 对应持久化虚表 `0x748a9e78` 和 CLSID
+`616F905F-756D-46C1-A5E9-A77076C8C740`。Load `0x74894920`
+检查有符号 short 上限 1。首个有符号计数控制普通 IName 对象循环，
+`0x748949c2` 请求 `0x748a614c` 的 IName IID。随后是两个各带
+有符号计数的 LONG 列表，末尾依次为 short 和 AfCore String
+（`0x74894b1d / 0x74894b2e`）。Save `0x74894b80` 对应同一顺序。
+
+名称槽复用书签名称分派及现有嵌套上限。构造用例覆盖名称新对象与
+回引、负计数、尾部字段及逐字节截断回滚。字段语义、真实书签及
+ArcMap/QGIS 人工验收待验证。
+
+### GPSANameDomain 与 GPSATextTableNameDomain
+
+取证来自前述 GPSACore.dll 10.1.0.3035 的 PE RTTI 与 objdump。
+
+| 类 | CLSID | 持久化虚表 | Load | Save |
+| --- | --- | --- | --- | --- |
+| GPSANameDomain | `C6A78F4E-A1F5-421A-AD8C-C4C9EC854A40` | `0x7492fa74` | `0x748e22f0` | `0x748e2380` |
+| GPSATextTableNameDomain | `A51B925A-781E-4A3B-9920-B76FC2C432DA` | `0x749311a4` | `0x748f52b0` | `0x748f5310` |
+
+两类检查有符号 short 上限 1。GPSANameDomain 随后在
+`0x748e233d / 0x748e2353` 读取 LONG、short。
+GPSATextTableNameDomain 在 `0x748f52f3` 读取 AfCore 成员 String。
+构造测试覆盖两类独立身份、尾部字段、后继书签边界和截断回滚。
+字段业务含义、真实 ArcMap 书签及 QGIS 人工验收待验证。
+
+### GPSARemapDomain
+
+同版 GPSACore.dll 的 RTTI `0x749469bc` 对应持久化虚表
+`0x74930aa4`，CLSID 为 `ACA8516D-30D9-4002-8744-6241350E6F73`。
+QI `0x748efb40` 在 `0x748efb79` 比较 IGPDomain IID，匹配时返回 +0x10。
+Load `0x748eff50` 检查有符号 short 上限 1，于 `0x748effa8`
+读取有符号 LONG 计数，正计数逐项在 `0x748effd9` 读取 LONG。
+Save `0x748f0030` 同序写出。构造测试覆盖正负计数、数值、
+后继书签边界及逐字节截断回滚。字段业务含义和真实 ArcMap/QGIS
+人工验收待验证。
+
+### GPSANeighborhoodDomain
+
+GPSACore.dll 10.1.0.3035 的 RTTI `0x749467c4` 对应虚表
+`0x7492ffb0` 与 CLSID `254C70FC-F9F5-4BAF-A039-0C5CD3733805`。
+Load `0x748e72b0` 接受有符号版本 <=1，在 `0x748e7308`
+读取有符号 LONG 计数，正计数在 `0x748e7339` 逐项读取 LONG。
+Save `0x748e7380` 同序写出。构造测试验证正负计数、类身份、
+后继书签字段及逐字节截断回滚。列表业务含义及 ArcMap/QGIS
+人工验收待验证。
+
+### GPRAFieldDomain
+
+同版 GpRasterFunctions.dll 的 RTTI `0x748b98d0` 对应持久化虚表
+`0x748a609c`，CLSID 为 `4B6CA858-5716-4AC3-A2EE-70EE2D29C1BD`。
+Load `0x7486a200` 检查有符号 short 上限 1，先读带有符号计数的
+LONG 列表，再在 `0x7486a2ab / 0x7486a2c1` 读取两个 short。
+随后依次读取两组有符号计数和 AfCore 成员 String 列表，
+字符串调用点为 `0x7486a30d / 0x7486a370`。Save 入口为
+`0x7486a3e0`。构造测试覆盖负计数、后继字段和逐字节截断回滚。
+字段含义及 ArcMap/QGIS 人工验收待验证。
+
+### GPRepresentationLayerDomain
+
+GPCartography.dll 10.1.0.3035 的 SHA-256 为
+`325443ba4efaafb9b9e308f8a0aeda90fd2791fdf2353eb17619b8511897bbba`。
+RTTI `0x7328236c` 对应持久化虚表 `0x7325e634` 和 CLSID
+`821ACB85-5063-48A3-B2D5-3A95F1C8C73D`。Load `0x731f5860`
+检查有符号版本上限 2，版本不大于 1 时只消费 short。
+v2 在 `0x731f58b7` 读取有符号计数，正计数在 `0x731f58df`
+逐项读取 LONG。Save `0x731f5920` 对应 v2 布局。
+构造测试覆盖两个版本、正负计数、后续字段和截断回滚。
+列表业务含义、真实书签及 ArcMap/QGIS 人工验收待验证。
+
+### GP 注记域
+
+GpObjects.dll 10.1.0.3035 的 PE RTTI 给出三类各自的持久化虚表。
+
+| 类 | CLSID | RTTI | 持久化虚表 |
+| --- | --- | --- | --- |
+| GPGdbAnnoDomain | `07DB9832-C818-41D3-86D7-138F84B0A33F` | `0x747fee34` | `0x747a9038` |
+| GPCovAnnoDomain | `B5C0DBCB-9953-4E01-A753-88C7EC07AF4F` | `0x747fedf8` | `0x747a9100` |
+| GPCadAnnoDomain | `C78F0CD6-A4C2-4EAE-A1A9-BC805D135C62` | `0x747fedd8` | `0x747a91c8` |
+
+三类共用 Load `0x74691130` 和 Save `0x74691180`。
+Load 只消费一个有符号 short，`0x74691162` 的版本上限为 0。
+Save 只写这个 short。构造测试覆盖类身份、负版本、拒绝 v1、
+后续书签字段及逐字节截断回滚。真实书签及 ArcMap/QGIS 人工验收待验证。
+
+### GP Coverage 域
+
+同版 GpObjects.dll 的 PE RTTI 定位如下。
+
+| 类 | CLSID | 持久化虚表 | Load | Save |
+| --- | --- | --- | --- | --- |
+| GPCoverageDomain | `56781190-D49B-11D5-9341-0080C71A3226` | `0x747ac09c` | `0x746a5fd0` | `0x746a6090` |
+| GPCoverageFeatureClassDomain | `3FE7B260-CE52-11D5-933A-0080C71A3226` | `0x747ac238` | `0x746a6db0` | `0x746a6ea0` |
+
+前者检查有符号 short 上限 1，在 `0x746a6018` 调用 LoadObject，
+请求 `197512A0-CD81-11D5-9339-0080C71A3226`
+（类型库中的 IGPCoverageFeatureClassDomain）。后者检查版本上限 2，
+读取带有符号计数的 LONG 列表，v2 在 `0x746a6e58 / 0x746a6e6e`
+追加 short、LONG。构造测试覆盖直接与嵌套子域、两个版本、
+后继字段边界和截断回滚。字段语义及 ArcMap/QGIS 人工验收待查。
+
+### DataElementDomain 与 GPCompositeDomain
+
+同版 GpObjects.dll 的 PE RTTI 分别关联持久化虚表
+`0x747a7824` 和 `0x747ab1f8`。类标识为
+`B6F39D28-C6F6-45B4-A60C-2601A11BE4BD` 和
+`F9AE1125-48EF-412D-AB8C-AD917F3D5F8E`。
+两类 Load（`0x7467a150`、`0x746a1490`）都检查有符号
+short 上限 1，后读有符号 LONG 计数，非正数跳过列表。
+DataElementDomain 在 `0x7467a1d6` 读取 AfCore 成员 String。
+GPCompositeDomain 在 `0x746a151f` 以 IGPDomain IID 调用 LoadObject。
+对应 Save 入口为 `0x7467a220`、`0x746a1560`。
+
+组合域复用域分派和书签嵌套预算。构造测试覆盖数据元素子域、
+回引、后续书签字段及逐字节截断回滚。字段含义、真实书签和
+ArcMap/QGIS 人工验收待验证。
+
+### GPFieldInfoDomain 与 GPCodedValueDomain
+
+GpObjects.dll 10.1.0.3035 的持久化虚表、Load 和 Save 分别为
+GPFieldInfoDomain 的 `0x747af810 / 0x746d6e00 / 0x746d6ec0`，
+以及 GPCodedValueDomain 的 `0x747aac88 / 0x7469b660 / 0x7469b900`。
+两类检查有符号 short 上限 1。前者在 `0x746d6e48` 请求
+IGPCodedValueDomain（`41DC44A0-D2EB-11D5-933F-0080C71A3226`）。
+后者先读取有符号计数与 AfCore String 标签列表，再读有符号值计数，
+在 `0x7469b751` 逐项请求 IGPValue。两个计数独立。
+
+GPString Load `0x74703c90` 和 GPLong Load `0x74708ef0`
+各读无符号版本（上限 1），再调用 DECoreLib 同版 GPValue::Load
+`0x6e955770` 消费两个 short（基类无符号版本上限 1），最后分别读取
+AfCore String 和 LONG。合成测试覆盖直接及内嵌编码值域、
+两个值类、回引、后继字段和逐字节截断回滚。其余 IGPValue 类、
+字段语义及 ArcMap/QGIS 人工验收待验证。
+
+对照 72 个同版 Desktop 类型库，33 个公开 IGPDomain 类均已有分派。
+另从 10.1 Desktop 互操作程序集提取直接列出 IGPDomain 的 COM 类
+GUID，逐项与 Rust 新对象分派对比。两边各有 33 个 CLSID，集合完全一致，
+且新对象与回引均支持这些类。此范围闭合了旧记录的公开域类型分派。
+编码值域中的其余 IGPValue 实现及范围域中其余未确认的 Variant 对象类
+仍是各自的子槽缺口。
+
+#### GPDouble、GPBoolean、GPDate
+
+同版 GpObjects.dll 的持久化虚表和原生读写入口如下。
+
+| 类 | CLSID | 虚表 | Load | Save |
+| --- | --- | --- | --- | --- |
+| GPDouble | `374C4574-5D6E-4D77-9A67-5489C6BBE932` | `0x747b5900` | `0x74705930` | `0x747059b0` |
+| GPBoolean | `66E9D559-5E0E-45B4-ADA8-D7C207BA6B49` | `0x747b530c` | `0x74702c70` | `0x74702cf0` |
+| GPDate | `BED6F22B-AD8E-440E-8DD5-B416396B6FD4` | `0x747b56e8` | `0x74704c30` | `0x74704cb0` |
+
+三类均检查无符号版本上限 1，再调用 GPValue::Load。随后
+分别读取 8 字节 double、2 字节 short，以及 AfCore
+Variant::Read(false)（`0x74704c82`，导入槽 `0x747a32e8`）。
+GPDate 复用带 14 字节保留区的 Variant 读取器。构造测试覆盖
+负零位模式、布尔 short、VT_DATE、后续书签字段和截断回滚。
+真实书签及 ArcMap/QGIS 人工验收待验证。
+
+#### GPLinearUnit 与 GPVariant
+
+GpObjects.dll 10.1.0.3035 的 PE RTTI、持久化虚表和读写入口如下。
+
+| 类 | CLSID | RTTI | 持久化虚表 | Load | Save |
+| --- | --- | --- | --- | --- | --- |
+| GPLinearUnit | `842DE5C7-80FB-4C41-8621-69DEAD3CC024` | `0x748008c0` | `0x747b1a94` | `0x746ea8b0` | `0x746ea940` |
+| GPVariant | `5B82FF5E-3115-40E4-BAC8-E62105CA2811` | `0x74801e2c` | `0x747b9a00` | `0x74758980` | `0x74758a00` |
+
+构造路径分别从 `0x747b1b34` 和 `0x747b9ae0` 复制 CLSID。
+QI 在 `0x746ea07b` 和 `0x74758173` 使用编码域请求的同一
+IGPValue IID。Load 均先检查无符号 short 版本上限 1，再调用
+GPValue::Load。GPLinearUnit 在 `0x746ea905` 和 `0x746ea91b`
+按顺序读 double 和有符号 LONG。GPVariant 在 `0x747589d2`
+调用与 GPDate 相同的 AfCore Variant::Read(false)，复用带 14 字节
+保留区的 Variant 读取器。
+
+构造书签覆盖线性单位数值与有符号单位码、VT_I4、GPVariant 回引、
+后续字段和逐字节截断回滚。单位码映射、真实书签及 ArcMap/QGIS
+人工验收待验证。
+
+#### GPArealUnit
+
+同版 GpObjects.dll 的 RTTI `0x747fef48` 对应持久化虚表
+`0x747a9ca8`。构造函数在 `0x74694aa5` 和 `0x74694ab2`
+从 `0x747a9dac` 复制 CLSID `62C28A96-B84E-49F8-ACF5-0B1B5A87EF08`。
+QI 在 `0x74694bf9` 使用编码域请求的 IGPValue IID。
+GPArealUnit 复用 GPLinearUnit 的 Load `0x746ea8b0`，先读版本和
+GPValue 基类，再读 double 和有符号 LONG。独立 Save `0x74695450`
+在 `0x746954a4` 和 `0x746954ba` 按相同顺序写值。
+
+构造书签核对面积数值、原始单位码、对象回引、后续字段边界和
+逐字节截断回滚。单位码映射、真实书签及 ArcMap/QGIS 人工验收待验证。
+
+#### GPEncryptedString
+
+GpObjects.dll 10.1.0.3035 的 RTTI `0x747ff9c8` 对应持久化虚表
+`0x747ad728`。构造函数从 `0x747ad7f4` 复制类标识
+`B76CD4DB-843B-4723-B174-A0833095F866`，QI 在 `0x746bf1cb`
+使用编码域请求的 IGPValue IID。Load `0x746bf650` 以无符号 short
+检查类版本上限 2，调用 GPValue::Load 后，在 `0x746bf6a0` 调用
+AfCore 成员 String::Read。Save `0x746bf6d0` 的版本分支最后均
+调用成员 String::Write。解析器保留磁盘中的字符串内容。
+
+构造书签覆盖 v2、对象回引、后续字段、超限版本和逐字节截断回滚。
+真实书签和 ArcMap/QGIS 人工验收待验证。
+
+#### GPRandomNumberGenerator
+
+GpObjects.dll 10.1.0.3035 的 RTTI `0x74800e24` 对应持久化虚表
+`0x747b3c6c`，构造函数从 `0x747b3d38` 复制类标识
+`A5C6674B-BCA6-46C8-8205-B5B958EEAEB9`。QI 在 `0x746f4c5b`
+使用编码域请求的 IGPValue IID。Load `0x746f5970` 检查无符号
+short 版本上限 1，读取 GPValue 基类后在 `0x746f59eb` 和
+`0x746f59f6` 依次读取种子和生成器选择码两个 LONG。原生将
+0、1、2 之外的选择码回退为 1，再用两个参数初始化内嵌生成器。
+Save `0x746f5a40` 按相同顺序写两个 LONG。解析器保留原始选择码。
+
+构造书签验证两个有符号字段、未知选择码、对象回引、后续字段和
+逐字节截断回滚。真实书签及 ArcMap/QGIS 人工验收待验证。
+
+#### GPMultiValue
+
+GpObjects.dll 10.1.0.3035 的 RTTI `0x74800aa8` 对应持久化虚表
+`0x747b2294`。构造函数从 `0x747b241c` 复制类标识
+`6A34BC94-06B2-481B-B104-6663C4A344EF`。QI 在 `0x746ede9b`
+接受 IGPValue。Load `0x746ef3b0` 检查无符号 short 版本上限 1，
+读取 GPValue 基类后在 `0x746ef429` 读取类型名称对象（请求 IName IID
+`4BA33331-D55F-11D1-8882-0000F877762D`）。类型对象为空时跳过
+其虚调用，随后在 `0x746ef480` 读取有符号成员计数，仅在计数
+为正时于 `0x746ef4ac` 逐项读取 IGPValue。Save 入口是
+`0x746ef520`。
+
+空类型槽和递归成员复用编码域的值读取器和对象表。构造书签覆盖
+跨列表回引、负计数、后续字段及逐字节截断回滚。真实书签和 ArcMap/QGIS 人工验收待验证。
+
+非空名称在 `0x746ef45f` 调用 IName 虚表 +0x14（Open）。
+Save 在 `0x746ef5ac` 调用内嵌数据类型接口的 +0x18 取名称，
+并在 `0x746ef5bb` 保存该对象。GpObjects 对应数据类型虚表的
++0x18 导入 DECoreLib::GPDataType::get_FullName，后者返回 IName。
+解析复用已有 GP 数据类型名称分派并保留对象回引。构造书签
+覆盖非空 GPDataTypeName、嵌套名称回引和逐字节截断回滚。
+其余名称类和 Open 的运行结果待验证。
+
+#### GPValueTable
+
+GpObjects.dll 10.1.0.3035 的 RTTI `0x74801cd4` 对应持久化虚表
+`0x747b9334`，构造函数从 `0x747b9580` 复制类标识
+`98A7A0CD-3282-44CD-90B7-4F39CDB85B84`。QI 在 `0x747554c9`
+匹配 IGPValue。虚表 Load/Save 跳板 `0x7478b69c / 0x7478b6a2`
+转到 GeoprocessingLib.dll 10.1.0.3035 的 GPValueTableBase
+`0x71de7e50 / 0x71de8090`。该 DLL 的 SHA-256 为
+`8626273d18ff3f166f26e6aba61a4dfcdc9ad633206b9004ba05437f3352b3d6`。
+
+Load 检查无符号 short 版本上限 1，调用 GPValue::Load 后在
+`0x71de7ebf` 读取有符号列数，在 `0x71de7eee` 为每列读取 IName。
+随后于 `0x71de7f7f` 读取有符号行数，按行、列顺序于
+`0x71de7fc0` 读取每个 IGPValue 对象。非正计数跳过相应循环。
+解析共用引用表，并检查行列乘积和最小对象头所需字节。
+
+构造书签覆盖两行两列、列名和单元格引用、空槽、超限计数、
+后续字段及逐字节截断回滚。尚待验证真实书签、其他列类型名称及
+ArcMap/QGIS 人工验收。
+
+#### GPValueTableTypeName
+
+GpObjects.dll 10.1.0.3035 的 RTTI `0x74801d60` 对应持久化虚表
+`0x747b96c4`。GetClassID `0x74755730` 从 `0x747b9778` 复制
+`65521A5F-7DA6-4893-AE58-F70FD3CD1DEE`。QI 分别在
+`0x747559f7 / 0x74755a29 / 0x74755a5b` 匹配 IName、IGPName
+和 IGPDataTypeName。Load `0x74756190` 检查有符号版本上限 3，
+随后读取有符号列数，非正计数跳过列循环。每列按以下顺序读取。
+
+1. `0x7475621e` 读取 IGPDataTypeName。
+2. 版本小于 2 时，`0x74756245` 读取 IGPDomain，IID 地址与
+   GPCompositeDomain 的域槽相同。
+3. `0x7475626e / 0x74756285` 读取成员 String 和有符号 LONG。
+4. 版本大于 2 时，`0x747562b5` 读取 IUID。
+
+构造书签覆盖 v1–v3、旧域、UID、后续字段及逐字节截断回滚。
+LONG 的业务含义、真实书签和 ArcMap/QGIS 人工验收待验证。
+
+#### GPPoint
+
+在 10.1 Desktop 互操作程序集的 IGPValue 元数据中定位候选，
+再以 GpObjects.dll 10.1.0.3035 的 PE RTTI 和 objdump 复核。
+RTTI `0x74801504` 对应持久化虚表 `0x747b6184`，构造函数
+从 `0x747b5dd8` 复制 CLSID `A1E93082-BABE-4D44-8CE3-4637748EDDDD`。
+Load `0x74709d50` 用无符号 short 上限 1 检查版本，调用
+DECoreLib::GPValue::Load 后，在 `0x74709db7 / 0x74709dc9` 通过
+AfCore 的 double 重载依次读取两个坐标。Save `0x74709df0` 在
+`0x74709e55 / 0x74709e67` 对称写入。解析保留两个浮点位模式。
+
+构造书签覆盖坐标、回引、后继字段、超限版本及逐字节截断回滚。
+真实书签和 ArcMap/QGIS 人工验收待验证。
+
+#### GPSQLExpression 与 GPINFOExpression
+
+10.1 Desktop 互操作程序集的两类 CLSID 与 GpObjects.dll
+10.1.0.3035 的构造路径一致。原始指令和虚表复核如下。
+
+| 类 | CLSID | RTTI / 持久化虚表 | Save |
+| --- | --- | --- | --- |
+| GPSQLExpression | `F966FB74-EA71-41C7-A848-8D26A71DB91A` | `0x748016ec / 0x747b6940` | `0x7470f3d0` |
+| GPINFOExpression | `32A265A6-78D2-49A5-A65B-572973A7B6A0` | `0x74800724 / 0x747b10f8` | `0x746e7a80` |
+
+QI 分别在 `0x7470ed7e` 和 `0x746e75fe` 引用编码域请求的 IGPValue IID。
+共同 Load `0x7470f350` 检查无符号 short 版本上限 1，读取 GPValue
+基类，然后于 `0x7470f3a0` 读取 AfCore 成员 String。两类 Save
+均按此顺序写入。解析保留表达式文本及其具体类型。
+
+构造书签覆盖两个类的字符串、回引、后继字段、超限版本和逐字节截断回滚。
+真实书签和 ArcMap/QGIS 人工验收待验证。
+
+#### GP 空间参考值
+
+10.1 Desktop 互操作程序集将下列五类列为 IGPValue 实现。
+用 GpObjects.dll 10.1.0.3035 的 RTTI、虚表和 objdump 复核
+持久化入口。类标识也在同版 PE 的构造数据中核对。
+
+| 类 | CLSID | 持久化虚表 | Load / Save |
+| --- | --- | --- | --- |
+| GPSpatialReference | `503307EA-4131-456B-9B9A-15989534BE4D` | `0x747b6668` | `0x7470e1d0 / 0x7470e270` |
+| GPCoordinateSystem | `B3E1D7ED-A8D6-44A7-A911-817C361B574C` | `0x747abeac` | `0x746a50c0 / 0x746a5150` |
+| GPXYDomain | `9776287B-3D47-4DB7-801C-D679D7AA6872` | `0x747b9e6c` | `0x746ebdb0 / 0x7475c240` |
+| GPZDomain | `44F4FE86-8870-4375-A9C2-96AEBB9DE3BC` | `0x747ba01c` | `0x746ebdb0 / 0x7475d230` |
+| GPMDomain | `84259B9E-73C9-462A-BEB1-3BB3051E593A` | `0x747b1cd4` | `0x746ebdb0 / 0x746ebe40` |
+
+Load 首先读取无符号 short 版本，GPSpatialReference 上限为 3，
+其余上限为 1。接着读 GPValue 基类，在
+`0x7470e22e / 0x746a511d / 0x746ebe0d` 请求同一个
+ISpatialReference IID `4434D680-F4DA-11D1-BCA6-0000F875BCCE`。
+GPSpatialReference 仅在版本恰为 2 时于 `0x7470e24c` 读一个
+short 至局部栈变量。Save 写 v3，省略此 short。解析复用已有
+ISpatialReference 对象槽，并保留 v2 的原始值。
+
+构造书签覆盖五个类、空空间参考、GPSpatialReference v1–v3、
+值对象回引、后继字段、超限版本和逐字节截断回滚。真实书签
+及 ArcMap/QGIS 人工验收待验证。
+
+#### GPEnvelope 与 GPExtent
+
+在 ArcMap 10.1 Desktop 互操作程序集定位两类，并用 GpObjects.dll
+10.1.0.3035 的 PE RTTI、虚表及 objdump 复核流边界。
+
+| 类 | CLSID | RTTI / 持久化虚表 | Load / Save |
+| --- | --- | --- | --- |
+| GPEnvelope | `01A9676B-E251-4A40-8544-5E5B65E2983C` | `0x748013bc / 0x747b5b38` | `0x74706c00 / 0x74706c90` |
+| GPExtent | `754F9CDC-EE51-412A-97EA-E573077C559F` | `0x747ffad0 / 0x747adc80` | `0x746c54c0 / 0x746c5570` |
+
+两类 Load 都检查无符号 short 上限 1，调用 GPValue 基类，
+再于 `0x74706c5d / 0x746c553b` 请求同一个 IEnvelope
+IID `1B077914-38C5-11D0-92D2-00805F7C28B0`。GPExtent 在
+该对象槽前于 `0x746c5517` 额外读取一个 LONG，Save 在
+`0x746c55ca` 对称写出。解析保留原始模式值，共用 AOIBookmark
+包络槽的对象边界和回引类校验。
+
+构造书签覆盖非空 Envelope、空槽、有符号模式值、值对象回引、
+后继字段、超限版本和逐字节截断回滚。模式枚举、真实书签及
+ArcMap/QGIS 人工验收待验证。
+
+#### GPCellSizeXY
+
+GpObjects.dll 10.1.0.3035 的 PE RTTI `0x747ff310` 对应持久化
+虚表 `0x747aa9c4`。PE 类标识常量 `0x747aaa64` 与 Desktop
+互操作程序集的 `4EB9896A-27B8-4CC2-A0C2-55E40D2E928C` 相符。
+该类复用 GPPoint 的 Load `0x74709d50`，按序读取类版本、
+GPValue 基类及两个 double。objdump 复核独立 Save `0x74699ca0`
+在 `0x74699d05 / 0x74699d17` 写入两个 double。
+
+构造书签覆盖两轴像元大小、对象回引、后继字段、超限版本和
+逐字节截断回滚。真实书签和 ArcMap/QGIS 人工验收待验证。
+
+#### GPCalculatorExpression
+
+GpObjects.dll 10.1.0.3035 的 PE RTTI `0x747ff218` 对应持久化
+虚表 `0x747aa6f0`。PE 类标识常量 `0x747aa7e0` 与 Desktop
+互操作程序集的 `952C38A0-4CEF-488A-8C99-7D19B6F74F91` 相符。
+Load `0x74698b60` 以无符号 short 检查类版本上限 1，调用
+GPValue::Load 后，于 `0x74698bb0` 读取 AfCore 成员 String。
+Save `0x74698be0` 在 `0x74698c2f` 对称写入该字符串。
+解析保留表达式文本。
+
+构造书签覆盖文本、对象回引、后继字段、超限版本和逐字节截断
+回滚。真实书签和 ArcMap/QGIS 人工验收待验证。
+
+#### GPRouteMeasureEventProperties
+
+GpObjects.dll 10.1.0.3035 的 PE RTTI `0x74804b04` 对应持久化
+虚表 `0x747bbd4c`。类标识常量 `0x747bba68` 与 Desktop
+互操作程序集的 `35527F95-BB45-4BCE-A813-EA1369E735BC` 相符。
+QI 在 `0x7477468a` 引用编码域请求的 IGPValue IID。
+Load `0x74774d50` 检查无符号 short 版本上限 1，调用 GPValue
+基类后，于 `0x74774dae / 0x74774de2 / 0x74774df9 / 0x74774e10`
+连续调用 AfCore String::Read。Save `0x74774e90` 对称写四个字符串。
+保留流中字段顺序及原值。
+
+构造书签覆盖字符串顺序、回引、后继字段、超限版本和逐字节截断
+回滚。四字段的业务名、真实书签以及 ArcMap/QGIS 人工验收待验证。
+
+#### 其余 IGPValue 候选与 GPLine、GPPolygon 的对象边界
+
+从本地 ArcMap 10.1 Desktop 互操作程序集的 .NET 元数据枚举 COM 类，
+筛选直接列出 IGPValue 接口的类型并以 CLSID 去重。得到 138 个候选，
+其中 25 个已在编码值槽实现，113 个待进一步核对。后者包括 47 个类名
+以 DE 开头的候选。接口清单只用于定位实现。判断能否进入编码值域还需
+核对同版原生类的 QueryInterface、持久化入口以及宿主写侧。
+
+同版 GpObjects.dll 的两个优先候选如下。虚表和读写顺序由 PE RTTI
+与 objdump 核对。
+
+| 类 | CLSID | RTTI / 持久化虚表 | Load / Save |
+| --- | --- | --- | --- |
+| GPLine | `435F80E4-6DB2-476B-B977-B06BFF52F978` | `0x74801434 / 0x747b5d4c` | `0x7470ae60 / 0x74707f90` |
+| GPPolygon | `EC1B8F0B-DF38-4444-BE03-0116E09537DF` | `0x7480156c / 0x747b635c` | `0x7470ae60 / 0x7470af60` |
+
+共享 Load 以无符号 short 上限 1 检查版本，在 `0x7470aea7`
+先读 GPValue 基类，`0x7470aeba` 再读有符号 LONG 计数，
+`0x7470aefb` 循环读取 IID
+`A3CD267B-86A1-4ED6-A8DD-5AE09B84F00E` 的点对象。
+两个 Save 都先写版本，再写计数和点对象，最后调用 GPValue::Save
+（`0x7470800f / 0x7470afdf`）。同版 DECoreLib 的 GPValue::Save
+在 `0x6e9557ff / 0x6e955823` 写入两个 short。两种字段顺序使用
+相同的类和版本，且普通 ObjectStream 无对象长度。
+当前保留这两类的停止边界，等待真实档案或运行取证确认
+编码值域实际使用的字段顺序。尚未在 ArcMap/QGIS 人工验证。
+
+#### GPSACellSize
+
+GPSACore.dll 10.1.0.3035 的 SHA-256 为
+`0aa35b1be22c61742f36a651679e3028c363c40eebe859cda285fa6c6c2a5292`。
+RTTI `0x749461d4` 对应持久化虚表 `0x7492d69c`，类标识常量
+`0x7492d71c` 与 10.1 Desktop 互操作程序集声明的
+`0882F404-551D-4DAC-9842-3DC2F27F5B53` 一致。用 objdump 核对，
+Load `0x748d6a70` 检查无符号 short 版本上限 1，读取 GPValue
+基类后在 `0x748d6aca / 0x748d6afa / 0x748d6b0c` 依次读取
+LONG、double、double。Save `0x748d6b40` 按相同顺序写入。
+解析保留模式值和两个 double 的原始位模式。
+
+构造书签覆盖字段、对象回引、超限版本、后继字符串和逐字节截断回滚。
+模式枚举、真实书签和 ArcMap/QGIS 人工验收待验证。
+
+#### 空间分析值的旧 IName 槽
+
+对照 ArcMap 10.1 Desktop 互操作程序集的 CLSID，用同版
+GPSACore.dll 的 PE RTTI、虚表和 objdump 查证三种 IGPValue。
+
+| 类 | CLSID | 持久化虚表 | Load / Save |
+| --- | --- | --- | --- |
+| GPSARadius | `2B3FC07F-103B-41C4-AA42-34A243FD7B87` | `0x749305b0` | `0x748ec1c0 / 0x748ec2e0` |
+| GPEvaluationScale | `C81671B5-B23C-4AAE-BFA8-B8A66FC173B7` | `0x7492cdac` | `0x748d2130 / 0x748d2260` |
+| GPSAMapAlgebraExp | `ACEABE44-324C-455B-B635-C8764FDB0029` | `0x7492f8f8` | `0x748e18b0 / 0x748e19d0` |
+
+三个 Load 均用无符号 short 拒绝大于 2 的版本，随后读 GPValue
+基类。只有版本恰为 1 时分别在 `0x748ec240 / 0x748d21b0 /
+0x748e192e` 请求 `0x7492ce50` 的 IName IID
+`4BA33331-D55F-11D1-8882-0000F877762D` 并释放返回对象。
+该槽复用书签名称的共享键表和嵌套预算。
+
+随后 GPSARadius 在 `0x748ec274 / 0x748ec28c / 0x748ec29e` 读
+两个 LONG 和一个 double。GPEvaluationScale 在 `0x748d21e4 /
+0x748d21f6 / 0x748d2208` 连读三个 LONG。GPSAMapAlgebraExp 在
+`0x748e1965` 调自由函数 AfCore ReadString，Save 在 `0x748e1a29`
+调配对 WriteString，采用 UTF-16 码元数量前缀。三个 Save 均省略
+旧名称对象槽。构造测试涵盖 v1 的空名称槽、v2、省略与空槽的区分、
+共享值回引、后继字段和逐字节截断回滚。其余名称实现、数值属性的
+具体含义与 ArcMap/QGIS 实档验收待验证。
+
+#### GPSAFuzzyFunction
+
+GPSACore.dll 10.1.0.3035 的 RTTI `0x74946474` 对应持久化虚表
+`0x7492f278`，类标识常量 `0x7492f440` 与 Desktop 互操作程序集的
+`F31DFC96-01E0-4F01-962B-064D48D5C246` 一致。
+Load `0x748dda10` 检查无符号 short 版本上限 1，读 GPValue
+基类后在 `0x748dda82 / 0x748ddaa0 / 0x748ddabe` 请求
+`0x7492ce70` 的 IGPValue IID `92EE08B6-C757-4178-803C-67CD665AC801`。
+随后在 `0x748ddaea / 0x748ddb0a` 各读一个字节，转换为 VARIANT_BOOL。
+Save `0x748ddb50` 的版本表为 `[-1,-1,-1,-1,1]`，写出时顺序一致。
+解析使用共享对象键、值分派和嵌套预算，保留两个标志的原始字节。
+
+构造书签涵盖新值、回引、空值、非规范非零标志、后继字段、
+超限版本和逐字节截断回滚。三个参数与两个开关的业务名、
+真实书签和 ArcMap/QGIS 人工验收待验证。
+
+#### GPSANumberRemap 与 GPSAStringRemap
+
+GPSACore.dll 10.1.0.3035 的 RTTI 和持久化虚表按 PE 字节定位，
+使用 objdump 核对调用顺序和导入函数，类标识对照 Desktop 互操作程序集。
+
+| 类 | CLSID | RTTI / 持久化虚表 | Load / Save |
+| --- | --- | --- | --- |
+| GPSANumberRemap | `3156C3FF-80CE-498F-B16F-F3A81A45908F` | `0x74946830 / 0x7493024c` | `0x748e8cb0 / 0x748e8fb0` |
+| GPSAStringRemap | `D0532089-344D-4D23-A67C-5DFCD14D6694` | `0x74946ab0 / 0x74930ff8` | `0x748f3750 / 0x748f3aa0` |
+
+两者接受无符号 short 版本上限 4，顺序读取 GPValue 基类、仅
+v1 的 IName、一个 LONG、有符号 LONG 行数。v3 起在行循环之前
+增加 short 和 LONG。数值行在 `0x748e8e02 / 0x748e8e19 /
+0x748e8e30` 读取 double、double、LONG，再于 `0x748e8e47 /
+0x748e8e65` 读取 DWORD 字节数和相应窄字节文本。
+字符串行在 `0x748f38b2 / 0x748f38d0 / 0x748f390c /
+0x748f3929 / 0x748f3944` 读取带 DWORD 字节数的窄字节文本、
+LONG、另一段带 DWORD 字节数的窄字节文本。两类 Save 都以
+DWORD 计数写出文本字节。原生读取后在临时缓冲区追加终止零。
+解析原样保留文本字节，避免按未知代码页转码，并检查行数、
+文本长度与输入范围。
+
+构造书签覆盖 v1–v4、两类重分类行、非 UTF-8 文本字节、空文本、
+值回引、后继字段、超限版本和逐字节截断回滚。文本代码页、
+LONG 业务含义、真实书签和 ArcMap/QGIS 人工验收待验证。
+
+#### GPSANeighborhood
+
+同版 GPSACore.dll 的 RTTI `0x74946718` 对应持久化虚表
+`0x7492fd10`，CLSID `6FA435F7-9046-482B-86CC-089E1682EA3F`
+由 PE 字节和 10.1 Desktop 互操作程序集交叉核对。Load `0x748e58e0`
+接受无符号 short 上限 2，读取 GPValue 基类、仅 v1 的 IName，
+再于 `0x748e59a6 / 0x748e59c0 / 0x748e59da` 读三个 LONG。
+按第二个 LONG 减 1 索引 `0x748e5ce8` 跳表，越界直接进入收尾。
+
+| 形状选择码 | 对象体后继数据 |
+| --- | --- |
+| 1、2、3、4 | 分别是 2、1、2、3 个 double |
+| 5、6 且第一个 LONG 为 1 | 两个 LONG、AfCore Variant::Read(false)，调用 `0x748e5bfe` |
+| 5、6 的其余情况 | 一个 AfCore 成员 String，调用 `0x748e5c77` |
+| 其余值 | 无后继字段 |
+
+Save `0x748e5d00` 的尺寸分派、内嵌 Variant 和成员 String
+路径按 objdump 与上述读侧对位。解析保留原始选择码和 double 位模式，
+沿用 Variant 与名称槽的共享对象键，不打开字符串所指向的文件。
+
+构造书签覆盖 v1/v2、各选择码、内嵌 Variant、路径、未知选择码、
+对象回引、后继字段及逐字节截断回滚。内嵌数组的真实取值与
+ArcMap/QGIS 实档验收待查。
+
+### GPSAHorizontalFactor 与 GPSAVerticalFactor
+
+两类来自 ArcMap 10.1.0.3035 的 `GPSACore.dll`。沿 RTTI 确认持久化接口
+`+0x1c` 后，水平 Load/Save 为 `0x748e00f0/0x748e01b0`，垂直为
+`0x748fead0/0x748feb90`。两者读版本 0 或 1、共有 GPValue 基类体及
+一个 LoadObject 槽，写侧固定写版本 1。对象槽分别请求 IID
+`{6FD6F6E0-EFB0-42BC-8BA2-843FFDFE77CE}` 与
+`{42AA082B-2FC2-4939-AD2E-92F563E4356F}`。同模块的构造引用和 10.1
+安装介质的类注册清单将槽的常规实现对应到 PathDistanceHorizontalFactor
+`{9FDAFBBC-A491-43D7-9D41-D288BBA568E1}` 与 PathDistanceVerticalFactor
+`{1D4EFECC-B85C-4EB9-B09B-CEF8C225B5A3}`。
+
+内层证据为 `RasterDistanceOp.dll` 10.1.0.3035（SHA-256
+`338c4149bcc91d2b503544270c72e80aaf89c7bec54b95a8a28154d455eccaae`）。
+持久化接口虚表 `0x7c1d9070/0x7c1d9850` 的 Load/Save 分别为
+`0x7c1cf6c0/0x7c1cfb00`、`0x7c1d30d0/0x7c1d3ba0`。GetClassID 写入
+的常量位于 `0x7c1d8cac/0x7c1d8cbc`。两类接受版本 0 或 1，均先读
+u16 版本和 LONG 选择子。按 Load 跳转表 `0x7c1cfae0/0x7c1d3b78` 与
+AfCore 的读写调用复核其余段：
+
+| 内层类 | 选择子 | 顺序消费 |
+| --- | --- | --- |
+| 水平 | 1、2 | 2 个 double |
+| 水平 | 3、4 | 3 个 double |
+| 水平 | 5 | `String::Read` 路径 |
+| 垂直 | 1、7、8 | 3 个 double |
+| 垂直 | 2、3、5、6、9、10 | 4 个 double |
+| 垂直 | 4 | `String::Read` 路径 |
+| 两类 | 其他值 | 无后继字段 |
+
+解析保留选择子、原始 double 位模式和路径，支持空对象、同类回引及完整对象体。
+遇到不同对象类无法确定边界，沿用外层 FeatureBookmark 的事务回退。
+合成工程覆盖各选择子、版本和截断。路径读出后 ArcMap 尝试加载外部因子表，
+本解析器仅保留路径文本。实际工具参数及 ArcMap 工程读写待实档验证。
+
+### GPSASemiVariogram
+
+ArcMap 10.1.0.3035 的 `GPSACore.dll` RTTI `0x74946a20` 对应持久化
+虚表 `0x74930d60`，CLSID `{7A732377-B6B8-41AB-AD2D-C2051E82A494}`
+位于 `0x74930e3c`，与安装介质类注册清单一致。用 objdump 检查 Load
+`0x748f2030` 和 Save `0x748f2290`。Load 读版本 0 至 3、GPValue
+基类体、仅 v1 存在的 IName 槽（IID 常量 `0x7492ce50`）及 LONG
+变异函数类型。v0 至 v2 的 Lag 以 LONG 字节数加原始窄字符存储，
+读取后将文本 `#` 视作缺省标记。v3 的 Lag 改为 double。其后依次读取
+Range、PartialSill、Nugget 三个 double，Save 固定写 v3。
+
+字段名与安装介质 `esriSpatialAnalyst.olb` 的 IGPSASemiVariogram
+类型库条目 88 对照。Save 经 `+0x14`、`+0x28`、`+0x18`、
+`+0x20`、`+0x1c` 取值，分别对应 VariogramType、Lag、Range、
+PartialSill、Nugget。读取器保留原始枚举和 double 位模式，旧 Lag
+保留窄字符字节。合成测试覆盖 0 至 3 版、回引和逐字节截断回滚。
+旧值的实际代码页及 ArcMap 工程内对象待实档验证。
+
+### GPRasterCalculatorExpression
+
+ArcMap 10.1.0.3035 的 `GPSACore.dll` RTTI `0x74946094` 对应持久化
+虚表 `0x7492d1fc`，CLSID `{F745D0A1-22A2-4AEE-893E-01EAB8603BB8}`
+在 `0x7492d364`。用 objdump 核对 Load `0x748d4670`、Save
+`0x748d47e0`。Load 接受版本 0 或 1，读 GPValue 基类、AfCore
+`String::Read` 表达式、带符号的 LONG 参数数量。数量大于零时，每行
+经 `0x748d4727` 读取一个请求 IID
+`{92EE08B6-C757-4178-803C-67CD665AC801}` 的 IGPValue。
+Save 固定写 1，按同一顺序写表达式、数量和对象槽。
+
+分派复用编码值域的 IGPValue 列表、登记表和嵌套限制。合成书签覆盖
+表达式、负数量、对象及回引、空槽和截断后的事务回滚。
+实际 ArcMap 工具参数工程待验证。
+
+### GPSAExtractValues
+
+ArcMap 10.1.0.3035 的 `GPSACore.dll` RTTI `0x74946378` 对应持久化
+虚表 `0x7492ed60`，CLSID `{C079D387-7473-41D7-BA10-AC9A92F81A0C}`
+位于 `0x7492ef90`。用 objdump 核对 Load `0x748da550` 与 Save
+`0x748da720`。Load 接受版本 0 或 1，读 GPValue 基类体和四字节有符号
+行数。行数大于零时，每行在 `0x748da5fd/0x748da618` 顺序读取两个
+请求 IGPValue IID 的对象。Save 依据 `0x7492cb98` 的版本映射，生成对象
+体时写版本 1，其后仍是基类、行数、两列对象。
+
+读取器保持行边界和原始行数。每行至少需要两个空对象头的总长度，
+实际对象和回引共用宿主登记表。合成书签覆盖非正行数、两列配对、
+跨行回引和截断回滚。真实 ArcMap 工具参数记录待验证。
+
+### GPSATimeConfiguration
+
+ArcMap 10.1.0.3035 的 `GPSACore.dll` RTTI `0x74946bb0` 对应持久化
+虚表 `0x749313a4`，CLSID `{24733FD0-2CDE-4446-B65E-8F239D77DE7E}`
+位于 `0x749314bc`。Load `0x748f6ca0` 读取版本 0 或 1、GPValue
+基类体和请求 IID `{85811371-0D46-4593-BB58-649B2E58E2EC}` 的对象槽。
+同模块的构造类标识和安装介质类注册清单将其对位到 TimeConfiguration
+`{0AA31980-3D44-439A-A8BF-C7D4C9D8F30B}`。
+
+内层来自 `RasterSolarOp.dll` 10.1.0.3035（SHA-256
+`ec8a6b3569fbc555d3a48ee5d25957574ee926fd2c863a9a193fefe80cd0ea31`），
+RTTI `0x7ca3261c` 对应持久化虚表 `0x7ca2bc10`。用 objdump 核对
+Load `0x7ca23c00` 和 Save `0x7ca23d40`。Load 接受版本 0 或 1，
+读取 LONG 选择子。值 2 后接一个 LONG 和两个 double，值 3 后接
+三个 LONG，值 4 后接一个 LONG。其余选择子在该版本无后继字段。
+写侧采用相同分支和顺序。GetClassID 在 `0x7ca23bb3` 取类标识常量
+`0x7ca2a8c0`，与外层构造匹配。
+
+解析保留选择子、各整数和 double 的原始位模式。合成书签验证三类
+参数、默认分支及截断回滚。选择子的具体日照参数语义和真实工程仍待验证。
+
+### GPSAWeightedSum
+
+ArcMap 10.1.0.3035 的 `GPSACore.dll` RTTI `0x74946f28` 对应持久化
+虚表 `0x74932ed8`，CLSID `{1F1DB699-D05C-4C50-B951-B7969E0397E3}`
+位于 `0x74933038`。用 objdump 核对 Load `0x7490d070`、Save
+`0x7490d2a0`。Load 接受版本 0 或 1，先读 GPValue 基类体和有符号
+四字节行数，正数时每行在 `0x7490d12c/0x7490d14c/0x7490d171` 连读
+三个 IGPValue 对象槽。Save 在 `0x7490d3a8/0x7490d426/0x7490d47f`
+按相同顺序写三列。
+
+读取器同 GPSAExtractValues 一样保留原始行数和行边界，各列共用宿主
+登记表。合成书签覆盖负行数、三列记录、第三列的跨行回引及逐字节截断回滚。
+实际 ArcMap 参数工程中的各列对象类型待实档验证。
+
+### GPSARemap
+
+ArcMap 10.1.0.3035 的 `GPSACore.dll` RTTI `0x74946968` 对应持久化
+虚表 `0x74930820`。安装介质注册为
+`{F402D0A9-F032-476A-BCBB-D48CF041C24E}`。用 objdump 核对
+Load `0x748ee2d0`、Save `0x748ee750`。Load 接受版本 0 至 5，
+依次读取 GPValue 基类、仅 v1 的 IName、LONG 模式、LONG 行数。
+v3 及以后在行列表之前增加 short 和 LONG。模式值 1 走数值范围行，
+其余走窄字符来源值行，两类都包含 LONG 目标值和带字节数的窄字符说明。
+v4 及以后在列表之后再读一个 short 和两个 LONG，读取点为
+`0x748ee6ca/0x748ee6f5/0x748ee70e`。Save 对应的尾段从 `0x748eebc0`
+开始。
+
+现有两个固定模式类继续按各自类标识确定行布局。合成书签覆盖通用类
+的六个版本、两类行、后继字符串和截断回滚。旧文本的实际代码页及
+通用对象在加权叠加表中的真实工程记录待验证。
+
+### GPSAWeightedOverlayTable
+
+ArcMap 10.1.0.3035 的 `GPSACore.dll` RTTI `0x74946e80` 对应持久化
+虚表 `0x74932a34`，CLSID `{96017C94-F471-42A7-86EF-633B40650F8C}`
+位于 `0x74932c30`。用 objdump 核对 Load `0x74902bf0`、Save
+`0x74903160`。Load 接受版本 0 至 2，先读 GPValue 基类，再读下面两种
+结构。Save 写 v2，键与其他同流对象共用 ObjectStream。
+
+| 版本 | 行计数前 | 每行的三个 IGPValue 槽之后 |
+| --- | --- | --- |
+| 1 | IName、两个 double、一个 LONG | 带符号 LONG 重分类行数，以及每行的窄字符来源值、LONG 目标值、窄字符说明 |
+| 0、2 | IGPEvaluationScale 对象槽 | IGPSARemap 对象槽 |
+
+v1 数值读取点为 `0x74902d0d/0x74902d20/0x74902d33`，旧行数据由
+`0x74902f04` 起的循环读取。普通 IGPValue 三列的读取点为
+`0x74902e80/0x74902ea7/0x74902ece`。新版槽分别请求
+`{B465C093-81F8-4DEA-A133-F2231D1D1DBC}` 和
+`{B60AF0D2-4C41-4B41-BB28-C37728BA1FBB}`。根据同版
+`esriSpatialAnalyst.olb` 条目 78、81 的接口和 coclass 关联，以及
+GPSACore 的类型实现，比例尺度槽接入 GPEvaluationScale，重分类槽复用
+GPSARemap、GPSANumberRemap、GPSAStringRemap。
+
+读取器保留旧行原字节、表行边界和回引，沿用 FeatureBookmark 的事务回退。
+合成测试覆盖三种版本、旧行空计数、新对象、跨行回引和逐字节截断。
+实际 ArcMap 加权叠加表中的三列对象及旧 IName 的打开结果待实档验证。
+
+### GPSATopoFeatures
+
+ArcMap 10.1.0.3035 的 `GPSACore.dll` RTTI `0x74946c50` 对应持久化
+虚表 `0x749316f8`，CLSID `{8371765F-0F0B-4868-B786-015B2E2C1C10}`
+位于 `0x74931830`。用 objdump 将 Load/Save 的跳板
+`0x749215b4/0x749215ba` 对到导入表 `0x7492c248/0x7492c244`，
+目标是 GeoprocessingLib.dll 的 GPValueTableBase
+`0x71de7e50/0x71de8090`，与 [GPValueTable](#gpvaluetable) 共用流布局。
+
+读取器沿用列 IName、行列计数和 IGPValue 单元格解析。合成书签
+验证列名和单元格的回引、后继字段及逐字节截断回滚。
+拓扑工具生成的真实工程和其他列 IName 的类覆盖仍待验证。
+
+### 栅格环境的压缩、金字塔与分块大小
+
+证据来自 ArcMap 10.1.0.3035 的 `GpRasterFunctions.dll`（SHA-256
+`2922bd518dedfb15444de5a57fffb22f21c38432cea9b323e4ba931f12eed964`）。
+用 RTTI 对位完整对象的 `+0x1c` 持久化接口，按 objdump 和导入表核对
+Load/Save。类标识与安装介质的注册清单及 PE 内 GUID 一致。
+
+| 对象 | RTTI／持久化虚表 | Load／Save | Load 版本与参数 |
+| --- | --- | --- | --- |
+| GPRasterGDBEnvCompression | `0x748b9b28 / 0x748a7de0` | `0x74873930 / 0x74873a30` | v0–v2，两个 LONG |
+| GPRasterGDBEnvPyramid | `0x748b9bd8 / 0x748a812c` | `0x748752c0 / 0x74875460` | v0–v4，short 和两个 LONG；v3 起再加两个 LONG，v4 再加 short |
+| GPRasterGDBEnvTileSize | `0x748b9d98 / 0x748a8698` | `0x74877c50 / 0x74877d50` | v0–v2，两个 LONG |
+
+三类均先读自身版本和 GPValue 基类。仅 v1 在表中参数之前读取一个
+IName 槽，IID 常量位于 `0x748a614c`。复用现有名称分派，参数保留原始位模式。
+合成书签测试覆盖各版本、回引、后继数据及截断回滚。枚举语义以及真实
+ArcMap 书签中的参数值待验证。
+
+### GPRasterGDBEnvStatistics
+
+同版 `GpRasterFunctions.dll` 的 RTTI `0x748b9cf0` 对应持久化虚表
+`0x748a844c`，CLSID `{94F81626-002E-4C51-8829-A04C6CB5E8EA}` 位于
+`0x748a84e4`。Load `0x748769d0` 接受版本 0 至 3，读 GPValue 基类后
+仅 v2 消费 IName。接着读一个 short、两个 LONG 和版本化忽略值。
+同版 `esriGeoprocessing.olb` 中的 IGPRasterGDBEnvStatistics 声明依次为
+CalculateStatistics、XSkipFactor、YSkipFactor、IgnoreValue。
+
+v0/v1 的 `0x74876ae4` 将固定长度 4 传给 AfCore
+`AfStreamRead(IStream*, wchar_t*, …)`。同版 AfCore 入口 `0x68a84830`
+原样将长度传给 IStream::Read。这四字节读入随后释放的临时槽，
+解析器保留原字节。v2/v3 的 `0x74876ab8` 改用自由函数 ReadString，
+保存侧 `0x74876b70` 固定写 v3 和 BSTR。合成测试覆盖四版、旧字段后继
+边界、BSTR 结束符和截断回滚。四字节的历史用途与实档仍待验证。
+
+### GPAnalysisCellSize
+
+同版 `GpRasterFunctions.dll` 的 RTTI `0x748b8134` 对应持久化虚表
+`0x748a4cf4`，CLSID `{D042DFF8-EAA2-4706-B3DE-6E62CFEDA76A}` 位于
+`0x748a4e5c`。Load `0x748621c0` 接受 0 或 1，读取 GPValue 基类，
+在 `0x74862223` 读取 double，随后 `0x74862235` 调 AfCore 成员函数
+String::Read。Save `0x748622b0` 写固定版本 1，然后写基类、double 和
+成员 String。合成书签覆盖两种版本、数值位模式、空和非空文本、回引和截断。
+文本后续用途及真实 ArcMap 参数工程仍待验证。
+
+### GPArcInfoItem
+
+证据来自 ArcMap 10.1.0.3035 的 `FileDataElements.dll`（SHA-256
+`5c4703596f243daf7025cc1d0e435cf6522dbcb4a02b77529d0694aef4ef5f3c`）。
+RTTI `0x6f9efeb4` 对应持久化虚表 `0x6f9dd350`，CLSID
+`{6DDDBBB2-41DC-4F12-913E-803196EB33FA}` 位于 `0x6f9d86a4`。
+用 objdump 对位 Load `0x6f9c90c0` 和 Save `0x6f9c9200`。
+Load 接受 v0/v1，GPValue 基类后依次读两个 AfCore 成员 String、
+五个 LONG、三个 short。Save 对称写入。读取器按流序保留标量。
+合成书签覆盖两种版本、非空名称、后继字段、回引、超限版本和逐字节
+截断回滚。成员语义及原生书签待实档验证。
+
+### GPDataFile 和 GDSData
+
+ArcMap 10.1.0.3035 的 `GpObjects.dll` RTTI `0x747ff7f4` 对应持久化
+虚表 `0x747ac59c`，CLSID `{763035E4-E5C9-4AAF-A60C-65C38ADDB5EF}`
+位于 `0x747ac65c`。Load `0x746aac00` 接受版本 0 或 1，先读 GPValue，
+再于 `0x746aac69` 读取请求 IID
+`{BDFD716D-E902-4907-9C97-65DA73F02AE9}` 的对象，最后连续读取三个
+AfCore 成员 String。Save `0x746aacc0` 顺序相同。同版
+`esriGeoDatabaseDistributed.olb` 条目 85 将该 IID 定名为 IGDSData。
+
+内层证据来自 `GeoDataServer.dll` 10.1.0.3035（SHA-256
+`2c89c12ffc1097e2fe4ebf769683ca5940f40ba1933f4edf18aebbd25742bc17`）。
+GDSData 的持久化虚表 `0x71718994` 经 RTTI `0x717240c0` 对位，
+CLSID `{8B77E69C-2A95-42E3-88E3-22A612B69752}` 位于 `0x71718a70`。
+Load `0x716f1a20` 读取有符号 short 版本（上限 3），随后顺序读取
+LONG 长度、该长度的原字节、成员 String、LONG、short。v2 增加
+IPropertySet 槽（`0x716f1b34`），v3 追加成员 String
+（`0x716f1b4c`）。Save 入口 `0x716f1b70` 按文档版本选择布局。
+用 objdump 和 PE 导入表核对读写调用。
+
+读取器保留原字节，限制长度，且复用 PropertySet 及共享引用表。
+合成书签覆盖 v0 至 v3、有符号版本比较、非空数据和属性对象、
+父对象后继字符串及逐字节截断回滚。负数据长度作为无效输入拒绝。
+嵌入数据的内部编码和真实 ArcMap 工程待查。
+
+### GPWorkspaceExtension
+
+ArcMap 10.1.0.3035 的 `FeatureDataElements.dll`（SHA-256
+`7cd1153712d8af23f6c2263b6444c1a77e16b818fb5fb946d0c3d9106be5f429`）
+RTTI `0x6f680da0` 对应持久化虚表 `0x6f663a80`，CLSID
+`{8B233DBE-0591-459B-BFD1-468D2DB5267D}` 位于 `0x6f663b00`。
+用 objdump 核对 Load `0x6f63a730`、Save `0x6f63a7b0`。
+Load 接受 v0/v1，读 GPValue 基类，随后于 `0x6f63a780` 调用
+AfCore String::Read，再于 `0x6f63a793` 读 16 字节 GUID。
+Save 以相同顺序写出这两个字段。读取器保留名称及 GUID 原字节。
+合成书签覆盖两种版本、后继字段和截断回滚。真实 ArcMap 参数工程待验证。
+
+### GPFieldInfo
+
+ArcMap 10.1.0.3035 的 `GpObjects.dll` RTTI `0x748001b8` 对应持久化
+虚表 `0x747af44c`，类标识为 `{2ECE5CD7-8567-44C7-A6A3-C86FAF2B5550}`。
+依据安装介质类注册清单、objdump 和 PE 导入表核对 Load `0x746d4f30`、
+Save `0x746d51f0`。Load 接受 v0 至 v2，读 GPValue 基类和有符号 LONG
+计数。正数时每行依次读 LONG、两个自由函数 ReadString 的 BSTR、LONG、
+short。v2 每行随后追加 BSTR、LONG、BSTR、两个 LONG，读取点为
+`0x746d50aa/0x746d50c4/0x746d50e0/0x746d50fa/0x746d5114`。
+Save 根据文档版本选择是否写行扩展。
+
+解析保留各行及原始标量，依据最小行宽检查计数。合成书签覆盖三种
+版本、空及非空文本、多行、非正计数、后继数据和截断回滚。
+实际 ArcMap GP 参数工程与各标量业务语义待验证。

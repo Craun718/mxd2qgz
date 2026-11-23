@@ -769,3 +769,91 @@ IElement。两类容器复用 GraphicElements.dll `0x75035ef0` 的
 `0x7957b870` 对应的[装饰框读取器](mxd-page-layout-surround-20261118.md)。
 构造 Scene 用例覆盖 v0–v3 的装饰框、同键回引及容器终点。
 ArcMap/QGIS 实档目视尚未进行。
+
+### 三维图形容器中的圆和椭圆元素
+
+GraphicElements.dll 10.1.0.3035 的 SHA-256 为
+`f24451c8bf25cce7c1906ea67e5fa3ce351b8f9918c6ddcd2a40083151f77ae9`。
+PE RTTI 和 objdump 对位 CircleElement 的持久化虚表
+`0x7506e9ac`，以及 EllipseElement 的 `0x7506eebc`。
+GetClassID `0x75031010 / 0x75032e20` 分别返回
+`974111DB-C5D2-11D2-9F28-00C04F6BC8DD` 和
+`4EDA1081-12EA-11D3-9F8F-00C04F6BC8DD`。
+10.1 的 Carto 互操作程序集同样登记这两个 CLSID，并为两类声明 IElement。
+两者共享 Load `0x75033760`，在 `0x75033795` 按有符号
+short 拒绝大于 1 的版本，接着依次读 RectShapeElement、
+ElementProperties 和 IFillSymbol（`0x750337a3 / 0x750337ae /
+0x750337e1`）。两个独立 Save `0x75031990 / 0x75033820`
+采用同一字段顺序。矩形的独立 Load 在 `0x7505a435` 也用有符号
+上限比较，三类复用相同字段读取器。
+
+Scene 和 Globe 容器保留圆与椭圆体及原对象类标识。构造用例
+覆盖两种容器、两种元素、回引、负版本、越界版本、后继字节
+与截断回滚。其他宿主的覆盖和 ArcMap/QGIS 人工验收待验证。
+
+### 三维和组元素中的 FrameElement
+
+ArcMap 10.1 的 Carto 互操作程序集把 FrameElement
+`E01BA2C5-24B2-11D3-B8AA-00600802E603` 列为 IElement。
+同版 Layer.dll 持久化虚表 `0x7866df48` 的
+Load/Save `0x7865b9c0 / 0x7865b9d0` 直接委派给
+LayerLib 的 BaseFrameElement，见[原生边界](mxd-page-layout-surround-20261118.md)。
+现在通用 IElement 分派沿用这个读取器。三维容器和布局内组
+可读取独立 FrameElement，布局顶层也使用同一分派并登记实际 CLSID。
+构造 Scene 用例验证 v2 阴影槽、登记类、回引、后继字节与
+逐字节截断回滚。ArcMap/QGIS 实档目视待验证。
+
+### 三维图形容器中的 MultiPatchElement
+
+同版 GraphicElements.dll 的 PE RTTI `0x750812b4` 对应持久化虚表
+`0x75071a48`。GetClassID `0x75052ee0` 写出
+`E91AE5C9-2C16-11D4-80E2-00C04FA0ADF8`，与 10.1 Carto 互操作
+程序集的 IElement 类标识一致。objdump 复核 Load `0x75052f50`，
+按有符号 short 拒绝大于 1 的版本，随后读 ElementProperties、
+IFillSymbol 和 IGeometry（`0x75052f93 / 0x75052fc0 / 0x75052ff0`）。
+最后于 `0x75052fff / 0x75053021` 读 int32 和 short。
+Save `0x75053050` 以相同顺序写出，并在 `0x7506e7c8` 取版本 1。
+
+通用元素槽复用现有属性、填充符号和几何对象读取器。构造 Scene
+验证非空的 MultiPatch 几何对象、共享键登记、负版本、原始尾段、
+后继字节和逐字节截断回滚。尾段业务含义及 ArcMap/QGIS 实档目视待验证。
+
+### 三维图形容器中的 Text3DElement
+
+同版 GraphicElements.dll 的 PE RTTI `0x75081610` 及持久化虚表
+`0x75072f70` 对应 GetClassID `0x750606a0`、Load
+`0x75061e80`、Save `0x750620b0`。从 `0x75071128` 返回的
+CLSID `B9865D0B-EB37-11D4-A116-00508BD60CB9` 与 10.1 Carto
+互操作程序集中的 IElement 类一致。Load 的有符号 short 版本上限
+为 1，随后读 ElementProperties、IFillSymbol、IGeometry，前缀与
+MultiPatchElement 相同。objdump 核对后续指令如下。
+
+| 调用地址 | 字段 |
+| --- | --- |
+| `0x75061f30 / 0x75061f50` | int32、short |
+| `0x75061f61 / 0x75061f73` | 两个 AfCore 成员 String |
+| `0x75061f8d / 0x75061fa6 / 0x75061fc7` | 两个 short、IPoint |
+| `0x75061fea / 0x75062003` | 两个 double |
+| `0x75062022 / 0x75062037 / 0x7506204c / 0x75062061` | 四个 int32 |
+| `0x7506207c / 0x75062091` | 两个 double |
+
+Save 的版本表 `0x7506e7b0` 为 `[-1,1]`，写出时顺序一致。
+构造 Scene 验证字符串、标量位模式、几何与 IPoint 共用对象键、
+错误登记类和逐字节截断回滚。标量业务意义及 ArcMap/QGIS
+实档目视待验证。
+
+### 三维图形容器中的 PMFTitleTextElement
+
+同版 GraphicElements.dll 的 RTTI `0x75081348` 对应持久化虚表
+`0x750720b0`。GetClassID 经 `0x75056e00 → 0x750568b0` 从
+`0x75071138` 复制类标识 `1F44BE49-3113-4D58-B1CE-C326328569ED`，
+与 10.1 Carto 互操作程序集的 IElement 类一致。构造器在
+`0x75056683` 创建 `0x75071f90` 所指的 TextElement，并于
+`0x7505669c` 查询其 IPersistStream。Load 经
+`0x75056dd0 → 0x75056910` 调内嵌持久化接口 +0x14。
+Save 经 `0x75056d70 → 0x75056930` 调同一接口 +0x18。
+委派前后无额外流字段或第二个对象头。通用 IElement 读取器据此保留
+PMF 包装类，并复用 TextElement 的体读取器。
+
+构造 Scene 验证文本、外层对象键、同类回引、后继字节及逐字节
+截断回滚。ArcMap/QGIS 实档目视待验证。

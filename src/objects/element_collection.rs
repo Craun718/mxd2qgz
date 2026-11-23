@@ -152,12 +152,16 @@ pub enum ElementEntry10_1 {
     /// 新 TextElement 对象：已解析其体（体内嵌套停止经
     /// [`ElementCollectionStop10_1::ElementBodyIncomplete`] 上抛）。
     TextElement(Box<crate::objects::element_body::TextElementBody10_1>),
+    PmfTitleTextElement(Box<crate::objects::element_body::TextElementBody10_1>),
     ParagraphTextElement(Box<crate::objects::element_body::ParagraphTextElement10_1>),
     /// 新 MarkerElement 对象：已解析其体。
     MarkerElement(Box<crate::objects::element_body::MarkerElementBody10_1>),
     /// 新 LineElement 对象：已解析其体。
     LineElement(Box<crate::objects::element_body::LineElementBody10_1>),
     PolygonElement(Box<crate::objects::element_body::LineOrPolygonElementBody10_1>),
+    FrameElement(Box<crate::maps::map_frame::BaseFrameElement10_1>),
+    MultiPatchElement(Box<crate::objects::element_body::MultiPatchElement10_1>),
+    Text3dElement(Box<crate::objects::element_body::Text3dElement10_1>),
     PictureElement(Box<crate::maps::picture_element::PictureElement10_1>),
 }
 
@@ -166,11 +170,14 @@ impl ElementEntry10_1 {
     pub fn body_stop(&self) -> Option<&ElementBodyStop10_1> {
         match self {
             Self::Null | Self::BackReference { .. } => None,
-            Self::TextElement(body) => body.stop.as_ref(),
+            Self::TextElement(body) | Self::PmfTitleTextElement(body) => body.stop.as_ref(),
             Self::ParagraphTextElement(body) => body.stop.as_ref(),
             Self::MarkerElement(body) => body.stop.as_ref(),
             Self::LineElement(body) | Self::PolygonElement(body) => body.stop.as_ref(),
-            Self::PictureElement(_) => None,
+            Self::PictureElement(_)
+            | Self::FrameElement(_)
+            | Self::MultiPatchElement(_)
+            | Self::Text3dElement(_) => None,
         }
     }
 }
@@ -505,12 +512,20 @@ fn read_stoppable_entry<'a>(
             }
             let entry = match body {
                 ElementBody10_1::TextElement(body) => ElementEntry10_1::TextElement(body),
+                ElementBody10_1::PmfTitleTextElement(body) => {
+                    ElementEntry10_1::PmfTitleTextElement(body)
+                }
                 ElementBody10_1::ParagraphTextElement(body) => {
                     ElementEntry10_1::ParagraphTextElement(body)
                 }
                 ElementBody10_1::MarkerElement(body) => ElementEntry10_1::MarkerElement(body),
                 ElementBody10_1::LineElement(body) => ElementEntry10_1::LineElement(body),
                 ElementBody10_1::PolygonElement(body) => ElementEntry10_1::PolygonElement(body),
+                ElementBody10_1::FrameElement(body) => ElementEntry10_1::FrameElement(body),
+                ElementBody10_1::MultiPatchElement(body) => {
+                    ElementEntry10_1::MultiPatchElement(body)
+                }
+                ElementBody10_1::Text3dElement(body) => ElementEntry10_1::Text3dElement(body),
                 ElementBody10_1::PictureElement(body) => ElementEntry10_1::PictureElement(body),
             };
             Ok(Some(entry))
