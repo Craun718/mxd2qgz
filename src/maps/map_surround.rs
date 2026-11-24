@@ -1370,6 +1370,8 @@ pub enum BookmarkNameEntry10_1 {
         strings: [String; 4],
         source: Box<BookmarkNameEntry10_1>,
     },
+    LocatorWorkspaceProperties(Box<PropertySetObjectStream10_1>),
+    LocatorWorkspaceUid(UidBody10_1),
     LocatorWorkspaceName {
         version: i16,
         strings: [String; 2],
@@ -2443,12 +2445,7 @@ fn read_gp_coded_value_entry(
                     }
                     let type_name =
                         read_bookmark_name_slot_10_1(reader, max_bytes, table, depth + 1)?;
-                    if !is_gp_data_type_name(&type_name) {
-                        return Err(io::Error::new(
-                            ErrorKind::Unsupported,
-                            "GPMultiValue 的类型名称类未支持",
-                        ));
-                    }
+                    // Load 要求 IName。Open 返回对象的接口查询不影响后续流读取。
                     let (raw_count, values) =
                         read_gp_coded_value_list(reader, max_bytes, table, depth + 1)?;
                     GpCodedValue10_1::MultiValue {
@@ -3701,10 +3698,20 @@ fn read_bookmark_name_slot_10_1(
     let name_offset = reader.position();
     Ok(match read_object_entry_10_1(reader, table)? {
         ObjectEntry10_1::Null => BookmarkNameEntry10_1::Null,
-        ObjectEntry10_1::BackReference { class_id, key } => BookmarkNameEntry10_1::BackReference {
-            class_id: table.registered_class(key).unwrap_or(class_id),
-            key,
-        },
+        ObjectEntry10_1::BackReference { class_id, key } => {
+            // ObjectStream 在原实例上查询接口，回引头里的 CLSID 不参与查询。
+            let class_id = table.registered_class(key).unwrap_or(class_id);
+            if matches!(
+                class_id,
+                PROPERTY_SET_CLASS_ID | UID_CLASS_ID | GP_MULTI_VALUE_CLASS_ID
+            ) {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("IName 槽 offset 0x{name_offset:x}: 键 {key} 的对象不实现 IName"),
+                ));
+            }
+            BookmarkNameEntry10_1::BackReference { class_id, key }
+        }
         ObjectEntry10_1::NewObject {
             class_id:
                 class_id @ (FEATURE_CLASS_NAME_CLASS_ID
@@ -4220,8 +4227,34 @@ fn read_bookmark_name_slot_10_1(
                 read_string_10_1(reader, max_bytes)?,
                 read_string_10_1(reader, max_bytes)?,
             ];
-            // v1 请求 IName，其余版本请求 IUnknown，磁盘上均为普通对象槽。
-            let source = read_bookmark_name_slot_10_1(reader, max_bytes, table, name_depth + 1)?;
+            // v1 请求 IName，其余版本允许持久化 IUnknown。
+            use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
+            let source = match read_header_10_1(&mut reader.clone())? {
+                ObjectHeader::Object { class_id, key } if version != 1 && table.contains(key) => {
+                    read_object_entry_10_1(reader, table)?;
+                    BookmarkNameEntry10_1::BackReference {
+                        class_id: table.registered_class(key).unwrap_or(class_id),
+                        key,
+                    }
+                }
+                ObjectHeader::Object {
+                    class_id: PROPERTY_SET_CLASS_ID,
+                    ..
+                } if version != 1 => {
+                    read_object_entry_10_1(reader, table)?;
+                    BookmarkNameEntry10_1::LocatorWorkspaceProperties(Box::new(
+                        read_property_set_object_stream_10_1(reader, max_bytes, table)?,
+                    ))
+                }
+                ObjectHeader::Object {
+                    class_id: UID_CLASS_ID,
+                    key,
+                } if version != 1 => {
+                    read_object_entry_10_1(reader, table)?;
+                    BookmarkNameEntry10_1::LocatorWorkspaceUid(read_uid_body_10_1(reader, key)?)
+                }
+                _ => read_bookmark_name_slot_10_1(reader, max_bytes, table, name_depth + 1)?,
+            };
             BookmarkNameEntry10_1::LocatorWorkspaceName {
                 version,
                 strings,

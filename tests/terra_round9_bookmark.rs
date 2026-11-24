@@ -1519,6 +1519,31 @@ fn bookmark_name_reference_retains_the_registered_class() {
 }
 
 #[test]
+fn bookmark_rejects_references_to_objects_without_iname() {
+    use mxd2qgz::layers::feature_layer_tail::UID_CLASS_ID;
+    use mxd2qgz::maps::map_surround::GP_MULTI_VALUE_CLASS_ID;
+    use mxd2qgz::objects::property_set::PROPERTY_SET_CLASS_ID;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    for class_id in [PROPERTY_SET_CLASS_ID, UID_CLASS_ID, GP_MULTI_VALUE_CLASS_ID] {
+        let definition = bookmark_entry_10_1(&class_id, 17);
+        let mut refs = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&definition), &mut refs).unwrap();
+        let saved = refs.clone();
+
+        let mut body = 1_u16.to_le_bytes().to_vec();
+        body.extend(42_i32.to_le_bytes());
+        body.extend(bookmark_entry_10_1(&TABLE_NAME_CLASS_ID, 17));
+        body.extend([4, 0, 0, 0, b'X', 0, 0, 0]);
+        let mut reader = Reader::new(&body);
+        let error = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs, saved);
+    }
+}
+
+#[test]
 fn bookmark_reads_a_netcdf_table_name() {
     use mxd2qgz::objects::dataset_name_more::NETCDF_TABLE_NAME_CLASS_ID;
 
@@ -3424,6 +3449,109 @@ fn feature_bookmark_reads_locator_workspace_v2_ags_connection_name() {
 }
 
 #[test]
+fn locator_workspace_reads_uid_in_iunknown_slot() {
+    use mxd2qgz::layers::feature_layer_tail::UID_CLASS_ID;
+    use mxd2qgz::maps::map_surround::LOCATOR_WORKSPACE_NAME_CLASS_ID;
+
+    let mut bytes = bookmark_header_10_1(&LOCATOR_WORKSPACE_NAME_CLASS_ID, 17);
+    bytes.extend(2_i16.to_le_bytes());
+    bytes.extend(bookmark_string_10_1("定位器"));
+    bytes.extend(bookmark_string_10_1("工作空间"));
+    bytes.extend(bookmark_entry_10_1(&UID_CLASS_ID, 18));
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.push(0);
+    bytes.extend([0; 16]);
+    bytes.extend(29_i32.to_le_bytes());
+    let uid_end = bytes.len();
+    bytes.extend(bookmark_string_10_1("书签"));
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert!(matches!(
+        bookmark.name_object,
+        BookmarkNameEntry10_1::LocatorWorkspaceName { source, .. }
+            if matches!(source.as_ref(), BookmarkNameEntry10_1::LocatorWorkspaceUid(uid)
+                if uid.key == 18 && uid.value_18 == 29)
+    ));
+    assert_eq!(bookmark.name, "书签");
+    assert_eq!(reader.position(), bytes.len());
+
+    let mut reader = Reader::new(&bytes[..uid_end - 1]);
+    let mut refs = RefTable10_1::new();
+    assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+}
+
+#[test]
+fn locator_workspace_reads_property_set_in_iunknown_slot() {
+    use mxd2qgz::maps::map_surround::LOCATOR_WORKSPACE_NAME_CLASS_ID;
+    use mxd2qgz::objects::property_set::PROPERTY_SET_CLASS_ID;
+
+    let mut bytes = bookmark_header_10_1(&LOCATOR_WORKSPACE_NAME_CLASS_ID, 17);
+    let version_offset = bytes.len();
+    bytes.extend(2_i16.to_le_bytes());
+    bytes.extend(bookmark_string_10_1("定位器"));
+    bytes.extend(bookmark_string_10_1("工作空间"));
+    let source_offset = bytes.len();
+    bytes.extend(bookmark_entry_10_1(&PROPERTY_SET_CLASS_ID, 18));
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(bookmark_string_10_1("书签"));
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert!(matches!(
+        bookmark.name_object,
+        BookmarkNameEntry10_1::LocatorWorkspaceName { source, .. }
+            if matches!(source.as_ref(), BookmarkNameEntry10_1::LocatorWorkspaceProperties(_))
+    ));
+    assert_eq!(bookmark.name, "书签");
+    assert_eq!(reader.position(), bytes.len());
+    assert!(refs.contains(18));
+
+    let mut reference = bytes.clone();
+    reference[source_offset..source_offset + 16].copy_from_slice(&TABLE_NAME_CLASS_ID);
+    reference.drain(source_offset + 20..source_offset + 26);
+    let mut prior = RefTable10_1::new();
+    let definition = bookmark_entry_10_1(&PROPERTY_SET_CLASS_ID, 18);
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&definition),
+        &mut prior,
+    )
+    .unwrap();
+    for version in [1_i16, 2] {
+        reference[version_offset..version_offset + 2].copy_from_slice(&version.to_le_bytes());
+        let mut reader = Reader::new(&reference);
+        let mut refs = prior.clone();
+        let result = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs);
+        if version == 2 {
+            assert!(matches!(
+                result.unwrap().name_object,
+                BookmarkNameEntry10_1::LocatorWorkspaceName { source, .. }
+                    if matches!(*source, BookmarkNameEntry10_1::BackReference {
+                        class_id: PROPERTY_SET_CLASS_ID, key: 18,
+                    })
+            ));
+            assert_eq!(reader.position(), reference.len());
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, prior);
+        }
+    }
+
+    bytes[version_offset..version_offset + 2].copy_from_slice(&1_i16.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+}
+
+#[test]
 fn feature_bookmark_reads_locator_name_with_workspace() {
     use mxd2qgz::maps::map_surround::{LOCATOR_NAME_CLASS_ID, LOCATOR_WORKSPACE_NAME_CLASS_ID};
 
@@ -4930,17 +5058,26 @@ fn feature_bookmark_reads_legacy_topo_field_info_and_coded_value_domains() {
     use mxd2qgz::maps::map_surround::{
         GP_AREAL_UNIT_CLASS_ID, GP_BOOLEAN_CLASS_ID, GP_DATE_CLASS_ID, GP_DOUBLE_CLASS_ID,
         GP_ENCRYPTED_STRING_CLASS_ID, GP_LINEAR_UNIT_CLASS_ID, GP_MULTI_VALUE_CLASS_ID,
-        GP_RANDOM_NUMBER_GENERATOR_CLASS_ID, GP_VALUE_TABLE_CLASS_ID, GP_VARIANT_CLASS_ID,
+        GP_MULTI_VALUE_TYPE_NAME_CLASS_ID, GP_RANDOM_NUMBER_GENERATOR_CLASS_ID,
+        GP_VALUE_TABLE_CLASS_ID, GP_VARIANT_CLASS_ID,
     };
     use mxd2qgz::maps::map_surround::{
         GP_CODED_VALUE_DOMAIN_CLASS_ID, GP_DATA_TYPE_NAME_CLASS_ID, GP_FIELD_INFO_DOMAIN_CLASS_ID,
-        GP_LONG_CLASS_ID, GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID, GP_STRING_CLASS_ID,
-        GpCodedValue10_1, GpTopoDomain10_1,
+        GP_FUNCTION_NAME_CLASS_ID, GP_LONG_CLASS_ID, GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID,
+        GP_STRING_CLASS_ID, GP_VALUE_TABLE_TYPE_NAME_CLASS_ID, GpCodedValue10_1, GpTopoDomain10_1,
     };
     use mxd2qgz::objects::property_set::{PropertyValue10_1, PropertyValueObjectStream10_1};
     use mxd2qgz::storage::object_refs::ObjectEntry10_1;
 
-    for nested in [false, true] {
+    for type_class in [
+        None,
+        Some(GP_FUNCTION_NAME_CLASS_ID),
+        Some(GP_DATA_TYPE_NAME_CLASS_ID),
+        Some(GP_MULTI_VALUE_TYPE_NAME_CLASS_ID),
+        Some(GP_VALUE_TABLE_TYPE_NAME_CLASS_ID),
+        Some(GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID),
+    ] {
+        let nested = type_class.is_some();
         let mut bytes = bookmark_header_10_1(&GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID, 17);
         bytes.extend(1_i16.to_le_bytes());
         bytes.extend(1_i32.to_le_bytes());
@@ -5039,20 +5176,39 @@ fn feature_bookmark_reads_legacy_topo_field_info_and_coded_value_domains() {
         bytes.extend(29_u32.to_le_bytes());
         bytes.extend(bookmark_entry_10_1(&GP_MULTI_VALUE_CLASS_ID, 30));
         bytes.extend([1, 0, 1, 0, 7, 0]);
-        if nested {
-            bytes.extend(bookmark_entry_10_1(&GP_DATA_TYPE_NAME_CLASS_ID, 32));
-            bytes.extend(2_i16.to_le_bytes());
-            bytes.extend(2_i16.to_le_bytes());
-            bytes.extend([0; 16]);
+        let type_offset = bytes.len();
+        if let Some(class_id) = type_class {
+            bytes.extend(bookmark_entry_10_1(&class_id, 32));
+            if class_id == GP_MULTI_VALUE_TYPE_NAME_CLASS_ID {
+                bytes.extend(1_i16.to_le_bytes());
+                bytes.extend(bookmark_entry_10_1(&GP_DATA_TYPE_NAME_CLASS_ID, 34));
+                bytes.extend(2_i16.to_le_bytes());
+                bytes.extend(2_i16.to_le_bytes());
+                bytes.extend([0; 16]);
+            } else if class_id == GP_FUNCTION_NAME_CLASS_ID {
+                bytes.extend(2_i16.to_le_bytes());
+                bytes.extend(2_i16.to_le_bytes());
+                bytes.extend([0; 16]);
+            } else if class_id == GP_DATA_TYPE_NAME_CLASS_ID {
+                bytes.extend(2_i16.to_le_bytes());
+                bytes.extend(2_i16.to_le_bytes());
+                bytes.extend([0; 16]);
+            } else if class_id == GP_VALUE_TABLE_TYPE_NAME_CLASS_ID {
+                bytes.extend(3_i16.to_le_bytes());
+                bytes.extend(0_i32.to_le_bytes());
+            } else {
+                bytes.extend(4_i16.to_le_bytes());
+            }
         } else {
             bytes.extend([0; 16]);
         }
+        let type_end = bytes.len();
         bytes.extend(2_i32.to_le_bytes());
         bytes.extend(bookmark_entry_10_1(&GP_LONG_CLASS_ID, 21));
         bytes.extend(bookmark_entry_10_1(&GP_MULTI_VALUE_CLASS_ID, 31));
         bytes.extend([1, 0, 1, 0, 7, 0]);
-        if nested {
-            bytes.extend(bookmark_entry_10_1(&GP_DATA_TYPE_NAME_CLASS_ID, 32));
+        if let Some(class_id) = type_class {
+            bytes.extend(bookmark_entry_10_1(&class_id, 32));
         } else {
             bytes.extend([0; 16]);
         }
@@ -5060,8 +5216,8 @@ fn feature_bookmark_reads_legacy_topo_field_info_and_coded_value_domains() {
         bytes.extend(bookmark_entry_10_1(&GP_VALUE_TABLE_CLASS_ID, 33));
         bytes.extend([1, 0, 1, 0, 7, 0]);
         bytes.extend(2_i32.to_le_bytes());
-        if nested {
-            bytes.extend(bookmark_entry_10_1(&GP_DATA_TYPE_NAME_CLASS_ID, 32));
+        if let Some(class_id) = type_class.filter(|id| *id != GP_FUNCTION_NAME_CLASS_ID) {
+            bytes.extend(bookmark_entry_10_1(&class_id, 32));
         } else {
             bytes.extend([0; 16]);
         }
@@ -5111,7 +5267,7 @@ fn feature_bookmark_reads_legacy_topo_field_info_and_coded_value_domains() {
         };
         assert_eq!((*raw_column_count, *raw_row_count), (2, 2));
         assert_eq!(column_types[1], BookmarkNameEntry10_1::Null);
-        if nested {
+        if nested && type_class != Some(GP_FUNCTION_NAME_CLASS_ID) {
             assert!(matches!(
                 column_types[0],
                 BookmarkNameEntry10_1::BackReference { key: 32, .. }
@@ -5138,12 +5294,32 @@ fn feature_bookmark_reads_legacy_topo_field_info_and_coded_value_domains() {
         else {
             panic!("应读取 GP 多值对象");
         };
-        if nested {
-            assert!(
-                matches!(type_name.as_ref(), BookmarkNameEntry10_1::GpDataTypeName(body) if body.version == 2)
-            );
-        } else {
-            assert_eq!(type_name.as_ref(), &BookmarkNameEntry10_1::Null);
+        match type_class {
+            Some(GP_FUNCTION_NAME_CLASS_ID) => assert!(matches!(
+                type_name.as_ref(),
+                BookmarkNameEntry10_1::GpFunctionName(body) if body.version == 2
+            )),
+            Some(GP_DATA_TYPE_NAME_CLASS_ID) => assert!(matches!(
+                type_name.as_ref(),
+                BookmarkNameEntry10_1::GpDataTypeName(body) if body.version == 2
+            )),
+            Some(GP_MULTI_VALUE_TYPE_NAME_CLASS_ID) => assert!(matches!(
+                type_name.as_ref(),
+                BookmarkNameEntry10_1::GpMultiValueTypeName { version: 1, element_type }
+                    if matches!(element_type.as_ref(), BookmarkNameEntry10_1::GpDataTypeName(body)
+                        if body.version == 2)
+            )),
+            Some(GP_VALUE_TABLE_TYPE_NAME_CLASS_ID) => assert!(matches!(
+                type_name.as_ref(),
+                BookmarkNameEntry10_1::GpValueTableTypeName { version: 3, columns, .. }
+                    if columns.is_empty()
+            )),
+            Some(GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID) => assert!(matches!(
+                type_name.as_ref(),
+                BookmarkNameEntry10_1::GpSaTopoFeaturesTypeName(body) if body.version == 4
+            )),
+            None => assert_eq!(type_name.as_ref(), &BookmarkNameEntry10_1::Null),
+            _ => unreachable!(),
         }
         assert_eq!(*raw_count, 2);
         assert_eq!(
@@ -5156,11 +5332,8 @@ fn feature_bookmark_reads_legacy_topo_field_info_and_coded_value_domains() {
         assert_eq!(
             values[1].body.as_ref().unwrap().value,
             GpCodedValue10_1::MultiValue {
-                type_name: Box::new(if nested {
-                    BookmarkNameEntry10_1::BackReference {
-                        class_id: GP_DATA_TYPE_NAME_CLASS_ID,
-                        key: 32,
-                    }
+                type_name: Box::new(if let Some(class_id) = type_class {
+                    BookmarkNameEntry10_1::BackReference { class_id, key: 32 }
                 } else {
                     BookmarkNameEntry10_1::Null
                 }),
@@ -5269,6 +5442,18 @@ fn feature_bookmark_reads_legacy_topo_field_info_and_coded_value_domains() {
             assert_eq!(reader.position(), 0);
             assert!(refs.is_empty());
         }
+        let mut wrong_type = bytes.clone();
+        wrong_type.splice(
+            type_offset..type_end,
+            bookmark_entry_10_1(&GP_DATA_TYPE_NAME_CLASS_ID, 30),
+        );
+        let mut reader = Reader::new(&wrong_type);
+        let mut refs = RefTable10_1::new();
+        let error = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+
         let mut oversized = bytes.clone();
         oversized[row_count_offset..row_count_offset + 4].copy_from_slice(&i32::MAX.to_le_bytes());
         let mut reader = Reader::new(&oversized);

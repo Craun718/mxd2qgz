@@ -612,6 +612,8 @@
       - [x] 接入 GroupLayer 完整体尾段及普通关联图层入口（由子对象完整性决定是否提交；SDK brazil.mxd 首个 v11 体完整对位）。
       - [x] 接入普通关联 ILayer 与 Map 普通图层条目的 RasterLayer v0–11、v13–17，保留后继对象边界。
       - [ ] 支持无外层长度的普通 RasterLayer v12 对象体；原生依赖数据集打开结果，有界体已覆盖两种形态。
+      - [x] 对位普通 RasterLayer v12 的 RasterIO 二次打开接口派发及空输出返回。[取证](docs/mxd-10.1-raster-layer-tail.md#v12-rasterio-二次打开的派发)
+      - [x] 核对普通 RasterLayer v12 单名称打开失败后仍进入渲染器读取的原生分支。[取证](docs/mxd-10.1-raster-layer-tail.md#v12-单名称打开失败后的读取)
       - [x] 排查普通 RasterLayer v12 空名称列表的原生失败边界。[取证](docs/mxd-10.1-raster-layer-tail.md#v12-空名称列表的原生边界)
       - [x] 核对普通 RasterLayer v12 的直接宿主边界传播，并验证无界 WCS 回滚。[宿主取证](docs/mxd-10.1-raster-layer-tail.md#v12-直接宿主的边界传播)
       - [x] 追踪 RasterLayer v12 数据集指针的赋值，并执行 10.1 原始指令测定两种尾段消费长度。[原生读取实验](docs/mxd-10.1-raster-layer-tail.md#v12-尾段的原生读取实验)
@@ -633,6 +635,25 @@
       - [x] 验证独立布局内嵌 Map 的跨元素回引与外层截断回滚，修正来源诊断。[布局验证](docs/mxd-map-frame-body-20261118.md#imap-槽的首次定义)
       - [x] 复核地图框改动后的介质及 SDK 布局解析边界。[语料复跑](docs/mxd-map-frame-body-20261118.md#地图框语料复跑)
       - [x] 接入三维图形容器 IElement 槽中的独立 MapSurroundFrame。[原生取证](docs/arcmap-10.1-dep-tail.md#三维图形容器中的独立装饰框)
+      - [x] 按原生有符号版本读取 ColorSymbol、RasterRGBSymbol 与 ColorRampSymbol，并核对渐变符号旧尾段。[指令取证](docs/arcmap-10.1-dep-tail.md#featurelayer-符号槽的栅格和-wms-实现)
+      - [x] 按原生有符号版本读取 URLPictureMarkerSymbol，并校验其 IPictureMarkerSymbol 回引。[指令取证](docs/arcmap-10.1-dep-tail.md#featurelayer-符号槽的栅格和-wms-实现)
+      - [x] 以登记类校验 FeatureLayer 后继段 ㉖ 的 ISymbol 回引，并验证错误类的停止位置。[取证](docs/arcmap-10.1-dep-tail.md#featurelayer-后继段的符号回引)
+      - [x] 按原生有符号上限读取 BalloonCallout、LineCallout、SimpleLineCallout 和 MarkerTextBackground。[指令取证](docs/arcmap-10.1-dep-tail.md#callout-和文字背景的版本边界)
+      - [x] 核对三类 Callout 和 MarkerTextBackground 的主 QI 与回退，排除其作为 FeatureLayer 后继段 ㉖ 的 ISymbol 实例。[接口取证](docs/arcmap-10.1-dep-tail.md#callout-和文字背景的-isymbol-接口核对)
+      - [x] 在 FeatureLayer 后继段 ㉖ 校验新对象类，排除 Template 与 LineDecoration，并复核 DisplayCore 直接 ISymbol 应答入口。[接口取证](docs/arcmap-10.1-dep-tail.md#新对象的接口限制)
+      - [x] 接入 FeatureLayer 后继段支持的 SimpleLine3DSymbol，读取颜色与原始标量。[原生取证](docs/arcmap-10.1-dep-tail.md#simpleline3dsymbol)
+      - [x] 接入 TextureLineSymbol 的版本、标量和空填充边界。[原生取证](docs/arcmap-10.1-dep-tail.md#texturelinesymbol-与嵌套填充)
+      - [x] 读取 TextureFillSymbol 的 GeometryMaterial 对象、像元和后继字段。[原生取证](docs/arcmap-10.1-dep-tail.md#texturelinesymbol-与嵌套填充)
+      - [x] 核对 10.1 介质 DLL 中 TextureFillSymbol 材质槽 IID 的显式命中与创建方。[调用取证](docs/arcmap-10.1-dep-tail.md#101-介质中的材质接口调用方)
+      - [ ] 核对 TextureFillSymbol 材质槽中其余接口实现。
+      - [x] 定位三种 3D 标记符号的 ISymbol 接口、CLSID 和原生 Load 入口。[派发取证](docs/arcmap-10.1-dep-tail.md#3d-标记符号的持久化入口)
+      - [x] 接入 SimpleMarker3DSymbol 对象体及其版本门。[原生取证](docs/arcmap-10.1-dep-tail.md#simplemarker3dsymbol-的对象体)
+      - [x] 接入 CharacterMarker3DSymbol 对象体及其版本门。[原生取证](docs/arcmap-10.1-dep-tail.md#charactermarker3dsymbol-的对象体)
+      - [x] 接入 Marker3DSymbol 的常规对象体和各版本尾段。[原生取证](docs/arcmap-10.1-dep-tail.md#marker3dsymbol-的对象体)
+      - [x] 对位 Marker3DSymbol v9 的点数和点 ID 探测条件，并接入可确定边界的 MultiPatch。[原生取证](docs/arcmap-10.1-dep-tail.md#marker3dsymbol-v9-兼容探测的进入条件)
+      - [x] 闭合 Marker3DSymbol v9 点 ID 兼容分支的流边界，从新建 MultiPatch 恢复内嵌字符串。[原生取证](docs/arcmap-10.1-dep-tail.md#marker3dsymbol-v9-兼容探测的进入条件)
+      - [x] 从 Marker3DSymbol v9 的几何回引恢复 MultiPatch 内嵌字符串。[原生取证](docs/arcmap-10.1-dep-tail.md#marker3dsymbol-v9-兼容探测的进入条件)
+      - [x] 核对 Texture.dll 和 Garcia.dll 的四个 ISymbol 候选，排除缺少持久化接口的普通对象。[接口取证](docs/arcmap-10.1-dep-tail.md#texturedll-与-garciadll-的非持久化-isymbol-候选)
       - [ ] FeatureLayer 后继段 ㉖ 槽中未支持的 ISymbol 实现类体（已接入类和跨模块候选见[符号续研](docs/arcmap-10.1-dep-tail.md#featurelayer-符号槽的栅格和-wms-实现)）。
       - [x] 接入 SymbolMimic 的空 IRepresentationRule 槽及两项标量。[原生持久化入口](docs/arcmap-10.1-dep-tail.md#symbolmimic-的持久化入口)
       - [x] 接入 SymbolMimic 中各集合为空的 RepresentationRule 对象体及同类键回引。[原生边界](docs/arcmap-10.1-dep-tail.md#symbolmimic-中的-representationrule)
@@ -674,6 +695,7 @@
       - [x] 接入 FeatureBookmark 的 AMSDatasetName，读取 ATL BSTR 与 OLE 内嵌 WorkspaceName，保留工作空间内部的 ObjectStream 共享键。[跟踪工作空间取证](docs/mxd-terra-round9-bookmark.md#trackingworkspace-的-amsdatasetname)
       - [x] 接入 FeatureBookmark 的 ObjectClassName 与 QueryTableName，分别复用 FdbTableName 和查询名称读取器；未知查询描述停止时整书签回滚，见[书签续查](docs/mxd-terra-round9-bookmark.md#objectclassname-与-querytablename-的后续接线)。
       - [x] 接入 FeatureBookmark 的 RelationshipClassName 与 MemoryRelationshipClassName，覆盖选择子、端点槽、四条尾串及未知嵌套停止时整书签回滚，见[书签续查](docs/mxd-terra-round9-bookmark.md#关系类名称的后续接线)。
+      - [x] 统一书签及嵌套 IName 槽对 PropertySet、UID 和 GPMultiValue 回引的接口检查，保留 LocatorWorkspaceName 的 IUnknown 回引行为。[取证](docs/mxd-terra-round9-bookmark.md#locatorworkspacename-回引的接口检查)
       - [ ] 补齐 FeatureBookmark 中尚未核对的 IName 实现。原生先调用 IName::Open，再对返回对象查询 IFeatureClass。[书签续查](docs/mxd-terra-round9-bookmark.md)
       - [x] 接入 FeatureBookmark 的 TopologyName 实现和原生版本门。[取证](docs/mxd-terra-round9-bookmark.md#topologyname)
       - [x] 接入 FeatureBookmark 的 FeatureDatasetName 实现和原生版本门。[取证](docs/mxd-terra-round9-bookmark.md#featuredatasetname)
@@ -795,11 +817,18 @@
       - [x] 接入 GPValueTableTypeName 的列定义及版本化子槽。[取证](docs/mxd-terra-round9-bookmark.md#gpvaluetabletypename)
       - [x] 接入 GPMultiValue 的空类型槽和递归 IGPValue 列表。[取证](docs/mxd-terra-round9-bookmark.md#gpmultivalue)
       - [ ] 补齐 GPMultiValue 类型槽中的非空 IName 类体。
+      - [x] 按原生 IName 槽接入 GPMultiValue 中已有读取器的 GPFunctionName。
+      - [x] 按登记类拒绝 GPMultiValue 类型槽回引多值对象。
+      - [x] 验证 GPMultiValue 类型槽中 GPMultiValueTypeName 的嵌套体和回引。
+      - [x] 验证 GPMultiValue 类型槽中 GPValueTableTypeName 与 GPSATopoFeaturesTypeName 的对象体边界和回引。
       - [x] 接入 GPMultiValue 类型槽中已支持的 GP 数据类型名称及回引。[取证](docs/mxd-terra-round9-bookmark.md#gpmultivalue)
       - [x] 接入 GPCodedValueDomain 中的 GPVariant。[取证](docs/mxd-terra-round9-bookmark.md#gplinearunit-与-gpvariant)
       - [x] 接入 GPCodedValueDomain 中的 GPBoolean。[取证](docs/mxd-terra-round9-bookmark.md#gpdoublegpbooleangpdate)
       - [x] 接入 GPCodedValueDomain 中的 GPDate。[取证](docs/mxd-terra-round9-bookmark.md#gpdoublegpbooleangpdate)
       - [ ] 补齐 LocatorWorkspaceName 的 IUnknown 子槽中尚未核对的持久化类。
+      - [x] 接入 LocatorWorkspaceName 的 IUnknown 子槽中已确认的 PropertySet 对象体。
+      - [x] 接入 LocatorWorkspaceName 的 IUnknown 子槽中的 UID 对象体。
+      - [x] 按登记类区分 LocatorWorkspaceName 的 IName 与 IUnknown 属性集回引。
       - [x] 核对 LocatorWorkspaceName 的 IUnknown 子槽接口与内置 AGS 连接停止边界。[取证](docs/mxd-terra-round9-bookmark.md#iunknown-子槽的接口复核)
         - [x] 接入 FeatureBookmark 的 FgdbTableName 包装体，复用两个 short 后的内联 TableName 读取器并覆盖整书签回滚。[FileGDB 名称接线](docs/mxd-terra-round9-bookmark.md#iname-回引与-filegdb-接口复核)
         - [x] 接入 FeatureBookmark 的 RasterBandName 和 SchematicDiagramClassName / SchematicElementClassName，复用已确认的栅格名称及 Schematic 名称体。[共享名称接线](docs/mxd-terra-round9-bookmark.md#iname-回引与-filegdb-接口复核)
@@ -852,6 +881,12 @@
       - [x] 观察推断「docVersion 0 → 旧布局版本号」，并由符号族第二轮印证表项为直接读数。
       - [x] 提取 AfCore `AfStreamGetSaveVersion`（`0x68a847f0`）版本表并闭合内部映射：null/N==0→−1；N−1<docVer→table[N−1]（截断末项）；否则 table[docVer]；负 docVer 原生越界读（Rust 封装拒绝）；`AfStreamGetDocumentVersion 0x68a84760` 缺省 5；六表提取落 `src/version/save_version_table.rs`（Map [22,29,30,31,45,51]/FL [17,22,23,25,34,34]/ETM [-1,-1,-1,-1,1,2]/ET [-1,-1,-1,-1,2]/FDO [5,11]/FDO 子层 [-1,2]，样本值逐一吻合）。
     - 语义定性（类型库成员级命名或运行取证；读取器对未定性字段原样保留）：
+      - [x] 对位三种栅格符号中持久化的 ROP2，并提供读取访问器。[取证](docs/arcmap-10.1-dep-tail.md#栅格符号的-rop2)
+      - [x] 对位 ColorRampSymbol v3 的透明度、亮度和对比度字段。[绘制取证](docs/arcmap-10.1-dep-tail.md#栅格渐变符号的颜色效果)
+      - [x] 对位 ColorRampSymbol 的 Invert、LegendClassIndex、ShowTics 和 Horizontal。[接口取证](docs/arcmap-10.1-dep-tail.md#栅格渐变符号的图例属性)
+      - [x] 对位 ColorRampSymbol v4 整数在水平和垂直图例边界刻度中的索引计算。[绘制取证](docs/arcmap-10.1-dep-tail.md#栅格渐变的边界刻度索引)
+      - [x] 复核 ColorRampSymbol v4 整数的直接写出路径及三个 SDK v5 实档取值。[实档取证](docs/arcmap-10.1-dep-tail.md#边界刻度字段的-sdk-实档取值)
+      - [x] 证明 ColorRampSymbol v4 整数由图例组 ClassCount 赋值并提供访问器。[接口取证](docs/arcmap-10.1-dep-tail.md#边界刻度整数的赋值入口)
       - [ ] 定性 DisplayCore 符号类其余标量字段。
       - [x] 对位 ArrowMarkerSymbol 的八个持久化标量，并核对 Size 的派生规则。[箭头取证](docs/arcmap-10.1-display-symbols-round2.md#箭头标记的标量属性)
       - [x] 对位 PictureLineSymbol 的 Rotate、Offset 和 Width。[图片线取证](docs/arcmap-10.1-display-symbols-round2.md#图片线的标量属性)
@@ -932,6 +967,7 @@
       - [x] 按原生有符号版本读取填充比例尺的共用基类及旧 LONG。[指令取证](docs/mxd-terra-nextpass-scale.md#填充比例尺基类的负版本边界)
       - [x] 按原生有符号版本读取两类线式比例尺及其旧标志。[指令取证](docs/mxd-terra-nextpass-scale.md#线式比例尺的有符号版本门)
       - [x] 按原生有符号版本读取填充比例尺的派生段及旧标志。[指令取证](docs/mxd-terra-nextpass-scale.md#填充比例尺派生段的有符号版本门)
+      - [x] 核对 MapElementsUI 对比例尺私有接口的成对调用及对应成员偏移。[虚调用取证](docs/mxd-terra-nextpass-scale.md#mapelementsui-对私有接口的调用)
       - [x] 定位共用基类 v5 short 的跨模块接口访问及独立 Scalebar 的零返回分支。[虚调用取证](docs/mxd-terra-nextpass-scale.md#共用基类-v5-标量的接口访问)
       - [x] 定性四类填充比例尺派生中段的 double 为 IScaleBar.BarHeight，并从解析结果提供该值。[高度取证](docs/mxd-terra-nextpass-scale.md#填充比例尺高度)
       - [ ] 定性独立 Scalebar 类的其余标量字段。[比例尺续查](docs/mxd-terra-nextpass-scale.md)

@@ -1,6 +1,6 @@
 //! 符号槽中由 RasterLayer.dll 注册的类。原生读写见 `docs/arcmap-10.1-dep-tail.md`。
 
-use super::{SymbolStop10_1, color_slot_stop, read_i32_le, read_version_short};
+use super::{SymbolStop10_1, color_slot_stop, read_i32_le, read_signed_symbol_version};
 use crate::objects::color_ramp::{ColorRampSlot10_1, read_color_ramp_slot_10_1};
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::storage::object_refs::RefTable10_1;
@@ -28,6 +28,13 @@ pub struct ColorSymbolBody10_1 {
     pub stop: Option<SymbolStop10_1>,
 }
 
+impl ColorSymbolBody10_1 {
+    /// ISymbol::ROP2 的原始 esriRasterOpCode。
+    pub fn rop2(&self) -> Option<i32> {
+        self.integers.map(|fields| fields[0])
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorRampSymbolBody10_1 {
     pub key: u32,
@@ -40,19 +47,72 @@ pub struct ColorRampSymbolBody10_1 {
     pub stop: Option<SymbolStop10_1>,
 }
 
+impl ColorRampSymbolBody10_1 {
+    /// ISymbol::ROP2 的原始 esriRasterOpCode。
+    pub fn rop2(&self) -> Option<i32> {
+        self.integers.map(|fields| fields[0])
+    }
+}
+
 /// 梯度槽之后按版本保存的字段。按流序保留尚无语义定名的值。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorRampSymbolTail10_1 {
+    /// IColorRampSymbol::Invert 的原始 VARIANT_BOOL。
     pub first_short: u16,
-    /// 版本 0、1。
+    /// 有符号版本 <2。
     pub legacy_short: Option<u16>,
+    /// IColorRampSymbol::LegendClassIndex。
     pub integer: i32,
-    /// 版本 ≥3。
+    /// 版本 ≥3，依次为透明度、亮度和对比度。
     pub shorts_v3: Option<[u16; 3]>,
-    /// 版本 ≥4。
+    /// 版本 ≥4，持久化的图例类别数。
     pub integer_v4: Option<i32>,
-    /// 版本 ≥5。
+    /// 版本 ≥5，依次为 ShowTics 和 Horizontal。
     pub shorts_v5: Option<[u16; 2]>,
+}
+
+impl ColorRampSymbolTail10_1 {
+    pub fn invert(&self) -> bool {
+        self.first_short != 0
+    }
+
+    pub fn legend_class_index(&self) -> i32 {
+        self.integer
+    }
+
+    pub fn show_tics(&self) -> Option<bool> {
+        self.shorts_v5.map(|fields| fields[0] != 0)
+    }
+
+    pub fn horizontal(&self) -> Option<bool> {
+        self.shorts_v5.map(|fields| fields[1] != 0)
+    }
+
+    /// 图例类别数。旧版省略该字段时使用构造默认值。
+    pub fn legend_class_count(&self) -> i32 {
+        self.integer_v4.unwrap_or(3)
+    }
+
+    /// ShowTics 开启时，原生额外绘制边界刻度线的图例类索引。
+    pub fn boundary_tick_class_index(&self) -> Option<i32> {
+        if !self.show_tics().unwrap_or(true) {
+            return None;
+        }
+        let horizontal = self.horizontal().unwrap_or(false);
+        let index = if horizontal == self.invert() {
+            self.legend_class_count().wrapping_sub(2)
+        } else {
+            0
+        };
+        Some(index)
+    }
+
+    /// 返回原生绘制传给 ApplyEffects 的透明度、亮度和对比度。
+    pub fn color_effects(&self) -> Option<(i16, i16, i16)> {
+        self.shorts_v3.map(|[transparency, brightness, contrast]| {
+            (transparency as i16, brightness as i16, contrast as i16)
+        })
+    }
 }
 
 /// 调用者在外层试读游标和登记表上读取，确保失败时整体回退。
@@ -62,7 +122,7 @@ pub(super) fn read_color_symbol_body_10_1(
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<ColorSymbolBody10_1> {
-    let version = read_version_short(reader, 1, "ColorSymbol", reader.position())?;
+    let version = read_signed_symbol_version(reader, 1, "ColorSymbol", reader.position())?;
     let color = read_color_slot_10_1(reader, max_bytes, table)?;
     let stop = color_slot_stop(&color);
     let integers = if stop.is_none() {
@@ -91,7 +151,8 @@ pub(super) fn read_color_ramp_symbol_body_10_1(
     depth: usize,
 ) -> io::Result<ColorRampSymbolBody10_1> {
     let offset = reader.position();
-    let version = read_version_short(reader, 5, "ColorRampSymbol", offset)?;
+    let version = read_signed_symbol_version(reader, 5, "ColorRampSymbol", offset)?;
+    let signed_version = version as i16;
     let color = read_color_slot_10_1(reader, max_bytes, table)?;
     let mut body = ColorRampSymbolBody10_1 {
         key,
@@ -114,9 +175,11 @@ pub(super) fn read_color_ramp_symbol_body_10_1(
     if body.stop.is_none() {
         body.tail = Some(ColorRampSymbolTail10_1 {
             first_short: reader.read_u16_le()?,
-            legacy_short: (version < 2).then(|| reader.read_u16_le()).transpose()?,
+            legacy_short: (signed_version < 2)
+                .then(|| reader.read_u16_le())
+                .transpose()?,
             integer: read_i32_le(reader)?,
-            shorts_v3: (version >= 3)
+            shorts_v3: (signed_version >= 3)
                 .then(|| {
                     Ok::<_, io::Error>([
                         reader.read_u16_le()?,
@@ -125,8 +188,10 @@ pub(super) fn read_color_ramp_symbol_body_10_1(
                     ])
                 })
                 .transpose()?,
-            integer_v4: (version >= 4).then(|| read_i32_le(reader)).transpose()?,
-            shorts_v5: (version >= 5)
+            integer_v4: (signed_version >= 4)
+                .then(|| read_i32_le(reader))
+                .transpose()?,
+            shorts_v5: (signed_version >= 5)
                 .then(|| Ok::<_, io::Error>([reader.read_u16_le()?, reader.read_u16_le()?]))
                 .transpose()?,
         });

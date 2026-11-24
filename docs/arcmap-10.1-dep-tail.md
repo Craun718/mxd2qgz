@@ -330,6 +330,63 @@ Map v44 在 `0x2507` 结束，之后恰好剩四字节根尾值，PageLayout 同
 构造测试覆盖 v1/v2、负计数、非零定长块、截断和数组资源限额。
 未定名的时区标量仍保留存盘值，ArcMap 与 QGIS 人工验收未执行。
 
+## Callout 和文字背景的版本边界
+
+同摘要 DisplayCore.dll 10.1.0.3035 中，BalloonCallout、LineCallout、
+SimpleLineCallout 和 MarkerTextBackground 的 Load 分别在
+`0x6eb4198a`、`0x6eb5900a`、`0x6eb825b1` 和 `0x6eb643b3`
+用有符号 `jg` 或 `jle` 检查版本上限 1。负版本与版本 1 复用
+相同字段序。Rust 保留负版本位模式，合成输入验证三类 Callout 的
+完整体及 MarkerTextBackground 的嵌套停止点。
+
+该取证针对这些类的 IPersistStream::Load。负版本实档与 ArcMap/QGIS
+人工验收待补。
+
+## Callout 和文字背景的 ISymbol 接口核对
+
+复核同摘要 DisplayCore.dll 10.1.0.3035 的完整对象虚表、Ghidra
+导出和 objdump 指令。BalloonCallout 的构造指令 `0x6eb40b1f`
+安装主虚表 `0x6ec0cc8c`，SimpleLineCallout 的 `0x6eb80dec`
+安装 `0x6ec10adc`。两表首项分别为 `0x6eb40e80` 和
+`0x6eb80fd0`。LineCallout 和 MarkerTextBackground 的主 QI
+分别为 `0x6eb577f0` 和 `0x6eb63b70`。
+
+逐一比较四个入口及公共回退 `0x6ebf6200 → 0x6ebf6b50` 的
+IID 常量原始 16 字节。没有一项匹配 ISymbol
+`{F3435802-5779-11D0-98BF-00805F7CED21}`（`0x6ec0ca2c`
+及 `0x6ec0cb6c`），未匹配时在 `0x6ebf6c42` 返回
+E_NOINTERFACE。FeatureLayer 后继段 ㉖ 的候选据此排除这四类。
+对象体内请求 ISymbol 的嵌套槽仍按各自持久化字段解析。其他候选
+仍待核对，本次未进行 ArcMap/QGIS 人工验收。
+
+## FeatureLayer 后继段的符号回引
+
+FeatureLayer.dll 10.1.0.3035 在后继段 ㉖ 请求 ISymbol。
+SystemCore.dll 同版的 ObjectStream 在 `0x7ffd0063` 按键定位登记
+实例并查询请求接口。读取器用登记类校验此处的回引并保留该类。
+登记类超出已核对的范围时停在槽起点。仅有键的表项沿用回引头的类标识，
+因为该表项没有记录原实例类。
+
+构造测试使回引头与已登记的 SimpleMarkerSymbol 或 RgbColor
+不一致。前者读完此段，后者在 ㉖ 停止并保留既有键。更多 ISymbol
+实现、对应实档及 ArcMap/QGIS 人工验收仍待核对。
+
+### 新对象的接口限制
+
+同摘要 DisplayCore.dll 中，Template 和 LineDecoration 的构造指令
+`0x6eb86b7a`、`0x6eb5c130` 分别安装主表 `0x6ec110b4`、
+`0x6ec0e468`。首项 QI `0x6eb86e30`、`0x6eb5c230`
+分别匹配 ITemplate（`0x6ec0e0e8`）、ILineDecoration
+（`0x6ec0e0f8`），然后进入公共回退 `0x6ebf6200 → 0x6ebf6b50`。
+该路径对 ISymbol 返回 E_NOINTERFACE。FeatureLayer ㉖ 在消费新对象头
+之前也检查类是否属于已核对的 ISymbol 集合。合成测试验证两类都停在
+对象头起点且不登记新键。
+
+将同版反汇编中向 ECX 装入两个 ISymbol IID 地址的指令与 Ghidra 函数
+入口、完整对象虚表和 RTTI 交叉核对，得到 22 个应答入口，均能对应
+已接入的 DisplayCore 符号类。该检索覆盖直接装载这两个地址的指令，
+其他寻址形式及其他模块仍待追查。ArcMap/QGIS 人工验收未进行。
+
 ## FeatureLayer 后继段的统计图符号
 
 证据来自 ArcGIS Desktop 安装介质的 `DisplayCore.dll` PE32，文件版本
@@ -413,6 +470,14 @@ Save 的文档版本表 `0x7c7678fc` 为 `[2,2,2,3,5]`。v0、v1 和 v4 的尾�
 按原生 Load 保留。字段含义未定的标量按原始顺序存储。未知 IColor 或 IColorRamp
 对象使读取停在对应嵌套对象边界。截断回滚整个外层符号及其新登记的键。
 
+同摘要 RasterLayer.dll 的 objdump 指令显示，ColorSymbol 在
+`0x7c7134ac..0x7c7134b1`、ColorRampSymbol 在
+`0x7c7120bc..0x7c7120c1` 用有符号 `jg` 检查版本上限。
+ColorRampSymbol 在 `0x7c7121a0..0x7c712254` 也按有符号版本
+分派尾段，负版本保留旧 short，并跳过 v3–v5 附加字段。Rust 在模型中
+保留原始版本位模式，按有符号值选择布局。合成用例覆盖负版本、同键回引、
+截断及后继边界。负版本实档及 ArcMap/QGIS 目视尚未验证。
+
 SDK .NET 的 `BloomfieldTownship.mxd`（SHA-256
 `eb2513113c4cf2528561a89371b8d8d5fb8cd44038f18ff8af32193c7db328b1`）
 在 /Maps 的 RasterStretchRenderer `0x4b73..0x6d0f` 的 RasterIO 标签 9
@@ -438,6 +503,14 @@ QI `0x80d63c10` 在 `0x80d63c3f` 和 `0x80d63c2b` 分别比较 ISymbol
 原生可将该槽写为空并在内存中初始化默认对象，读取器保留流里的空槽或内嵌
 PictureMarkerSymbol。两字符串按原始顺序保留，解析不访问 URL。语料未发现此 CLSID，
 合成测试覆盖空槽、内嵌体、错误类及逐字节截断。
+
+同摘要 WMSLayer.dll 的 `0x80d65145..0x80d6514a` 用有符号
+`jg` 检查上限，负版本继续读取相同的两个 String 和对象槽。
+`0x80d65171..0x80d6517c` 明确请求 IPictureMarkerSymbol。
+SystemCore 10.1.0.3035 在 `0x7ffd0063` 按键取登记实例并查询接口。
+读取器保留原始版本位模式，以登记类检查嵌套回引。合成用例覆盖
+负版本、截断、有效回引和指向 SimpleMarkerSymbol 的错误回引。
+真实工程及 ArcMap/QGIS 人工验收仍待补充。
 
 上述 SDK 实档验证为本地 Rust 解析，尚无 FeatureLayer ㉖ 的对应实档，也未在 ArcMap
 或 QGIS 中人工验收。其他 DLL 中的持久化 ISymbol 实现仍待追查。
@@ -857,3 +930,289 @@ PMF 包装类，并复用 TextElement 的体读取器。
 
 构造 Scene 验证文本、外层对象键、同类回引、后继字节及逐字节
 截断回滚。ArcMap/QGIS 实档目视待验证。
+
+### SimpleLine3DSymbol
+
+从 10.1 安装介质提取的 _3DSymbols.dll 为 PE32，版本资源
+10.1.0.3035，SHA-256 为
+`8d966587dbcc58c11d51f03eea25c44a91e8d23b46313a4b71f2a39cc775601a`。
+SimpleLine3DSymbol 的 RTTI 主表 `0x68061ef4` 指向 QI
+`0x68045300`，分别在 `0x6804534f` 和 `0x68045395` 比较
+ILineSymbol 与 ISymbol。回退 `0x68057870` 接受 IPersistStream，
+其持久化虚表 `0x680620b4` 由构造器 `0x68044e44` 安装。
+GetClassID 经 `0x68049f30` 进入 `0x68045cf0`，返回
+`{470B7275-3552-11D6-A12D-00508BD60CB9}`。
+
+Load 经 `0x68049f00` 进入 `0x680459f0`，先读有符号版本
+（上限 1），再请求 IColor（IID 常量 `0x6805fdcc`）。
+依据 AfCore IAT 名称和调用实参，随后按 double、int32、double、
+int32、LONG 读取，位置依次为 `0x68045a8f`、`0x68045ac2`、
+`0x68045ae1`、`0x68045b6a`、`0x68045b85`。标量暂按原序保留。
+合成输入验证非空颜色、结束偏移和逐字节截断回滚。其他 3D 符号
+实现、实档和 ArcMap/QGIS 人工验收仍待核对。
+
+### TextureLineSymbol 与嵌套填充
+
+同摘要 _3DSymbols.dll 的主 QI `0x68053c00` 比较 ILineSymbol
+（`0x68053c4f`）与 ISymbol（`0x68053c95`），并通过
+`0x68053dca` 进入 IPersistStream 公共回退。持久化虚表
+`0x68062a74` 的 GetClassID 经 `0x680575e0 → 0x68053610`
+返回 `{B5710C9C-A9BC-4A16-B578-54BE176ED57B}`。Load 经
+`0x680575b0 → 0x680563d0` 读取有符号版本（上限 2）、
+一个 double 和 IID `{3F6D8301-5A5A-4B84-969F-433AF07EE1A3}`
+的对象槽。版本大于 1 时在 `0x68056469` 多读一字节。
+
+TextureFillSymbol 的主 QI `0x6804f5c0` 接受该 IID。
+其持久化表 `0x680627d4` 的 GetClassID 经
+`0x68053090 → 0x6804eed0` 返回
+`{8D738780-C069-42E0-9DFA-2B7B61707BA9}`。
+Load `0x680506f0` 首先读有符号版本，再请求 IID
+`{E9F95F61-2BEC-11D6-A4CD-444553547777}` 的对象，之后还有
+两个 IColor、ISymbol 和版本相关标量。该首槽由 GeometryMaterial 主 QI `0x68027530` 在 `0x68027537`
+匹配。IPersistStream 虚表 `0x680603ac` 的 GetClassID
+`0x68027d30` 返回 `{0E6F4B27-2BD0-11D6-A4CC-444553547777}`。
+Load `0x68027d80` 在 `0x68027dc4..0x68027dc9` 将版本减一
+再比较无符号上限，接受 1 和 2。随后消费三个 int32、四个 double
+与两个 RGB 颜色接口槽（`0x6806043c`）。三个尺寸均为正时，v1
+在 `0x68027ef0` 相乘得到像元字节数，v2 在 `0x68027edc`
+读取声明长度。Rust 检查乘法与长度上限后保留原始字节。
+
+纹理线可读含新建 GeometryMaterial 的 TextureFillSymbol。合成输入
+覆盖两种像元长度、跨槽颜色回引、后继字节及逐字节截断回滚。
+未知材质或嵌套对象仍保留停止位置。其他材质实现、实档和 ArcMap/QGIS
+人工验收仍待核对。
+
+#### 10.1 介质中的材质接口调用方
+
+逐文件检索所提取 Desktop DLL 中材质 IID
+`{E9F95F61-2BEC-11D6-A4CD-444553547777}` 的完整字节，
+命中 _3DSymbols、VRML3DFile 和 _3DSymbolsUI。核对命中
+地址的调用指令及 PE 导入表，三者版本均为 10.1.0.3035。
+
+- _3DSymbols.dll 在 `0x68027537` 直接比较 IID，归属
+  GeometryMaterial 的 QI。相同常量处的其他直接引用是接口请求。
+- VRML3DFile.dll（SHA-256
+  `e30601f639da31a4203a85b70e668611a7da9f34974b8427a3e14a05d8ef79a9`）
+  在 `0x80c88b0b` 通过 AfCreateInstance 创建 GeometryMaterial
+  CLSID，调用 OleRun 后在 `0x80c88b38` 对该实例请求材质接口。
+- _3DSymbolsUI.dll（SHA-256
+  `fd587aca4ce9981a2fd7da197ef70886b4b2a8f0d98f13310e06fcd0c14ad0fb`）
+  在 `0x1001d9e9` 以调用方传入的 CLSID 创建对象，
+  `0x1001da22` 请求材质接口。另一分支 `0x1001da4c`
+  把同一 IID 直接交给 AfCreateInstance。界面还会在
+  `0x1001de23` 查询外部传入的实例。
+
+因此，上述介质的显式 IID 命中中，GeometryMaterial 是已确认实现。
+经外部 CLSID 或其他间接方式提供的实现仍需样本或运行取证。
+此次为静态核对，未进行 ArcMap/QGIS 人工验收。
+
+### 3D 标记符号的持久化入口
+
+同摘要 _3DSymbols.dll 中，三个已定位的类工厂产品均从各自 QI
+委派到 Marker3Dbase 的 `0x6802c940`。委派指令分别位于
+`0x680214f6`、`0x68032282`、`0x6804a406`。
+基类在 `0x6802c9e9` 与 ISymbol IID 比较，未匹配的查询
+经 `0x6802caea` 进入 IPersistStream 公共回退 `0x68057870`。
+
+从构造器的虚基接口表写入点取得持久化表，再按表中 GetClassID
+委派和 CLSID 常量对位。下表地址均为 PE32 首选虚拟地址。
+
+| 类 | 持久化虚表 | CLSID | Load 委派与目标 | 版本上限 |
+| --- | --- | --- | --- | --- |
+| CharacterMarker3DSymbol | `0x6805fce8` | `6E8EC8F7-E90A-11D5-A129-00508BD60CB9` | `0x68024b00 → 0x68022e70` | 4 |
+| Marker3DSymbol | `0x6806142c` | `773F7274-AEFB-11D5-8112-00C04FA0ADF8` | `0x680363a0 → 0x68033970` | 10 |
+| SimpleMarker3DSymbol | `0x68062444` | `773F7270-AEFB-11D5-8112-00C04FA0ADF8` | `0x6804e900 → 0x6804d840` | 6 |
+
+三种 Load 各自读取版本及后续字段。Marker3Dbase 的
+`0x6802ce60` 虽也有读取版本和对象槽的实现，其版本上限为 3。
+应从上表三个实际派发入口确定布局。派生类的非空子槽和后继版本分支
+仍待逐项对位，未进行 ArcMap/QGIS 人工验收。
+
+#### SimpleMarker3DSymbol 的对象体
+
+同版 Load `0x6804d840` 的版本门 `0x6804d886` 为有符号上限 6。
+先读 IColor、double、int32。小于 4 时在 `0x6804d934`
+读取 IGeometry（IID `0x6805fdac`）。随后依次读 double、
+int32×2、double×3。大于 1 时增读一项 double，之后所有版本读
+short。大于 2 时在 `0x6804da55` 读 24 字节向量，大于 4 时
+在 `0x6804daa9..0x6804db08` 附加 double×4、short，
+大于 5 时在 `0x6804db3e` 再读 short。字段暂按流序保存。
+
+Rust 接入共享 ISymbol 分派并复用已有颜色和几何读取器，未知嵌套体
+使当前新符号回滚。合成输入覆盖负版本及 0–6 的版本门、颜色、
+对象终点与逐字节截断。旧版非空几何实档及 ArcMap/QGIS 人工验收待补。
+
+#### CharacterMarker3DSymbol 的对象体
+
+同版 Load `0x68022e70` 以有符号上限 4 检查版本。读 IColor、
+int32×2、三组 double×3（中间组是 `0x68022faa` 的
+24 字节块）。版本低于 3 时还读两个 double。随后
+`0x68023084` 请求 IFontDisp，读 int32×2、short，
+在 `0x68023117` 请求 IID `{7914E5E7-C892-11D0-8BB6-080009EE4E41}`，
+DisplayCore 同版 CharacterMarkerSymbol 的 QI 在 `0x6eb9a447`
+接受该 IID。版本大于 1 时附加一字节，大于 2 时附加 double×3
+和 short，大于 3 时附加一个 short。
+
+Rust 复用颜色、StdFont 和 CharacterMarkerSymbol 的对象体，携带
+相同的对象键表，未知子槽回滚当前新符号。合成输入覆盖负版本和
+v0–v4 的边界与逐字节截断，非空字体及字符标记实档与 ArcMap/QGIS
+人工验收待补。
+
+#### Marker3DSymbol 的对象体
+
+同版 Load `0x68033970` 按有符号上限 10 判断版本。依次读取
+IColor、double、IGeometry、int32、24 字节向量、short、
+int32×2、double×3；版本大于 1 时加一个 double，随后共有
+一个 short。自 v3 在 `0x68033c08` 请求 IPicture（IID
+`0x6805f84c`），自 v4 读取 double×4 与 short。仅 v5/v6
+在 `0x68033ce5..0x68033d1e` 读取两个 double 和一个 short。
+v6、v8 分别新增一个 short，v9 新增三个 short。v10 在
+`0x68033fd5` 调用 AfCore String::Read。
+
+v9 还从特定几何实例恢复保存于点 ID 的字符串，见下节。
+构造测试覆盖负版本及 v0–v10 的空几何布局、截断和未知几何回滚。
+实档及 ArcMap/QGIS 人工验收待补。
+
+#### Marker3DSymbol v9 兼容探测的进入条件
+
+用同版 esriGeometry 类型库核对虚表成员。查询助手
+`0x68035fa0` 请求 IPointIDAware，Load 在 `0x68033e3e`
+取其 PointIDAware 属性。该值非零时，`0x68030d90 → 0x68031040`
+请求 IPointCollection。Load 在 `0x68033e6f` 取 PointCount，
+只在点数等于 10 时继续。随后 `0x68033ea0` 取索引 0 的点，
+`0x68033eb1` 读 IPoint.ID，并与 `0x00b8342d` 比较。
+该标记来自几何的点 ID。命中后 `0x68033ef0..0x68033f6a`
+循环读取索引 1–8 的 IPoint.ID，从最高字节开始将每个字节展开为
+UTF-16 码元，`0x68033f7a` 以零结尾构造 AfCore String。
+`0x68031390` 只更新 COM 对象引用。v9 分支直到返回均未对
+IStream 读字节，真正的 String::Read 由 v10 版本门控制。
+
+Rust 在带键的 MultiPatch 成功解码后，将命中标记的字符串与对象键
+一同登记。v9 根据对象键读取字符串，新对象和回引共用同一条路径。
+构造测试覆盖空点集、带标记的十点 MultiPatch 和类标识故意不一致的
+回引，确认后继字节在原处。真实迁移对象及 ArcMap/QGIS 人工验收待补。
+
+### Texture.dll 与 Garcia.dll 的非持久化 ISymbol 候选
+
+核对 Desktop 介质的 PE32 文件，版本均为 10.1.0.3035。以 RTTI
+完整对象表定位主 QI，再逐项比较 QI 和回退所用的 IID 字节。
+
+- Texture.dll（SHA-256
+  `871812d15d133b0c3922169f9a6358c0abe6732a630fa798507ccdb97d17147a`）
+  的 TextureSymbol、TextureSymbol2D 主表分别为 `0x802a53d4`、
+  `0x802a5300`。共用 QI `0x802a1e10` 在
+  `0x802a1e5b` 对 ISymbol 返回对象 +0x14。该子接口 QI 经
+  `0x802a21a0 → 0x802a1420` 委派回主 QI。主入口和回退
+  `0x802a23c0` 无 IPersistStream 或 IPersistVariant 匹配，
+  未识别接口在 `0x802a24b2` 返回 E_NOINTERFACE。
+- Garcia.dll（SHA-256
+  `4515f337021841351bed37f3f5c8a6109492a05cbe1a0cb944cd20ff4358c2f1`）
+  的 AgentSymbol、ZSnapAgentSymbol 主表分别为 `0x100435e4`、
+  `0x10043698`。两者共用 QI `0x100011b0`，在
+  `0x100011b7` 匹配 ISymbol。主入口及回退 `0x100397b0`
+  所比较的 IID 中没有上述持久化接口，未匹配时在
+  `0x100398a2` 返回 E_NOINTERFACE。
+
+四类均从普通 ObjectStream 新对象候选中排除。Texture.dll 的这两类
+与本章已接入的 _3DSymbols.dll 纹理线和填充使用不同的虚表和接口。
+本次为静态取证，尚未进行 ArcMap/QGIS 人工验收。
+
+### 栅格符号的 ROP2
+
+RasterLayer.dll 10.1.0.3035 的 ColorSymbol 持久化表位于
+对象 +0xbc，Load 在 `0x7c713502` 将颜色槽后的首个 int32
+读到该接口 −0x64，即对象 +0x58。ColorRampSymbol 的持久化表
+位于 +0xd4，`0x7c71210f` 读入相对 −0x7c 的同一成员。
+两类的 ISymbol 表（`0x7c767d94`、`0x7c7679fc`）位于对象
++0x18，+0x1c 槽经 `0x7c711110` 委派 DisplayLib.dll
+10.1.0.3035 的 Symbol::get_ROP2（`0x6ed95300`）。
+`0x6ed95316` 读取 ISymbol 相对 +0x40，也对应对象 +0x58。
+RasterRGBSymbol 委派同一个 ColorSymbol Load。Rust 保留三个原始
+整数并提供首项的 ROP2 访问器，后两项的历史用途仍待核对。
+
+对提取的介质 DLL 扩展主 QI 地址检索，允许 IID 地址出现在
+候选函数体内的任意字节位置。相对仅识别向 ECX/EDX 载入 IID 的检索，
+新增的命中为已接入的 RasterRGBSymbol。该遍历仍受 RTTI 主表、
+扫描窗口和间接派发限制。ArcMap/QGIS 人工验收未进行。
+
+### 栅格渐变符号的颜色效果
+
+同摘要 RasterLayer.dll 10.1.0.3035 的 ColorRampSymbol Load
+在 `0x7c7121ee`、`0x7c712205`、`0x7c71221c` 将 v3
+增加的三个 short 分别写到持久化接口 −0x10、−0xe、−0xc，
+对应完整对象 +0xc4、+0xc6、+0xc8。绘制路径
+`0x7c711be2..0x7c711bfe` 零扩展这些值，按 x86 调用约定逆序压栈，
+调用 DisplayLib 的 IColor 版 ApplyEffects（IAT `0x7c76720c`）。
+同版 DisplayLib 在 `0x6ed775ad` 用首项调用 ApplyTransparency，
+在 `0x6ed775bb` 用后两项调用 ApplyBrightnessContrast。因此
+三个字段按流序为透明度、亮度和对比度。访问器按 ApplyEffects 的
+short 参数类型返回有符号值，原模型保留位模式。
+合成用例覆盖 v3 起的字段和更早版本的缺省状态。实档显示效果及
+ArcMap/QGIS 人工验收待补。
+
+### 栅格渐变符号的图例属性
+
+同摘要 RasterLayer.dll 的 ColorRampSymbol QI 在
+`0x7c711447..0x7c711469` 匹配的两个接口返回对象 +0x98，
+使用虚表 `0x7c767abc`。对照 esriCarto 10.1 类型库，
+IColorRampSymbol::Invert、LegendClassIndex 和
+IColorRampSymbol2::Horizontal、ShowTics 的 getter 分别在
++0x28、+0x34、+0x44、+0x4c。对应入口
+`0x7c711780`、`0x7c711970`、`0x7c7117d0`、`0x7c711820`
+读取完整对象 +0xb8、+0xb4、+0xba、+0xbc。
+
+持久化表位于 +0xd4，Load 的 `0x7c71218b`、
+`0x7c7121c8`、`0x7c712287`、`0x7c71225c` 读入这些成员。
+所以 v5 两项按流序为 ShowTics、Horizontal。Rust 保留原始值，
+访问器按非零判断布尔属性，并保留旧版本 v5 字段缺省的状态。
+
+颜色槽后的第二个 int32 读入完整对象 +0x60（ColorRampSymbol
+`0x7c71212a`、ColorSymbol `0x7c713516`）。写侧从同一成员保存，
+其业务语义仍待核对。第三个 int32 读入栈临时值，写侧分别在
+`0x7c7123be`、`0x7c7135df` 填零，读取模型保留流内值。
+实际图例效果尚未在 ArcMap/QGIS 中人工验收。
+
+### 栅格渐变的边界刻度索引
+
+同摘要 RasterLayer.dll 的 ColorRampSymbol 构造入口在
+`0x7c71126b..0x7c711279` 初始化 Horizontal 为 0、ShowTics 为
+−1、完整对象 +0xcc 的整数为 3。Load 自 v4 在 `0x7c71223a`
+读入该整数。Draw `0x7c712028..0x7c71204a` 按 Horizontal
+选择水平或垂直路径。水平路径 `0x7c711c64..0x7c711c8b`
+在 Invert 非零时采用该整数减 2，否则采用 0；垂直路径
+`0x7c711eb3..0x7c711eda` 使用相反条件。ShowTics 非零且
+LegendClassIndex 等于所选索引时，调用 GDI 绘制边界线。
+
+解析模型保留原始 v4 字段，并可按构造默认值计算该索引。
+合成测试覆盖早期默认值、方向切换、反转和禁用刻度线。
+字段的赋值入口见下文，实际图例视觉效果仍待 ArcMap/QGIS 验证。
+
+#### 边界刻度字段的 SDK 实档取值
+
+复核上文 SHA-256 对应的 10.1 SDK 工程 BloomfieldTownship.mxd。
+从已通过 RasterStretchRenderer 图例组读取确认的三个对象终点
+`0x5761`、`0x5bec`、`0x5fd1`，按 v5 尾段布局取末 8 字节。
+三个对象头均为 ColorRampSymbol v5，键依次为 218、233、248。
+三条记录的 v4 整数、ShowTics、Horizontal 均依次为
+`3`、`0`、`0xffff`。此处确实保存了整数的构造默认值，
+同时保存了关闭刻度和水平布局，因此这些符号绘制时不会采用
+该整数画边界刻度。该实档无法区分整数的其他赋值来源。
+
+同版 Save 在 `0x7c71248b..0x7c712490` 直接从持久化接口
+−0x8 取值写流。该路径中没有查询图例组类别数。完整对象
++0xcc 的已确认来源为构造默认值、Load 的持久化值及下文的图例组赋值入口。本次为实档字节复核，
+未在 ArcMap 或 QGIS 中目视核对图例。
+
+#### 边界刻度整数的赋值入口
+
+同版 esriCarto 类型库声明 IColorRampSymbol::put_LegendGroup
+在虚表 +0x40，对应虚表 `0x7c767abc` 的 `0x7c7119f0`。
+该入口将图例组对象保存到接口相对 +0x28。图例组非空时，
+`0x7c711a28..0x7c711a30` 将接口相对 +0x34 的成员地址
+传给 ILegendGroup 的 +0x24，即 ClassCount getter。符号接口
+相对完整对象 +0x98，故该成员为 +0xcc，与 Load v4 和 Save
+读写的成员吻合。图例组为空的分支直接返回，不重置该整数。
+因此该字段保存的是图例类别数，运行时重新设置图例组可以更新它。
+
+Rust 访问器从解析结果取得整数，旧版缺省为 3。测试覆盖保存值
+及缺省值，ArcMap/QGIS 人工验收待补。

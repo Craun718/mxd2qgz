@@ -736,6 +736,21 @@ AGSServerConnection、AGSServerObjectName。前后两个名称类已有
 后继书签文本，将同一子槽改为 AGSServerConnection 则回滚。
 原生转换路径、其他注册实现和真实书签中的子类仍待运行取证。
 
+Geocoding.dll 10.1.0.3035 的 `0x71367bcf` 先读取 IUnknown，
+接口转换完成后由 `0x71367d93` 返回成功，转换不再读流。
+Rust 在该入口复用 SystemCore PropertySet 持久化读取器。
+构造输入验证 v2 的对象结束位置及引用键，v1 的 IName 新对象
+路径遇同一类时回滚。尚无该组合的实档或人工验证。
+
+SystemCore 10.1.0.3035 在 `0x7ffd0063` 按键定位原实例，再查询
+宿主请求的接口。构造回引以 TableName 类标识指向已登记的
+PropertySet。v2 保留登记类并读完书签，v1 退回书签起点并保留
+此前登记的键。该组合尚无实档或人工验证。
+
+同一 IUnknown 入口也复用 [UID 对象体读取器](arcmap-10.1-featurelayer-tail.md)。
+构造 v2 书签验证 UID 字段、后继书签文本及 UID 截断时的回滚。
+v1 的 IName 槽拒绝已登记的 UID 回引。尚无该组合的实档或人工验证。
+
 ## LocatorName
 
 同版 Geocoding.dll 的 PE RTTI `0x71550d68` 对应持久化虚表
@@ -1259,7 +1274,24 @@ Save 在 `0x746ef5ac` 调用内嵌数据类型接口的 +0x18 取名称，
 +0x18 导入 DECoreLib::GPDataType::get_FullName，后者返回 IName。
 解析复用已有 GP 数据类型名称分派并保留对象回引。构造书签
 覆盖非空 GPDataTypeName、嵌套名称回引和逐字节截断回滚。
-其余名称类和 Open 的运行结果待验证。
+构造书签还覆盖类型槽内的 GPMultiValueTypeName v1。外层名称
+读取内嵌 GPDataTypeName，并由后续 GPMultiValue 和 GPValueTable
+通过同一对象键回引。同一用例还验证 GPValueTableTypeName v3
+空列定义和 GPSATopoFeaturesTypeName v4 短体，覆盖两个对象之后的
+成员计数及同键回引。这些组合基于上文分别核对的 10.1 Load 布局。
+构造测试分别从该槽进入当前四种已支持的数据类型名称，并读取
+后续成员和回引。同版 GpObjects.dll 的 `0x746ef463` 会传播 Open 失败。
+Open 成功后，`0x746ef472` 调用 `0x746a09a0 → 0x746a09d0`，
+在 `0x746a0a11` 向返回对象查询 IID
+`172A93A9-AFC1-432D-8F04-54B7309BA432`。查询失败时赋空成员，
+调用者随后直接在 `0x746ef480` 读取成员计数。解析器按 IName
+读取已确认的名称体，构造 GPFunctionName v2 验证后继成员和回引。
+该用例只覆盖字节读取，ArcMap 中的 Open 结果和其他候选名称仍待验证。
+
+GpObjects.dll 10.1.0.3035 的多值对象 QI（`0x746ede30`）及其
+基类分派（`0x74786fe0`）均无 IName 分支。类型槽按登记类拒绝回引
+GPMultiValue。构造输入以 GPDataTypeName 类标识回引宿主多值键，
+验证书签游标和引用表整体回滚。尚无原生运行或实档验证。
 
 #### GPValueTable
 
@@ -1831,3 +1863,14 @@ Save 根据文档版本选择是否写行扩展。
 解析保留各行及原始标量，依据最小行宽检查计数。合成书签覆盖三种
 版本、空及非空文本、多行、非正计数、后继数据和截断回滚。
 实际 ArcMap GP 参数工程与各标量业务语义待验证。
+
+## LocatorWorkspaceName 回引的接口检查
+
+SystemCore 10.1.0.3035 的 `0x7ffd0063` 在登记实例上查询宿主请求
+的接口。通用名称读取器据此使用登记类检查 IName 回引，对已确认
+缺少该接口的 PropertySet、UID 和 GPMultiValue 返回错误。
+LocatorWorkspaceName 的 IUnknown 入口按登记键保留回引。
+
+构造测试以 TableName 类标识指向这三个已登记类，确认 FeatureBookmark
+退回起点并保留引用表。其余实现仍需核对接口，尚无该组合的实档或
+ArcMap 10.1 人工验证。

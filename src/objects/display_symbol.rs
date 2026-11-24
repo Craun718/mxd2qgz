@@ -229,7 +229,18 @@
 //! 结论为静态观察，未经目标软件运行验证，样本无字节佐证。
 
 mod chart;
+mod marker_3d;
+pub use marker_3d::{
+    CHARACTER_MARKER_3D_SYMBOL_CLASS_ID, CharacterMarker3dSymbolBody10_1,
+    MARKER_3D_SYMBOL_CLASS_ID, Marker3dSymbolBody10_1, SIMPLE_MARKER_3D_SYMBOL_CLASS_ID,
+    SimpleMarker3dSymbolBody10_1,
+};
 mod raster;
+mod texture;
+pub use texture::{
+    GEOMETRY_MATERIAL_CLASS_ID, GeometryMaterialBody10_1, TEXTURE_FILL_SYMBOL_CLASS_ID,
+    TextureFillSymbolBody10_1,
+};
 mod url_picture;
 
 use chart::read_chart_symbol_body_10_1;
@@ -265,6 +276,7 @@ use crate::objects::property_set::{
     PropertyValueObjectStream10_1, read_padded_variant_object_stream_nested_10_1,
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
+use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
@@ -1326,7 +1338,46 @@ pub(crate) const MARKER_SYMBOL_CLASSES: &[[u8; 16]] = &[
     PICTURE_MARKER_SYMBOL_CLASS_ID,
     ARROW_MARKER_SYMBOL_CLASS_ID,
     URL_PICTURE_MARKER_SYMBOL_CLASS_ID,
+    SIMPLE_MARKER_3D_SYMBOL_CLASS_ID,
+    CHARACTER_MARKER_3D_SYMBOL_CLASS_ID,
+    MARKER_3D_SYMBOL_CLASS_ID,
 ];
+
+pub const SIMPLE_LINE_3D_SYMBOL_CLASS_ID: [u8; 16] = [
+    0x75, 0x72, 0x0b, 0x47, 0x52, 0x35, 0xd6, 0x11, 0xa1, 0x2d, 0x00, 0x50, 0x8b, 0xd6, 0x0c, 0xb9,
+];
+
+pub const TEXTURE_LINE_SYMBOL_CLASS_ID: [u8; 16] = [
+    0x9c, 0x0c, 0x71, 0xb5, 0xbc, 0xa9, 0x16, 0x4a, 0xb5, 0x78, 0x54, 0xbe, 0x17, 0x6e, 0xd5, 0x7b,
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextureLineSymbolBody10_1 {
+    pub key: u32,
+    pub version: u16,
+    pub first_double: f64,
+    pub fill: SymbolSlotFull10_1,
+    pub trailing_byte: Option<u8>,
+    pub stop: Option<SymbolStop10_1>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimpleLine3dSymbolBody10_1 {
+    pub key: u32,
+    pub version: u16,
+    pub color: ColorSlot10_1,
+    pub fields: Option<SimpleLine3dSymbolFields10_1>,
+    pub stop: Option<SymbolStop10_1>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimpleLine3dSymbolFields10_1 {
+    pub first_double: f64,
+    pub first_integer: i32,
+    pub second_double: f64,
+    pub second_integer: i32,
+    pub third_integer: i32,
+}
 
 pub(crate) const LINE_SYMBOL_CLASSES: &[[u8; 16]] = &[
     SIMPLE_LINE_SYMBOL_CLASS_ID,
@@ -1335,6 +1386,8 @@ pub(crate) const LINE_SYMBOL_CLASSES: &[[u8; 16]] = &[
     HASH_LINE_SYMBOL_CLASS_ID,
     MULTI_LAYER_LINE_SYMBOL_CLASS_ID,
     PICTURE_LINE_SYMBOL_CLASS_ID,
+    SIMPLE_LINE_3D_SYMBOL_CLASS_ID,
+    TEXTURE_LINE_SYMBOL_CLASS_ID,
 ];
 
 pub(crate) const FILL_SYMBOL_CLASSES: &[[u8; 16]] = &[
@@ -1348,7 +1401,23 @@ pub(crate) const FILL_SYMBOL_CLASSES: &[[u8; 16]] = &[
     MARKER_FILL_SYMBOL_CLASS_ID,
     GRADIENT_FILL_SYMBOL_CLASS_ID,
     DOT_DENSITY_FILL_SYMBOL_CLASS_ID,
+    TEXTURE_FILL_SYMBOL_CLASS_ID,
 ];
+
+/// 读取器已确认实现 ISymbol 的类。
+pub(crate) fn is_supported_symbol_class(class_id: [u8; 16]) -> bool {
+    MARKER_SYMBOL_CLASSES.contains(&class_id)
+        || LINE_SYMBOL_CLASSES.contains(&class_id)
+        || FILL_SYMBOL_CLASSES.contains(&class_id)
+        || matches!(
+            class_id,
+            TEXT_SYMBOL_CLASS_ID
+                | SYMBOL_MIMIC_CLASS_ID
+                | BAR_CHART_SYMBOL_CLASS_ID
+                | PIE_CHART_SYMBOL_CLASS_ID
+                | STACKED_CHART_SYMBOL_CLASS_ID
+        )
+}
 
 /// 槽位在体字段序中的类别（停止原因与诊断用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2380,6 +2449,12 @@ pub enum SymbolSlotFull10_1 {
     /// 新 DotDensityFillSymbol 对象。
     DotDensityFillSymbol(Box<DotDensityFillSymbolBody10_1>),
     /// RasterLayer.dll 的颜色、渐变和 RGB 符号。
+    SimpleLine3dSymbol(Box<SimpleLine3dSymbolBody10_1>),
+    SimpleMarker3dSymbol(Box<SimpleMarker3dSymbolBody10_1>),
+    CharacterMarker3dSymbol(Box<CharacterMarker3dSymbolBody10_1>),
+    Marker3dSymbol(Box<Marker3dSymbolBody10_1>),
+    TextureLineSymbol(Box<TextureLineSymbolBody10_1>),
+    TextureFillSymbol(Box<TextureFillSymbolBody10_1>),
     ColorSymbol(Box<ColorSymbolBody10_1>),
     ColorRampSymbol(Box<ColorRampSymbolBody10_1>),
     RasterRgbSymbol(Box<ColorSymbolBody10_1>),
@@ -2535,6 +2610,18 @@ pub fn slot_full_stop_10_1(
                 key: body.key,
             })
         }
+        SymbolSlotFull10_1::TextureLineSymbol(body) => {
+            body.stop.map(|_| SymbolStop10_1::NestedIncomplete {
+                class_id: TEXTURE_LINE_SYMBOL_CLASS_ID,
+                key: body.key,
+            })
+        }
+        SymbolSlotFull10_1::SimpleLine3dSymbol(body) => {
+            body.stop.map(|_| SymbolStop10_1::NestedIncomplete {
+                class_id: SIMPLE_LINE_3D_SYMBOL_CLASS_ID,
+                key: body.key,
+            })
+        }
         SymbolSlotFull10_1::ColorSymbol(body) => {
             body.stop.map(|_| SymbolStop10_1::NestedIncomplete {
                 class_id: COLOR_SYMBOL_CLASS_ID,
@@ -2553,7 +2640,12 @@ pub fn slot_full_stop_10_1(
                 key: body.key,
             })
         }
-        SymbolSlotFull10_1::ChartSymbol(_) | SymbolSlotFull10_1::SymbolMimic { .. } => None,
+        SymbolSlotFull10_1::ChartSymbol(_)
+        | SymbolSlotFull10_1::SymbolMimic { .. }
+        | SymbolSlotFull10_1::TextureFillSymbol(_)
+        | SymbolSlotFull10_1::SimpleMarker3dSymbol(_)
+        | SymbolSlotFull10_1::CharacterMarker3dSymbol(_)
+        | SymbolSlotFull10_1::Marker3dSymbol(_) => None,
         SymbolSlotFull10_1::TextSymbol { body, key } => {
             body.stop.clone().map(|_| SymbolStop10_1::NestedIncomplete {
                 class_id: TEXT_SYMBOL_CLASS_ID,
@@ -2777,6 +2869,117 @@ pub fn read_symbol_slot_full_10_1(
                         depth,
                     )?,
                 ))
+            } else if class_id == TEXTURE_FILL_SYMBOL_CLASS_ID {
+                let Some(body) = texture::read_texture_fill_body(
+                    &mut trial,
+                    &mut staged,
+                    max_bytes,
+                    key,
+                    depth - 1,
+                )?
+                else {
+                    return Ok(SymbolSlotFull10_1::Unsupported { class_id, key });
+                };
+                SymbolSlotFull10_1::TextureFillSymbol(Box::new(body))
+            } else if class_id == TEXTURE_LINE_SYMBOL_CLASS_ID {
+                let version = read_signed_symbol_version(
+                    &mut trial,
+                    2,
+                    "TextureLineSymbol",
+                    origin.position(),
+                )?;
+                let first_double = trial.read_f64_le()?;
+                let fill = match read_header_10_1(&mut trial.clone())? {
+                    ObjectHeader::Null => {
+                        read_object_entry_10_1(&mut trial, &mut staged)?;
+                        SymbolSlotFull10_1::Null
+                    }
+                    ObjectHeader::Object { class_id, key } => {
+                        let class_id = staged.registered_class(key).unwrap_or(class_id);
+                        if class_id == TEXTURE_FILL_SYMBOL_CLASS_ID && staged.contains(key) {
+                            read_object_entry_10_1(&mut trial, &mut staged)?;
+                            SymbolSlotFull10_1::BackReference { class_id, key }
+                        } else if class_id == TEXTURE_FILL_SYMBOL_CLASS_ID {
+                            read_symbol_slot_full_10_1(
+                                &mut trial,
+                                max_bytes,
+                                &mut staged,
+                                depth - 1,
+                            )?
+                        } else {
+                            SymbolSlotFull10_1::Unsupported { class_id, key }
+                        }
+                    }
+                };
+                let stop = slot_full_stop_10_1(&fill, DisplaySlotKind10_1::FillSymbol);
+                let trailing_byte = (stop.is_none() && version as i16 > 1)
+                    .then(|| trial.read_bytes(1).map(|bytes| bytes[0]))
+                    .transpose()?;
+                SymbolSlotFull10_1::TextureLineSymbol(Box::new(TextureLineSymbolBody10_1 {
+                    key,
+                    version,
+                    first_double,
+                    fill,
+                    trailing_byte,
+                    stop,
+                }))
+            } else if class_id == MARKER_3D_SYMBOL_CLASS_ID {
+                let Some(body) =
+                    marker_3d::read_marker_3d_symbol(&mut trial, &mut staged, max_bytes, key)?
+                else {
+                    return Ok(SymbolSlotFull10_1::Unsupported { class_id, key });
+                };
+                SymbolSlotFull10_1::Marker3dSymbol(Box::new(body))
+            } else if class_id == CHARACTER_MARKER_3D_SYMBOL_CLASS_ID {
+                let Some(body) = marker_3d::read_character_marker_3d_symbol(
+                    &mut trial,
+                    &mut staged,
+                    max_bytes,
+                    key,
+                    depth - 1,
+                )?
+                else {
+                    return Ok(SymbolSlotFull10_1::Unsupported { class_id, key });
+                };
+                SymbolSlotFull10_1::CharacterMarker3dSymbol(Box::new(body))
+            } else if class_id == SIMPLE_MARKER_3D_SYMBOL_CLASS_ID {
+                let Some(body) = marker_3d::read_simple_marker_3d_symbol(
+                    &mut trial,
+                    &mut staged,
+                    max_bytes,
+                    key,
+                )?
+                else {
+                    return Ok(SymbolSlotFull10_1::Unsupported { class_id, key });
+                };
+                SymbolSlotFull10_1::SimpleMarker3dSymbol(Box::new(body))
+            } else if class_id == SIMPLE_LINE_3D_SYMBOL_CLASS_ID {
+                let version = read_signed_symbol_version(
+                    &mut trial,
+                    1,
+                    "SimpleLine3DSymbol",
+                    origin.position(),
+                )?;
+                let color = read_color_slot_10_1(&mut trial, max_bytes, &mut staged)?;
+                let stop = color_slot_stop(&color);
+                let fields = if stop.is_none() {
+                    Some(SimpleLine3dSymbolFields10_1 {
+                        first_double: trial.read_f64_le()?,
+                        first_integer: read_i32_le(&mut trial)?,
+                        second_double: trial.read_f64_le()?,
+                        second_integer: read_i32_le(&mut trial)?,
+                        third_integer: read_i32_le(&mut trial)?,
+                    })
+                } else {
+                    None
+                };
+                SymbolSlotFull10_1::SimpleLine3dSymbol(Box::new(SimpleLine3dSymbolBody10_1 {
+                    key,
+                    version,
+                    color,
+                    fields,
+                    stop,
+                }))
             } else if class_id == COLOR_SYMBOL_CLASS_ID {
                 SymbolSlotFull10_1::ColorSymbol(Box::new(read_color_symbol_body_10_1(
                     &mut trial,
