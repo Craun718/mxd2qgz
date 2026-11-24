@@ -1874,3 +1874,1093 @@ LocatorWorkspaceName 的 IUnknown 入口按登记键保留回引。
 构造测试以 TableName 类标识指向这三个已登记类，确认 FeatureBookmark
 退回起点并保留引用表。其余实现仍需核对接口，尚无该组合的实档或
 ArcMap 10.1 人工验证。
+
+### NAClassFieldMap
+
+NetworkAnalyst.dll PE32 10.1.0.3035 的 SHA-256 为
+`8c4ebaee71aad63c25616aa806674018479829d97bc01c7ed3b8845813698532`。
+RTTI 主表 `0x7af9de24` 的 QI `0x7af05f30` 比较 IGPValue
+（IID 常量 `0x7af9dffc`）及 IPersistStream。持久化表
+`0x7af9dea8` 的 GetClassID `0x7af07510` 返回
+`{E61C9FF8-06BF-42E5-AD66-849364B48549}`。Load
+`0x7af07570` 读有符号版本（上限 1），在 `0x7af07604`
+调用 DECoreLib GPValue::Load，再读有符号行数。非正值跳过循环。
+每行 `0x7af07671`、`0x7af07690` 调用 AfCore ReadString
+读取 BSTR，`0x7af076a9` 调 Variant::Read(false)，全程沿用
+宿主对象流。Save `0x7af077e0` 写同样的字段序。
+
+构造书签覆盖非空行、Variant、同键回引、负版本、负计数和截断回滚。
+尚无该类在实际编码值域中的实档或 ArcMap/QGIS 人工验收。
+
+### GPNAHierarchySettings
+
+GPNAFunctions.dll PE32 10.1.0.3035 的 SHA-256 为
+`3c6f3dc1d5bfd9d848035bbd5b9c599859330759f29b26b2654838e91ce9178c`。
+安装介质文件以 objdump 复核。RTTI 对应的 QI `0x74555ff0`
+在 `0x74556029` 比较 IGPValue IID。持久化表 `0x745e1d38`
+的 GetClassID `0x74556230` 返回
+`{07F27D22-A56C-419B-9931-DD38C60897F1}`。
+
+Load `0x74556320` 读取无符号版本，拒绝 0，随后调用
+GPValue::Load（导入槽 `0x745dc29c`），再读取两个有符号
+32 位值，分别写入持久化接口指针的 `+0x34` 和 `+0x38`。
+Save `0x74556290` 写版本 0，再调用 GPValue::Save 并写回两个
+值。解析按 Load 的接受条件处理，保留原始标量。构造书签覆盖
+版本 1 和 65535、拒绝版本 0、同键回引和截断回滚。
+实际编码值域宿主、标量语义及 ArcMap/QGIS 人工验收仍待确认。
+
+### GP3DADecimate 与 GP3DAInterpolate
+
+GpTinFunctions.dll PE32 10.1.0.3035 的 SHA-256 为
+`c474482ba93c5d3a5baa110a7341df950bff2804fbd880f7895ce931737283cd`。
+安装介质文件以 objdump 复核。RTTI 将持久化表 `0x74ef9344`
+和 `0x74ef97c4` 分别对应到 GP3DADecimate 与 GP3DAInterpolate。
+两表的 GetClassID 通过 `0x74edbf98` 调 DECoreLib GPValue::GetClassID
+（`0x6e955720`），从接口指针 `+8` 返回构造函数写入的 GUID。
+两类持久化接口位于完整对象 `+0x1c`，构造函数在
+`0x74d41498` 和 `0x74d42f36` 分别向完整对象 `+0x24` 写入
+`{1C8379B1-158A-49C2-979C-E948E07BA303}` 与
+`{41850EFE-51DE-43A4-8147-B88CCA19CF3C}`。QI 共用的 IGPValue
+IID 常量位于 `0x74ef93e4`。
+
+Load `0x74d41fb0` 和 `0x74d44240` 都接受无符号版本 0、1，
+然后调用 GPValue::Load。前者再依次读 long、double、long，
+后者再读六个 long 和一个 double。导入槽 `0x74ef8050` 和
+`0x74ef8054` 分别为 AfStreamRead 的 long 与 double 重载。
+Save `0x74d42080` 和 `0x74d44360` 按相同字段顺序写出。
+构造书签覆盖两个读取版本、拒绝超限版本、同键回引和截断回滚。
+字段语义、实际编码值域宿主及 ArcMap/QGIS 人工验收仍待确认。
+
+### GPFieldInfoEx
+
+FeatureDataElements.dll PE32 10.1.0.3035 的 SHA-256 为
+`7cd1153712d8af23f6c2263b6444c1a77e16b818fb5fb946d0c3d9106be5f429`。
+安装介质文件以 objdump 复核。QI 在 `0x6f627897` 比较 IGPValue IID
+（常量 `0x6f658604`）。RTTI 对应的持久化表 `0x6f661888` 的
+GetClassID `0x6f628440` 返回 `{4BC6F3FB-4666-425D-BBB5-F09BE77A4E5E}`。
+
+Load `0x6f6284a0` 接受无符号版本 0 和 1，在 `0x6f6284e2`
+调用 GPValue::Load，再在 `0x6f6284f0` 调用 AfCore 的 String::Read。
+Save `0x6f628510` 写版本 1，按相同顺序保存基类和字符串。
+构造书签覆盖两个可读版本、超限版本、同键回引和截断回滚。
+实际编码值域宿主及 ArcMap/QGIS 人工验收仍待确认。
+
+### GPAddressLocatorStyle
+
+Geocoding.dll PE32 10.1.0.3035 的 SHA-256 为
+`e5dc7d6cf515b7c7e9fd9e0342780818d261c2762ebbd348c5c2fc318c71819c`。
+安装介质文件以 objdump 复核。RTTI 对应持久化表 `0x714fbf94`
+位于对象 `+0x1c`。构造函数 `0x71377b1b` 向对象 `+0x24`
+写入 `{C0B10685-71F8-4CD2-B33A-8C9190B8E807}`。GetClassID
+经 `0x714cd5a2` 调 GPValue::GetClassID，复制接口指针 `+8` 的 GUID。
+
+Load `0x71379020` 接受无符号版本 0 至 4，调用 GPValue::Load，
+随后调用两次 String::Read 并读一个 short。该 short 为零时，
+`0x713790c8` 直接跳到成功返回，没有版本尾段。构造书签覆盖
+五个版本的空配置、超限版本、回引和截断回滚。
+
+非零时，Load 依次读取三个 IID `{6B2072E3-23F7-11D1-89D8-006097AFF44E}`
+的接口槽、一个有符号行数及按版本读取的行（`0x7137b2e0`）。
+版本 1 再读一个字节，版本 2 至 4 再读 IPropertySet，版本 3 至 4
+再读一个 short。最后一个 short 非零时读取 Variant::Read(false)
+和 IID `{D7FCBB04-8E59-4FFB-9EE5-EC670AA892E0}` 的接口槽。
+解析器已支持三个前导槽为空或为已知 Fields 的配置，保留版本 1 的字节、
+已知 PropertySet 槽及版本 3、4 的尾段标志和 Variant。Variant 后的
+接口槽支持空标记。
+
+参考数据行 Load `0x7137b2e0` 读 String，版本 4 再读 short，
+接着读第一个 long。版本 2 至 4 按第一个 long 的正值循环加载
+IID `{1714D59B-FB22-11D1-94A2-080009EEBECB}` 对象
+（`0x7137b403`）。所有版本随后读第二个 long 及接口槽
+（`0x7137b4ce`）。按第二个 long 读取值时，版本 0、1 每值
+包含字符串计数及 String 列表（`0x7137b550`、`0x7137b59a`），
+版本 2 至 4 每值为 Variant::Read(false)（`0x7137b50e`）。
+末尾读取另一接口槽（`0x7137b690`）。构造书签覆盖两类值、
+版本 4 的附加 short、宿主回引及截断。esriSystem 10.1 类型库将该列表的 IID 对应到 IUID，SystemCore 的 UID
+对象体见 [原生读写记录](mxd-boundary-luna.md)。解析沿用同一对象表，
+构造书签覆盖列表中的 UID 新对象和同键回引。其余未核对的非空接口
+对象仍返回明确错误，实际宿主及人工验收仍待确认。
+
+从 10.1 esriGeoDatabase.olb 的 MSFT 类型库资源按本地类型定义解析，
+`{6B2072E3-23F7-11D1-89D8-006097AFF44E}` 对应 IFields，
+`{D7FCBB04-8E59-4FFB-9EE5-EC670AA892E0}` 对应 IDETable。
+配置的三个 IFields 槽与参考数据行的 IFields 槽接入了同一个
+[GdbCore Fields 读取器](mxd-10.1-fields.md)。构造书签覆盖从行槽回引到
+配置槽内的新 Fields；其他 IFields 实现仍待核对，IDETable 槽的读取范围见下节。
+
+### DETable
+
+10.1 esriGeoDatabase 类型库将 DETable 对应到
+`{9C8405DB-BB87-4BD6-932D-7FFB35B04BA0}`。FeatureDataElements.dll
+10.1.0.3035 的 DETable 构造函数将持久化虚表 `0x6f65eb84` 装到
+对象 `+0x1c`，从 `0x6f65b9ac` 复制该 CLSID 到对象 `+0x24`。
+该表的 Load 和 Save 分别经 `0x6f64a4ce`、`0x6f64a4d4` 转发到
+DECoreLib.dll 10.1.0.3035。后者的 SHA-256 为
+`a57d35741decebe0765e8942268a934990763f52813b55eadf126de7d3042c2f`。
+以下偏移相对于持久化接口指针，以 objdump 复核。
+
+| Load | 读取顺序 |
+| --- | --- |
+| DataElement `0x6e942b50` | 无符号版本（上限 2）、GPValue、三个 String、三个 short。v2 且第三个 short 为 `0xffff` 时先调 `0x6e943ac0`。随后读有符号计数，逐项按 IDataElement IID 调 LoadObject。 |
+| DEDataset `0x6e9453b0` | 无符号版本（上限 2）、DataElement、long、两个 short、long，v2 再读一个 String。 |
+| DETableBase `0x6e94e540` | 无符号版本（上限 4）、DEDataset、short、一个 String。内部字节 `+0xa4` 非零时再读五个 String、long、IStringArray、IPropertySet、有符号计数及 IGPSubtype 槽、有符号计数及 IGPControllerMembership 槽。该分支在 v2+ 再读 short 和两个 String，v3+ 再读 short 和四个 String，v4 再读 short。所有路径末尾读取 IFields 和 IIndexes。 |
+
+DETable 构造函数在 `0x6f61daa2` 将对象 `+0xc0`（相当于持久化
+接口 `+0xa4`）置 1。Load 在 `0x6e94e5cf` 直接测试内存中的该字节，
+此前未从流读取它。Save `0x6e94e890` 在 `0x6e94e929` 也测试
+该内存字节。对标准 DETable 构造路径，读取器应按非零路径取字段，
+无需在流中读额外标志。请求的子槽接口由各 LoadObject 的 IID 和
+10.1 esriGeoDatabase、esriSystem 类型库核对。已在两个 IDETable 槽接入标准 DETable 对象体及 StrArray、PropertySet、
+Fields。构造测试覆盖版本 0 至 4、嵌套 Fields 回引及截断回滚。
+DataElement 的其他递归子元素，以及
+IGPSubtype、IGPControllerMembership 的合法实现边界仍需核对。
+
+#### Indexes 与 Index
+
+GdbCore.dll 10.1.0.3035（SHA-256
+`ba5d8f5d2a729a414bc11735a90454aca04cfda980538c96d9d69301c39ca1c4`）
+的 RTTI 将持久化表 `0x70ad70d8`、`0x70ad6c80` 分别对应到
+IndexSet 和 Index。GetClassID `0x709f2600`、`0x709efc90`
+返回 `{03859813-4DA5-11D1-8824-0000F877762D}` 和
+`{826E2701-4DA6-11D1-8824-0000F877762D}`，与类型库的
+Indexes、Index coclass 对应。
+
+Indexes 的 Load `0x709f2b20` 读无符号版本（上限 1）和有符号计数，
+按正计数加载 IIndex（IID 常量 `0x70ab9e0c`）。Index 的 Load
+`0x709f04d0` 同样接受版本 0、1，接着调用 GPValue::Load，
+读取 String、三个单字节字段和 IFields 槽。Save 入口分别为
+`0x709f2c30` 和 `0x709f05a0`。构造书签覆盖 DETable 到 Indexes、
+Index 的连续读取和 Index 回引先前 Fields 的边界，并覆盖截断回滚。
+其他接口实现和实际 MXD 宿主仍待核对。
+
+#### GPSubtype
+
+FeatureDataElements.dll 10.1.0.3035 的 GPSubtype 持久化表
+`0x6f663534` 的 GetClassID `0x6f637350` 返回
+`{741B5302-2917-4AAB-952A-DF5F0E019EB6}`，与类型库一致。
+Load `0x6f637390` 接受无符号版本 0、1，读取 String、long，
+随后委派 `0x6f6376e0` 读取有符号行数及逐行两个 String、
+Variant::Read(true)（`0x6f6377a1`）。紧随 Variant 的辅助调用
+`0x6f638500` 创建内存对象，无流参数。Save `0x6f637420`
+对应写入 String、long 和字段行。构造书签覆盖非空子类型和字段行的
+紧凑 Variant，实际 MXD 宿主及人工验收仍待确认。
+
+#### 控制器成员
+
+FeatureDataElements.dll 10.1.0.3035 的持久化表
+`0x6f663778` 和 `0x6f661aa4` 分别对应 GPTopologyMembership
+和 GPGeometricNetworkMembership。GetClassID `0x6f638ac0` 和
+`0x6f628bd0` 返回 `{5DA78FF6-546B-4AF0-84B8-50B68484D9D5}`
+和 `{7EE891D6-6ACD-4687-9BF4-FCE49FC47157}`。Load
+`0x6f638b20` 和 `0x6f629040` 均接受无符号版本 0、1。
+拓扑成员读取 String、double、两个 long、short，几何网络成员读取
+三个 String 和 long。读取器保留原始标量及浮点位模式。构造书签覆盖
+同一 DETable 的两类非空成员和截断回滚。其他实现类及实际宿主仍待核对。
+
+#### DataElement 子对象
+
+DataElement 的正子对象计数经 `0x6e942c94` 调 LoadObject，
+请求 IDataElement，并沿用传入的流。读取器已接入该列表中的 DETable，
+按同一引用表读取新对象和回引。新对象受书签嵌套上限约束，
+回引只消耗对象头。构造书签覆盖内嵌 DETable、同键回引及截断回滚。
+其余 IDataElement 实现及真实宿主仍待核对。
+
+#### DataElement 旧兼容 XML
+
+DataElement v2 的第三个 short 为 `0xffff` 时，Load `0x6e942c54`
+转入 `0x6e943ac0`。辅助函数先创建内存对象，随后在 `0x6e943b3e`
+调用 AfCore ReadString(BSTR*, IStream*)，并在 `0x6e943b92`
+把结果传给内存对象的方法。接口 IID
+`{01700025-EF62-47E3-BD1E-7A47D0696541}` 对应类型库的 IXmlPropertySet2。Save 侧 `0x6e942d9f` 调
+`0x6e943c30`，后者在 `0x6e943cc2` 调 WriteString(BSTR, IStream*)。
+因此此分支在子对象计数前额外消耗一个 BSTR。构造书签覆盖非空
+UTF-16 XML、随后递归对象和截断回滚。实际宿主仍待确认。
+
+#### DEFeatureClass
+
+FeatureDataElements.dll 10.1.0.3035 的持久化表 `0x6f658858`
+对应 DEFeatureClass，构造函数从 `0x6f658eb0` 复制类 GUID
+`{00BB7F40-3E51-4864-A66C-7F0C8EE9A842}`。Load 入口
+`0x6f64a28e` 转发到 DECoreLib 的 `0x6e949720`。它接受版本
+0、1，调用 DETableBase::Load，随后读两个 long、一个 String、
+三个 short、IEnvelope 与 ISpatialReference 槽。标准构造函数
+在 `0x6f5f31a2` 启用扩展标志，因此尾部还读两个 String。
+构造书签覆盖子对象的新对象、同键回引和截断回滚，实际 MXD 宿主仍待验证。
+
+#### DEFeatureDataset
+
+FeatureDataElements.dll 10.1.0.3035 的 DEFeatureDataset 持久化表
+`0x6f659284` 将 Load 经 `0x6f64a462` 转发到 DECoreLib
+`0x6e94b280`。类型库标明类 GUID
+`{6AC619FE-191F-432D-B1A3-28CE85A591AF}`。该入口读取无符号版本
+（上限 1），然后调用 DEGeoDataset::Load `0x6e94b860`。后者读取
+自身版本（上限 1），调用 DEDataset::Load，再加载 IEnvelope
+和 ISpatialReference。结构化书签覆盖两个版本字段、空范围与空间
+参考槽、后续字段定位及截断回滚。实际 MXD 宿主仍待验证。
+
+#### DETopology
+
+FeatureDataElements.dll 10.1.0.3035 的 DETopology 持久化表
+`0x6f65f1dc` 对应类型库类 `{ACC4637D-D5E0-47D5-ABCD-9F25AB326E6F}`。
+Load `0x6f61f6f0` 接受无符号版本 0 至 2，调用 DEGeoDataset::Load
+后读两个 double、一个 long 和 IStringArray。v2 从 `0x6f61f7d2`
+再读有符号规则计数，按正值在 `0x6f61f803` 加载
+IID `{A53B59A5-2EFC-41C4-9769-C0FAA13E62E9}` 对象。
+构造书签验证作为 IDataElement 子对象的字段边界及截断回滚。
+实际 MXD 宿主仍待核对。
+
+#### TopologyRule
+
+esriGeoDatabase 10.1 类型库确认 DETopology 请求 ITopologyRule。
+GdbTopo.dll 10.1.0.3035（SHA-256
+`cbaa77c4de34be8d8ff4f95cfc833709d2ac0db54c68075aa917a717c8de1c42`）
+的 TopologyRule 持久化表 `0x7129cff8` 中 GetClassID `0x71284160`
+返回 `{8AD43889-F2A4-43B2-83DC-6D1D38DDBCC8}`。Load
+`0x712841c0` 接受无符号版本 0、1，调用 GdbCoreLib Rule::Load
+`0x70d36110` 后读取两个 String、四个 long、五个 short 和一个 long。
+Rule::Load 接受版本 0、1，读一个 String 和两个 long。
+构造书签覆盖非空规则列表、新对象、同键回引及截断回滚。
+其他可能的接口实现和实际 MXD 宿主仍待核对。
+
+#### DEGeometricNetwork
+
+FeatureDataElements.dll 10.1.0.3035 的持久化表 `0x6f65acb8`
+由构造函数在 `0x6f5f8415` 写入，RTTI 对应 DEGeometricNetwork，
+类型库类 GUID 为 `{FE68BA8C-935D-4F6F-80D5-7957F8DBEFDF}`。
+Load `0x6f5f9c10` 接受无符号版本 0 至 6，先调用
+DEGeoDataset::Load。下表为累积版本门。
+
+| 版本 | 新增字段，按流顺序 |
+| --- | --- |
+| 2 | long、String、IStringArray 槽（LoadObject `0x6f5f9cb9`）。 |
+| 3 | 三组有符号计数和对象列表。按顺序请求 IConnectivityRule（`0x6f5f9d13`）、INetWeight（`0x6f5f9d7c`）、INetWeightAssociation（`0x6f5f9de0`）。每组非正计数跳过循环。 |
+| 4 | short、两个 double。 |
+| 5 | 两个 long。 |
+| 6 | short。 |
+
+三个列表的 IID 分别为 `{F366A3FA-5362-11D2-AB1B-000000000000}`、
+`{027E7415-981B-11D1-B264-0000F878229E}`、
+`{19BDC490-6201-11D1-B255-0000F878229E}`，已与安装介质
+esriGeoDatabase.olb 的本地接口定义对位。主体已接入，构造书签覆盖版本 2 至 6 的字段门及截断回滚。尚需核对各列表的具体持久化
+对象体，并接入解析。实际 MXD 宿主尚未验证。
+
+#### NetWeight 与 NetWeightAssociation
+
+GdbNetwork.dll 10.1.0.3035 安装介质 SHA-256 为
+`36b1fcd7ea5951aea6c53e03855993a2fcbb2b78c3e8b068642a890c44a0995c`。
+RTTI 持久化表 `0x7118ca94`、`0x7118cc74` 的 GetClassID
+分别返回 `{3EBBE031-557D-11D1-B254-0000F878229E}` 和
+`{19BDC491-6201-11D1-B255-0000F878229E}`。
+Load `0x70f9d230` 和 `0x70f9dee0` 均接受无符号版本 0、1，
+读取 long 后以 AfCore ReadString 取 BSTR。NetWeight 的 BSTR 后
+是两个 long，NetWeightAssociation 则再读一个 BSTR。构造书签
+覆盖两个非空列表及其后的版本字段和截断回滚。连接规则列表及实档待查。
+
+#### 网络连接规则
+
+GdbNetwork.dll 10.1.0.3035 的持久化表 `0x7119dcd0`、
+`0x711a1760` 对应 EdgeConnectivityRule、JunctionConnectivityRule。
+类型库 CLSID 分别为 `{F290D9E0-58E5-11D2-AB26-000000000000}`、
+`{F290D9E1-58E5-11D2-AB26-000000000000}`。Load
+`0x710d6330`、`0x71144aa0` 均接受版本 0、1，先读 String。
+边规则随后读八个 long 和有符号计数，逐项在 `0x710d647f`、
+`0x710d6491` 读两个 long。两段原生数组相隔 256 字节，
+解析器将正计数限制为 64。交汇点规则读十个 long 和一个 short。
+构造书签覆盖两类规则及后续权重列表、版本尾段和截断回滚。
+实际 MXD 宿主仍待验证。
+
+#### DERelationshipClass
+
+FeatureDataElements.dll 10.1.0.3035 的 RTTI 对应持久化表
+`0x6f65da14`，构造函数在 `0x6f617bdd` 写入该表。类型库的
+DERelationshipClass CLSID 为 `{D41F5487-6B16-42FD-AB61-63A55B519B71}`。
+Load `0x6f619e90` 接受无符号版本 0 至 6。v0–4 在 `0x6f619ee6`
+调用 DEDataset::Load，v5–6 则在 `0x6f619ef8` 调用 DETableBase::Load。
+
+v2 起，依次读取两个 IStringArray 槽、两个 long、两个 String、
+两个 long、三个 short，以及两组关系键列表。第二个 short 存到
+持久化接口 `+0x13a`，参与下方的旧版字段门。两组列表都调用
+`0x6f61ba10`，该函数读有符号计数，逐项请求
+`{7C2C531E-4882-40F5-BACE-323EF546D33C}`（IGPRelationshipClassKey）。
+v3 起，再读一个有符号计数和 IRelationshipRule 槽列表，IID 为
+`{EB3B2F82-7E5C-11D2-AAB5-00C04FA37B82}`。
+
+随后，v0–3 在接口 `+0x13a` 的 short 非零时加载 IFields，
+v4 无条件加载 IFields，v5–6 的 Fields 由 DETableBase 读取。
+v6 在 `0x6f61a14c` 最后追加一个 short。实际 MXD 宿主仍待验证。
+
+构造函数 `0x6f617cca` 将完整对象 `+0x156`（持久化接口
+`+0x13a`）初始化为零，因此 v0–1 不消耗尾部 IFields 槽。
+在 `0x6f617c3c` 设置完整对象 `+0xc0` 的扩展字段开关，
+v5–6 走 DETableBase 的完整路径。主体已接入，构造书签验证
+v0–4、旧版字段槽回引和截断回滚。
+专项构造测试另覆盖 v5–6 的 DETableBase 切换、Indexes 对象、
+跳过旧版 IFields 槽、v6 尾字段及每处截断。
+
+#### GPRelationshipClassKey
+
+FeatureDataElements.dll 10.1.0.3035 的 GPRelationshipClassKey
+持久化表 `0x6f6623fc` 中 GetClassID `0x6f62fb00` 返回
+`{5DCA4E1F-81A4-41C3-B160-818D22FC50B0}`，与类型库一致。
+Load `0x6f62fb40` 接受无符号版本 0、1，再读一个 long 和两个
+AfCore String。Save 入口为 `0x6f62fbc0`。构造书签覆盖两组非空
+关系键列表及跨列表同键回引、后续字段边界和截断回滚。
+其他接口实现及实际 MXD 宿主仍待核对。
+
+#### RelationshipRule
+
+GdbCore.dll 10.1.0.3035 的 RelationshipRule 持久化表
+`0x70adc420` 中 GetClassID `0x70a45270` 返回
+`{F84C6C1E-47FF-11D2-9933-0000F80372B4}`。Load `0x70a452d0`
+接受无符号版本 0、1，直接读取一个 AfCore String 和十个 long，
+Save 入口为 `0x70a45400`。构造书签覆盖非空列表、回引及截断回滚，
+并验证随后 IFields 槽的读取边界。其他实现及实际 MXD 宿主仍待核对。
+
+#### DECatalogDataset
+
+FeatureDataElements.dll 10.1.0.3035 的持久化表 `0x6f658404`
+对应 RTTI DECatalogDataset。GetClassID `0x6f5f1a90` 返回
+`{74549FCD-9FEA-480F-A974-AE003684564D}`。Load `0x6f5f2020`
+在 `0x6f5f2052` 按有符号短整数比较版本，`0x6f67e878` 的
+上限为 1。随后调用 DEGeoDataset::Load，最后读两个 long。
+构造测试覆盖版本 1、负版本、尾部标量、回引和截断。
+实际 MXD 宿主仍待验证。
+
+#### DEServerConnection
+
+FeatureDataElements.dll 10.1.0.3035 的构造函数在 `0x6f61c284`
+写入 RTTI 对应的持久化表 `0x6f65e830`。类型库 CLSID 为
+`{887D4940-9343-42A3-8C8F-5C41D4DCFAFD}`。Load `0x6f61c7d0`
+接受无符号版本 0、1，经导入槽 `0x6f657584` 调 DataElement::Load，
+随后在 `0x6f61c827`、`0x6f61c831` 读取两个 AfCore String。
+构造测试覆盖基类、双字符串、对象边界和逐字节截断。
+实际 MXD 宿主仍待验证。
+
+#### DEWorkspace
+
+FeatureDataElements.dll 10.1.0.3035 的 DEWorkspace 持久化表
+`0x6f65f778` 对应类型库 CLSID `{2127AF36-CAE1-427E-B1A8-BF0F1AD19F6E}`。
+Load `0x6f621300` 接受无符号版本 0 至 5，先调用 DataElement::Load。
+v3 起在 `0x6f621378` 读工厂 BSTR，再在成功的工厂解析路径读取两个
+AfCore String。其后所有版本读取 IPropertySet 和有符号 IDomain 计数，
+正计数在 `0x6f62146c` 请求 IID `{DF18FE0A-84BA-11D2-AB61-000000000000}`。
+v1 另读一个四字节值，v4 起读三个 long，v5 再读 String。
+解析器保留工厂标识字符串，沿用现有属性集与域读取器。
+构造测试覆盖全部版本、非正域计数和截断。实际 MXD 宿主仍待验证。
+
+#### DERasterCatalog
+
+FeatureDataElements.dll 10.1.0.3035 的构造函数在 `0x6f61492a`
+写入持久化表 `0x6f65ccc0`，在 `0x6f6149a2` 复制 CLSID
+`{80207192-7CE8-4D06-9542-763E78518FFB}`，并在 `0x6f6149e0`
+启用扩展字段。Load `0x6f615610` 读取无符号版本 0、1，
+经导入槽 `0x6f65735c` 调 DEFeatureClassBase::Load 后返回。
+解析沿用 DEFeatureClassBase 读取逻辑并保留独立的目录版本字段。
+构造书签覆盖两类对象、同键回引和截断。实际 MXD 宿主仍待验证。
+
+#### DERasterDataset
+
+FeatureDataElements.dll 10.1.0.3035 的持久化表 `0x6f65d634`
+对应类型库 CLSID `{8295BB68-F200-4CA6-803F-979952D732BD}`。
+Load `0x6f616870` 接受无符号版本 0–2，调用 DEGeoDataset::Load，
+再读取三个 AfCore String、long 和 short。v2 在 `0x6f61694e`
+经 LoadObject 请求 `{30B9828A-85A6-4228-A7A4-7AFB8A9842CC}`，
+类型库对应 IRasterStorageDef。构造测试覆盖所有版本、空存储槽和
+截断。实际 MXD 宿主仍待核对。
+
+#### RasterStorageDef
+
+RasterCatalog.dll 10.1.0.3035 的安装介质 SHA-256 为
+`0b6ac9b5e0c3e8efb715d68c5a55de89275def9ec7f666ffae91f0ff7972c585`。
+持久化表 `0x7be40ae4` 的 GetClassID `0x7be37950`
+返回 `{82ABC602-67F9-4042-BEE1-645B0139FD70}`。
+Load `0x7be397e0` 接受版本 0–4，先读六个 long。v2 起读
+一字节标志，非零时读两个 double，之后读取 IPoint 槽
+（IID `{1B077915-38C5-11D0-92D2-00805F7C28B0}`），
+v3 起读 short，v4 再读 String。解析保留坐标位模式和点对象槽。
+构造测试覆盖 v4、非空 Point、后续字段边界、存储定义回引和逐字节截断。
+
+#### DERasterBand
+
+FeatureDataElements.dll 10.1.0.3035 的持久化表 `0x6f65c898`
+对应 CLSID `{37C63B33-C7D6-4311-91D5-9E98A2A0E39A}`。
+Load `0x6f613350` 接受版本 0–3，先加载 DETableBase。
+构造函数在 `0x6f6121f4` 调基类构造函数，后者在
+`0x6e94cbc8` 清零扩展标志，DERasterBand 构造路径保留该值。
+因此基类在前导 short 和 String 后直接读 IFields、IIndexes。
+其后读取 short、两个 double、两个 long，v3 再读一个 long。
+v0–1 保留 `0x6f61348d` 读取的 24 字节，v2–3 读取紧凑 Variant。
+末尾为两个 long、IEnvelope 和 ISpatialReference。构造测试覆盖各版本
+分支及截断。实际 MXD 宿主仍待验证。
+
+#### DEServerObjectBase
+
+FeatureDataElements.dll 10.1.0.3035 的 RTTI 持久化表和
+esriGeoDatabase.olb 类型库对应如下。
+
+| 类 | 持久化表 | CLSID |
+| --- | --- | --- |
+| DEGeoDataServer | `0x6f65a86c` | `{D6E941E4-9EF4-438D-AE31-2FB082A2814D}` |
+| DEMapServer | `0x6f65c14c` | `{69D74387-7684-458E-84A3-BD9E013669C0}` |
+| DEGlobeServer | `0x6f65b1b4` | `{9ADF8E53-B3FC-4348-B0C1-27BF1A5F5F39}` |
+| DEGPServer | `0x6f65b4a0` | `{A8177ADA-390D-420C-A433-EE67DD2E8638}` |
+
+四表的 Load 槽均经 `0x6f64a492` 转发 DECoreLib
+DEServerObjectBase::Load `0x6e94c430`。该函数接受无符号版本
+0、1，调用 DataElement::Load，再读两个 AfCore String。
+布局与 DEServerConnection 相同，解析复用该路径，类标识由对象头保留。
+构造测试验证五类对象体和截断，实际 MXD 宿主仍待核对。
+
+#### 文件数据元素
+
+FileDataElements.dll 10.1.0.3035 的 SHA-256 为
+`5c4703596f243daf7025cc1d0e435cf6522dbcb4a02b77529d0694aef4ef5f3c`。
+RTTI 与 esriDataSourcesFile 类型库对位如下。
+
+| 类 | 持久化表 | CLSID |
+| --- | --- | --- |
+| DEFile | `0x6f9da29c` | `{175CF2C5-12BF-413A-8FDF-3DA30CC09BEE}` |
+| DEFolder | `0x6f9da5fc` | `{273CCEBC-1AA2-4429-BBD5-4CB7C6E20465}` |
+| DEMapDocument | `0x6f9db2b8` | `{C0BED5D9-13E2-469B-A7D8-22704B0C8630}` |
+| DEDiskConnection | `0x6f9d9f80` | `{8E5E855A-7D60-4CE1-AFD0-45929C9F492C}` |
+
+四类共用 Load `0x6f9c3b90`，接受无符号版本 0、1，
+随后经 `0x6f9d7454` 调 DataElement::Load，基类之后无新增流字段。
+构造测试覆盖四类对象、结束位置及逐字节截断。实际 MXD 宿主仍待验证。
+
+#### DEPrjFile
+
+FileDataElements.dll 10.1.0.3035 的 DEPrjFile 持久化表
+`0x6f9db56c` 对应类型库 CLSID `{7E704BB0-CFBE-11D5-933D-0080C71A3226}`。
+Load `0x6f9c17c0` 接受无符号版本 0、1，读 DataElement 后
+在 `0x6f9c181d` 加载 IID `{4434D680-F4DA-11D1-BCA6-0000F875BCCE}`
+的 ISpatialReference。解析复用空间参考读取器，构造测试覆盖空槽和
+后续字节边界。非空实档和 ArcMap/QGIS 人工验收仍待验证。
+
+#### DETextFile
+
+FileDataElements.dll 10.1.0.3035 的持久化表 `0x6f9dc14c`
+对应 CLSID `{E98D0766-C13E-45CA-BA78-1DEF8B60CAB2}`。
+Load `0x6f9c4890` 接受无符号版本 0–2，v1 调 DataElement::Load，
+v0 和 v2 调 DETableBase::Load，各版本均在基类后结束。
+构造函数在 `0x6f9c42c5` 调 DETableBase 构造函数，
+保留基类默认的零扩展标志，和 DERasterBand 共用简短表布局。
+构造测试覆盖三个版本、基类选择、结束位置和逐字节截断。
+实际 MXD 宿主仍待核对。
+
+#### DELayer 与 GPLayer
+
+FileDataElements.dll 10.1.0.3035 的 DELayer（CLSID
+`BDD71708-3463-4787-A491-B9363B937DBE`）持久化表为
+`0x6f9dafac`。Load `0x6f9bf970` 检查无符号版本上限 1，
+调用 DataElement::Load 后，以 `0x6f9db0a4` 的
+`EA30B18D-2D75-4593-BF44-B3620F41D8DB` 请求 IGPLayer，
+接口名称由 esriDataSourcesFile 类型库核对。
+
+esriGeoprocessing 类型库将 `6A47591E-AA16-443E-B50D-D8926659A4E1`
+标为 GPLayer。GpObjects.dll 10.1.0.3035 的持久化表
+`0x747b164c` 的 Load 跳板 `0x7478b37e` 转入 GeoprocessingLib.dll
+10.1.0.3035 的 GPLayerBase::Load `0x71d72200`。该函数读取
+无符号版本（上限 2）、GPValue、AfCore String、IEnvelope 和
+IDataElement。版本 0、1 还读取并释放 ILayer。三个接口 IID
+分别来自 `0x71e349b4`、`0x71e34a04`、`0x71e34c64`，均经 10.1
+类型库核对。旧版 ILayer 复用已有的完整图层体读取器。
+
+构造测试覆盖 GPLayerBase 三个版本、逐字节截断、超限版本和
+结束位置。真实 MXD 宿主和旧版非空 ILayer 仍待验证。
+
+
+#### GPCompositeLayer
+
+esriGeoprocessing 类型库将 `22994B51-C6BA-41FF-ABE6-549615441E3F`
+标为 GPCompositeLayer。GpObjects.dll 10.1.0.3035 的持久化表
+`0x747ab418` 指向 Load `0x746ecce0`，读取无符号版本（上限 1）
+后经跳板 `0x7478afe8` 调入 GeoprocessingLib.dll 10.1.0.3035
+的 GPCompositeLayerBase::Load `0x71d0c040`。基类另读无符号
+版本（上限 1），调用 GPLayerBase::Load，随后读取有符号
+32 位数量。正数逐项以 `0x71e39b80` 的 IGPLayer IID 调用
+LoadObject，非正数跳过循环。空项仍占流内位置。
+构造测试覆盖成员循环、空项、回引、逐字节截断和结束位置。
+真实 MXD 宿主仍待验证。
+
+#### 目录数据元素
+
+FileDataElements.dll 10.1.0.3035 的 PE RTTI 持久化表及
+esriDataSourcesFile 类型库的 CLSID 如下。
+
+| 类 | 持久化表 | CLSID |
+| --- | --- | --- |
+| DECatalogRoot | `0x6f9d8f34` | `01D6EBDD-DE9A-4217-8BFE-327265855FA2` |
+| DERemoteDatabaseFolder | `0x6f9db84c` | `DB3E6FDF-D5F8-4C94-B743-47AB4DE79A05` |
+| DESpatialReferencesFolder | `0x6f9dbf8c` | `3189F8FC-A9C8-4B8E-8C47-43C758A7A8BD` |
+
+三个持久化表共享 Load `0x6f9c3b90`。它检查无符号版本上限 1，
+经导入槽 `0x6f9d7454` 调用 DataElement::Load 后结束。
+构造测试覆盖三个 CLSID、基类结束位置和逐字节截断。
+真实 MXD 宿主仍待验证。
+
+#### DEDbaseTable 与 DEVPFTable
+
+FileDataElements.dll 10.1.0.3035 的 PE RTTI 持久化表与
+esriDataSourcesFile 类型库对应关系如下。
+
+| 类 | 持久化表 | CLSID |
+| --- | --- | --- |
+| DEDbaseTable | `0x6f9d9ae4` | `69E84176-FB98-4036-A8FF-E69C8E82F013` |
+| DEVPFTable | `0x6f9dceac` | `48AAB232-6F1F-4261-9DAC-CBA55D183649` |
+
+两类共享 Load `0x6f9badf0`，读取无符号版本（上限 1），
+经导入槽 `0x6f9d7438` 调用 DETableBase::Load 后结束。
+构造路径分别于 `0x6f9ba955`、`0x6f9c7be5` 调用基类构造函数，
+保留扩展标志默认值，复用简短表体读取布局。
+构造测试检查两类对象的表字段、结束位置和逐字节截断。
+真实 MXD 宿主仍待验证。
+
+#### DECadDrawingDataset
+
+FileDataElements.dll 10.1.0.3035 的持久化表 `0x6f9d8b8c`
+对应 esriDataSourcesFile 类型库的 CLSID
+`F786332D-20B2-4607-BF34-0A53E4D0B413`。
+Load `0x6f9b6540` 接受无符号版本 0、1，经导入槽
+`0x6f9d71e4` 调 DEGeoDataset::Load，随后从
+`0x6f9b659e` 起读取四个 short，依次写入 +0x90、+0x92、
++0x94、+0x96。构造测试覆盖四个字段、截断与结束位置。
+字段语义和真实 MXD 宿主仍待核对。
+
+#### DETin
+
+FileDataElements.dll 10.1.0.3035 的持久化表 `0x6f9dc720`
+对应 esriDataSourcesFile 类型库中的 `5EDC32F1-C1B2-4808-88E0-2ED68E77269D`。
+Load `0x6f9c5900` 检查无符号版本上限 1，调用
+DEGeoDataset::Load，再依次读取 double、四个 short 和 IFields 槽。
+`0x6f9c59df` 的 LoadObject 使用 `0x6f9dc880` 的 IID
+`6B2072E3-23F7-11D1-89D8-006097AFF44E`，由 esriGeoDatabase
+类型库确认为 IFields。构造测试验证原始位模式、字段回引、结束位置
+与逐字节截断。标量字段语义及真实 MXD 宿主仍待核对。
+
+#### DECoverage
+
+FileDataElements.dll 10.1.0.3035 的持久化表 `0x6f9d920c`
+对应 esriDataSourcesFile 类型库中的 `96B70C47-2C7F-405F-B9FD-DEAA3CDC084C`。
+Load `0x6f9b8020` 检查无符号版本上限 1，经导入槽
+`0x6f9d71e4` 调用 DEGeoDataset::Load，随后在 `0x6f9b8080`
+以 `0x6f9d8674` 的 IID `F0BA6ABC-8E9F-11D0-B4AB-0000F8037368`
+调用 LoadObject。esriSystem 类型库确认该 IID 为 IPropertySet，
+读完该槽即完成对象体。构造测试覆盖新 PropertySet 对象、登记键、
+逐字节截断和结束位置。真实 MXD 宿主仍待验证。
+
+#### DELasDataset
+
+FileDataElements.dll 10.1.0.3035 的持久化表 `0x6f9dabf8`
+对应 esriDataSourcesFile 类型库中的 `EA006709-CD03-439D-80A1-9254E25412E3`。
+Load `0x6f9be580` 检查无符号版本上限 2，且经
+`0x6f9d71e4` 调用 DEGeoDataset::Load。版本 0、1
+从 `0x6f9be5d9` 跳至结束处。版本 2 依次读取三个 long
+和三个 short，存于 +0x90、+0x94、+0x98、+0x9c、+0x9e、+0xa0。
+构造测试覆盖三个版本、超限版本、尾字段、逐字节截断与结束位置。
+标量字段含义和真实 MXD 宿主仍待核对。
+
+#### DEVPFCoverage
+
+FileDataElements.dll 10.1.0.3035 的持久化表 `0x6f9dcae8`
+对应 esriDataSourcesFile 类型库中的 `CA4FF80D-85A9-445C-ADB2-A5C7811B3C36`。
+Load `0x6f9c6e50` 检查无符号版本上限 1，经导入槽
+`0x6f9d7300` 调用 DECoreLib.dll 10.1.0.3035 的
+DEFeatureDatasetBase::Load `0x6e94b280` 后结束。基类另读
+一个无符号版本（上限 1），在 `0x6e94b2c1` 调用
+DEGeoDataset::Load `0x6e94b860`。构造测试覆盖三层版本、
+超限基类版本、逐字节截断和结束位置。真实 MXD 宿主仍待验证。
+
+#### DEShapeFile
+
+FileDataElements.dll 10.1.0.3035 的持久化表 `0x6f9dbb1c`
+对应 esriDataSourcesFile 类型库中的 `03E6FB47-AA38-476C-934B-1DF5765C76EB`。
+Load `0x6f9c3160` 检查无符号版本上限 1，经导入槽
+`0x6f9d725c` 调用 DECoreLib.dll 10.1.0.3035 的
+DEFeatureClassBase::Load `0x6e949720` 后结束。
+构造路径 `0x6f9c2c15` 调用 DEFeatureClassBase 构造函数
+`0x6e948b80`，沿用 DETableBase 构造函数 `0x6e94cac0`
+在 `0x6e94cbc8` 初始化的零扩展标志。该标志使
+`0x6e94e5d6` 跳过表扩展，同时使 `0x6e949857` 跳过
+要素类尾部的两个 String。构造测试覆盖简短表体、要素类字段、
+逐字节截断和结束位置。真实 MXD 宿主仍待验证。
+
+#### DECoverageFeatureClass
+
+FileDataElements.dll 10.1.0.3035 的持久化表 `0x6f9d9610`
+对应 esriDataSourcesFile 类型库中的 `B7EC3865-805B-41A4-804C-8B4A30AA4128`。
+Load `0x6f9b9640` 检查无符号版本上限 1，然后在
+`0x6f9b9689` 调用 DEFeatureClassBase::Load。构造路径
+`0x6f9b8c15` 调用基类构造函数并保留零扩展标志，采用与
+DEShapeFile 相同的简短基类布局。
+派生尾段从 `0x6f9b96a7` 起读取 long、short、long 和有符号
+32 位数量。非正数跳过循环，正数逐项从 `0x6f9b972c` 调用
+LoadObject，使用 `0x6f9d8048` 的 IID
+`C95B22E0-A3C3-11D5-931C-0080C71A3226`，由类型库确认为
+IGPArcInfoItem。构造测试覆盖 GPArcInfoItem 新对象、同键回引、
+逐字节截断和结束位置。标量含义及真实 MXD 宿主仍待验证。
+
+#### DEArcInfoTable
+
+FileDataElements.dll 10.1.0.3035 的持久化表 `0x6f9d7d10`
+对应 esriDataSourcesFile 类型库的 CLSID
+`1CC786EC-5EFE-493C-8A25-B546844665D7`。Load `0x6f9b2bf0`
+检查无符号版本上限 1，经 `0x6f9d7438` 调用 DETableBase::Load。
+构造路径 `0x6f9b24d5` 调用 DETableBase 构造函数并沿用零扩展标志。
+基类后从 `0x6f9b2c4c` 读取有符号 32 位数量，非正数跳过循环，
+正数逐项从 `0x6f9b2c8c` 以 `0x6f9d8048` 的 IGPArcInfoItem IID
+调用 LoadObject。构造测试覆盖简短表体、非空列表、逐字节截断
+和结束位置。真实 MXD 宿主仍待验证。
+
+#### DETableInfo 与 DEFeatureClassInfo
+
+FeatureDataElements.dll 10.1.0.3035 的 PE RTTI 与默认构造路径
+给出两类的持久化表、CLSID 来源和 Load 跳板。
+
+| 类 | 持久化表 | CLSID 常量地址 | CLSID | Load 跳板 |
+| --- | --- | --- | --- | --- |
+| DETableInfo | `0x6f65ee30` | `0x6f65f048` | `3D44C434-B67C-4FD0-A7C9-A20685AB6795` | `0x6f64a4ce` |
+| DEFeatureClassInfo | `0x6f658b58` | `0x6f658ed0` | `A735FC17-D50D-4D63-AA98-45E7C598CEC3` | `0x6f64a28e` |
+
+构造路径分别在 `0x6f61dce7` 和 `0x6f5f36f7` 调用
+DETableBase、DEFeatureClassBase 的默认构造函数，沿用零扩展标志。
+Load 分别直接转入这两个基类的 Load，没有额外派生版本。
+两类的 QI 分别在 `0x6f61dfdd` 和 `0x6f5f3a85` 比对
+`0x6f658574` 中的 IDataElement IID。构造测试覆盖紧凑体、
+逐字节截断和结束位置。真实 MXD 宿主仍待验证。
+
+#### DERasterCatalogInfo
+
+FeatureDataElements.dll 10.1.0.3035 的 PE RTTI 持久化表
+`0x6f65d0d8` 对应 DERasterCatalogInfo。构造函数从
+`0x6f65d398` 复制 CLSID `6B445CE3-EB63-4296-9A11-E6E1D1C05200`，
+QI 在 `0x6f615369` 比对 `0x6f658574` 的 IDataElement IID。
+Load `0x6f615610` 读取无符号版本（上限 1），再经
+`0x6f65735c` 调用 DEFeatureClassBase::Load。
+构造路径在 `0x6f614f77` 调用 DEFeatureClassBase 构造函数，
+在 `0x6f615075` 将扩展标志设为零，因此使用简短表体和
+无扩展尾串的要素类布局。构造测试覆盖派生版本、简短体、
+逐字节截断和结束位置。真实 MXD 宿主仍待核对。
+
+#### DERelationshipClassInfo
+
+FeatureDataElements.dll 10.1.0.3035 的 PE RTTI 持久化表
+`0x6f65dd48` 对应 DERelationshipClassInfo。构造函数从
+`0x6f65e018` 复制 CLSID `3128F0B6-517E-4AA3-A222-20441F2CB302`，
+QI 在 `0x6f61855b` 比对 IDataElement IID。
+该类与 DERelationshipClass 共用 Load `0x6f619e90`。
+Info 默认构造在 `0x6f61829e` 清零完整对象 +0xc0 的扩展标志，
+因此 v5–6 经 `0x6f619ef8` 读取简短 DETableBase。
+`0x6f618337` 将 +0x156 的旧版 IFields 标志初始化为零，
+与 DERelationshipClass 的 v0–1 路径一致。
+构造测试覆盖两类 v5–6 对象、各自的表布局、新 Indexes 对象、
+v6 尾字段、截断及结束位置。真实 MXD 宿主仍待核对。
+
+#### DEBrowseOptions 的 IDataElement 接口核对
+
+FeatureDataElements.dll 10.1.0.3035 的 SHA-256 为
+`7cd1153712d8af23f6c2263b6444c1a77e16b818fb5fb946d0c3d9106be5f429`。
+DEBrowseOptions 主虚表 `0x6f658190` 的 QI `0x6f5f13d0`
+比对六个 IID，未命中时调用 `0x6f648030`。后者再比对
+`0x6f657e6c`、`0x6f657e9c`、`0x6f6653c8` 的 IID，
+未命中时于 `0x6f648122` 返回 E_NOINTERFACE。
+九个 IID 均不同于 IDataElement
+`E2C87DF0-33D9-4A47-9B67-FA54B2FD7966`。
+该类的 IPersist/IPersistStream 接口不足以使其进入 IDataElement 列表。
+其他候选类仍需逐一核对。
+
+#### 其余数据元素候选类的接口核对
+
+ArcMap 10.1.0.3035 中以下 QI 路径均拒绝 IDataElement IID
+`E2C87DF0-33D9-4A47-9B67-FA54B2FD7966`。
+
+| 模块与类 | QI 入口 | 类专用 IID 常量地址 | 未命中路径 |
+| --- | --- | --- | --- |
+| FeatureDataElements.dll DEGdbUtilities | `0x6f5f54e0` | `0x6f65a6a4`、`0x6f65a6b4` | `0x6f648030` |
+| FeatureDataElements.dll DEMapper | `0x6f5fd240` | `0x6f65ba9c`、`0x6f65baac` | `0x6f648030` |
+| FeatureDataElements.dll DEQualifier | `0x6f60ddf0` | `0x6f65c36c` | `0x6f648030` |
+| FileDataElements.dll DEArcInfoUtilities | `0x6f9b3be0` | `0x6f9d8694` | `0x6f9d02c0` |
+
+FileDataElements.dll 的共用路径依次比对
+`0x6f9d775c`、`0x6f9d777c`、`0x6f9ddab8` 的 IID。
+这三项与 FeatureDataElements.dll 的共用路径相同，均不同于
+IDataElement IID。未命中时分别在 `0x6f9d03b2` 和
+`0x6f648122` 返回 E_NOINTERFACE。跨模块实现仍需核对。
+
+#### 跨模块 IDataElement 候选与 DETerrain 加载入口
+
+在 10.1 桌面介质提取的 DLL 中，按 IDataElement IID 字节和
+PE RTTI 交叉检索，得到 Terrain 的 DETerrain、CadastralFabric
+的 DECadastralFabric、GpToolbox 的 DETool 和 DEToolbox、
+SchematicDB 的 DESchematicDataset、DESchematicDiagram 和
+DESchematicFolder、RasterDB 的 DEImageServer、DEMosaicDataset、
+DEWCSCoverage 和 DEWMSMap、Geocoding 的 DEAddressLocator、
+GdbNetwork 的 DENetworkDataset、RepresentationDB 的
+DERepresentationClass 等候选。仅凭同模块出现的 IID 和 RTTI
+不能确认类的接口或流结构。
+
+Terrain.dll 的文件版本尾号为 3035，SHA-256 为
+`f1fe54301fe60fab17efbc40ad0a6fcb5308fc1da274800f988dcbe82cd41fc5`。
+DETerrain 的 PE RTTI 对应 +0x1c 持久化表 `0x801bbc14`。
+GetClassID `0x800f4850` 从 `0x801bc2e0` 复制
+`546543B6-327A-4D3C-AC15-8122C8B6680A`。
+Load `0x800f4e60` 先读取四字节，再向当前位置回退四字节。
+`0x800f4eaa` 对前探值做有符号比较，值小于等于 8 时直接
+返回对象 +0x88 虚表 +0xec 的调用结果，其余值调用 +0xf0
+并继续读取。两个虚表目标、具体对象边界及宿主仍待核对。
+
+DETerrain 的 QI 在 `0x800f247b` 比对 `0x801bc190` 的
+IDataElement IID，命中后于 `0x800f2499` 返回完整对象 +0x48。
+构造路径在 `0x800f17bd` 写入 +0x1c 持久化表，在
+`0x800f17f4` 写入 +0xa4 虚表 `0x801bbd3c`。
+因此 Load 中相对持久化接口的 +0x88 指向完整对象 +0xa4。
+该虚表的 +0xec 指向 `0x800f5790`，读取 int32 版本并接受
+1–8。v1–4 转入 `0x800f6170`，v5–8 经导入槽
+`0x801bb2cc` 调用 DEGeoDataset::Load 后继续读取。
+虚表 +0xf0 指向 `0x800f5150`，接受 int32 版本 1–13，
+实际外层派发只会将 9 及以上版本送入该入口。v9–13 同样
+调用 DEGeoDataset::Load，返回后由外层 Load 继续消费。
+各版本的完整尾段和宿主仍待核对。
+
+DETerrain v1–4 的 `0x800f6170` 在版本字段之后先读
+long、double、long、long，调用点依次为 `0x800f61ac`、
+`0x800f61ce`、`0x800f61eb`、`0x800f6204`。
+随后在 `0x800f6240` 和 `0x800f633b` 读取两组有符号计数，
+各自以非正数跳过元素循环。两组元素的完整长度仍待确认。
+
+在列表之后，`0x800f644c` 控制 v2 起读取 String、long 和
+五个 short。v3 起在 `0x800f658f` 再读取一个 String。
+v4 在 `0x800f65c1` 和 `0x800f65e9` 各调用一次
+LoadObject，分别请求 IID
+`1B077914-38C5-11D0-92D2-00805F7C28B0` 和
+`4434D680-F4DA-11D1-BCA6-0000F875BCCE`。
+两个槽的非空类体和真实 MXD 宿主仍待核对。
+
+旧版第一组列表直接构造元素，经过 `0x801601d0` 写入
++0x20 虚表 `0x801c15fc`，然后从 `0x800f62aa` 调用其
++0x54 的 `0x80160f00`。该入口读取无符号上限为 3 的
+32 位版本，再读五个 long、三个 short、两个八字节值及
+三个 AfCore String。随后在 `0x80161054` 按元素版本
+分支，仍需核对 `0x801610e0` 和版本 2 的附加读取条件。
+
+第二组列表在 `0x800f6360` 使用对象 +0xdc 的值选构造器。
+值 0 调用 `0x801629b0`，值 1 调用 `0x80162b30`。
+两者在 +0x14 分别设置虚表 `0x801c16dc` 和
+`0x801c1764`，其 +0x24 共同指向 `0x80162780`。
+该读取器的版本 1 路径消费一个 32 位版本、三个 long 和
+一个 double，共 24 字节。其他元素版本进入 `0x8016281b`，
+仍需核对该路径的消费范围。
+
+第二组列表的 `0x80162780` 在版本不等于 1 时进入
+`0x8016281b`，将错误码 `0x80044013` 传入错误构造函数，
+随后返回。该分支只消费四字节版本字段。
+
+第一组列表的元素版本 2 在 `0x80161075` 无条件多读一个
+long。所有已接受版本随后在 `0x8016108b` 调用
+`0x801610e0`，该函数先于 `0x8016113f` 读一个 long，
+再于 `0x8016117e` 根据元素内部 +0x50 选择路径。
+`0x80161094` 的有符号比较使其后的 short 在已接受版本
+0–3 中均不消费。第一组列表的嵌套读取仍需闭合。
+
+第一组列表的 `0x801610e0` 在负计数时提前返回（`0x80161150`）。
+其分支标志来自元素固定部分的第四个 long（版本字段之后
+计数），由 `0x80160f93` 读入，再在 `0x80161061`
+写入读取接口 +0x30，即完整对象 +0x50。标志不等于 1
+时，正计数对应逐项读取的 AfCore String，读流点为
+`0x801615b7`，零计数直接跳过循环。标志等于 1 时，
+`0x801611a0` 使用元素读取调用的第三个参数获取对象，
+该参数由 Terrain 父对象在 `0x800f62a4` 传入。
+`0x80161261` 及 `0x80161317` 调用从该对象获得的
+接口，后者覆写计数。该分支仍需继续核对外部数据集依赖
+及原始流的最终消费范围。
+
+对 `0x801610e0` 的标志 1 分支继续追踪参数可确认，
+在 `0x80161261` 调用时传入的是从第三个参数取得的接口、
+元素 +0x24 的成员和输出对象槽。成功后 `0x801612e4`
+将原始 IStream 参数的栈槽清零，并把它作为循环内对象
+的临时存储。循环从 `0x80161317` 获得的集合取项，
+`0x80161360` 检查条目类型，类型 8 走 BString 提取。
+共用收尾 `0x80161610` 只接收元素对象。对这个标志，
+嵌套段在流上只消费最初的四字节计数，列表名称由父对象
+上下文提供。离线解析可保留计数和标志，然后继续读取
+后继字段。外部集合的接口名称及真实宿主仍待复核。
+
+旧版读取器已接入 IDataElement 新对象及回引分派。首个标量
+在 `0x800f61c8` 写入 +0xdc，因此解析器只在非空层级列表
+中接受已核对的选择值 0、1。内部名称负计数在
+`0x80161150` 跳至收尾，该路径的 HRESULT 未显式设为失败，
+解析器将该计数作为无效输入拒绝。
+v4 尾部复用 IEnvelope 和 ISpatialReference 读取器。
+构造测试覆盖 v1–4、非空两组列表、外部名称计数、逐字节截断
+和后继字节边界。真实 MXD、v4 非空对象及 v5–13 仍待验证。
+
+#### DETerrain v5–8
+
+Terrain.dll 10.1.0.3035 的 `0x800f5790` 路径在
+`0x800f5807` 加载 DEGeoDataset。接着读层级类型 long，
+v6 起加一个 long，v7 起再加一个 double，v8 加一个 long。
+共用尾部从 `0x800f58a7` 起读 double、两个 long 和 String。
+`0x800f591b` 和 `0x800f5941` 分别读取源与层级列表计数。
+源元素在 `0x800f59ce` 经构造虚表进入 `0x80160f00`。
+层级元素按类型 0、1 构造，在 `0x800f5a97` 进入共用
+读取器 `0x80162780`。两组列表复用已经接入的旧版元素布局。
+构造测试覆盖 v5–8 的版本门、两组非空列表、逐字节截断和
+后继字节边界。真实 MXD 宿主及 v9–13 仍待核对。
+
+#### DETerrain v9–13
+
+Terrain.dll 10.1.0.3035 的 `0x800f5150` 在 DEGeoDataset 之后
+读取与 v8 相同顺序的标量段和 String。v11 起 `0x800f52a4`
+读一个 short，v13 在 `0x800f52e1` 再读一个 long。
+`0x800f52fa` 和 `0x800f5313` 读取两个共用 long。
+`0x800f535d` 连续读取两组 48 字节，每组包含六个 double，
+分别为随后传给 Envelope 对象的四个坐标和两个附加值。
+内部读取完成后，外层 `0x800f4e60` 在 `0x800f4f5e` 和
+`0x800f5099` 使用与旧版一致的源和层级元素读取器。
+构造测试覆盖 v9–13、版本门、两组非空列表和逐字节截断。
+真实 MXD 宿主仍待验证。
+
+#### DECadastralFabric
+
+CadastralFabric.dll 10.1.0.3035 的 SHA-256 为
+`ccaff2b3cd3379b7a7630ea6f2a41c06c75ef6f68969e8ec8f51f2f05133bfd6`。
+PE RTTI 对应持久化虚表 `0x6c2a0174`，GetClassID
+`0x6c251650` 从 `0x6c29d3a4` 复制
+`B0F868C0-BFBC-4669-B263-CD348D65D7AE`。
+Load `0x6c251690` 读取 short，以有符号比较检查上限 3，
+经 `0x6c28f30c` 调用 DEGeoDataset::Load，接着读取
+long、AfCore String、long，并在 `0x6c25174b` 调用内部
+虚表目标。随后 `0x6c251767` 读有符号计数，正数在
+`0x6c2517be` 逐项以 IID `3327D58A-2994-4FD9-A2FB-1F3A993F27AE`
+调用 LoadObject。计数循环后在 `0x6c2517fd` 另读 short，并据此
+控制后续布局。值至少为 3 时包含多个 IPropertySet 槽，
+IID 位于 `0x6c296060`。内部虚表读取、列表元素类和版本尾部
+仍待核对。
+
+QI `0x6c2505e0` 比对 `0x6c2961d0` 的 IDataElement IID，
+命中后返回完整对象 +0x48。持久化接口位于完整对象 +0x1c，
+因此 Load 的 +0xac 成员对应完整对象 +0xc8。
+构造路径 `0x6c250174`、`0x6c250300` 将该成员交给
+`0x6c126c80`，从 CLSID `8F2B6061-AB00-11D2-87F4-0000F8751720`
+创建对象，再查询 `AAFB54D9-AAF8-11D2-87F3-0000F8751720`。
+Load 在 `0x6c25174b` 和 `0x6c251844` 调用该接口
++0x20，两处都只传入接口指针，未传入 IStream。
+第二次调用仅在尾部版本至少为 2，且刚读出的 long 至少
+为 2 时执行。接口方法语义及列表元素类仍待核对。
+
+列表 IID `3327D58A-2994-4FD9-A2FB-1F3A993F27AE` 在
+`0x6c23ee57` 被 CadastralTableFieldEdits 的 QI 比对。
+PE RTTI 将 QI 与主虚表 `0x6c29f260` 关联，并给出
++0x18 的持久化虚表 `0x6c29f2c8`。GetClassID
+`0x6c23ec50` 从 `0x6c29e7ac` 复制
+`DEE35DFB-81A2-468E-ABA8-2414E757A0D9`。
+Load `0x6c23f340` 读取 short，与 `0x6c2d0148`
+的版本上限比较，之后在 `0x6c23f3bb` 请求 IFields
+（IID `6B2072E3-23F7-11D1-89D8-006097AFF44E`），
+在 `0x6c23f3d5` 读取 AfCore String。
+版本上限的初始化和子对象接入仍待核对。
+
+PE 映射中的 `0x6c2d0148` 初值为 1，`0x6c23f381`
+对字段编辑对象版本使用有符号上限比较。地籍尾段版本至少
+为 2 时，`0x6c25182a` 至 `0x6c2518f9` 依次读
+long、long、double、long、String、double、long 和五个
+short。尾段版本至少为 3 时，`0x6c25191e`、
+`0x6c25195d`、`0x6c25198f`、`0x6c2519c1`、
+`0x6c251a3f` 依次读取五个 IPropertySet 槽。
+`0x6c2519ef` 构造布尔 Variant，为第四个槽的默认值处理，
+不读取流。构造测试覆盖四种尾段版本、字段编辑对象及
+回引、空属性集槽、逐字节截断和对象结束位置。
+真实 MXD 宿主和非空尾部属性集仍待验证。
+
+#### DETool
+
+GpToolbox.dll 10.1.0.3035 的 PE RTTI 对应持久化表
+`0x74ff3b08`。构造函数在 `0x74f61683` 从
+`0x74ff3e3c` 复制 CLSID `8CD1029A-0B56-436B-B4A6-8F9360CD63D9`。
+QI 在 `0x74f6184d` 比对 `0x74ff3d7c` 的 IDataElement IID。
+Load `0x74f61ba0` 读取无符号版本（上限 1），在
+`0x74f61be1` 经导入槽 `0x74ff3408` 调用 DEDataset::Load
+后结束。构造测试覆盖基类、逐字节截断和结束位置。
+真实 MXD 宿主仍待验证。
+
+同模块 DEToolbox 持久化表 `0x74ff3f9c` 的 Load 为
+`0x74f63330`。它先保存流位置并读取 short，分支涉及
+回退和成员读取，完整布局仍待核对。
+
+#### DEToolbox
+
+GpToolbox.dll 10.1.0.3035 的持久化表为 `0x74ff3f9c`。
+构造路径 `0x74f62924` 从 `0x74ff41e4` 复制 CLSID
+`FEC66B23-E62A-466F-B11B-A8A8F2C2504C`，QI 在
+`0x74f62b2d` 比对 IDataElement IID。
+Load `0x74f63330` 保存当前位置，读取无符号版本（上限 2），
+在 `0x74f6339a` 调用 DEDataset::Load。基类读取失败时
+在 `0x74f633b7` 回到初始位置，直接重读 DEDataset 后返回。
+基类成功时读取一个自由函数 ReadString 形式的 BSTR，
+版本 2 再读两个 BSTR 和一个 long。
+解析器在尝试基类时保留游标和引用表快照。构造测试覆盖
+两个入口、三种派生版本、BSTR 和结束位置。
+真实 MXD 宿主及原生回退触发样本仍待核对。
+
+#### DERepresentationClass
+
+RepresentationDB.dll 10.1.0.3035 的 SHA-256 为
+`e9595cf4febf06df301eb0c1e3eeedf28f694e2d0b16526f61779d0932fe32af`。
+PE RTTI 给出主虚表 `0x7cb40afc`，QI `0x7cb141f0` 在
+`0x7cb1425b` 比对 `0x7cb412fc` 的 IDataElement IID。
+QI 对 IPersistStream IID `00000109-0000-0000-C000-000000000046`
+使用 `0x7cb4059c`，流读取入口为 +0x20 虚表
+`0x7cb40bcc` 的 `0x7cb14930`。
+该入口读取 short，并与 `0x7cb4e2b0` 的版本上限 5 比较，
+随后经 `0x7cb3beba` 调用 DEDataset::Load。
+尾段两处 LoadObject 分别于 `0x7cb14a1c` 和
+`0x7cb14a3d` 请求 IID `84E3B47A-B26D-41F3-8D1B-F4D9E300D454`
+和 `7200F877-D9F9-4B54-940E-1E3A68363E2D`。
+CLSID 的间接取值、尾字段的完整版本条件和子对象类仍待核对。
+
+构造路径 `0x7cb1402d` 从 `0x7cb4138c` 复制类标识
+`ABA829A6-9C55-41EE-8C15-2DAA3821D565`。Load 对版本上限
+采用有符号比较。以下顺序以 DEDataset::Load 返回后为起点。
+
+| 调用点 | 条件 | 字段 |
+| --- | --- | --- |
+| `0x7cb14999` | 版本 ≤ 2 | 弃读 long |
+| `0x7cb149bf` | 版本 ≠ 4 | AfCore String |
+| `0x7cb149d0`、`0x7cb149e1` | 共用 | 两个 AfCore String |
+| `0x7cb149fb` | 版本 ≤ 2 | 弃读 long |
+| `0x7cb14a1c`、`0x7cb14a3d` | 共用 | 两个 LoadObject 槽 |
+| `0x7cb14a6f` | 版本 > 1 | short |
+
+第一槽 IID 在 `0x7cb37b47` 被 RepresentationRules 的
+QI 比对，主虚表为 `0x7cb434b4)。第二槽 IID 在
+`0x7cb112b9` 被 ClassAttributes 的 QI 比对，主虚表为
+`0x7cb4071c`。两个子类的流对象体仍待解析。
+
+RepresentationRules 的 +0x1c 持久化表为 `0x7cb4355c`，
+GetClassID `0x7cb38ad0` 对应
+`FA485356-8FF1-4515-ADBD-1655BEB500C1`。
+Load `0x7cb38b30` 从 `0x7cb4e248` 取版本上限 2，
+随后读取两个 long。规则循环在 `0x7cb38be3` 读 long，
+在 `0x7cb38bfb` 读 String，版本条件下于
+`0x7cb38c1d` 另读 long，随后在 `0x7cb38c46`
+请求 IID `2B7BE3AB-BB72-49D0-A6EE-63ACD1F9068C`。
+循环的版本条件和规则子类还需核对。
+
+ClassAttributes 的 QI 在 `0x7cb11323` 比对 IPersistStream，
+相关虚表为 `0x7cb407cc`。GetClassID `0x7cb11010`
+对应 `02386401-0223-43A6-9AB2-BE7F92D6F81A`。
+Load `0x7cb11ba0` 检查版本后，在 `0x7cb11c28`
+经导入槽调用 GraphicAttributeList::Load，再在
+`0x7cb11c40` 读 long 并进入后续循环。基类和循环仍待核对。
+
+`0x7cb38b96` 读入集合标量，`0x7cb38ba9` 读入
+有符号项数，`0x7cb38bb2` 对非正项数跳过循环。
+每项的附加 long 仅在集合版本等于 1 时读取
+（`0x7cb38c0b`、`0x7cb38c11`）。
+同版 esriDisplay.olb 将 `0x7cb41dec` 的 IID 定名为
+IRepresentationRule。其已知实现
+`1079E40A-83C1-467B-B828-E5C06EF5F6B7`
+已有共享读取器 `read_representation_rule_body_10_1`，
+现用于 SymbolMimic 等流入口。集合可以复用该读取器，
+仍需按无外层长度的规则处理其返回的未知对象边界。
+
+ClassAttributes 的版本常量 `0x7cb4e2b8` 为 1，
+`0x7cb11c14` 使用有符号上限比较。基类 GraphicAttributeList
+由 DisplayLib.dll 导入，复用现有属性列表读取器。其后是
+有符号计数，非正数跳过循环。每项在 `0x7cb11c6a`
+读 long，在 `0x7cb11c86` 读 AfCore String，后续调用
+将该配对存入内存，`0x7cb11cdd` 完成读取。
+
+IDataElement 分派已接入 DERepresentationClass，已知规则类
+复用共享读取器。未知子对象体使整个读取返回错误。
+构造测试覆盖版本 0–5、集合中的规则子对象、属性名称列表、
+逐字节截断与结束位置。真实 MXD 宿主仍待核对。
+
+#### DENetworkDataset
+
+GdbNetwork.dll 10.1.0.3035 的 SHA-256 为
+`36b1fcd7ea5951aea6c53e03855993a2fcbb2b78c3e8b068642a890c44a0995c`。
+PE RTTI 给出持久化表 `0x7118f740`。GetClassID
+`0x70fba2e0` 从 `0x711902ec` 复制
+`FF8808B7-E50C-45FE-84EA-1C061D7431F6`。
+主 QI 在 `0x70fbabc1` 比对 `0x7119022c` 的 IDataElement IID。
+Load `0x70fbc000` 接受无符号版本 0–3，经
+`0x7116785e` 和导入槽 `0x71189540` 调用 DEGeoDataset::Load。
+基类返回后先调用 `0x71189128`，接着从
+`0x70fbc0a7` 至 `0x70fbc147` 顺序读取六个 long。
+最后一个 long 非零时，`0x70fbc16f` 用 `0x711902ac`
+的 IID 加载对象。随后两处调用 `0x70fbc194`、
+`0x70fbc1b9` 均使用 `0x7118bfa8` 的 IID。
+后续集合、版本尾段与非空槽布局待核对。
+
+导入槽 `0x71189128` 是 AfCore String::Read。
+esriGeoDatabase.olb 将 `0x711902ac` 的
+`ACDA7B59-B41F-48B8-A1CE-582FE481053F` 定名为
+INetworkDirections。`0x7118bfa8` 的
+`F0BA6ABC-8E9F-11D0-B4AB-0000F8037368` 为 IPropertySet，
+对应接下来两个对象槽。
+
+`0x70fbc1da` 读有符号源计数，循环在 `0x70fbc222`
+以 `0x7119029c` 的 `10F8D75C-1D54-4F2A-8CE8-FB7D50A0DF1D`
+请求 INetworkSource。`0x70fbc269` 读有符号属性计数，
+循环在 `0x70fbc2d2` 以 `0x7119028c` 的
+`AE92A9B6-9C80-41B1-B84D-765F18B43625`
+请求 INetworkAttribute。两个接口名称均经 esriGeoDatabase.olb
+核对，计数非正时跳过对应循环。具体子类和后续流布局仍待核对。
+
+网络属性集合后在 `0x70fbc322` 读第三个有符号计数。
+非正数在 `0x70fbc35d` 跳到 `0x70fbc5a4`。
+正数时每项先由 `0x70fbc373`、`0x70fbc38c`、
+`0x70fbc3a5`、`0x70fbc3be` 读四个 long，随后于
+`0x70fbc3df` 加载 IUID（`0x711901ec` 内的
+`1714D59B-FB22-11D1-94A2-080009EEBECB`），在
+`0x70fbc404` 加载 IPropertySet。两槽后会调用所加载对象
+的接口，具体类及兼容行为仍待核对。
+
+循环结束在 `0x70fbc5a8` 读 AfCore String，再于
+`0x70fbc5c0` 读一个 long。值非零时在
+`0x70fbc5f3` 请求额外 INetworkAttribute 槽，零值跳至
+`0x70fbc8c7`。该跳转之后的版本条件和边界仍待核对。
+
+在 `0x70fbc8d3` 读取有符号计数，存入持久化接口 +0xf0。
+正数时从 `0x70fbc91d` 逐项读取 long，非正数跳过循环。
+版本 2–3 在 `0x70fbc95e` 加读一个 long。版本 0–1
+调用 `0x70fbe7d0`，该调用只接收完整对象指针。
+版本 3 从 `0x70fbc9a8` 起读取三个 long，第三个非零时
+在 `0x70fbca14` 加载 IID
+`EB382BCD-C05E-45E7-A625-3C0B55525775` 的对象。
+随后 `0x70fbca36` 读取 AfCore String。
+`0x70fbca44` 后的第二个 String 读取要求版本大于 3，
+与入口的无符号上限 3 不相交。版本 0–2 跳过这组字段。
+子对象类、非空复杂列表及真实 MXD 宿主仍待核对。
+
+网络源类的 RTTI 显示 +0x1c 表共享多处方法。以
+EdgeFeatureSource 的 QI `0x70fd1a00` 核对，
+`0x70fd1a07` 比对 INetworkSource，而 IPersistStream
+匹配路径 `0x70fd1b3d`、`0x70fd1b29` 返回完整对象 +0x10。
+PE RTTI 的 +0x10 虚表给出以下不同的流读取入口。
+
+| 类 | 虚表 | Load |
+| --- | --- | --- |
+| NetworkSource | `0x7119ab78` | `0x7109bc30` |
+| EdgeFeatureSource | `0x71191eb4` | `0x70fd2980` |
+| JunctionFeatureSource | `0x71192aec` | `0x70fe0010` |
+| SystemJunctionSource | `0x7119b924` | `0x710a59f0` |
+| TurnFeatureSource | `0x7119c81c` | `0x710af840` |
+
+EdgeFeatureSource 在 `0x70fd29a0` 调用 NetworkSource::Load
+后检查派生版本上限 1。派生体包含条件对象槽、定宽列表和
+IPropertySet 槽。其他源类的派生边界仍待核对。
+
+NetworkSource::Load `0x7109bc30` 读取 short，按
+`0x711e04d0` 的有符号上限 1 比较。随后依次读取两个 long、
+AfCore String、一个 long 和 IPropertySet。
+四个派生入口先调用该基类。TurnFeatureSource 随即结束。
+SystemJunctionSource 经 `0x710a5a1d` 读取派生版本，
+上限 1，再在 `0x710a5a45` 读 long，非零时追加 String。
+JunctionFeatureSource 同样检查派生版本上限 1，随后读取
+条件对象槽标志、可选对象、一组字符串的有符号计数和循环，
+最后加载 IPropertySet。其条件对象槽与 EdgeFeatureSource
+使用同一地址 `0x71192018` 的 IID
+`DFE6C801-152D-4D0F-B3AA-54331384D777`。
+该槽的具体类体及源类接口的完整分派仍待核对。
