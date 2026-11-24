@@ -7259,6 +7259,7 @@ fn feature_bookmark_reads_gp_address_locator_style_without_configuration() {
 fn feature_bookmark_reads_gp_address_locator_style_configuration_without_rows() {
     use mxd2qgz::layers::image_server_rules::RuleSlot10_1;
     use mxd2qgz::maps::map_surround::{
+        DE_TEXT_FILE_CLASS_ID, DataElement10_1, DeChild10_1, DeTextFileBase10_1,
         GP_ADDRESS_LOCATOR_STYLE_CLASS_ID, GpAddressLocatorStyleConfig10_1, GpCodedValue10_1,
     };
     use mxd2qgz::objects::property_set::{PropertyValue10_1, PropertyValueObjectStream10_1};
@@ -7284,7 +7285,13 @@ fn feature_bookmark_reads_gp_address_locator_style_configuration_without_rows() 
             payload.extend(3_u16.to_le_bytes());
             payload.extend([0; 14]);
             payload.extend(42_i32.to_le_bytes());
-            payload.extend([0; 16]);
+            payload.extend(bookmark_entry_10_1(&DE_TEXT_FILE_CLASS_ID, 22));
+            payload.extend(1_u16.to_le_bytes());
+            payload.extend([0; 6]);
+            for _ in 0..3 {
+                payload.extend(bookmark_string_10_1(""));
+            }
+            payload.extend([0; 10]);
         }
         assert_legacy_topo_coded_value(
             GP_ADDRESS_LOCATOR_STYLE_CLASS_ID,
@@ -7309,9 +7316,24 @@ fn feature_bookmark_reads_gp_address_locator_style_configuration_without_rows() 
                     variant: (version == 4).then_some(PropertyValueObjectStream10_1::Inline(
                         PropertyValue10_1::Raw4(42_i32.to_le_bytes()),
                     )),
-                    table: (version == 4).then_some(RuleSlot10_1 {
-                        entry: ObjectEntry10_1::Null,
-                        body: None,
+                    table: (version == 4).then(|| RuleSlot10_1 {
+                        entry: ObjectEntry10_1::NewObject {
+                            class_id: DE_TEXT_FILE_CLASS_ID,
+                            key: 22,
+                        },
+                        body: Some(Box::new(DeChild10_1::TextFile {
+                            version: 1,
+                            base: DeTextFileBase10_1::Element(DataElement10_1 {
+                                element_version: 0,
+                                gp_value_version: 0,
+                                gp_value_short: 0,
+                                element_strings: Default::default(),
+                                element_shorts: [0; 3],
+                                element_legacy_xml: None,
+                                raw_child_count: 0,
+                                children: Vec::new(),
+                            }),
+                        })),
                     }),
                 })),
             },
@@ -7697,7 +7719,7 @@ fn feature_bookmark_reads_gp_address_locator_style_reference_rows() {
                                 class_id: DE_TABLE_CLASS_ID,
                                 key: 22,
                             },
-                            body: Some(Box::new(DeTable10_1 {
+                            body: Some(Box::new(DeChild10_1::Table(DeTable10_1 {
                                 version,
                                 dataset: DeDataset10_1 {
                                     dataset_version: 2,
@@ -8161,7 +8183,7 @@ fn feature_bookmark_reads_gp_address_locator_style_reference_rows() {
                                         }],
                                     })),
                                 },
-                            })),
+                            }))),
                         },
                     }],
                     legacy_byte: (version == 1).then_some(0),
@@ -8176,4 +8198,135 @@ fn feature_bookmark_reads_gp_address_locator_style_reference_rows() {
             },
         );
     }
+}
+
+#[test]
+fn feature_bookmark_reads_xml_index_tag_coded_values() {
+    use mxd2qgz::maps::map_surround::{GpCodedValue10_1, XML_INDEX_TAG_CLASS_ID};
+
+    let mut payload = 3_u32.to_le_bytes().to_vec();
+    for unit in "tag".encode_utf16().chain([0]) {
+        payload.extend(unit.to_le_bytes());
+    }
+    payload.extend(0x8765_4321_u32.to_le_bytes());
+    payload.extend(7_u32.to_le_bytes());
+    payload.extend(0_u32.to_le_bytes());
+
+    for version in [0, 1] {
+        assert_legacy_topo_coded_value(
+            XML_INDEX_TAG_CLASS_ID,
+            version,
+            &payload,
+            GpCodedValue10_1::XmlIndexTag {
+                first: "tag".into(),
+                raw_longs: [0x8765_4321, 7],
+                second: String::new(),
+            },
+        );
+    }
+}
+
+#[test]
+fn feature_bookmark_reads_xml_index_tags_collection() {
+    use mxd2qgz::layers::image_server_rules::RuleSlot10_1;
+    use mxd2qgz::maps::map_surround::{
+        GpCodedValue10_1, GpCodedValueBody10_1, XML_INDEX_TAG_CLASS_ID, XML_INDEX_TAGS_CLASS_ID,
+    };
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    let tag = bookmark_entry_10_1(&XML_INDEX_TAG_CLASS_ID, 20);
+    let mut payload = 2_i32.to_le_bytes().to_vec();
+    payload.extend(&tag);
+    payload.extend([1, 0, 1, 0, 0, 0]);
+    payload.extend([0; 16]);
+    payload.extend(&tag);
+    assert_legacy_topo_coded_value(
+        XML_INDEX_TAGS_CLASS_ID,
+        1,
+        &payload,
+        GpCodedValue10_1::XmlIndexTags {
+            raw_count: 2,
+            tags: vec![
+                RuleSlot10_1 {
+                    entry: ObjectEntry10_1::NewObject {
+                        class_id: XML_INDEX_TAG_CLASS_ID,
+                        key: 20,
+                    },
+                    body: Some(Box::new(GpCodedValueBody10_1 {
+                        version: 1,
+                        base_version: 1,
+                        base_short: 0,
+                        value: GpCodedValue10_1::XmlIndexTag {
+                            first: String::new(),
+                            raw_longs: [0, 0],
+                            second: String::new(),
+                        },
+                    })),
+                },
+                RuleSlot10_1 {
+                    entry: ObjectEntry10_1::BackReference {
+                        class_id: XML_INDEX_TAG_CLASS_ID,
+                        key: 20,
+                    },
+                    body: None,
+                },
+            ],
+        },
+    );
+}
+
+#[test]
+fn feature_bookmark_reads_xml_index_with_reused_tags() {
+    use mxd2qgz::layers::image_server_rules::RuleSlot10_1;
+    use mxd2qgz::maps::map_surround::{
+        GpCodedValue10_1, GpCodedValueBody10_1, XML_INDEX_CLASS_ID, XML_INDEX_TAGS_CLASS_ID,
+    };
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    let tags = bookmark_entry_10_1(&XML_INDEX_TAGS_CLASS_ID, 20);
+    let mut payload = vec![0; 20];
+    payload.extend(42_u32.to_le_bytes());
+    payload.extend(&tags);
+    payload.extend([1, 0, 1, 0, 0, 0]);
+    payload.extend(0_i32.to_le_bytes());
+    payload.extend(&tags);
+    payload.extend(0_u32.to_le_bytes());
+    assert_legacy_topo_coded_value(
+        XML_INDEX_CLASS_ID,
+        1,
+        &payload,
+        GpCodedValue10_1::XmlIndex {
+            first: String::new(),
+            fields: RuleSlot10_1 {
+                entry: ObjectEntry10_1::Null,
+                body: None,
+            },
+            raw_long: 42,
+            tags: Box::new([
+                RuleSlot10_1 {
+                    entry: ObjectEntry10_1::NewObject {
+                        class_id: XML_INDEX_TAGS_CLASS_ID,
+                        key: 20,
+                    },
+                    body: Some(Box::new(GpCodedValueBody10_1 {
+                        version: 1,
+                        base_version: 1,
+                        base_short: 0,
+                        value: GpCodedValue10_1::XmlIndexTags {
+                            raw_count: 0,
+                            tags: vec![],
+                        },
+                    })),
+                },
+                RuleSlot10_1 {
+                    entry: ObjectEntry10_1::BackReference {
+                        class_id: XML_INDEX_TAGS_CLASS_ID,
+                        key: 20,
+                    },
+                    body: None,
+                },
+            ]),
+            second: String::new(),
+        },
+    );
 }
