@@ -73,6 +73,29 @@
 - [x] 接入 CustomOverlayGrid、MgrsGrid 的 MapFrame 网格对象体，覆盖 10.1 类型库公开的其余 IMapGrid 类。[网格原生证据](docs/mxd-page-layout-grid-20261118.md#customoverlaygrid-与-mgrsgrid)
 - [x] 验证 CustomOverlayGrid 的 RelQueryTableName 及嵌套关系类名称的对象边界。[取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的关系查询名称)
 - [x] 在 CustomOverlayGrid 的 IName 槽接入 Coverage、要素查询、NetCDF、XY 与 Route 事件源及 AMS 的已知名称体。[要素来源证据](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入共享分派中已支持的表名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入其余已支持的数据集名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 WorkspaceName 对象体及回引。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入普通、8.3 包装和 FileGDB 栅格数据集名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入波段集合及镶嵌数据集名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 WCS 覆盖及 WMS、WMTS 连接名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 Access 与 SDE 栅格数据集名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 NetCDF 栅格名称及回引。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 IS 栅格及 AIS 影像服务名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入互联网瓦片与缓存栅格名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入函数栅格名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入栅格类型和 WCS 连接名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 ImageServerName 及回引。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 NetworkDatasetName。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 TinName 与 TerrainName。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 LasDatasetName。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 RepresentationClassName。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入示意图及文件夹名称。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 SchematicWorkspaceName。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 LocatorWorkspaceName。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 ShortcutName。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 FileName。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+- [x] 在 CustomOverlayGrid 的 IName 槽接入 ArcGIS Server 对象名和连接名。[取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
 - [x] 接入 CalibratedMapGridBorder 的 IMapGridBorder 对象体，见[网格边框取证](docs/mxd-page-layout-grid-20261118.md#measuredgridindexgrid-与-calibratedmapgridborder)。
 - [x] 核对 10.1 安装介质类型库公开的 IBorder 和 IBackground 类，见[边框与背景类型库复核](docs/mxd-terra-round8-border.md#101-安装介质类型库补查)。
 
@@ -229,7 +252,15 @@
     - [x] 10.1 汇编级复核：对象体由各类自己的 Load/Save 读写、无外部长度字段（未知类不可跳过）；登记先于持久化、键重复替换分支存在、SetStream 不清表；`/Maps` 写侧（数量=数据框数、循环后 4 字节尾部值）与读侧闭合，与 10.8 结构一致，见 [研究记录](docs/arcmap-10.1-object-body.md)。
     - [x] 实现显式 10.1 `/Maps` 根前缀读取器（数量、首对象头、尾部原始值），覆盖全前缀截断、失败游标与限额；不解析对象体，已接入 `parse`。
     - [x] 从 PageLayout.dll 实际文档读取链确认分流格式的 `/Maps:0x00` 数量及 `0x04` 首对象入口；记录 Mx Document 优先分支和跨流复用 ObjectStream。对象体与版本适用性仍未闭环（引用表生命周期由 SetStream 条目闭合）。
-    - [ ] 闭合跨流复用 ObjectStream 的对象体（已证 LinearRef 的 MapFrame 完整体回引 /Maps 键 31 并接入 parse；Utilities 的装饰框及嵌套 MapFrame 也已走通；MilitaryPortrait 已读通 Graticule 与 LocatorRectangle；66 份安装介质工程及参考工程已读完布局对象体；CustomOverlayGrid 中尚未核对的 IName 扩展及已接入来源的实档、显式带版本文本 9.0 的旧 DEVMODE 宿主、其他打印设置宿主的实档验证和未覆盖扩展仍开放；calibrate 的 Map v19 和 v6 布局已整档读完，见[布局尾段复核](docs/mxd-page-layout-tail-20261118.md)）。
+    - [ ] 补齐跨流布局中尚未支持的扩展对象体。[布局尾段](docs/mxd-page-layout-tail-20261118.md)
+    - [ ] 补齐 CustomOverlayGrid 尚未核实的 IName 实现。[格网名称取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+    - [ ] 验证 CustomOverlayGrid 已接入名称的真实布局宿主。
+    - [ ] 取得显式使用 ObjectStream 版本文本 9.0 的旧 DEVMODE 宿主。
+    - [ ] 取得 PostScript 打印机的真实布局宿主。
+    - [ ] 取得 ArcPress 打印机的真实布局宿主。
+    - [ ] 验证 IPrinter 回引的真实布局宿主。
+    - [x] 复跑叠加格网名称扩展后的介质和参考工程。[复核](docs/mxd-page-layout-grid-20261118.md#介质回归)
+    - [x] 验证 10.1 Desktop 与 SDK 介质已读到的非空 EmfPrinter 布局均耗尽流。[实档复核](docs/mxd-page-layout-tail-20261118.md#101-介质非空打印设置复核)
     - [x] 接入普通和 ExtraSafe 布局循环及组子元素的 CircleElement、EllipseElement。[取证](docs/mxd-page-layout-surround-20261118.md#布局中的圆和椭圆元素)
     - [ ] 确定跨流复用 ObjectStream 的版本适用性（10.1 介质中已见 `/Version` 候选 9.2、9.3、10.0 使用实际 MapFrame 跨流回引，10.1 候选中已确认 Africa、USA 等工程的实际跨流回引；另由 calibrate 证实 8.1 候选的 Map v19 和布局 v6 实际跨流回引；仍待核对其余版本边界及其他宿主，见[介质分组](docs/mxd-us-media-renderer-paragraph-20261118.md)）。
     - [x] 验证 9.0 / short 10 和 9.0 / short 13 工程中的 MapFrame 跨流回引。[SDK 实档](docs/mxd-us-media-renderer-paragraph-20261118.md#90-候选的-sdk-mapframe-回引)
@@ -1128,6 +1159,7 @@
       - [x] 定性 Scalebar 共用基类中 `IScaleBar.Division` 的两处持久化值和取值优先级，并从解析结果提供该值。[分段值取证](docs/mxd-terra-nextpass-scale.md#iscalebardivision-的两处持久化值)
       - [x] 定性 Scalebar 共用基类 v6 的 short 为 IScaleBar2.UseFractionCharacters，并从解析结果提供该值。[分数字符取证](docs/mxd-terra-nextpass-scale.md#分数字符开关)
       - [ ] 定性 Scalebar 共用基类 v5 增加的 short。[比例尺续查](docs/mxd-terra-nextpass-scale.md#分数字符开关)
+      - [x] 核对 MapSurroundFrame 对同 IID 私有槽返回值的集合比较调用。[静态取证](docs/mxd-terra-nextpass-scale.md#mapsurroundframe-的私有槽用于比较对象集合)
       - [x] 按原生有符号版本读取填充比例尺的共用基类及旧 LONG。[指令取证](docs/mxd-terra-nextpass-scale.md#填充比例尺基类的负版本边界)
       - [x] 按原生有符号版本读取两类线式比例尺及其旧标志。[指令取证](docs/mxd-terra-nextpass-scale.md#线式比例尺的有符号版本门)
       - [x] 按原生有符号版本读取填充比例尺的派生段及旧标志。[指令取证](docs/mxd-terra-nextpass-scale.md#填充比例尺派生段的有符号版本门)
@@ -1143,6 +1175,10 @@
       - [x] 按原生有符号版本门读取独立 Scalebar，并保留原始版本位模式。[原生读写](docs/arcmap-10.1-legend-family.md#二scalebar7a3f91db-体完全闭合证据确定的)
       - [x] 定性 MarkerNorthArrow 基类的大小、角度、校准角度、参考点和类型。[属性对位](docs/arcmap-10.1-legend-family.md#指北针的属性)
       - [ ] 确认 MarkerNorthArrow 旧版标记槽前弃读 int32 的历史写侧用途。
+      - [x] 按 IMarkerSymbol 校验 MarkerNorthArrow 的旧标记槽类及回引。[取证](docs/arcmap-10.1-legend-family.md#markernortharrow-版本分支复核)
+      - [x] 按已登记对象类校验图形元素的点、线、面符号槽回引。[取证](docs/arcmap-10.1-legend-family.md#图形元素的符号回引)
+      - [x] 按登记类校验图形元素 IPoint 几何槽的回引。[取证](docs/arcmap-10.1-geometry.md#图形元素-ipoint-回引)
+      - [x] 按登记类校验图形元素 IGeometry 槽的回引。[取证](docs/arcmap-10.1-geometry.md#图形元素-igeometry-回引)
       - [x] 保留 MarkerNorthArrow 旧符号槽前原生弃读的 LONG 值。[指令取证](docs/arcmap-10.1-legend-family.md#markernortharrow-版本分支复核)
       - [x] 用 LandscapeClassic 实档验证 MarkerNorthArrow v2 与布局框的跨流回引。[实档](docs/arcmap-10.1-legend-family.md#markernortharrow-版本分支复核)
       - [x] 按登记类校验 MapSurroundFrame 的 IMapFrame 回引。[取证](docs/mxd-page-layout-surround-20261118.md)

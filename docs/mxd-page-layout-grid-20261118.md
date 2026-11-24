@@ -111,6 +111,124 @@ RouteEventSourceName 和 AMSDatasetName 的名称体读取器。各名称的版�
 均完整消费，其中无 CustomOverlayGrid CLSID 字节命中。扩展名称的原生
 工程保存、打开和显示仍待人工验证。
 
+Load 在 `0x7954eb61` 调用查询辅助函数后，直接在
+`0x7954eb6a` 读取字符串，未以 IFeatureClass 查询结果限制后续流读取。
+因此持久化读取复用表和要素类的 IName 分派。构造 MapFrame 验证
+普通 TableName 的对象体、登记键和后续格网字符串。是否能显示叠加格网
+仍取决于 ArcMap 中实际打开的对象，尚未进行人工验收。
+
+同一 IName 槽也复用 FeatureDatasetName、CoverageName、
+GeometricNetworkName、MemoryRelationshipClassName、CadDrawingName
+和 SchematicDatasetName 的持久化体。构造 MapFrame 验证
+CadDrawingName 的对象键、后继格网字符串和流尾。这里验证的是
+IName 对象边界，实际数据集能否供格网显示仍待原生运行核对。
+
+10.1 Geodatabase 互操作程序集列出 WorkspaceName 的 IName 和
+IPersistStream 接口。格网槽复用 GdbCore WorkspaceName Load
+`0x70a27950` 对应的解析器，共享工作空间路径登记。构造测试覆盖
+内联体、逐字节截断回滚和按登记类解析的回引。WorkspaceName 的
+格网实档和 ArcMap 显示仍待验证。
+
+普通、8.3 包装和 FileGDB 栅格数据集名称也可通过格网的普通
+IName 槽读取，复用[栅格名称持久化取证](mxd-luna-followup-rasterdatasetname-20261118.md)
+中的专用读取器。构造测试核对普通与 8.3 名称的对象边界、登记键和
+截断回滚。FileGDB 内容沿用栅格图层已有测试，格网实档仍待核对。
+
+格网的 IName 槽也接入 RasterBandCollectionName 和
+MosaicDatasetName。前者的 RasterDB IName 视图为 `0x7c130ee8`，
+后者复用 MosaicDB Load `0x7a3f5b30` 对应的读取器。
+构造输入核对波段集合名称内联镶嵌数据集名称 v4、两个对象键、
+后继边界及截断回滚。真实格网宿主和 ArcMap 显示仍待验证。
+
+WCSCoverageName、WMSConnectionName 和 WMTSConnectionName
+复用[OGCClient 持久化取证](mxd-10.1-raster-layer-tail.md)中
+已核实的 IName 对象体。构造输入覆盖三种类的版本 1、空子槽、结束
+偏移和截断回滚。真实格网工程及 ArcMap 显示仍待核对。
+
+AccessRasterDatasetName 和 SdeRasterDatasetName 的 IName 对象体
+沿用[数据库栅格名称取证](mxd-10.1-raster-layer-tail.md#access-与-sde-栅格名称)
+的委派体与可选 RasterIO 记录读取器。格网槽构造测试覆盖两类无
+RasterIO 记录的对象边界、键登记及截断回滚。带记录的读法沿用
+栅格层测试，真实格网宿主和 ArcMap 显示仍待验证。
+
+NetCDFRasterDatasetName 沿用 NetCDFDB.dll 10.1.0.3035
+Load `0x7ae29e30` 的对象体读取器。构造测试覆盖 v1 的附加字符串
+和包络槽、v2、第五条字符串的变量名、后继回引及逐字节截断。
+真实格网宿主与原生显示仍待验证。
+
+格网 IName 槽接入 ISRasterDatasetName 和 AISImageServiceName，
+复用 ImageServerLayer.dll Load `0x78012bb0` 和 ImageServer.dll
+Load `0x77f01530` 的读取器。构造测试覆盖 IS 栅格名称内联 AIS
+服务名称、共享键回引和截断回滚。真实格网宿主和 ArcMap 显示仍待验证。
+
+InternetTiledLayerName 与 CacheRasterDatasetName 的 IName 槽复用
+MapServerLayer.dll 10.1.0.3035 的 Load `0x79e36ed0` 与 `0x79e22a40`
+对应的读取器。构造测试覆盖对象体、后继格网字符串和截断回滚。
+真实格网宿主与 ArcMap 显示仍待验证。
+
+FunctionRasterDatasetName 复用函数栅格名称的既有持久化分派。
+FunctionRasterDB.dll 10.1.0.3035 的 FullName 路径在 `0x6fc8c2e0`
+创建该类。构造格网槽验证 v7 的两条尾串、对象键、后继格网字符串及
+截断回滚。真实格网宿主和 ArcMap 显示仍待验证。
+
+RasterTypeName 与 WCSConnectionName 复用已经由 10.1
+[书签名称槽](mxd-terra-round9-bookmark.md#rastertypename)
+核实的 IName 接口和持久化读法。构造格网槽验证 RasterTypeName
+有符号 InstanceID、键登记、后继字符串，以及 WCSConnectionName
+v1 的边界。两类均覆盖逐字节截断回滚。真实格网宿主仍待验证。
+
+ImageServerName 复用 [ImageServer.dll 10.1.0.3035 对象体](mxd-10.1-image-server-layer-tail.md#imageservername-对象体)
+的 Load `0x77f4f7f0` 读取器。构造输入验证字符串、空属性集、
+按登记类解析的回引和截断回滚。真实格网宿主与原生显示仍待核对。
+
+NetworkDatasetName 复用 NALayer 与书签的 IName 读取器，
+对应 GdbNetwork.dll 10.1.0.3035 的 Load `0x71044ff0`。
+构造测试覆盖对象键、尾随格网字符串和截断回滚。真实格网宿主及
+ArcMap 显示仍待核对。
+
+TinName 与 TerrainName 复用 [10.1 地表名称读取器](mxd-terra-round9-bookmark.md#tinname-与-terrainname)，
+分别对应 TinDB.dll Load `0x803540e0` 和 Terrain.dll Load
+`0x80170130`。构造格网槽覆盖两类对象的空尾槽、登记键、后继
+字符串和截断回滚。真实格网宿主及 ArcMap 显示仍待验证。
+
+LasDatasetName 与书签共用 LasDataset.dll 10.1.0.3035
+Load `0x785ae120` 对应的读取器。构造格网槽验证对象体、键、
+后继格网字符串和截断回滚。真实格网宿主及 ArcMap 显示仍待验证。
+
+RepresentationClassName 与书签共用 RepresentationDB.dll
+10.1.0.3035 Load `0x7cb29260` 对应的读取器。构造输入验证有符号
+版本门、键登记、后继格网字符串和截断回滚。真实格网及 ArcMap
+显示仍待验证。
+
+SchematicDiagramName 与 SchematicFolderName 复用 SchematicDB.dll
+10.1.0.3035 Load `0x7d6d88c0` 与 `0x7d6e80c0` 对应的书签读取器。
+构造测试分别覆盖内联图表类名称及数据集名称、两级键登记、后继字符串
+和截断回滚。真实格网宿主及 ArcMap 显示仍待验证。
+
+SchematicWorkspaceName 沿用 [SchematicDB.dll 10.1.0.3035 Load `0x7d6f5c00`](mxd-terra-round9-bookmark.md#schematicworkspacename)
+与 SchematicDatasetName 共用的三串和工作空间槽布局，按原 CLSID 登记。
+构造测试覆盖内联 WorkspaceName、后继格网字符串和截断回滚。
+真实格网宿主和 ArcMap 显示仍待验证。
+
+LocatorWorkspaceName 与书签共同使用 Geocoding.dll 10.1.0.3035
+Load `0x71367ac0` 对应的读取器，保留 v1 IName 与其余版本 IUnknown
+的子槽区别。构造格网槽覆盖 v1/v2 空子槽、对象边界及截断回滚。
+真实格网宿主与 ArcMap 显示仍待验证。
+
+ShortcutName 与书签共用 SystemCore.dll 10.1.0.3035 Load
+`0x7ffdc250` 的 BSTR 和 IName 子槽读取规则，沿用同一层数限制。
+构造测试覆盖两级 ShortcutName、键登记、后继格网字符串与截断回滚。
+真实格网宿主和 ArcMap 显示仍待验证。
+
+FileName 与书签共用 [SystemCore.dll 10.1 的 FileName 读取器](mxd-terra-round9-bookmark.md#filename)。
+构造测试验证非空 UTF-16 BSTR、类键登记、后继格网字符串及截断回滚。
+样例的文件名称只用于验证持久化边界，真实格网宿主与原生显示仍待核对。
+
+AGSServerObjectName 与 AGSServerConnectionName 复用
+AGSClient.dll 10.1.0.3035 Load `0x697e9b30 / 0x697e6070` 对应的
+读取器。构造格网槽覆盖对象名 v3 内联连接名 v2、两级键和连接名回引、
+尾段边界及截断回滚。真实宿主及 ArcMap 显示仍待验证。
+
 ### 叠加格网的关系查询名称
 
 在 MapElements.dll 10.1.0.3035 的 CustomOverlayGrid Load
@@ -185,3 +303,16 @@ MapElements.dll 10.1.0.3035 的三类数值标签加载路径请求
 的规则，标签和 FieldInfo 共享已支持格式的登记类检查。
 构造测试覆盖三类标签的有效 CurrencyFormat 回引、误引标签自身及
 失败时的游标与对象键回滚。真实回引宿主和 ArcMap 人工验证尚待补充。
+
+
+### 介质回归
+
+在格网名称分派扩展后，列举仓库参考档、10.1 和 10.8 Desktop 提取件、
+10.1 Desktop 附加件与 .NET、Java SDK 的 MXD 路径。路径范围为直接
+以 `.mxd` 结尾及带十六进制 MSI 后缀的文件。150 个路径按 SHA-256
+去重得 110 份。用当前二进制的 `parse` 复跑，108 份读到布局流尾，
+两份 `mole_data` 仍在地图逐图层遮罩处停止。
+
+用 `extract` 分别读取每份工程的 /Maps 与 /PageLayout，220 条流均无
+CustomOverlayGrid 类标识的内存序字节。结果验证介质回归及实档取证范围，
+叠加格网对象体仍由构造测试验证，ArcMap/QGIS 人工验收未执行。

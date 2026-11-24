@@ -50,14 +50,48 @@
 //! 已经由 FeatureClassName 的 IDatasetName 选择子接入 MXD 解析链；未闭合
 //! 的嵌套新对象体仍是停止点。人工目视验收未做，不得声称已验证。
 
+use crate::layers::cache_tile_reader::{
+    AGS_SERVER_CONNECTION_NAME, AGS_SERVER_OBJECT_NAME, AgsServerConnectionName10_1,
+    AgsServerObjectName10_1, read_ags_server_connection_name_body,
+    read_ags_server_object_name_body,
+};
 use crate::layers::feature_layer::{
     COVERAGE_FEATURE_CLASS_NAME_CLASS_ID, FEATURE_CLASS_NAME_CLASS_ID,
     FGDB_FEATURE_CLASS_NAME_CLASS_ID, read_coverage_feature_class_name_body_10_1,
     read_fgdb_feature_class_name_body_10_1,
 };
+use crate::layers::fgdb_raster_dataset_name::FGDB_RASTER_DATASET_NAME_CLASS_ID;
+use crate::layers::image_server_layer_tail::IMAGE_SERVER_NAME_CLASS_ID;
+use crate::layers::na_layer::{
+    NETWORK_DATASET_NAME_CLASS_ID, NetworkDatasetName10_1, read_network_dataset_name,
+};
 use crate::layers::raster_dataset_name::{
-    RASTER_BAND_NAME_CLASS_ID, RASTER_CATALOG_NAME_CLASS_ID, RasterDatasetNameEntryBody10_1,
-    RasterLongArraySlot10_1, read_long_array_slot, read_supported_raster_name_body_10_1,
+    ACCESS_RASTER_DATASET_NAME_CLASS_ID, AIS_IMAGE_SERVICE_NAME_CLASS_ID,
+    CACHE_RASTER_DATASET_NAME_CLASS_ID, FUNCTION_RASTER_DATASET_NAME_CLASS_ID,
+    INTERNET_TILED_LAYER_NAME_CLASS_ID, IS_RASTER_DATASET_NAME_CLASS_ID,
+    MOSAIC_DATASET_NAME_CLASS_ID, NETCDF_RASTER_DATASET_NAME_CLASS_ID,
+    RASTER_BAND_COLLECTION_NAME_CLASS_ID, RASTER_BAND_NAME_CLASS_ID, RASTER_CATALOG_NAME_CLASS_ID,
+    RASTER_DATASET_NAME_CLASS_ID, RASTER_DATASET_NAME83_CLASS_ID, RASTER_TYPE_NAME_CLASS_ID,
+    RasterDatasetNameEntryBody10_1, RasterLongArraySlot10_1, SDE_RASTER_DATASET_NAME_CLASS_ID,
+    read_long_array_slot, read_supported_raster_name_body_10_1,
+};
+use crate::layers::scene_layer_properties::{
+    TIN_NAME_CLASS_ID, TinName10_1, read_tin_name_body_10_1,
+};
+use crate::layers::terrain_layer::{
+    TERRAIN_NAME_CLASS_ID, TerrainName10_1, read_terrain_name_body_10_1,
+};
+use crate::layers::wcs_name::{
+    WCS_CONNECTION_NAME_CLASS_ID, WCS_COVERAGE_NAME_CLASS_ID, WMS_CONNECTION_NAME_CLASS_ID,
+    WMTS_CONNECTION_NAME_CLASS_ID,
+};
+use crate::maps::map_surround::{
+    BookmarkNameEntry10_1, FILE_NAME_CLASS_ID, LAS_DATASET_NAME_CLASS_ID,
+    LOCATOR_WORKSPACE_NAME_CLASS_ID, LasDatasetName10_1, REPRESENTATION_CLASS_NAME_CLASS_ID,
+    RepresentationClassName10_1, SCHEMATIC_WORKSPACE_NAME_CLASS_ID, SHORTCUT_NAME_CLASS_ID,
+    read_file_name_body_10_1, read_las_dataset_name_body_10_1,
+    read_locator_workspace_name_body_10_1, read_representation_class_name_body_10_1,
+    read_shortcut_name_body_10_1,
 };
 use crate::maps::standalone_table::{
     FGDB_TABLE_NAME_CLASS_ID, OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID, TableNameBody10_1,
@@ -83,8 +117,8 @@ use crate::objects::route_event_name::{
 };
 use crate::objects::string_array::{StringArraySlot10_1, read_string_array_slot_10_1};
 use crate::objects::workspace_name::{
-    WORKSPACE_NAME_CLASS_ID, WorkspaceNameEntry10_1, WorkspaceNameStop10_1,
-    read_workspace_name_body_10_1,
+    WORKSPACE_NAME_CLASS_ID, WorkspaceNameEntry10_1, WorkspaceNamePrefix10_1,
+    WorkspaceNameStop10_1, read_workspace_name_body_10_1,
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
@@ -348,14 +382,28 @@ pub fn read_feature_query_name_body_10_1(
 /// IDatasetName 槽（请求 IID `{89E75917-…}`）新对象的分派读取结果。
 #[derive(Debug, Clone, PartialEq)]
 pub enum DatasetNameMoreBody10_1 {
+    AgsServerObject(Box<AgsServerObjectName10_1>),
+    AgsServerConnection(Box<AgsServerConnectionName10_1>),
+    File(Box<BookmarkNameEntry10_1>),
+    Shortcut(Box<BookmarkNameEntry10_1>),
+    LocatorWorkspace(Box<BookmarkNameEntry10_1>),
+    RepresentationClass(Box<RepresentationClassName10_1>),
+    LasDataset(Box<LasDatasetName10_1>),
+    Tin(Box<TinName10_1>),
+    Terrain(Box<TerrainName10_1>),
+    NetworkDataset(Box<NetworkDatasetName10_1>),
+    Workspace(Box<WorkspaceNamePrefix10_1>),
     /// FeatureClassName 自身在 IDatasetName 槽中递归嵌套的对象体。
     FeatureClassName(Box<crate::layers::feature_layer::FeatureClassNamePrefix10_1>),
     /// TableName 在 IName 槽中的对象体。
     Table(Box<TableNameBody10_1>),
     /// 可经 IName 打开的栅格属性表及栅格目录。
     RasterTable(Box<RasterDatasetNameEntryBody10_1>),
+    RasterDataset(Box<RasterDatasetNameEntryBody10_1>),
     SchematicClass(Box<SchematicClassNameBody10_1>),
     SchematicDataset(Box<SchematicDatasetNameBody10_1>),
+    SchematicDiagram(Box<SchematicDiagramNameBody10_1>),
+    SchematicFolder(Box<SchematicFolderNameBody10_1>),
     /// NetCDFTableName 在 IName 槽中的对象体。
     NetCdfTable(Box<NetCdfTableNameBody10_1>),
     /// MosaicDB 的 ReferencedTableName 包装体。
@@ -1127,6 +1175,74 @@ fn read_dataset_name_object_body_10_1(
         };
     }
     match class_id {
+        TIN_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::Tin(Box::new(read_tin_name_body_10_1(
+                reader, max_bytes, table,
+            )?)),
+            None,
+        )),
+        REPRESENTATION_CLASS_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::RepresentationClass(Box::new(
+                read_representation_class_name_body_10_1(reader, max_bytes, table)?,
+            )),
+            None,
+        )),
+        LAS_DATASET_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::LasDataset(Box::new(read_las_dataset_name_body_10_1(
+                reader, max_bytes, table,
+            )?)),
+            None,
+        )),
+        TERRAIN_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::Terrain(Box::new(read_terrain_name_body_10_1(
+                reader, max_bytes, table,
+            )?)),
+            None,
+        )),
+        NETWORK_DATASET_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::NetworkDataset(Box::new(read_network_dataset_name(
+                reader, max_bytes, table,
+            )?)),
+            None,
+        )),
+        AGS_SERVER_OBJECT_NAME => Ok((
+            DatasetNameMoreBody10_1::AgsServerObject(Box::new(read_ags_server_object_name_body(
+                reader, max_bytes, table,
+            )?)),
+            None,
+        )),
+        AGS_SERVER_CONNECTION_NAME => Ok((
+            DatasetNameMoreBody10_1::AgsServerConnection(Box::new(
+                read_ags_server_connection_name_body(reader, max_bytes, table)?,
+            )),
+            None,
+        )),
+        FILE_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::File(Box::new(read_file_name_body_10_1(reader, max_bytes)?)),
+            None,
+        )),
+        SHORTCUT_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::Shortcut(Box::new(read_shortcut_name_body_10_1(
+                reader, max_bytes, table, 0,
+            )?)),
+            None,
+        )),
+        LOCATOR_WORKSPACE_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::LocatorWorkspace(Box::new(
+                read_locator_workspace_name_body_10_1(reader, max_bytes, table, 0)?,
+            )),
+            None,
+        )),
+        WORKSPACE_NAME_CLASS_ID => {
+            let body = read_workspace_name_body_10_1(reader, max_bytes, table, key)?;
+            let stop = body.stop.map(
+                |WorkspaceNameStop10_1::PropertySetNewObject { class_id, key }| {
+                    DatasetNameMoreStop10_1::WorkspacePropertySet { class_id, key }
+                },
+            );
+            Ok((DatasetNameMoreBody10_1::Workspace(Box::new(body)), stop))
+        }
+
         AMS_DATASET_NAME_CLASS_ID => {
             let body = read_ams_dataset_name_10_1(reader, max_bytes, table)?;
             Ok((
@@ -1141,7 +1257,23 @@ fn read_dataset_name_object_body_10_1(
                 stop,
             ))
         }
-        SCHEMATIC_DATASET_NAME_CLASS_ID => {
+        SCHEMATIC_DIAGRAM_NAME_CLASS_ID => {
+            let mut stop = None;
+            let body = read_schematic_diagram_name_body_10_1(reader, max_bytes, table, &mut stop)?;
+            Ok((
+                DatasetNameMoreBody10_1::SchematicDiagram(Box::new(body)),
+                stop,
+            ))
+        }
+        SCHEMATIC_FOLDER_NAME_CLASS_ID => {
+            let mut stop = None;
+            let body = read_schematic_folder_name_body_10_1(reader, max_bytes, table, &mut stop)?;
+            Ok((
+                DatasetNameMoreBody10_1::SchematicFolder(Box::new(body)),
+                stop,
+            ))
+        }
+        SCHEMATIC_DATASET_NAME_CLASS_ID | SCHEMATIC_WORKSPACE_NAME_CLASS_ID => {
             let (body, stop) =
                 read_schematic_dataset_name_body_10_1(reader, max_bytes, table, key)?;
             Ok((
@@ -1238,6 +1370,29 @@ fn read_dataset_name_object_body_10_1(
                 inner: Box::new(inner),
             });
             Ok((DatasetNameMoreBody10_1::Table(Box::new(body)), stop))
+        }
+        RASTER_DATASET_NAME_CLASS_ID
+        | RASTER_DATASET_NAME83_CLASS_ID
+        | FGDB_RASTER_DATASET_NAME_CLASS_ID
+        | NETCDF_RASTER_DATASET_NAME_CLASS_ID
+        | CACHE_RASTER_DATASET_NAME_CLASS_ID
+        | INTERNET_TILED_LAYER_NAME_CLASS_ID
+        | FUNCTION_RASTER_DATASET_NAME_CLASS_ID
+        | RASTER_TYPE_NAME_CLASS_ID
+        | WCS_CONNECTION_NAME_CLASS_ID
+        | IMAGE_SERVER_NAME_CLASS_ID
+        | IS_RASTER_DATASET_NAME_CLASS_ID
+        | AIS_IMAGE_SERVICE_NAME_CLASS_ID
+        | ACCESS_RASTER_DATASET_NAME_CLASS_ID
+        | SDE_RASTER_DATASET_NAME_CLASS_ID
+        | MOSAIC_DATASET_NAME_CLASS_ID
+        | RASTER_BAND_COLLECTION_NAME_CLASS_ID
+        | WCS_COVERAGE_NAME_CLASS_ID
+        | WMS_CONNECTION_NAME_CLASS_ID
+        | WMTS_CONNECTION_NAME_CLASS_ID => {
+            let body =
+                read_supported_raster_name_body_10_1(reader, max_bytes, table, class_id, key)?;
+            Ok((DatasetNameMoreBody10_1::RasterDataset(Box::new(body)), None))
         }
         RASTER_BAND_NAME_CLASS_ID | RASTER_CATALOG_NAME_CLASS_ID => {
             let body =
@@ -1376,56 +1531,88 @@ pub(crate) fn read_tabular_name_slot_10_1(
     table: &mut RefTable10_1,
     stop_out: &mut Option<DatasetNameMoreStop10_1>,
 ) -> io::Result<DatasetNameMoreSlot10_1> {
-    read_name_slot_with_depth_10_1(reader, max_bytes, table, stop_out, 0, |class_id| {
-        matches!(
-            class_id,
-            FEATURE_CLASS_NAME_CLASS_ID
-                | FGDB_FEATURE_CLASS_NAME_CLASS_ID
-                | COVERAGE_FEATURE_CLASS_NAME_CLASS_ID
-                | TABLE_NAME_CLASS_ID
-                | OBJECT_CLASS_NAME_CLASS_ID
-                | FGDB_TABLE_NAME_CLASS_ID
-                | RASTER_BAND_NAME_CLASS_ID
-                | RASTER_CATALOG_NAME_CLASS_ID
-                | RELATIONSHIP_CLASS_NAME_CLASS_ID
-                | SCHEMATIC_DIAGRAM_CLASS_NAME_CLASS_ID
-                | SCHEMATIC_ELEMENT_CLASS_NAME_CLASS_ID
-                | NETCDF_TABLE_NAME_CLASS_ID
-                | REFERENCED_TABLE_NAME_CLASS_ID
-                | NETCDF_FEATURE_CLASS_NAME_CLASS_ID
-                | XY_EVENT_SOURCE_NAME_CLASS_ID
-                | ROUTE_EVENT_SOURCE_NAME_CLASS_ID
-                | AMS_DATASET_NAME_CLASS_ID
-                | QUERY_TABLE_NAME_CLASS_ID
-                | TABLE_QUERY_NAME_CLASS_ID
-                | FEATURE_QUERY_NAME_CLASS_ID
-                | REL_QUERY_TABLE_NAME_CLASS_ID
-                | DB_TABLE_NAME_CLASS_ID
-        )
-    })
+    read_name_slot_with_depth_10_1(reader, max_bytes, table, stop_out, 0, is_tabular_name)
 }
 
-/// 读取可打开为 IFeatureClass 的已知 IName，供自定义叠加格网使用。
-pub(crate) fn read_feature_source_name_slot_10_1(
+fn is_tabular_name(class_id: [u8; 16]) -> bool {
+    matches!(
+        class_id,
+        FEATURE_CLASS_NAME_CLASS_ID
+            | FGDB_FEATURE_CLASS_NAME_CLASS_ID
+            | COVERAGE_FEATURE_CLASS_NAME_CLASS_ID
+            | TABLE_NAME_CLASS_ID
+            | OBJECT_CLASS_NAME_CLASS_ID
+            | FGDB_TABLE_NAME_CLASS_ID
+            | RASTER_BAND_NAME_CLASS_ID
+            | RASTER_CATALOG_NAME_CLASS_ID
+            | RELATIONSHIP_CLASS_NAME_CLASS_ID
+            | SCHEMATIC_DIAGRAM_CLASS_NAME_CLASS_ID
+            | SCHEMATIC_ELEMENT_CLASS_NAME_CLASS_ID
+            | NETCDF_TABLE_NAME_CLASS_ID
+            | REFERENCED_TABLE_NAME_CLASS_ID
+            | NETCDF_FEATURE_CLASS_NAME_CLASS_ID
+            | XY_EVENT_SOURCE_NAME_CLASS_ID
+            | ROUTE_EVENT_SOURCE_NAME_CLASS_ID
+            | AMS_DATASET_NAME_CLASS_ID
+            | QUERY_TABLE_NAME_CLASS_ID
+            | TABLE_QUERY_NAME_CLASS_ID
+            | FEATURE_QUERY_NAME_CLASS_ID
+            | REL_QUERY_TABLE_NAME_CLASS_ID
+            | DB_TABLE_NAME_CLASS_ID
+    )
+}
+
+/// 读取叠加格网中已核对持久化体的 IName。
+pub(crate) fn read_overlay_name_slot_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
     table: &mut RefTable10_1,
     stop_out: &mut Option<DatasetNameMoreStop10_1>,
 ) -> io::Result<DatasetNameMoreSlot10_1> {
     read_name_slot_with_depth_10_1(reader, max_bytes, table, stop_out, 0, |class_id| {
-        matches!(
-            class_id,
-            FEATURE_CLASS_NAME_CLASS_ID
-                | FGDB_FEATURE_CLASS_NAME_CLASS_ID
-                | COVERAGE_FEATURE_CLASS_NAME_CLASS_ID
-                | RASTER_CATALOG_NAME_CLASS_ID
-                | FEATURE_QUERY_NAME_CLASS_ID
-                | REL_QUERY_TABLE_NAME_CLASS_ID
-                | NETCDF_FEATURE_CLASS_NAME_CLASS_ID
-                | XY_EVENT_SOURCE_NAME_CLASS_ID
-                | ROUTE_EVENT_SOURCE_NAME_CLASS_ID
-                | AMS_DATASET_NAME_CLASS_ID
-        )
+        is_tabular_name(class_id)
+            || matches!(
+                class_id,
+                RASTER_DATASET_NAME_CLASS_ID
+                    | RASTER_DATASET_NAME83_CLASS_ID
+                    | FGDB_RASTER_DATASET_NAME_CLASS_ID
+                    | NETCDF_RASTER_DATASET_NAME_CLASS_ID
+                    | CACHE_RASTER_DATASET_NAME_CLASS_ID
+                    | INTERNET_TILED_LAYER_NAME_CLASS_ID
+                    | FUNCTION_RASTER_DATASET_NAME_CLASS_ID
+                    | RASTER_TYPE_NAME_CLASS_ID
+                    | WCS_CONNECTION_NAME_CLASS_ID
+                    | IMAGE_SERVER_NAME_CLASS_ID
+                    | IS_RASTER_DATASET_NAME_CLASS_ID
+                    | AIS_IMAGE_SERVICE_NAME_CLASS_ID
+                    | ACCESS_RASTER_DATASET_NAME_CLASS_ID
+                    | SDE_RASTER_DATASET_NAME_CLASS_ID
+                    | MOSAIC_DATASET_NAME_CLASS_ID
+                    | RASTER_BAND_COLLECTION_NAME_CLASS_ID
+                    | WCS_COVERAGE_NAME_CLASS_ID
+                    | WMS_CONNECTION_NAME_CLASS_ID
+                    | WMTS_CONNECTION_NAME_CLASS_ID
+                    | WORKSPACE_NAME_CLASS_ID
+                    | LOCATOR_WORKSPACE_NAME_CLASS_ID
+                    | SHORTCUT_NAME_CLASS_ID
+                    | FILE_NAME_CLASS_ID
+                    | AGS_SERVER_OBJECT_NAME
+                    | AGS_SERVER_CONNECTION_NAME
+                    | FEATURE_DATASET_NAME_CLASS_ID
+                    | COVERAGE_NAME_CLASS_ID
+                    | TIN_NAME_CLASS_ID
+                    | TERRAIN_NAME_CLASS_ID
+                    | LAS_DATASET_NAME_CLASS_ID
+                    | REPRESENTATION_CLASS_NAME_CLASS_ID
+                    | NETWORK_DATASET_NAME_CLASS_ID
+                    | GEOMETRIC_NETWORK_NAME_CLASS_ID
+                    | MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID
+                    | CAD_DRAWING_NAME_CLASS_ID
+                    | SCHEMATIC_DATASET_NAME_CLASS_ID
+                    | SCHEMATIC_DIAGRAM_NAME_CLASS_ID
+                    | SCHEMATIC_FOLDER_NAME_CLASS_ID
+                    | SCHEMATIC_WORKSPACE_NAME_CLASS_ID
+            )
     })
 }
 
@@ -2033,6 +2220,764 @@ mod tests {
 
     /// 完整 WorkspaceName 体（第六轮布局）：版本 1 + 三空串 + IPropertySet
     /// 空标记 + 标志 1 + 工厂 CLSID + 尾随 int32。
+    #[test]
+    fn overlay_raster_type_name_preserves_instance_id_and_boundary() {
+        let mut bytes = entry(&RASTER_TYPE_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(str_bytes("type"));
+        bytes.extend(str_bytes("name"));
+        bytes.extend((-7_i32).to_le_bytes());
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::RasterDataset(body)) = slot
+        else {
+            panic!("应读取栅格类型名称");
+        };
+        assert!(
+            matches!(body.as_ref(), RasterDatasetNameEntryBody10_1::RasterType(name)
+            if name.instance_id == -7)
+        );
+        assert_eq!(refs.registered_class(90), Some(RASTER_TYPE_NAME_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_function_raster_name_preserves_version_seven_tail() {
+        let mut bytes = entry(&FUNCTION_RASTER_DATASET_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(7_i16.to_le_bytes());
+        for value in ["function", "", ""] {
+            bytes.extend(str_bytes(value));
+        }
+        bytes.extend([0; 16]);
+        bytes.extend(str_bytes("raster"));
+        bytes.extend([0; 16]);
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 32]);
+        bytes.extend(str_bytes("first"));
+        bytes.extend(str_bytes("second"));
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::RasterDataset(body)) = slot
+        else {
+            panic!("应读取函数栅格名称");
+        };
+        assert!(
+            matches!(body.as_ref(), RasterDatasetNameEntryBody10_1::Function(name)
+            if name.version == 7 && name.string_40.as_deref() == Some("first")
+                && name.string_48.as_deref() == Some("second"))
+        );
+        assert_eq!(
+            refs.registered_class(90),
+            Some(FUNCTION_RASTER_DATASET_NAME_CLASS_ID)
+        );
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_tile_names_preserve_the_following_field() {
+        for class in [
+            CACHE_RASTER_DATASET_NAME_CLASS_ID,
+            INTERNET_TILED_LAYER_NAME_CLASS_ID,
+        ] {
+            let mut bytes = entry(&class, 90).to_vec();
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(str_bytes("tiles"));
+            if class == CACHE_RASTER_DATASET_NAME_CLASS_ID {
+                bytes.extend(str_bytes(""));
+                bytes.extend([0; 48]);
+            } else {
+                bytes.extend(7_i32.to_le_bytes());
+                bytes.extend([0; 16]);
+            }
+            let end = bytes.len();
+            bytes.extend(str_bytes("格网编号"));
+            for cut in 0..end {
+                let mut reader = Reader::new(&bytes[..cut]);
+                let mut refs = RefTable10_1::new();
+                assert!(
+                    read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+            let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::RasterDataset(body)) = slot
+            else {
+                panic!("应读取瓦片名称");
+            };
+            match body.as_ref() {
+                RasterDatasetNameEntryBody10_1::Cache(name) => {
+                    assert_eq!(class, CACHE_RASTER_DATASET_NAME_CLASS_ID);
+                    assert_eq!(name.strings[0], "tiles");
+                }
+                RasterDatasetNameEntryBody10_1::InternetTiledLayer(name) => {
+                    assert_eq!(class, INTERNET_TILED_LAYER_NAME_CLASS_ID);
+                    assert_eq!(name.integer, 7);
+                }
+                _ => panic!("瓦片名称类型错误"),
+            }
+            assert_eq!(refs.registered_class(90), Some(class));
+            assert_eq!(reader.position(), end);
+            assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+        }
+    }
+
+    #[test]
+    fn overlay_ags_names_read_inline_connection_and_shared_reference() {
+        let mut bytes = entry(&AGS_SERVER_OBJECT_NAME, 90).to_vec();
+        bytes.extend(3_i16.to_le_bytes());
+        bytes.extend([0; 12]); // 三个空 BSTR。
+        bytes.extend(entry(&AGS_SERVER_CONNECTION_NAME, 91));
+        bytes.extend(2_i16.to_le_bytes());
+        bytes.extend([0; 16]);
+        bytes.extend(str_bytes("server"));
+        bytes.extend([0; 12]); // v2–v3 的三个空 BSTR。
+        let end = bytes.len();
+        bytes.extend(entry(&TABLE_NAME_CLASS_ID, 91));
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        assert!(
+            matches!(slot, DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::AgsServerObject(body))
+            if body.version == 3 && body.connection.body.as_ref().is_some_and(|connection|
+                connection.extra_string.as_deref() == Some("server")))
+        );
+        assert_eq!(refs.registered_class(90), Some(AGS_SERVER_OBJECT_NAME));
+        assert_eq!(reader.position(), end);
+        assert!(matches!(
+            read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap(),
+            DatasetNameMoreSlot10_1::BackReference {
+                class_id: AGS_SERVER_CONNECTION_NAME,
+                key: 91
+            }
+        ));
+        assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn overlay_file_name_preserves_bstr_and_following_string() {
+        let mut bytes = entry(&FILE_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(1_i16.to_le_bytes());
+        let filename = "格网.shp";
+        let units: Vec<_> = filename.encode_utf16().collect();
+        bytes.extend((units.len() as u32).to_le_bytes());
+        bytes.extend(units.into_iter().chain([0]).flat_map(u16::to_le_bytes));
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::File(body)) = slot else {
+            panic!("应读取 FileName");
+        };
+        assert!(
+            matches!(body.as_ref(), BookmarkNameEntry10_1::FileName { version: 1, name_string }
+            if name_string == filename)
+        );
+        assert_eq!(refs.registered_class(90), Some(FILE_NAME_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_shortcut_reads_nested_target_and_following_string() {
+        let mut bytes = Vec::new();
+        for key in [90, 91] {
+            bytes.extend(entry(&SHORTCUT_NAME_CLASS_ID, key));
+            bytes.extend(1_i16.to_le_bytes());
+            bytes.extend(0_u32.to_le_bytes()); // 空 BSTR。
+        }
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::Shortcut(body)) = slot else {
+            panic!("应读取 ShortcutName");
+        };
+        assert!(
+            matches!(body.as_ref(), BookmarkNameEntry10_1::ShortcutName { target, .. }
+            if matches!(target.as_ref(), BookmarkNameEntry10_1::ShortcutName { .. }))
+        );
+        assert_eq!(refs.registered_class(90), Some(SHORTCUT_NAME_CLASS_ID));
+        assert_eq!(refs.registered_class(91), Some(SHORTCUT_NAME_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_locator_workspace_reads_versioned_child_and_following_field() {
+        for version in [1_i16, 2] {
+            let mut bytes = entry(&LOCATOR_WORKSPACE_NAME_CLASS_ID, 90).to_vec();
+            bytes.extend(version.to_le_bytes());
+            bytes.extend(str_bytes("locator"));
+            bytes.extend(str_bytes(""));
+            bytes.extend([0; 16]);
+            let end = bytes.len();
+            bytes.extend(str_bytes("格网编号"));
+            let mut refs = RefTable10_1::new();
+            for cut in 0..end {
+                let mut reader = Reader::new(&bytes[..cut]);
+                assert!(
+                    read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+            let mut reader = Reader::new(&bytes);
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+            let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::LocatorWorkspace(body)) =
+                slot
+            else {
+                panic!("应读取 LocatorWorkspaceName");
+            };
+            assert!(matches!(body.as_ref(),
+                BookmarkNameEntry10_1::LocatorWorkspaceName { version: got, strings, source }
+                    if *got == version && strings[0] == "locator"
+                        && matches!(source.as_ref(), BookmarkNameEntry10_1::Null)));
+            assert_eq!(
+                refs.registered_class(90),
+                Some(LOCATOR_WORKSPACE_NAME_CLASS_ID)
+            );
+            assert_eq!(reader.position(), end);
+            assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+        }
+    }
+
+    #[test]
+    fn overlay_schematic_workspace_name_reads_nested_workspace() {
+        let mut bytes = entry(&SCHEMATIC_WORKSPACE_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(1_i16.to_le_bytes());
+        for _ in 0..3 {
+            bytes.extend(str_bytes(""));
+        }
+        bytes.extend(entry(&WORKSPACE_NAME_CLASS_ID, 91));
+        bytes.extend(workspace_body());
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let mut stop = None;
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+        assert!(
+            matches!(slot, DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::SchematicDataset(body))
+            if matches!(&body.workspace, WorkspaceNameSlot10_1::WorkspaceName(workspace) if workspace.key == 91))
+        );
+        assert!(stop.is_none());
+        assert_eq!(
+            refs.registered_class(90),
+            Some(SCHEMATIC_WORKSPACE_NAME_CLASS_ID)
+        );
+        assert_eq!(refs.registered_class(91), Some(WORKSPACE_NAME_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_schematic_names_read_nested_name_and_following_field() {
+        for (class_id, child_class, strings) in [
+            (
+                SCHEMATIC_DIAGRAM_NAME_CLASS_ID,
+                SCHEMATIC_DIAGRAM_CLASS_NAME_CLASS_ID,
+                3,
+            ),
+            (
+                SCHEMATIC_FOLDER_NAME_CLASS_ID,
+                SCHEMATIC_DATASET_NAME_CLASS_ID,
+                4,
+            ),
+        ] {
+            let mut bytes = entry(&class_id, 90).to_vec();
+            bytes.extend(1_i16.to_le_bytes());
+            for _ in 0..strings {
+                bytes.extend(str_bytes(""));
+            }
+            bytes.extend(entry(&child_class, 91));
+            bytes.extend(1_i16.to_le_bytes());
+            for _ in 0..3 {
+                bytes.extend(str_bytes(""));
+            }
+            bytes.extend([0; 16]);
+            let end = bytes.len();
+            bytes.extend(str_bytes("格网编号"));
+            let mut refs = RefTable10_1::new();
+            for cut in 0..end {
+                let mut reader = Reader::new(&bytes[..cut]);
+                assert!(
+                    read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+            let mut reader = Reader::new(&bytes);
+            let mut stop = None;
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+            match slot {
+                DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::SchematicDiagram(body)) => {
+                    assert_eq!(class_id, SCHEMATIC_DIAGRAM_NAME_CLASS_ID);
+                    assert!(matches!(
+                        body.diagram_class,
+                        DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::SchematicClass(_))
+                    ));
+                }
+                DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::SchematicFolder(body)) => {
+                    assert_eq!(class_id, SCHEMATIC_FOLDER_NAME_CLASS_ID);
+                    assert!(matches!(
+                        body.dataset,
+                        DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::SchematicDataset(_))
+                    ));
+                }
+                _ => panic!("应读取示意图名称"),
+            }
+            assert!(stop.is_none());
+            assert_eq!(refs.registered_class(90), Some(class_id));
+            assert_eq!(refs.registered_class(91), Some(child_class));
+            assert_eq!(reader.position(), end);
+            assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+        }
+    }
+
+    #[test]
+    fn overlay_representation_name_preserves_following_string() {
+        let mut bytes = entry(&REPRESENTATION_CLASS_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend((-1_i16).to_le_bytes());
+        for text in ["representation", "", ""] {
+            bytes.extend(str_bytes(text));
+        }
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        assert!(
+            matches!(slot, DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::RepresentationClass(name))
+            if name.version == -1 && name.strings[0] == "representation")
+        );
+        assert_eq!(
+            refs.registered_class(90),
+            Some(REPRESENTATION_CLASS_NAME_CLASS_ID)
+        );
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_surface_names_preserve_following_string() {
+        for class_id in [
+            TIN_NAME_CLASS_ID,
+            TERRAIN_NAME_CLASS_ID,
+            LAS_DATASET_NAME_CLASS_ID,
+        ] {
+            let mut bytes = entry(&class_id, 90).to_vec();
+            bytes.extend(1_i16.to_le_bytes());
+            for value in ["surface", "", ""] {
+                bytes.extend(str_bytes(value));
+            }
+            bytes.extend([0; 16]);
+            let end = bytes.len();
+            bytes.extend(str_bytes("格网编号"));
+            let mut refs = RefTable10_1::new();
+            for cut in 0..end {
+                let mut reader = Reader::new(&bytes[..cut]);
+                assert!(
+                    read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+            let mut reader = Reader::new(&bytes);
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+            match slot {
+                DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::Tin(name)) => {
+                    assert_eq!(class_id, TIN_NAME_CLASS_ID);
+                    assert_eq!(name.strings[0], "surface");
+                }
+                DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::Terrain(name)) => {
+                    assert_eq!(class_id, TERRAIN_NAME_CLASS_ID);
+                    assert_eq!(name.strings[0], "surface");
+                }
+                DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::LasDataset(name)) => {
+                    assert_eq!(class_id, LAS_DATASET_NAME_CLASS_ID);
+                    assert_eq!(name.strings[0], "surface");
+                }
+                _ => panic!("地表名称类型错误"),
+            }
+            assert_eq!(refs.registered_class(90), Some(class_id));
+            assert_eq!(reader.position(), end);
+            assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+        }
+    }
+
+    #[test]
+    fn overlay_network_dataset_name_preserves_following_string() {
+        let mut bytes = entry(&NETWORK_DATASET_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(str_bytes("network"));
+        bytes.extend(str_bytes(""));
+        bytes.extend([0; 32]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        assert!(
+            matches!(slot, DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::NetworkDataset(name))
+            if name.name == "network")
+        );
+        assert_eq!(
+            refs.registered_class(90),
+            Some(NETWORK_DATASET_NAME_CLASS_ID)
+        );
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_image_server_reference_reads_inline_and_back_reference() {
+        let mut bytes = entry(&IMAGE_SERVER_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(1_i16.to_le_bytes());
+        bytes.extend(str_bytes("server"));
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.extend(entry(&TABLE_NAME_CLASS_ID, 90));
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::RasterDataset(body)) = slot
+        else {
+            panic!("应读取 ImageServerName");
+        };
+        assert!(
+            matches!(body.as_ref(), RasterDatasetNameEntryBody10_1::ImageServerReference(name)
+            if name.text == "server" && name.properties == ObjectEntry10_1::Null)
+        );
+        assert_eq!(reader.position(), end);
+        assert!(matches!(
+            read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap(),
+            DatasetNameMoreSlot10_1::BackReference {
+                class_id: IMAGE_SERVER_NAME_CLASS_ID,
+                key: 90
+            }
+        ));
+        assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn overlay_image_service_names_share_the_reference_table() {
+        let mut bytes = entry(&IS_RASTER_DATASET_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(1_i16.to_le_bytes());
+        for _ in 0..6 {
+            bytes.extend(str_bytes(""));
+        }
+        bytes.extend([0; 4 + 16]);
+        bytes.extend(entry(&AIS_IMAGE_SERVICE_NAME_CLASS_ID, 91));
+        bytes.extend(1_i32.to_le_bytes());
+        for value in ["service", "", ""] {
+            bytes.extend(str_bytes(value));
+        }
+        let end = bytes.len();
+        bytes.extend(entry(&TABLE_NAME_CLASS_ID, 91));
+
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::RasterDataset(body)) = slot
+        else {
+            panic!("应读取影像服务栅格名称");
+        };
+        assert!(
+            matches!(body.as_ref(), RasterDatasetNameEntryBody10_1::ImageService(name)
+            if matches!(name.name.body.as_ref(), Some(RasterDatasetNameEntryBody10_1::AisImageService(inner))
+                if inner.strings[0] == "service"))
+        );
+        assert_eq!(reader.position(), end);
+        assert!(matches!(
+            read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap(),
+            DatasetNameMoreSlot10_1::BackReference {
+                class_id: AIS_IMAGE_SERVICE_NAME_CLASS_ID,
+                key: 91
+            }
+        ));
+        assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn overlay_netcdf_raster_name_consumes_both_version_layouts() {
+        for version in [1_i32, 2] {
+            let mut bytes = entry(&NETCDF_RASTER_DATASET_NAME_CLASS_ID, 90).to_vec();
+            bytes.extend(version.to_le_bytes());
+            for value in ["grid.nc", "", "", "", "temperature", "", "", ""] {
+                bytes.extend(str_bytes(value));
+            }
+            if version == 1 {
+                bytes.extend(str_bytes("legacy"));
+                bytes.extend([0; 16]);
+            }
+            bytes.extend([0; 48]);
+            let end = bytes.len();
+            bytes.extend(entry(&TABLE_NAME_CLASS_ID, 90));
+            let mut refs = RefTable10_1::new();
+            for cut in 0..end {
+                let mut reader = Reader::new(&bytes[..cut]);
+                assert!(
+                    read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+            let mut reader = Reader::new(&bytes);
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+            let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::RasterDataset(body)) = slot
+            else {
+                panic!("应读取 NetCDF 栅格名称");
+            };
+            assert!(matches!(body.as_ref(),
+                RasterDatasetNameEntryBody10_1::NetCdf(name) if name.version == version
+                    && name.strings[4] == "temperature" && name.legacy.is_some() == (version == 1)));
+            assert_eq!(reader.position(), end);
+            assert!(matches!(
+                read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap(),
+                DatasetNameMoreSlot10_1::BackReference {
+                    class_id: NETCDF_RASTER_DATASET_NAME_CLASS_ID,
+                    key: 90
+                }
+            ));
+            assert_eq!(reader.remaining(), 0);
+        }
+    }
+
+    #[test]
+    fn overlay_ogc_names_keep_object_boundaries() {
+        for class_id in [
+            WCS_COVERAGE_NAME_CLASS_ID,
+            WCS_CONNECTION_NAME_CLASS_ID,
+            WMS_CONNECTION_NAME_CLASS_ID,
+            WMTS_CONNECTION_NAME_CLASS_ID,
+        ] {
+            let mut bytes = entry(&class_id, 90).to_vec();
+            bytes.extend(1_i16.to_le_bytes());
+            if class_id == WCS_COVERAGE_NAME_CLASS_ID {
+                bytes.extend(0_u32.to_le_bytes()); // 空 BSTR 覆盖标识。
+            }
+            bytes.extend([0; 16]);
+            let end = bytes.len();
+            bytes.push(0xa5);
+            let mut refs = RefTable10_1::new();
+            for cut in 0..end {
+                let mut reader = Reader::new(&bytes[..cut]);
+                assert!(
+                    read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+            let mut reader = Reader::new(&bytes);
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+            assert!(matches!(
+                slot,
+                DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::RasterDataset(_))
+            ));
+            assert_eq!(refs.registered_class(90), Some(class_id));
+            assert_eq!(reader.position(), end);
+        }
+    }
+
+    #[test]
+    fn overlay_raster_collection_reads_mosaic_child() {
+        let mut bytes = entry(&RASTER_BAND_COLLECTION_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(str_bytes("collection"));
+        bytes.extend(entry(&MOSAIC_DATASET_NAME_CLASS_ID, 91));
+        bytes.extend(4_i16.to_le_bytes());
+        bytes.extend(str_bytes("mosaic"));
+        bytes.extend(str_bytes(""));
+        bytes.extend([0; 16 + 2 + 4 + 16]);
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.push(0xa5);
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::RasterDataset(body)) = slot
+        else {
+            panic!("应读取波段集合名称");
+        };
+        let RasterDatasetNameEntryBody10_1::BandCollection(collection) = body.as_ref() else {
+            panic!("栅格名称类型错误");
+        };
+        assert!(
+            matches!(collection.name.body.as_ref(), Some(RasterDatasetNameEntryBody10_1::Mosaic(name)) if name.version == 4)
+        );
+        assert_eq!(
+            refs.registered_class(91),
+            Some(MOSAIC_DATASET_NAME_CLASS_ID)
+        );
+        assert_eq!(reader.position(), end);
+    }
+
+    #[test]
+    fn overlay_raster_name_reads_dataset_and_legacy_delegate() {
+        for class_id in [
+            RASTER_DATASET_NAME_CLASS_ID,
+            RASTER_DATASET_NAME83_CLASS_ID,
+            ACCESS_RASTER_DATASET_NAME_CLASS_ID,
+            SDE_RASTER_DATASET_NAME_CLASS_ID,
+        ] {
+            let mut bytes = entry(&class_id, 91).to_vec();
+            bytes.extend(2_i32.to_le_bytes());
+            for value in ["raster", "", "", ""] {
+                bytes.extend(str_bytes(value));
+            }
+            bytes.extend([0; 16]);
+            let end = bytes.len();
+            bytes.extend([0xa5; 4]);
+            let mut refs = RefTable10_1::new();
+            for cut in 0..end {
+                let mut reader = Reader::new(&bytes[..cut]);
+                assert!(
+                    read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(!refs.contains(91));
+            }
+            let mut reader = Reader::new(&bytes);
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+            let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::RasterDataset(body)) = slot
+            else {
+                panic!("应读取栅格数据集名称");
+            };
+            match body.as_ref() {
+                RasterDatasetNameEntryBody10_1::Dataset(_) => {
+                    assert_eq!(class_id, RASTER_DATASET_NAME_CLASS_ID)
+                }
+                RasterDatasetNameEntryBody10_1::Dataset83 { records: None, .. } => {
+                    assert_eq!(class_id, RASTER_DATASET_NAME83_CLASS_ID)
+                }
+                RasterDatasetNameEntryBody10_1::Database(name) => {
+                    assert!(matches!(
+                        class_id,
+                        ACCESS_RASTER_DATASET_NAME_CLASS_ID | SDE_RASTER_DATASET_NAME_CLASS_ID
+                    ));
+                    assert_eq!(name.class_id, class_id);
+                    assert!(name.records.is_none());
+                }
+                _ => panic!("栅格名称类型错误"),
+            }
+            assert_eq!(refs.registered_class(91), Some(class_id));
+            assert_eq!(reader.position(), end);
+        }
+    }
+
+    #[test]
+    fn overlay_workspace_name_reads_inline_body_and_reference() {
+        let mut bytes = entry(&WORKSPACE_NAME_CLASS_ID, 91).to_vec();
+        bytes.extend(workspace_body());
+        let end = bytes.len();
+        bytes.extend(entry(&TABLE_NAME_CLASS_ID, 91));
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(!refs.contains(91));
+        }
+        let mut reader = Reader::new(&bytes);
+        let mut stop = None;
+        assert!(matches!(
+            read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap(),
+            DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::Workspace(body)) if body.key == 91
+        ));
+        assert_eq!(reader.position(), end);
+        assert!(matches!(
+            read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap(),
+            DatasetNameMoreSlot10_1::BackReference {
+                class_id: WORKSPACE_NAME_CLASS_ID,
+                key: 91
+            }
+        ));
+        assert!(stop.is_none());
+        assert_eq!(reader.remaining(), 0);
+    }
+
     fn workspace_body() -> Vec<u8> {
         let mut v = 1u16.to_le_bytes().to_vec();
         v.extend(str_bytes(""));

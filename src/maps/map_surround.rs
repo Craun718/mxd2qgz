@@ -2688,6 +2688,32 @@ pub struct RepresentationClassName10_1 {
     pub workspace: RasterDatasetWorkspaceSlot10_1,
 }
 
+pub(crate) fn read_representation_class_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<RepresentationClassName10_1> {
+    let class_name = "RepresentationClassName";
+    let version = reader.read_u16_le()? as i16;
+    if version > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("{class_name} 版本 {version} 超出 10.1 上限"),
+        ));
+    }
+    let strings = [
+        read_string_10_1(reader, max_bytes)?,
+        read_string_10_1(reader, max_bytes)?,
+        read_string_10_1(reader, max_bytes)?,
+    ];
+    let workspace = read_surface_workspace_name_10_1(reader, max_bytes, table, class_name)?;
+    Ok(RepresentationClassName10_1 {
+        version,
+        strings,
+        workspace,
+    })
+}
+
 pub const LAS_DATASET_NAME_CLASS_ID: [u8; 16] = [
     0x94, 0xa9, 0x29, 0x20, 0xc0, 0x9b, 0x94, 0x40, 0xa1, 0xc7, 0xe5, 0x38, 0x18, 0x69, 0xe4, 0xe3,
 ];
@@ -2697,6 +2723,29 @@ pub struct LasDatasetName10_1 {
     pub version: i16,
     pub strings: [String; 3],
     pub workspace: crate::layers::raster_dataset_name::RasterDatasetWorkspaceSlot10_1,
+}
+
+pub(crate) fn read_las_dataset_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<LasDatasetName10_1> {
+    let version = reader.read_u16_le()? as i16;
+    if version > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("LasDatasetName 版本 {version} 超出 10.1 上限"),
+        ));
+    }
+    Ok(LasDatasetName10_1 {
+        version,
+        strings: [
+            read_string_10_1(reader, max_bytes)?,
+            read_string_10_1(reader, max_bytes)?,
+            read_string_10_1(reader, max_bytes)?,
+        ],
+        workspace: read_surface_workspace_name_10_1(reader, max_bytes, table, "LasDatasetName")?,
+    })
 }
 
 /// FeatureBookmark 名称对象槽（请求 IID `{4BA33331-…}` IName）的分类结果。
@@ -9191,6 +9240,109 @@ fn read_gp_sa_topo_features_type_name_body_10_1(
 }
 
 // 调用者负责将名称槽及其宿主的读取作为同一事务提交。
+pub(crate) fn read_locator_workspace_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    name_depth: usize,
+) -> io::Result<BookmarkNameEntry10_1> {
+    if name_depth == MAX_BOOKMARK_NAME_NESTING {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "LocatorWorkspaceName 嵌套层数超限",
+        ));
+    }
+    let version = reader.read_u16_le()? as i16;
+    if version > 2 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("LocatorWorkspaceName 版本 {version} 超出 10.1 上限"),
+        ));
+    }
+    let strings = [
+        read_string_10_1(reader, max_bytes)?,
+        read_string_10_1(reader, max_bytes)?,
+    ];
+    // v1 请求 IName，其余版本允许持久化 IUnknown。
+    use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
+    let source = match read_header_10_1(&mut reader.clone())? {
+        ObjectHeader::Object { class_id, key } if version != 1 && table.contains(key) => {
+            read_object_entry_10_1(reader, table)?;
+            BookmarkNameEntry10_1::BackReference {
+                class_id: table.registered_class(key).unwrap_or(class_id),
+                key,
+            }
+        }
+        ObjectHeader::Object {
+            class_id: PROPERTY_SET_CLASS_ID,
+            ..
+        } if version != 1 => {
+            read_object_entry_10_1(reader, table)?;
+            BookmarkNameEntry10_1::LocatorWorkspaceProperties(Box::new(
+                read_property_set_object_stream_10_1(reader, max_bytes, table)?,
+            ))
+        }
+        ObjectHeader::Object {
+            class_id: UID_CLASS_ID,
+            key,
+        } if version != 1 => {
+            read_object_entry_10_1(reader, table)?;
+            BookmarkNameEntry10_1::LocatorWorkspaceUid(read_uid_body_10_1(reader, key)?)
+        }
+        _ => read_bookmark_name_slot_10_1(reader, max_bytes, table, name_depth + 1)?,
+    };
+    Ok(BookmarkNameEntry10_1::LocatorWorkspaceName {
+        version,
+        strings,
+        source: Box::new(source),
+    })
+}
+
+pub(crate) fn read_file_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+) -> io::Result<BookmarkNameEntry10_1> {
+    let version = reader.read_u16_le()? as i16;
+    if version > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("FileName 版本 {version} 超出 10.1 上限"),
+        ));
+    }
+    Ok(BookmarkNameEntry10_1::FileName {
+        version,
+        name_string: crate::stream::native_string::read_bstr_string_10_1(reader, max_bytes)?,
+    })
+}
+
+pub(crate) fn read_shortcut_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    name_depth: usize,
+) -> io::Result<BookmarkNameEntry10_1> {
+    if name_depth == MAX_BOOKMARK_NAME_NESTING {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "ShortcutName 嵌套层数超限",
+        ));
+    }
+    let version = reader.read_u16_le()? as i16;
+    if version > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("ShortcutName 版本 {version} 超出 10.1 上限"),
+        ));
+    }
+    let name_string = crate::stream::native_string::read_bstr_string_10_1(reader, max_bytes)?;
+    let target = read_bookmark_name_slot_10_1(reader, max_bytes, table, name_depth + 1)?;
+    Ok(BookmarkNameEntry10_1::ShortcutName {
+        version,
+        name_string,
+        target: Box::new(target),
+    })
+}
+
 fn read_bookmark_name_slot_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -9711,102 +9863,15 @@ fn read_bookmark_name_slot_10_1(
         ObjectEntry10_1::NewObject {
             class_id: LOCATOR_WORKSPACE_NAME_CLASS_ID,
             ..
-        } => {
-            if name_depth == MAX_BOOKMARK_NAME_NESTING {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidData,
-                    "LocatorWorkspaceName 嵌套层数超限",
-                ));
-            }
-            let version = reader.read_u16_le()? as i16;
-            if version > 2 {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidData,
-                    format!("LocatorWorkspaceName 版本 {version} 超出 10.1 上限"),
-                ));
-            }
-            let strings = [
-                read_string_10_1(reader, max_bytes)?,
-                read_string_10_1(reader, max_bytes)?,
-            ];
-            // v1 请求 IName，其余版本允许持久化 IUnknown。
-            use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
-            let source = match read_header_10_1(&mut reader.clone())? {
-                ObjectHeader::Object { class_id, key } if version != 1 && table.contains(key) => {
-                    read_object_entry_10_1(reader, table)?;
-                    BookmarkNameEntry10_1::BackReference {
-                        class_id: table.registered_class(key).unwrap_or(class_id),
-                        key,
-                    }
-                }
-                ObjectHeader::Object {
-                    class_id: PROPERTY_SET_CLASS_ID,
-                    ..
-                } if version != 1 => {
-                    read_object_entry_10_1(reader, table)?;
-                    BookmarkNameEntry10_1::LocatorWorkspaceProperties(Box::new(
-                        read_property_set_object_stream_10_1(reader, max_bytes, table)?,
-                    ))
-                }
-                ObjectHeader::Object {
-                    class_id: UID_CLASS_ID,
-                    key,
-                } if version != 1 => {
-                    read_object_entry_10_1(reader, table)?;
-                    BookmarkNameEntry10_1::LocatorWorkspaceUid(read_uid_body_10_1(reader, key)?)
-                }
-                _ => read_bookmark_name_slot_10_1(reader, max_bytes, table, name_depth + 1)?,
-            };
-            BookmarkNameEntry10_1::LocatorWorkspaceName {
-                version,
-                strings,
-                source: Box::new(source),
-            }
-        }
+        } => read_locator_workspace_name_body_10_1(reader, max_bytes, table, name_depth)?,
         ObjectEntry10_1::NewObject {
             class_id: SHORTCUT_NAME_CLASS_ID,
             ..
-        } => {
-            if name_depth == MAX_BOOKMARK_NAME_NESTING {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidData,
-                    "ShortcutName 嵌套层数超限",
-                ));
-            }
-            let version = reader.read_u16_le()? as i16;
-            if version > 1 {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidData,
-                    format!("ShortcutName 版本 {version} 超出 10.1 上限"),
-                ));
-            }
-            let name_string =
-                crate::stream::native_string::read_bstr_string_10_1(reader, max_bytes)?;
-            let target = read_bookmark_name_slot_10_1(reader, max_bytes, table, name_depth + 1)?;
-            BookmarkNameEntry10_1::ShortcutName {
-                version,
-                name_string,
-                target: Box::new(target),
-            }
-        }
+        } => read_shortcut_name_body_10_1(reader, max_bytes, table, name_depth)?,
         ObjectEntry10_1::NewObject {
             class_id: FILE_NAME_CLASS_ID,
             ..
-        } => {
-            let version = reader.read_u16_le()? as i16;
-            if version > 1 {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidData,
-                    format!("FileName 版本 {version} 超出 10.1 上限"),
-                ));
-            }
-            BookmarkNameEntry10_1::FileName {
-                version,
-                name_string: crate::stream::native_string::read_bstr_string_10_1(
-                    reader, max_bytes,
-                )?,
-            }
-        }
+        } => read_file_name_body_10_1(reader, max_bytes)?,
         ObjectEntry10_1::NewObject {
             class_id: AGS_SERVER_OBJECT_NAME,
             ..
@@ -9852,43 +9917,17 @@ fn read_bookmark_name_slot_10_1(
             }))
         }
         ObjectEntry10_1::NewObject {
-            class_id: class_id @ (LAS_DATASET_NAME_CLASS_ID | REPRESENTATION_CLASS_NAME_CLASS_ID),
+            class_id: LAS_DATASET_NAME_CLASS_ID,
             ..
-        } => {
-            let class_name = if class_id == LAS_DATASET_NAME_CLASS_ID {
-                "LasDatasetName"
-            } else {
-                "RepresentationClassName"
-            };
-            let version = reader.read_u16_le()? as i16;
-            if version > 1 {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidData,
-                    format!("{class_name} 版本 {version} 超出 10.1 上限"),
-                ));
-            }
-            let strings = [
-                read_string_10_1(reader, max_bytes)?,
-                read_string_10_1(reader, max_bytes)?,
-                read_string_10_1(reader, max_bytes)?,
-            ];
-            let workspace = read_surface_workspace_name_10_1(reader, max_bytes, table, class_name)?;
-            if class_id == LAS_DATASET_NAME_CLASS_ID {
-                BookmarkNameEntry10_1::LasDatasetName(Box::new(LasDatasetName10_1 {
-                    version,
-                    strings,
-                    workspace,
-                }))
-            } else {
-                BookmarkNameEntry10_1::RepresentationClassName(Box::new(
-                    RepresentationClassName10_1 {
-                        version,
-                        strings,
-                        workspace,
-                    },
-                ))
-            }
-        }
+        } => BookmarkNameEntry10_1::LasDatasetName(Box::new(read_las_dataset_name_body_10_1(
+            reader, max_bytes, table,
+        )?)),
+        ObjectEntry10_1::NewObject {
+            class_id: REPRESENTATION_CLASS_NAME_CLASS_ID,
+            ..
+        } => BookmarkNameEntry10_1::RepresentationClassName(Box::new(
+            read_representation_class_name_body_10_1(reader, max_bytes, table)?,
+        )),
         ObjectEntry10_1::NewObject {
             class_id: TIN_NAME_CLASS_ID,
             ..
