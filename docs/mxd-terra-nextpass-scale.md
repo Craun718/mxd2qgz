@@ -257,12 +257,12 @@ Map.dll 10.1.0.3035（摘要同上）的独立 Scalebar RTTI TypeDescriptor
 `0x7948a580` 的 IID `F81C8A13-AF7F-4B72-8B0C-D8C5F1736776`，
 匹配时于 `0x7944019d` 返回完整对象 +0x1c。该 IID 在 72 份
 Desktop MSFT 类型库中未找到声明。HollowScaleBar 的 +0x1c
-接口表 `0x79483780` 在 +0x18/+0x1c 指向 `0x79441ce0/0x79441d10`，
+接口表 `0x79483774` 在 +0x24/+0x28 指向 `0x79441ce0/0x79441d10`，
 分别委派到完整对象主表 `0x79483624` 的 +0x98/+0x9c，
 即直接写读 v5 short 的 `0x793a1210/0x793a1230`。写入后还调用
 主表 +0x50，参数为 1、2。
 
-独立 Scalebar 的 +0x1c 接口表 `0x7948b6f0` 共享包装入口，
+独立 Scalebar 的 +0x1c 接口表 `0x7948b6e4` 共享包装入口，
 但其主表 `0x7948b5d4` 的 +0x9c 指向 `0x793cabe0`，该入口
 恒返回零。这一路径不能用来解释独立 Scalebar 的持久化标量。
 MapElements.dll 的 `0x7957c3b9/0x7957c3d4` 经 `0x7957d020`
@@ -302,13 +302,11 @@ MapElements.dll 的 IID 常量 `0x7959d3cc` 与 Map.dll 的
 通过虚表 +0x08 调用 Release。这组指令显示调用方按接口对象
 保存和使用这些值。
 
-同版 Map.dll 的 HollowScaleBar 在相同 IID 下的 +0x18
-接收 short 值，`0x793a1213–0x793a1217` 将其写到完整对象
-+0x1b0。+0x1c 接收输出指针，`0x79441d17` 检查空指针，
-`0x79441d36` 写入两字节。HollowScaleBar 的参数布局与上述
-MapSurroundFrame 调用方不吻合。还需证实调用点实际命中的
-动态对象；这条交叉引用无法为 v5 字段定名。另核对
-`0x7944b835`，共用初始化段将 +0x1b0 清零。
+同版 Map.dll 的 HollowScaleBar 在此接口的 +0x18 使用
+`0x79441ba0` 创建集合并写入输出指针，+0x1c 的 `0x79441c40`
+接收集合指针。这两槽与框架调用的参数形态一致。v5 short 的
+写读方法在 +0x24/+0x28。另核对 `0x7944b835`，共用初始化段
+将完整对象 +0x1b0 清零。
 
 ### MapElementsUI 对私有接口的调用
 
@@ -322,11 +320,11 @@ MapSurroundFrame 调用方不吻合。还需证实调用点实际命中的
 在 `0x10015018` 取出保存值的低 16 位，于 `0x10015028`
 写回 +0x14，随后释放接口。
 
-HollowScaleBar 的同一接口表 `0x79483780` 中，+0x14 指向
-Map.dll 的 `0x793a1050`，其 `0x793a1059` 写入接口相对 +0xac
-的 DWORD，即完整对象 +0xc8。比例尺 v5 的 +0x1b0 字段仍经
-+0x18/+0x1c 访问。UI 这对调用访问的是不同槽，v5 字段名称及
-实际 UI 动态接收者仍待取证。
+HollowScaleBar 的同一接口表 `0x79483774` 中，+0x10/+0x14
+指向 `0x793a1070/0x793a1030`，读写接口相对 +0x24 的
+short，即完整对象 +0x40。接口 +0x20 指向 `0x793a1050`，
+另写完整对象 +0xc8 的 DWORD。比例尺 v5 字段经 +0x24/+0x28
+访问，UI 的这对调用访问的是 +0x40 的 short。
 
 ### 填充比例尺基类的负版本边界
 
@@ -419,6 +417,81 @@ short 后，`0x79441d06` 调主表 +0x50。上述七种比例尺的
 调用结果在 `0x7957c7b2` 决定是否进入框架更新路径。
 
 因此这条调用链期望私有接口 +0x18 填写对象集合指针，并实际
-解引用该指针。它无法为 HollowScaleBar 同偏移处接收 short 的
-setter 定名。实际命中的对象类型和 v5 short 的业务语义仍待验证。
+解引用该指针。HollowScaleBar 的同一接口在 +0x18 返回集合，符合这条路径的参数形态。
+v5 short 的业务语义仍待验证。
 本轮只补静态证据，未执行 ArcMap/QGIS 人工验收。
+
+### v5 成员偏移的其他候选排除
+
+对摘要已核对的 Map.dll 10.1.0.3035 复查直接访问
+`[寄存器+0x1b0]` 的 WORD 指令。除比例尺已定位的访问器和
+初始化外，`0x793ecdd9`、`0x793ece08` 与
+`0x793f340b` 属于另一条 Data View 路径。
+`0x793ecda0` 和 `0x793ecdf0` 分别读取和写入
+`0x79486268` 的 UTF-16 注册表值名 `ShowScrollBarsDataView`，
+并缓存 short。后者在 `0x793ece20–0x793ece33` 从接收者
+`+0xf4` 取出被委派对象，将 short 传给其虚表 `+0xa8`。
+现有反编译导出 `Map/793f3270.c` 中相应 Data View 调用也从
+`+0xf4` 取对象；objdump `0x793f340b–0x793f3422` 确认其将
+缓存的 short 传给同一槽。比例尺已核实的 v5 setter 接收完整
+比例尺对象，并写入其 `+0x1b0` 后通知变更。两条路径的接收者
+和用途有别。
+
+另核对 10.1 提取目录中含私有 IID
+`F81C8A13-AF7F-4B72-8B0C-D8C5F1736776` 的模块。
+LayerLib.dll（SHA-256
+`55514f054c9e4827d773cf1a9b9a83e7c41c483f73758965244625165f330e02`）
+在 `0x786c0159–0x786c0187` 查询并保存接口。
+GraphicElementsUI.dll（SHA-256
+`de8e0a6f1875012420cdd5b5ffc5ffb525881d2167c8644c69b9b4d15e14e42d`）
+在 `0x1002a093–0x1002a0e3` 执行同类查询和保存。
+这些引用只对位到查询辅助入口。比例尺 v5 short 的实际业务用途
+仍待运行取证，ArcMap/QGIS 人工验收未进行。
+
+
+### 用构造指令校准私有虚表首址
+
+Map.dll 10.1.0.3035 的 HollowScaleBar 构造入口 `0x793c5ef0`
+在 `0x793c5f58` 把虚表 `0x79483774` 写到完整对象 +0x1c，
+与 QI `0x7944019d` 返回的接口地址对应。独立 Scalebar 在
+`0x79445bce` 安装 `0x7948b6e4`。较早记录把两个表的首个
+业务方法当作表首地址，导致各槽偏移少算三个 IUnknown 槽。
+以上已按构造指令订正。v5 short 的加载和保存位置未受影响，
+字段的业务语义仍待取证。
+
+### 比例尺克隆和赋值的持久化路径
+
+Map.dll 10.1.0.3035 的 HollowScaleBar 构造
+`0x793c5f4a` 将 `0x7948371c` 安装到完整对象 +0x10，
+对应 QI `0x7944bd47–0x7944bd65` 返回的 IClone。
+虚表的 Clone/Assign 槽 +0x0c/+0x10 分别为
+`0x79441600/0x79441670`。对照同版反编译导出
+`Map/7946b9f0.c`、`Map/7946baf0.c`，Clone 调用前者，
+经 CreateMemoryStream、SaveObject、Seek 和请求 IClone 的
+LoadObject 构造副本。Assign 在同类分支调用后者，将源对象
+写入内存流，核对类标识并跳过键后调用目标的持久化 Load。
+
+两条路径因此都经过比例尺的版本化持久化代码。基类保存版本为
+v6 时会随对象体写读 v5 short；旧文档索引分支省略此字段。
+本轮核对了调用链，内存流初始化后的实际文档版本及 Clone/Assign
+的运行结果仍待验证。该证据也未定性 v5 short 的业务用途。
+
+#### 克隆内存流的默认保存版本
+
+Map.dll `0x7946ba13–0x7946ba21` 和 `0x7946bb2c–0x7946bb38`
+均以空内存句柄和标志 1 调用 AfCore::CreateMemoryStream。
+同版 AfCore.dll（SHA-256
+`031858c414c0105b3b978c754f3d0f31ba1d98f15d44ff15b1589c9adcc47c17`）
+在 `0x68a7bb2a` 调 CreateStreamOnHGlobal，`0x68a7bb52`
+创建 SystemCore 的 ObjectStream，`0x68a7bb68` 以
+IObjectStream +0x38 绑定底层流。
+
+SystemCore.dll 10.1.0.3035（SHA-256
+`f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a`）
+在构造指令 `0x7ffcf16c` 将完整对象 +0x54 初始化为 5。
+SetStream `0x7ffcf7a0` 只更新底层流引用。
+IDocumentVersion getter `0x7ffd0630` 从接口相对 +0x40
+返回该值。Clone 和 Assign 的这两条内存流路径在 SaveObject
+之前没有设置其他版本。按静态调用链，比例尺基类 Save 使用
+文档索引 5，写出 v6，携带 v5 short 和 v6 short。
+ArcMap 实际运行及 v5 short 的业务用途仍待验证。

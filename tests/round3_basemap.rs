@@ -260,3 +260,125 @@ fn formal_basemap_sublayer_consumes_bounded_group() {
     assert!(refs.is_empty());
     assert_eq!(reader.position(), slot_offset);
 }
+
+#[test]
+fn basemap_prepare_results_use_native_signed_versions_and_counts() {
+    for (count, result) in [(-1_i32, false), (1, true)] {
+        let mut bytes = 6_u16.to_le_bytes().to_vec();
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend([0; 2 + 6 + 18 + 16 + 16 + 16 + 2]);
+        bytes.extend(count.to_le_bytes());
+        if result {
+            bytes.extend((-1_i16).to_le_bytes());
+            bytes.extend([0; 8 + 16]);
+            bytes.extend((-1_i32).to_le_bytes());
+        }
+        bytes.extend(0_i32.to_le_bytes()); // 正式子层数量。
+        let mut reader = Reader::new(&bytes);
+        let body = read_basemap_prefix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+        assert_eq!(body.stop, BasemapStop10_1::Complete);
+        assert_eq!(body.results_count, Some(count as u32));
+        assert_eq!(reader.position(), bytes.len());
+    }
+}
+
+#[test]
+fn basemap_prepare_results_read_converter_option_and_reuse_its_key() {
+    let converter = [
+        0x24, 0x42, 0x31, 0x97, 0xa2, 0x2d, 0x39, 0x49, 0xac, 0xc5, 0xdd, 0x7c, 0x0a, 0x7b, 0xfc,
+        0x8b,
+    ];
+    let mut bytes = 6_u16.to_le_bytes().to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend([0; 2 + 6 + 18 + 16 + 16 + 16 + 2]);
+    bytes.extend(2_i32.to_le_bytes());
+    for is_new in [true, false] {
+        bytes.extend(2_i16.to_le_bytes());
+        bytes.extend([0; 8]);
+        bytes.extend(if is_new { converter } else { [0x93; 16] });
+        bytes.extend(73_u32.to_le_bytes());
+        if is_new {
+            bytes.extend(1_i16.to_le_bytes());
+            bytes.extend([0; 4 + 16]);
+        }
+        bytes.extend(0_i32.to_le_bytes());
+    }
+    bytes.extend(0_i32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let body = read_basemap_prefix_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert_eq!(body.stop, BasemapStop10_1::Complete);
+    assert!(refs.contains(73));
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn basemap_v1_result_rejects_non_map_in_the_fixed_map_slot() {
+    use mxd2qgz::maps::map_object::MAP_CLASS_ID;
+
+    let mut bytes = 6_u16.to_le_bytes().to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend([0; 2 + 6 + 18 + 16 + 16 + 16 + 2]);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(1_i16.to_le_bytes());
+    bytes.extend([0; 8 + 16 + 16]); // 空转换选项和 IUnknown。
+    let map_offset = bytes.len();
+    bytes.extend([0; 16]); // 空 IMap。
+    bytes.extend(0_i32.to_le_bytes());
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let body = read_basemap_prefix_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert_eq!(body.stop, BasemapStop10_1::Complete);
+
+    let property_set = mxd2qgz::objects::property_set::PROPERTY_SET_CLASS_ID;
+    let mut entry = property_set.to_vec();
+    entry.extend(73_u32.to_le_bytes());
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut Reader::new(&entry), &mut refs)
+        .unwrap();
+    entry[..16].copy_from_slice(&MAP_CLASS_ID);
+    bytes.splice(map_offset..map_offset + 16, entry);
+    let mut reader = Reader::new(&bytes);
+    let error = read_basemap_prefix_10_1(&mut reader, 1024, &mut refs).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), 1);
+}
+
+#[test]
+fn basemap_reads_prepared_map_with_a_layer() {
+    use mxd2qgz::layers::group_layer::GROUP_LAYER_CLASS_ID;
+    use mxd2qgz::maps::map_object::MAP_CLASS_ID;
+
+    let mut bytes = 6_u16.to_le_bytes().to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend([0; 2 + 6 + 18 + 16 + 16 + 16 + 2]);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend([0; 8 + 16]);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(MAP_CLASS_ID);
+    bytes.extend(73_u32.to_le_bytes());
+    bytes.extend(18_u16.to_le_bytes());
+    bytes.extend([2, 0, 0, 0, 0, 0].repeat(2));
+    bytes.extend([0; 16 + 4]);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(GROUP_LAYER_CLASS_ID);
+    bytes.extend(74_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend([2, 0, 0, 0, 0, 0]);
+    bytes.extend([0; 6 + 16 + 4]);
+    bytes.extend((-1_i32).to_le_bytes());
+    bytes.extend([0; 16 + 4 + 32 + 8 + 16 + 4]);
+    bytes.extend(0xffff_u16.to_le_bytes());
+    bytes.extend([0; 2 + 8 + 2 + 4 + 16 + 12 + 32]);
+    bytes.extend([0; 2 + 16 + 2 + 16 + 2 + 2 + 8]);
+    bytes.extend([0; 4 + 4 + 2 + 8 + 4 + 8 + 2 + 16]);
+    bytes.extend(0_i32.to_le_bytes()); // Basemap 正式子层列表。
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let body = read_basemap_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
+    assert_eq!(body.stop, BasemapStop10_1::Complete);
+    assert!(refs.contains(73) && refs.contains(74));
+    assert_eq!(reader.position(), bytes.len());
+}

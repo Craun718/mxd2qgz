@@ -841,6 +841,110 @@ fn map_frame_reads_mgrs_and_custom_overlay_grid_bodies() {
     assert!(refs.contains(72) && refs.contains(73));
     assert_eq!(reader.remaining(), 0);
 
+    use mxd2qgz::objects::dataset_name::TOPOLOGY_NAME_CLASS_ID;
+    let mut topology = TOPOLOGY_NAME_CLASS_ID.to_vec();
+    topology.extend(72_u32.to_le_bytes());
+    topology.extend(1_u16.to_le_bytes());
+    string(&mut topology, "拓扑名称");
+    string(&mut topology, "");
+    topology.extend([0; 16]); // 空 IDatasetName。
+    let mut topology_body = body.clone();
+    topology_body.splice(start + source_offset..start + source_end, topology);
+    let bytes = wrap(&topology_body);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = original.clone();
+    let frame = read_page_layout_map_frame_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let overlay = frame.grids[3].custom_overlay_grid.as_ref().unwrap();
+    assert!(matches!(
+        overlay.other_source_name.as_deref(),
+        Some(DatasetNameMoreBody10_1::Topology(name)) if name.string_a == "拓扑名称"
+    ));
+    assert_eq!(overlay.string_44, "格网编号");
+    assert!(refs.contains(72));
+    assert_eq!(reader.remaining(), 0);
+
+    let mut reader = Reader::new(&bytes[..bytes.len() - 1]);
+    let mut refs = original.clone();
+    assert!(read_page_layout_map_frame_10_1(&mut reader, 4096, &mut refs).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(!refs.contains(72));
+
+    use mxd2qgz::objects::route_event_name::ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID;
+    let mut locator = ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID.to_vec();
+    locator.extend(72_u32.to_le_bytes());
+    locator.extend(1_u16.to_le_bytes());
+    locator.extend(2_u16.to_le_bytes());
+    for value in ["路线", "", "", ""] {
+        string(&mut locator, value);
+    }
+    locator.extend([0; 16]); // 空路线名称。
+    string(&mut locator, "路线编号");
+    locator.extend(1_u16.to_le_bytes());
+    locator.extend(12_i32.to_le_bytes());
+    locator.extend(13_i32.to_le_bytes());
+    let mut locator_body = body.clone();
+    locator_body.splice(start + source_offset..start + source_end, locator);
+    let bytes = wrap(&locator_body);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = original.clone();
+    let frame = read_page_layout_map_frame_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let overlay = frame.grids[3].custom_overlay_grid.as_ref().unwrap();
+    let Some(DatasetNameMoreBody10_1::RouteMeasureLocator(name)) =
+        overlay.other_source_name.as_deref()
+    else {
+        panic!("预期路线定位器名称");
+    };
+    assert_eq!(name.suffix.as_ref().unwrap().legacy_long_v2, Some(13));
+    assert_eq!(overlay.string_44, "格网编号");
+    assert!(refs.contains(72));
+    assert_eq!(reader.remaining(), 0);
+
+    use mxd2qgz::objects::dataset_name_more::CADASTRAL_FABRIC_NAME_CLASS_ID;
+    let mut fabric = CADASTRAL_FABRIC_NAME_CLASS_ID.to_vec();
+    fabric.extend(72_u32.to_le_bytes());
+    fabric.extend(1_i16.to_le_bytes());
+    string(&mut fabric, "地籍");
+    string(&mut fabric, "名称");
+    fabric.extend([0; 32]); // 空数据集名和工作空间名。
+    let mut fabric_body = body.clone();
+    fabric_body.splice(start + source_offset..start + source_end, fabric);
+    let bytes = wrap(&fabric_body);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = original.clone();
+    let frame = read_page_layout_map_frame_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let overlay = frame.grids[3].custom_overlay_grid.as_ref().unwrap();
+    assert!(matches!(
+        overlay.other_source_name.as_deref(),
+        Some(DatasetNameMoreBody10_1::CadastralFabric(name)) if name.strings == ["地籍", "名称"]
+    ));
+    assert_eq!(overlay.string_44, "格网编号");
+    assert!(refs.contains(72));
+    assert_eq!(reader.remaining(), 0);
+
+    use mxd2qgz::maps::map_surround::{BookmarkNameEntry10_1, LOCATOR_NAME_CLASS_ID};
+    let mut address_locator = LOCATOR_NAME_CLASS_ID.to_vec();
+    address_locator.extend(72_u32.to_le_bytes());
+    address_locator.extend(1_i16.to_le_bytes());
+    for value in ["地址定位器", "", "", ""] {
+        string(&mut address_locator, value);
+    }
+    address_locator.extend([0; 16]);
+    let mut address_body = body.clone();
+    address_body.splice(start + source_offset..start + source_end, address_locator);
+    let bytes = wrap(&address_body);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = original.clone();
+    let frame = read_page_layout_map_frame_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let overlay = frame.grids[3].custom_overlay_grid.as_ref().unwrap();
+    assert!(matches!(
+        overlay.other_source_name.as_deref(),
+        Some(DatasetNameMoreBody10_1::Locator(name))
+            if matches!(name.as_ref(), BookmarkNameEntry10_1::LocatorName { strings, .. } if strings[0] == "地址定位器")
+    ));
+    assert_eq!(overlay.string_44, "格网编号");
+    assert!(refs.contains(72));
+    assert_eq!(reader.remaining(), 0);
+
     let mut unknown_event_table = event_body;
     unknown_event_table[start + source_offset + event_table_offset] ^= 0xff;
     let mut unknown_source = body.clone();

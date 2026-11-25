@@ -316,3 +316,47 @@ MapElements.dll 10.1.0.3035 的三类数值标签加载路径请求
 用 `extract` 分别读取每份工程的 /Maps 与 /PageLayout，220 条流均无
 CustomOverlayGrid 类标识的内存序字节。结果验证介质回归及实档取证范围，
 叠加格网对象体仍由构造测试验证，ArcMap/QGIS 人工验收未执行。
+
+### 叠加格网的 TopologyName
+
+10.1 介质 esriGeoDatabase.olb（SHA-256
+`09b741f2627633d36b67985e175632055fe6c5b8cd1000484acc3007f5917f9d`）
+在 TopologyName 类 `{9FCA50EC-C413-440C-B453-49A591440096}`
+上列出 IName 和 IPersistStream。CustomOverlayGrid::Load 在
+`0x7954ead4` 请求 IName，并在打开失败时继续后续字符串。
+此槽复用 [GdbCore.dll 10.1.0.3035 TopologyName::Load
+`0x7095e5c0` 的读取器](arcmap-10.1-dataset-name.md)。
+MapFrame 构造输入核对名称、引用键、后继格网字符串和截断回滚。
+真实格网宿主和 ArcMap 中的打开结果仍待验证。
+
+### 叠加格网的 RouteMeasureLocatorName
+
+10.1 介质 esriLocation.olb（SHA-256
+`805fc1468786cad8fcd97535ddd7573f75096dad5f069f54684a30560604437c`）
+在 RouteMeasureLocatorName 类
+`{8CC373A6-2121-11D4-9FC2-00C04F6BDF06}` 上登记 IName 与
+IPersistStream。CustomOverlayGrid 的 IName 槽复用
+[Load `0x7cc7cad0` 和基类 Load `0x7cc52540` 的读取器](mxd-terra-round9-bookmark.md#routemeasurelocatorname)，
+沿用内部路线名称槽的停止点。构造 MapFrame 验证基类 v2 的额外
+LONG、对象登记及后续格网字符串。真实格网宿主和 ArcMap
+打开与显示仍待验证。
+
+### 叠加格网的 CadastralFabricName
+
+10.1 介质 esriGeoDatabaseExtensions.olb（SHA-256
+`f39251e607311ba71853993d21d48b674d36931360236b4b5caa60da52c65c4b`）
+在 CadastralFabricName 类
+`{5C947220-FFB5-4E71-A059-AF201AE081A6}` 上列出 IName 与
+IPersistStream。格网和书签共享
+[CadastralFabric.dll 10.1.0.3035 Load `0x6c1fae40` 的读取器](mxd-terra-round9-bookmark.md#cadastralfabricname)。
+构造 MapFrame 核对名称、类键和后继格网字符串。真实格网宿主及
+ArcMap 打开和显示仍待验证。
+
+### 叠加格网的 LocatorName
+
+Geocoding.dll 10.1.0.3035 的 LocatorName QI `0x7135dbd0`
+支持 IName，持久化 Load `0x7135e1e0` 读取有符号版本、四个
+字符串及内嵌 IName。叠加格网和书签共用
+[同一对象体读取器和深度限制](mxd-terra-round9-bookmark.md#locatorname)。
+构造 MapFrame 核对地址定位器名称、对象键和后继格网字符串。
+真实格网中的打开结果与 ArcMap 显示仍待验证。

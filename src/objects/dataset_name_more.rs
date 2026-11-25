@@ -72,11 +72,11 @@ use crate::layers::raster_dataset_name::{
     MOSAIC_DATASET_NAME_CLASS_ID, NETCDF_RASTER_DATASET_NAME_CLASS_ID,
     RASTER_BAND_COLLECTION_NAME_CLASS_ID, RASTER_BAND_NAME_CLASS_ID, RASTER_CATALOG_NAME_CLASS_ID,
     RASTER_DATASET_NAME_CLASS_ID, RASTER_DATASET_NAME83_CLASS_ID, RASTER_TYPE_NAME_CLASS_ID,
-    RasterDatasetNameEntryBody10_1, RasterLongArraySlot10_1, SDE_RASTER_DATASET_NAME_CLASS_ID,
-    read_long_array_slot, read_supported_raster_name_body_10_1,
+    RasterDatasetNameEntryBody10_1, RasterDatasetWorkspaceSlot10_1, RasterLongArraySlot10_1,
+    SDE_RASTER_DATASET_NAME_CLASS_ID, read_long_array_slot, read_supported_raster_name_body_10_1,
 };
 use crate::layers::scene_layer_properties::{
-    TIN_NAME_CLASS_ID, TinName10_1, read_tin_name_body_10_1,
+    TIN_NAME_CLASS_ID, TinName10_1, read_surface_workspace_name_10_1, read_tin_name_body_10_1,
 };
 use crate::layers::terrain_layer::{
     TERRAIN_NAME_CLASS_ID, TerrainName10_1, read_terrain_name_body_10_1,
@@ -86,10 +86,10 @@ use crate::layers::wcs_name::{
     WMTS_CONNECTION_NAME_CLASS_ID,
 };
 use crate::maps::map_surround::{
-    BookmarkNameEntry10_1, FILE_NAME_CLASS_ID, LAS_DATASET_NAME_CLASS_ID,
+    BookmarkNameEntry10_1, FILE_NAME_CLASS_ID, LAS_DATASET_NAME_CLASS_ID, LOCATOR_NAME_CLASS_ID,
     LOCATOR_WORKSPACE_NAME_CLASS_ID, LasDatasetName10_1, REPRESENTATION_CLASS_NAME_CLASS_ID,
     RepresentationClassName10_1, SCHEMATIC_WORKSPACE_NAME_CLASS_ID, SHORTCUT_NAME_CLASS_ID,
-    read_file_name_body_10_1, read_las_dataset_name_body_10_1,
+    read_file_name_body_10_1, read_las_dataset_name_body_10_1, read_locator_name_body_10_1,
     read_locator_workspace_name_body_10_1, read_representation_class_name_body_10_1,
     read_shortcut_name_body_10_1,
 };
@@ -102,8 +102,9 @@ use crate::objects::ams_dataset_name::{
 };
 use crate::objects::dataset_name::{
     COVERAGE_NAME_CLASS_ID, FEATURE_DATASET_NAME_CLASS_ID, FeatureDatasetNameBody10_1,
-    FeatureDatasetNameStop10_1, WorkspaceNameSlot10_1, read_coverage_name_body_10_1,
-    read_feature_dataset_name_body_10_1,
+    FeatureDatasetNameStop10_1, TOPOLOGY_NAME_CLASS_ID, TopologyNameBody10_1,
+    WorkspaceNameSlot10_1, read_coverage_name_body_10_1, read_feature_dataset_name_body_10_1,
+    read_topology_name_body_10_1,
 };
 use crate::objects::envelope::{
     SpatialReferenceEntry10_1, read_spatial_reference_body_10_1, read_spatial_reference_entry_10_1,
@@ -112,8 +113,9 @@ use crate::objects::query_filter::{
     QueryFilterBody10_1, QueryFilterObject10_1, read_query_filter_slot_10_1,
 };
 use crate::objects::route_event_name::{
-    ROUTE_EVENT_SOURCE_NAME_CLASS_ID, RouteEventSourceNameBody10_1,
-    read_route_event_source_name_body_10_1,
+    ROUTE_EVENT_SOURCE_NAME_CLASS_ID, ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID,
+    RouteEventSourceNameBody10_1, RouteMeasureLocatorName10_1,
+    read_route_event_source_name_body_10_1, read_route_measure_locator_name_body_10_1,
 };
 use crate::objects::string_array::{StringArraySlot10_1, read_string_array_slot_10_1};
 use crate::objects::workspace_name::{
@@ -386,6 +388,7 @@ pub enum DatasetNameMoreBody10_1 {
     AgsServerConnection(Box<AgsServerConnectionName10_1>),
     File(Box<BookmarkNameEntry10_1>),
     Shortcut(Box<BookmarkNameEntry10_1>),
+    Locator(Box<BookmarkNameEntry10_1>),
     LocatorWorkspace(Box<BookmarkNameEntry10_1>),
     RepresentationClass(Box<RepresentationClassName10_1>),
     LasDataset(Box<LasDatasetName10_1>),
@@ -412,10 +415,13 @@ pub enum DatasetNameMoreBody10_1 {
     NetCdfFeatureClass(Box<NetCdfFeatureClassNameBody10_1>),
     XyEventSource(Box<XyEventSourceNameBody10_1>),
     RouteEventSource(Box<RouteEventSourceNameBody10_1>),
+    RouteMeasureLocator(Box<RouteMeasureLocatorName10_1>),
     AmsDatasetName(Box<AmsDatasetName10_1>),
     /// FeatureDatasetName（第六轮读取器）。
     FeatureDataset(Box<FeatureDatasetNameBody10_1>),
+    Topology(Box<TopologyNameBody10_1>),
     CadDrawing(Box<CadDrawingNameBody10_1>),
+    CadastralFabric(Box<CadastralFabricName10_1>),
     /// GeometricNetworkName（本模块）。
     GeometricNetwork(Box<GeometricNetworkNameBody10_1>),
     /// RelationshipClassName（本模块）。
@@ -672,6 +678,51 @@ pub struct CadDrawingNameBody10_1 {
 }
 
 /// CadFDB.dll 0x6cab7030 在三条字符串后读取 IWorkspaceName。
+pub const CADASTRAL_FABRIC_NAME_CLASS_ID: [u8; 16] = [
+    0x20, 0x72, 0x94, 0x5c, 0xb5, 0xff, 0x71, 0x4e, 0xa0, 0x59, 0xaf, 0x20, 0x1a, 0xe0, 0x81, 0xa6,
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CadastralFabricName10_1 {
+    pub version: i16,
+    pub strings: [String; 2],
+    pub dataset: DatasetNameMoreSlot10_1,
+    pub workspace: RasterDatasetWorkspaceSlot10_1,
+}
+
+pub(crate) fn read_cadastral_fabric_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<CadastralFabricName10_1> {
+    let version = reader.read_u16_le()? as i16;
+    if version > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("CadastralFabricName 版本 {version} 超出 10.1 上限"),
+        ));
+    }
+    let strings = [
+        read_string_10_1(reader, max)?,
+        read_string_10_1(reader, max)?,
+    ];
+    let mut stop = None;
+    let dataset = read_dataset_name_slot_10_1(reader, max, refs, &mut stop)?;
+    if let Some(stop) = stop {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            format!("CadastralFabricName 数据集名称槽未读完（{stop:?}）"),
+        ));
+    }
+    let workspace = read_surface_workspace_name_10_1(reader, max, refs, "CadastralFabricName")?;
+    Ok(CadastralFabricName10_1 {
+        version,
+        strings,
+        dataset,
+        workspace,
+    })
+}
+
 pub(crate) fn read_cad_drawing_name_body_10_1(
     reader: &mut Reader<'_>,
     max: usize,
@@ -1217,12 +1268,34 @@ fn read_dataset_name_object_body_10_1(
             )),
             None,
         )),
+        CADASTRAL_FABRIC_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::CadastralFabric(Box::new(
+                read_cadastral_fabric_name_body_10_1(reader, max_bytes, table)?,
+            )),
+            None,
+        )),
+        TOPOLOGY_NAME_CLASS_ID => {
+            let body = read_topology_name_body_10_1(reader, max_bytes, table, key)?;
+            if let Some(stop) = &body.stop {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("TopologyName 的名称子槽未读完：{stop:?}"),
+                ));
+            }
+            Ok((DatasetNameMoreBody10_1::Topology(Box::new(body)), None))
+        }
         FILE_NAME_CLASS_ID => Ok((
             DatasetNameMoreBody10_1::File(Box::new(read_file_name_body_10_1(reader, max_bytes)?)),
             None,
         )),
         SHORTCUT_NAME_CLASS_ID => Ok((
             DatasetNameMoreBody10_1::Shortcut(Box::new(read_shortcut_name_body_10_1(
+                reader, max_bytes, table, 0,
+            )?)),
+            None,
+        )),
+        LOCATOR_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::Locator(Box::new(read_locator_name_body_10_1(
                 reader, max_bytes, table, 0,
             )?)),
             None,
@@ -1291,6 +1364,15 @@ fn read_dataset_name_object_body_10_1(
             let stop = nested_stop!(body);
             Ok((
                 DatasetNameMoreBody10_1::RouteEventSource(Box::new(body)),
+                stop,
+            ))
+        }
+        ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID => {
+            let mut stop = None;
+            let body =
+                read_route_measure_locator_name_body_10_1(reader, max_bytes, table, &mut stop)?;
+            Ok((
+                DatasetNameMoreBody10_1::RouteMeasureLocator(Box::new(body)),
                 stop,
             ))
         }
@@ -1598,12 +1680,16 @@ pub(crate) fn read_overlay_name_slot_10_1(
                     | WMS_CONNECTION_NAME_CLASS_ID
                     | WMTS_CONNECTION_NAME_CLASS_ID
                     | WORKSPACE_NAME_CLASS_ID
+                    | LOCATOR_NAME_CLASS_ID
                     | LOCATOR_WORKSPACE_NAME_CLASS_ID
                     | SHORTCUT_NAME_CLASS_ID
                     | FILE_NAME_CLASS_ID
                     | AGS_SERVER_OBJECT_NAME
                     | AGS_SERVER_CONNECTION_NAME
                     | FEATURE_DATASET_NAME_CLASS_ID
+                    | TOPOLOGY_NAME_CLASS_ID
+                    | CADASTRAL_FABRIC_NAME_CLASS_ID
+                    | ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID
                     | COVERAGE_NAME_CLASS_ID
                     | TIN_NAME_CLASS_ID
                     | TERRAIN_NAME_CLASS_ID

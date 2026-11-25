@@ -7,9 +7,9 @@
 | PageLayout 元素循环之后的五个对象 | PageLayout Load `0x7b6e4e30`（虚表 `0x7b71fa34`），Save `0x7b6e6a00`：按顺序请求 IPage、IRulerSettings、ISnapGrid、两次辅助线接口 | Page、RulerSettings、SnapGrid、SnapGuides 两槽，继续用当前引用表 |
 | Page | CLSID `{DD94D76F-836D-11D0-87EC-080009EC732A}`；GetClassID `0x7b6aaea0`；Load thunk `0x7b6b11a0` 到 `0x7b6aaee0`，Save `0x7b6ab2f0` | v0..1 的纸张编号、方向、两个尺寸 double、范围、原始标量、颜色、边框和背景；仅保留存盘值，不模拟打印机环境导致的原生重算 |
 | 标尺与捕捉 | RulerSettings Load `0x7b6f7530`，SnapGrid `0x7b6fac00`，SnapGuides `0x7b6fb590`；PageLayout 通过 `0x7b6ce300/0x7b6ce050` 获取 GraphicSnapEnvironment，再经 IPersistStream +0x14 直读 `0x7b6f9880` | 标尺间距、网格间距、辅助线、捕捉容差和两个 GUID 集合。直接委派无对象头；两个集合是裸 GUID，不能登记 ObjectStream 键 |
-| 关联地图及视图标量 | PageLayout Load 后续 IMap 槽、short×4、一个 WKSEnvelope、四个 double；后者经 XMin/YMin/Width/Height 设置器写入布局范围；版本门依次为 2、3、4、5、6、8、9 | IMap 空槽或已确认的根 Map 回引；视图范围、版面位置及宽高、版本标量按流内值保留 |
-| 版本 ≥10 布局扩展 | PageLayout 调 ExtensionHelper；条目为 int64 体长、CLSID、体，无 ObjectStream 对象键。CartoConverter 的 MapOptimizationLayoutExtension GetClassID `0x6ccc0760`，虚表 `0x6cd77b34` 的 Load `0x6ccc0de0` 调 MappingCoreLib::LoadResults，再按 v2..6 读字符串、标量及对象槽 | 空准备结果、空对象槽以及 v2..6 的其余字段，核对消耗量与声明体长一致；其他实现或非空结果/对象槽保留未解析 |
-| 版本 ≥11 摘要、12/13 旧分支、13/15 元素数组 | Load `0x7b6e4e30` 后半段：ExtraSafe 槽、仅 v12/v13 的两个 double、v13 起的 LONG 和逐元素 LONG 列表，v15 继续用同一计数读取 IEnvelope 槽与 double | 当前 ExtraSafe 空槽仅接受 A=B=0 或 A=16/B=0 加空对象头；两个数组按原生顺序且计数必须与元素列表相合 |
+| 关联地图及视图标量 | PageLayout Load 后续 IMap 槽、short×4、一个 WKSEnvelope、四个 double；后者经 XMin/YMin/Width/Height 设置器写入布局范围；版本门依次为 2、3、4、5、6、8、9 | IMap 空槽、已确认的 Map 回引或已完整读出的新 Map；视图范围、版面位置及宽高、版本标量按流内值保留 |
+| 版本 ≥10 布局扩展 | PageLayout 调 ExtensionHelper；条目为 int64 体长、CLSID、体，无 ObjectStream 对象键。CartoConverter 的 MapOptimizationLayoutExtension GetClassID `0x6ccc0760`，虚表 `0x6cd77b34` 的 Load `0x6ccc0de0` 调 MappingCoreLib::LoadResults，再按 v2..6 读字符串、标量及对象槽 | 读取已核实的准备结果和连接名，核对声明体长；未知扩展保留有界原始体 |
+| 版本 ≥11 摘要、12/13 旧分支、13/15 元素数组 | Load `0x7b6e4e30` 后半段：ExtraSafe 槽、仅 v12/v13 的两个 double、v13 起的 LONG 和逐元素 LONG 列表，v15 继续用同一计数读取 IEnvelope 槽与 double | ExtraSafe 支持空槽和已核实的 PageIndex 对象体及回引；两个数组按原生顺序且计数必须与元素列表相合 |
 | 布局对象之外的流尾 | 文档读函数 `0x7b708d00` 在 ObjectStream +0x44 返回后用当前 IStream +0x0c 再读 2 字节。非零走辅助 `0x7b70e800`、IPaper 和 IID `{2AB49820-9406-11D0-87EF-080009EC732A}` 的 IPrinter | 读取打印设置标记及非零分支，支持范围见下文。独立于 PageLayout 对象体 |
 
 GraphicElements.dll 的 GroupElement CLSID `{803577D2-F8A3-11D0-83AF-080009B996CC}` 由 GetClassID `0x75035e80` 与持久化虚表 `0x7506f770` 对位。Load `0x75035ef0` 先读 v0..3、委派 ElementProperties Load、读取计数及普通 IElement 对象列表；v3 还读取 IGeometry（IID 地址 `0x7506fae4`），最后无条件委派 BaseFrameElement Load（IAT `0x7506e260`）。已支持当前布局宿主中的嵌套组、矩形和通用元素，设递归上限并在有界体失败时回退整个组，避免登记未确认的子键。
@@ -288,3 +288,254 @@ Rust 对登记类已经明确的地图框、装饰框、矩形及组元素回引
 传播元素判定。SystemCore 的 `0x7ffd0063–0x7ffd007d` 查询的是
 键命中的实例，因此图片回归测试使用与首次登记不同的回引头 CLSID，
 验证仍以该图片的已确认键处理尾字节。ArcMap 人工验证仍待补充。
+
+### 布局扩展的有界续读
+
+PageLayout.dll x86 10.1.0.3035（SHA-256
+`ba9e71f42e00d06a2311a1492fc3d1aeca544c96d9ebd3926140a11b8de9d69f`）
+在 `0x7b6e5f76` 调用 IAT `0x7b71c468` 的 LayerLib
+`ExtensionHelper::LoadExtensions`。同版 LayerLib.dll（SHA-256
+`55514f054c9e4827d773cf1a9b9a83e7c41c483f73758965244625165f330e02`）
+的 `0x786c240f–0x786c2426` 在没有实例时将两个长度 LONG 传给
+IStream::Seek，起点为当前位置。`0x786c23f4–0x786c23fe`
+在有实例且长度为零时绕过 Load。`0x786c24b3–0x786c24bb`
+按有符号计数迭代。
+
+读取器保留零长度条目及未识别类的序号、CLSID 和有界原始体，再读
+布局后续字段。构造测试覆盖未知类、零长度已知类、随后的优化扩展、
+v11 槽和超限事务回滚。已识别优化扩展的非空准备结果和非空对象槽、
+其他扩展类的字段及 ArcMap/QGIS 人工验收仍待验证。
+
+### 优化扩展的 ArcGIS Server 连接名
+
+CartoConverter.dll x86 10.1.0.3035（SHA-256
+`5982306cbe6564505a3c37b240e0ea75d5255c13b10865880938c2e051c1f264`）
+的 Load `0x6ccc0de0` 在 v3 起读取两个 LONG 后，将流和
+`0x6cd7547c` 的 IID 传给 AfCore LoadObject（`0x6ccc0f91–0x6ccc0fa2`）。
+10.1 介质 esriGISClient.olb（SHA-256
+`8695beba425c46d252e43bd8469d52e2a88847acdb4cdeadc48ed838302cb067`）
+将 `{298CCE6A-4D86-40EE-8F4A-BEBC419B9A4D}` 定名为
+IAGSServerConnectionName，公开实现为 AGSServerConnectionName。
+布局复用 [AGSClient 的连接名类体读取器](mxd-10.1-raster-layer-tail.md)，
+沿用布局 ObjectStream 的引用表。构造测试覆盖新对象、第二条扩展的
+回引、后续布局槽及整体截断回滚。非空准备结果、其他注册实现和
+真实连接名布局宿主仍待取证。ArcMap/QGIS 人工验收未进行。
+
+### 布局准备结果与 ConverterOption
+
+MappingCoreLib.dll 10.1.0.3035 的反编译导出
+`79b719a0.c`、`79b6fa20.c` 确认有符号结果计数、short 版本门、
+两个 LONG 和转换选项槽。v1 随后读取 IUnknown 和 IMap，其他版本按
+有符号个数读取 IUnknown。三处 IID 常量在 `0x79bfc284`、
+`0x79bf51fc`、`0x79bfc274`。IUnknown 槽中的 FeatureLayer
+曾在 [10.1 介质的 Basemap 宿主](mxd-round3-basemap-20261117.md) 实档中确认。
+
+同版 CartoConverter.dll 在 QI `0x6ccc0029–0x6ccc0055` 将
+`{0A22B09C-7BA4-4AA0-998A-48535DD07252}` 映射到类的 `+0x10`。
+虚表 `0x6cd7760c` 的 RTTI `0x6cd9f02c` 定名 ConverterOption。
+其持久化视图虚表 `0x6cd77634` 的 GetClassID `0x6ccbfe90` 返回
+`{97314224-2DA2-4939-ACC5-DD7C0A7BFC8B}`，Load `0x6ccc01b0`
+读取有符号版本（上限 1）、LONG 和 IPropertySet
+（`0x6ccc021d–0x6ccc0229`，IID 在 `0x6cd74d8c`）。
+
+布局读取器复用引用表及属性集读取器。构造测试核对 v1 固定槽、
+v2 对象计数、转换选项新体和回引、后续布局槽及截断回滚。
+v1 的新 Map、其他 IUnknown 实现及真实非空布局宿主仍待取证。
+ArcMap/QGIS 人工验收未进行。
+
+#### 准备结果中的 Map
+
+MappingCoreLib::PersistedPrepareResult::Load `0x79b6fa20` 在 v1
+的第二个固定对象槽请求 `0x79bfc274` 的
+`{E6BDAA75-4D35-11D0-98BE-00805F7CED21}`。10.1 的
+esriCarto 类型库将其定名为 IMap。v2 的 IUnknown 列表可装入
+Map，10.1 介质 Africa.mxd 的 [Basemap 准备结果](mxd-basemap-continuation-20261118.md) 提供该类的宿主证据。
+两个槽均复用普通 Map 读取器及图形嵌套深度限制。完成 Map 尾段后
+才提交布局读事务。固定 IMap 槽的回引按登记实例类别校验。
+构造输入覆盖两个槽的新 Map、跨结果回引和错误类回滚。
+真实布局优化扩展中的 Map 及 ArcMap/QGIS 人工验收仍待验证。
+
+#### 优化扩展的有符号版本门
+
+同摘要 CartoConverter.dll 的 `0x6ccc0e0a–0x6ccc0e0f` 用
+有符号 short 判断版本是否超过 6。`0x6ccc0e42–0x6ccc0e47`
+用有符号比较决定是否进入 v2 字符串和后续字段。Rust 保留
+原始 16 位版本值，负版本仍读取准备结果，随后结束扩展体。
+构造测试用 `0xffff` 版本和负计数核对后续布局槽边界。
+真实负版本扩展及 ArcMap/QGIS 人工验收仍待验证。
+
+#### 布局类型槽的回引类判定
+
+SystemCore.dll 10.1.0.3035 的 `0x7ffd0063–0x7ffd007d`
+在键命中时直接向登记实例查询槽要求的接口。对已核实实现类的布局
+类型槽，Rust 用登记类判定，并保留回引头中的原始 CLSID。
+构造连接名扩展验证两种情况：回引头的 CLSID 与登记类不同但键
+指向连接名时可以续读，回引头写成连接名但键指向 Page 时回滚。
+真实布局中这种不一致的回引及 ArcMap/QGIS 人工验收仍待验证。
+
+### PageLayout 尾段的新 Map 与回引
+
+PageLayout.dll 10.1.0.3035 的 `0x7b6e5539` 将
+`0x7b71feb4` 的 IMap IID `{E6BDAA75-4D35-11D0-98BE-00805F7CED21}`
+交给普通 LoadObject。反编译导出 `PageLayout/7b6e4e30.c` 显示，
+加载成功后先把 Map 传给布局，再继续读取 short 字段。
+SystemCore 按对象键区分新体和回引。
+
+读取器在新体处复用布局准备结果的 Map 解析入口，沿用同一引用表
+及嵌套深度限制。回引用已确认的 Map 键校验，保留头中的原始类标识。
+构造测试覆盖新 Map 和跨读取回引。SDK 中已核实
+[尾段回引根 Map 的宿主](mxd-us-media-renderer-paragraph-20261118.md#无-mapframe-的-pagelayout-尾段回引)。
+尾段首次定义 Map 的真实宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+### PageLayout v11 的 PageIndex 接口
+
+PageLayout.dll 10.1.0.3035 在 `0x7b6e6027–0x7b6e6030`
+将 `0x7b71ed78` 的私有 IID
+`{61BA4639-9414-4964-9FF3-0241A5F8DC36}` 交给 ExtraSafeReadObject。
+同模块 QI `0x7b6b33a0` 在 `0x7b6b33ad–0x7b6b33e5`
+比较该 IID 并返回对象 +0x18。QI 所在虚表 `0x7b71ea78` 的
+RTTI 描述符 `0x7b732b58` 定名 PageIndex，构造指令 `0x7b6b2ddd`
+安装该表，并在 `0x7b6b2dfa` 安装 +0x18 接口表 `0x7b71ead4`。
+
+构造指令 `0x7b6b2e2b` 同时安装持久化表 `0x7b71ec40`。
+GetClassID thunk `0x7b6c6ba0` 委派 `0x7b6bdbb0`，返回
+`{9384B302-16E4-4F27-A6A8-8C0C99F12579}`，与类工厂登记一致。
+Load thunk `0x7b6c6b90` 跳转 `0x7b6bdbe0`。现有反编译
+导出显示它读取版本、两个普通对象槽和字符串列表，随后还涉及
+打开数据源、定长字段和额外对象槽。完整条件和子类体待继续对位。
+当前读取器仍停在非空 v11 槽。真实 PageIndex 宿主及 ArcMap/QGIS
+人工验收尚未验证。
+
+#### PageIndex 的有界对象体
+
+PageLayout.dll 10.1.0.3035 的 `0x7b6bdbe0` 及保存入口
+`0x7b6be580` 对应版本、IMapFrame、IFeatureLayer、字符串列表、
+LONG、32 字节定长字段、IUnknown 列表、LONG、IBorder、IShadow、
+IBackground。v2 末尾再读一个 LONG。接口名由 10.1 类型库核对。
+原生将读出的要素图层传给设置器后继续读字段，Rust 保留流内原值。
+
+解析器在 ExtraSafe 声明范围内读取 PageIndex，沿用布局引用表。
+IMapFrame 支持空和已确认回引，IFeatureLayer 支持普通 FeatureLayer，
+IUnknown 列表支持空和回引，装饰槽沿用已核实类。构造输入核对
+v2 尾字段及逐字节截断回滚。新建 MapFrame、其他类及真实数据驱动
+页面工程仍待验证。ArcMap/QGIS 人工验收未执行。
+
+#### PageIndex 首次定义的 MapFrame
+
+PageIndex::Load `0x7b6bdbe0` 的首个普通对象槽请求 IMapFrame
+（IID 位于 `0x7b71cfd4`）。当键首次出现时，读取器从原对象头
+调用布局 MapFrame 读取器，沿用布局引用表和图形嵌套深度限制。
+构造测试覆盖内联 MapFrame 及其内联 Map，核对两个键、PageIndex
+后续字段和截断回滚。真实数据驱动页面工程仍待 ArcMap/QGIS 验收。
+
+#### PageIndex 图层列表的 FeatureLayer
+
+PageLayout.dll 10.1.0.3035 的 PageIndex Save `0x7b6be580`
+枚举持久化视图相对 −0x70 的集合，经 SaveObject 写各项。
+Load `0x7b6bdbe0` 按 IUnknown 读取各项。运行消费者
+`0x7b6b3f30` 枚举完整对象 +0x84 的同一集合，经
+`0x7b6c3d10` 调 `0x7b6c5110`。后者在 `0x7b6c5163`
+请求 `0x7b71ef88` 的 IFeatureLayer IID
+`{40A9E885-5533-11D0-98BE-00805F7CED21}`。上述路径由同版
+反编译导出与 PE 指令共同核对。
+
+Rust 在列表中接入新 FeatureLayer 并保留体和对象键。
+构造输入验证紧随其后的回引、后续字段及截断回滚。其他类和真实
+数据驱动页面宿主仍待验证，ArcMap/QGIS 人工验收未执行。
+
+#### PageIndex 字符串计数的符号
+
+PageLayout.dll 10.1.0.3035 的 `0x7b6bdd75–0x7b6bdd78`
+以有符号比较判断从零开始的字符串索引是否达到声明计数。
+非正计数直接到 `0x7b6bddee`，继续加载后续字段。
+解析器保留计数原值。构造测试核对负计数、空字符串列表和紧随的
+LONG 边界。真实负计数工程与原生运行结果仍待验证。
+
+#### PageIndex 旧版模式值的换算
+
+PageLayout.dll 10.1.0.3035 的构造指令 `0x7b6b2edc`、
+`0x7b6b2ef6` 分别初始化完整对象 +0x68 为 0、+0x78 为 2。
+Load `0x7b6bdbe0` 的 v0/v1 分支将流内旧枚举 0、1、2、3、4
+依次换算为两字段的 `[0,2]`、`[0,0]`、`[0,1]`、`[1,2]`、
+`[2,2]`，其他值保留原字段并沿用新对象默认值。v2 分别读入
+两字段。解析结果保留原始字节并提供按默认实例的换算值。
+构造测试覆盖 v0/v1 的所有分支和 v2 独立值。字段业务名和
+真实工程中的 ArcMap/QGIS 人工验收仍待验证。
+
+#### PageIndex 模式字段的访问与运行期回退
+
+PageLayout.dll 10.1.0.3035 的 +0x18 私有接口表
+`0x7b71ead4`，在 +0x3c/+0x40 使用 `0x7b6b5d20/0x7b6b5d00`
+读写接口相对 +0x50，对应完整对象 +0x68。在 +0x4c/+0x50 使用
+`0x7b6b5dc0/0x7b6b5da0` 读写接口相对 +0x60，对应完整对象
++0x78。紧邻的 `0x7b6b5e60/0x7b6b5e40` 访问接口相对
++0x68，即完整对象 +0x80。
+
+运行方 `0x7b6b45c0` 先调用 `0x7b6b44a0` 检查六个记录字段，
+再于 `0x7b6b461f–0x7b6b463c` 检查完整对象 +0x68 等于 2
+且第五个字段槽为空时，将 +0x68 重置为 0。
+该检查依赖运行期数据源字段。Rust 提供的换算值对应持久化分支，
+两字段的正式业务名及实际工程中的运行效果仍待确认。
+
+#### PageIndex 实档检索
+
+用仓库 CLI 的 `extract` 对本地 `temp/` 和 `samples/` 下 142 份
+按 SHA-256 去重的 OLE MXD/MXT 提取 `/PageLayout`，其中 140 份
+可提取。扫描 PageIndex CLSID 的完整 16 字节磁盘序，没有命中。
+该结果只覆盖本地样本中该类标识直接出现在该流的情形。仍需取得
+带非空 PageIndex 的真实数据驱动页面工程，再核对对象边界、字段和
+ArcMap 显示。本轮未运行 ArcMap/QGIS。
+
+#### PageIndex 回引的包装边界
+
+PageLayout.dll 10.1.0.3035 在 `0x7b6e6030` 通过
+ExtraSafeReadObject 读取 PageIndex。沿用同版 SystemCore
+`0x7ffd0063–0x7ffd007d` 的对象键查询，以及 AfCore
+`0x68a7bef3–0x68a7bf0f` 的声明范围定位。对已登记的 PageIndex
+回引，解析器保留回引头之后的包装字节，从声明终点续读。
+构造测试覆盖头部 CLSID 与登记类不同且包装含额外字节的回引。
+真实携带额外字节的 PageIndex 回引仍待取证。
+
+错引其他已登记类时，AfCore `0x68a7beec–0x68a7bf15`
+在处理声明终点后仍返回普通 LoadObject 的 HRESULT。
+PageLayout 的调用分支检查负 HRESULT。构造回归将 PageIndex
+包装改为指向已登记的 MapFrame，核对 Rust 拒绝该回引并回滚
+布局尾段游标和引用表。
+
+
+#### 连接名接口的公开实现范围
+
+在 10.1 Desktop 介质可解析的 72 个 MSFT 类型库中，沿 coclass
+接口表和接口继承链查找 `IAGSServerConnectionName`。在
+esriGISClient 中确认 `IAGSServerConnectionName2` 和
+`IAGSServerConnectionName3` 继承该接口，唯一声明的 coclass
+为 `AGSServerConnectionName`，已由 Rust 读取器接入。
+这次清点覆盖上述类型库声明。私有类或外部注册实现仍需另行取证，
+真实布局内的连接名及原生运行结果仍待验证。
+
+#### ConverterOption 的栅格模板属性集
+
+10.1 Desktop 的 72 个 MSFT 类型库中，栅格
+RasterFunctionTemplateArguments 类声明 IPropertySet；同版
+FunctionRasterDB.dll 的
+[持久化表与 Load thunk](mxd-10.1-image-server-rules.md) 确认其使用
+BasicFunctionArguments 的对象体。ConverterOption 的属性集槽现可
+读取这个类，并按登记类识别回引。构造布局覆盖新对象键及后继
+准备结果。GenericLocatorStyle 的持久化分支、其他私有实现和真实
+布局宿主仍待验证。XmlPropertySet 的独立持久化限制见
+[原生接口查询](mxd-10.1-raster-layer-tail.md#xmlpropertyset-扩展候选)。
+
+#### GenericLocatorStyle 的持久化接口边界
+
+Geocoding.dll x86 10.1.0.3035（SHA-256
+`e5dc7d6cf515b7c7e9fd9e0342780818d261c2762ebbd348c5c2fc318c71819c`）
+中，RTTI `0x7154f570` 将主虚表 `0x714f6ffc` 对位到
+GenericLocatorStyle。QI `0x713493d0` 在 `0x713494c9` 比较
+IPropertySet IID，命中时返回完整对象 +0x54。局部比较表及回退
+`0x714b83d0` 都没有匹配 IPersistStream 或 IPersistVariant。
+回退的未命中路径在 `0x714b84bb–0x714b84c1` 清空输出并返回
+E_NOINTERFACE。类的 CLSID 可由 `0x714f7348` 与工厂登记交叉核对。
+
+因此 10.1 的普通 ObjectStream 不能通过这两个持久化接口读取
+该内置类的新对象体，ConverterOption 保持现有分派。外部注册替代
+实现和真实布局宿主仍待取证。

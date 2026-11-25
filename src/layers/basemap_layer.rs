@@ -1,8 +1,6 @@
 //! ArcMap 10.1 BasemapLayer 的可证前缀；遇到未闭合对象体即停止。
 //! 原生调用与范围见 docs/mxd-round3-basemap-20261117.md。
-use crate::maps::map_object::{
-    MAP_CLASS_ID, MapSuffixStop, read_map_prefix_object_stream_10_1, read_map_suffix_10_1,
-};
+use crate::maps::map_object::{MAP_CLASS_ID, MapSuffixStop, read_map_suffix_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
 use crate::stream::{native_string::read_string_10_1, reader::Reader};
@@ -191,13 +189,11 @@ fn slot(
             }
             if allow_feature && class_id == MAP_CLASS_ID {
                 let mut refs = table.clone();
-                refs.register(key);
-                let mut prefix = probe.clone();
-                // 目前只进入非递归的内嵌 Map：图层列表非空可能重新进入 Basemap。
-                if matches!(read_map_prefix_object_stream_10_1(&mut prefix, max_bytes, &refs), Ok(body) if body.version >= 23)
-                    && matches!(prefix.read_u32_le(), Ok(0))
-                    && matches!(read_map_suffix_10_1(&mut probe, max_bytes, &mut refs), Ok(body) if body.stop == MapSuffixStop::Complete)
-                {
+                read_object_entry_10_1(&mut reader.clone(), &mut refs)?;
+                refs.mark_map(key);
+                let parsed = refs
+                    .with_nested_graphics(|refs| read_map_suffix_10_1(&mut probe, max_bytes, refs));
+                if matches!(parsed, Ok(body) if body.stop == MapSuffixStop::Complete) {
                     *reader = probe;
                     *table = refs;
                     return Ok(None);
@@ -287,26 +283,59 @@ pub fn read_basemap_prefix_10_1(
             r.read_bytes(2)?;
         }
         if v > 5 {
-            let n = count(&mut r, max_bytes / 10)?;
-            result_count = Some(n);
+            let raw_count = r.read_u32_le()?;
+            result_count = Some(raw_count);
+            let n = (raw_count as i32).max(0) as usize;
+            if n > max_bytes.min(r.remaining()) / 30 {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "Basemap 准备结果计数超过范围",
+                ));
+            }
             for _ in 0..n {
                 let rv = r.read_u16_le()?;
-                if rv > 2 {
+                if rv as i16 > 2 {
                     return Err(io::Error::new(
                         ErrorKind::InvalidData,
                         "PrepareResult 版本不支持",
                     ));
                 }
                 r.read_bytes(8)?;
-                if let Some(s) = slot(&mut r, &mut t, max_bytes, &mut feature_keys, false)? {
+                use crate::maps::page_layout_tail::{CONVERTER_OPTION, read_converter_option};
+                if matches!(
+                    read_header_10_1(&mut r.clone())?,
+                    ObjectHeader::Object { class_id, key }
+                        if t.registered_class(key).unwrap_or(class_id) == CONVERTER_OPTION
+                ) {
+                    read_converter_option(&mut r, max_bytes, &mut t)?;
+                } else if let Some(s) = slot(&mut r, &mut t, max_bytes, &mut feature_keys, false)? {
                     break 'parse s;
                 }
                 let items = if rv == 1 {
                     2
                 } else {
-                    count(&mut r, max_bytes / 16)?
+                    let n = (r.read_u32_le()? as i32).max(0) as u32;
+                    if n as usize > max_bytes.min(r.remaining()) / 16 {
+                        return Err(io::Error::new(
+                            ErrorKind::InvalidData,
+                            "Basemap 准备结果对象计数超过范围",
+                        ));
+                    }
+                    n
                 };
-                for _ in 0..items {
+                for item in 0..items {
+                    if rv == 1
+                        && item == 1
+                        && let ObjectHeader::Object { class_id, key } =
+                            read_header_10_1(&mut r.clone())?
+                        && !(t.contains_map(key)
+                            || t.registered_class(key).unwrap_or(class_id) == MAP_CLASS_ID)
+                    {
+                        return Err(io::Error::new(
+                            ErrorKind::Unsupported,
+                            "Basemap 准备结果 v1 的 IMap 槽未指向 Map",
+                        ));
+                    }
                     if let Some(s) = slot(&mut r, &mut t, max_bytes, &mut feature_keys, true)? {
                         break 'parse s;
                     }
