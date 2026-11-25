@@ -50,7 +50,9 @@ pub use crate::layers::tracking_filter_layer_extension::TrackingFilterLayerExten
 use crate::layers::tracking_filter_layer_extension::{
     TRACKING_FILTER_LAYER_EXTENSION_CLASS_ID, read_bounded_tracking_filter_layer_extension,
 };
-use crate::maps::standalone_table::TableNameBody10_1;
+use crate::maps::standalone_table::{
+    OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID, TableNameBody10_1,
+};
 use crate::objects::dataset_name_more::{
     DatasetNameMoreBody10_1, DatasetNameMoreSlot10_1, MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID,
     MemoryRelationshipClassNameBody10_1, RELATIONSHIP_CLASS_NAME_CLASS_ID,
@@ -58,12 +60,18 @@ use crate::objects::dataset_name_more::{
     read_relationship_class_name_body_10_1, read_tabular_name_slot_10_1,
 };
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
-use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
+use crate::objects::envelope::{
+    ENVELOPE_CLASS_ID, Envelope10_1, SpatialReferenceEntry10_1, read_envelope_10_1,
+};
 use crate::objects::geodata_xform::{
     GeodataXformSlot10_1, PROJECTIVE_XFORM_CLASS_ID, read_bounded_projective_candidate,
     read_geodata_xform_slot_10_1,
 };
 use crate::objects::property_set::{PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1};
+use crate::objects::spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID;
+use crate::objects::spatial_reference_slots::{
+    GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, UNKNOWN_COORDINATE_SYSTEM_CLASS_ID,
+};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
 use crate::stream::native_string::read_string_10_1;
@@ -304,7 +312,11 @@ fn read_related_name(
     max_bytes: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<RasterLayerRelationshipSlot10_1> {
-    if let ObjectHeader::Object { class_id, key } = read_header_10_1(&mut reader.clone())?
+    let header = read_header_10_1(&mut reader.clone())?;
+    if header == ObjectHeader::Null {
+        return Err(invalid("RasterLayer 关联名称标志非零，但 IName 为空"));
+    }
+    if let ObjectHeader::Object { class_id, key } = header
         && !table.contains(key)
         && !matches!(
             class_id,
@@ -608,7 +620,7 @@ fn read_legacy_extensions(
         .collect()
 }
 
-fn read_extra_safe_extensions(
+pub(super) fn read_extra_safe_extensions(
     reader: &mut Reader<'_>,
     table: &mut RefTable10_1,
     count: usize,
@@ -808,11 +820,12 @@ fn read_color_indices(reader: &mut Reader<'_>, max_bytes: usize) -> io::Result<V
     Ok(indices)
 }
 
-/// RasterLayer v12 的可选尾段需要外层提供对象终点。
+/// RasterLayer v12 依赖外层边界或已证的空数据集路径。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RasterLayerBoundary {
     Bounded,
     Inline,
+    InlineWithoutDataset,
 }
 
 /// 从已闭合的 IRasterRenderer 之后读取 RasterLayer 的有界尾段。
@@ -908,9 +921,74 @@ pub(super) fn read_raster_layer_tail(
     let doubles_12c_134 = (version >= 11)
         .then(|| -> io::Result<_> { Ok([trial.read_f64_le()?, trial.read_f64_le()?]) })
         .transpose()?;
+    if boundary == RasterLayerBoundary::InlineWithoutDataset
+        && (extra_safe_extensions
+            .iter()
+            .any(|slot| slot.entry != ObjectEntry10_1::Null)
+            || related_name.as_ref().is_some_and(|slot| {
+                // TableName::Open 在工作空间为空时直接返回，安装路径保持数据集成员为空。
+                match slot.entry {
+                    ObjectEntry10_1::NewObject { key, .. }
+                    | ObjectEntry10_1::BackReference { key, .. } => {
+                        !matches!(
+                            staged.registered_class(key),
+                            Some(TABLE_NAME_CLASS_ID | OBJECT_CLASS_NAME_CLASS_ID)
+                        ) || !staged.table_name_has_null_workspace(key)
+                    }
+                    ObjectEntry10_1::Null => true,
+                }
+            })
+            || related_objects
+                .iter()
+                .any(|slot| slot.entry != ObjectEntry10_1::Null)
+            || envelope_f0.as_ref().is_some_and(|slot| {
+                // 旧包络只写入持久化视图 +0xf0。回引按登记对象查询接口，不重读对象体。
+                match slot.entry {
+                    ObjectEntry10_1::Null => false,
+                    ObjectEntry10_1::BackReference { key, .. } => {
+                        staged.registered_class(key) != Some(ENVELOPE_CLASS_ID)
+                    }
+                    ObjectEntry10_1::NewObject { .. } => slot.body.as_ref().is_some_and(|body| {
+                        // 新空间参考由 Geometry 的已知持久化读取器解析。回引须能确认接口类。
+                        match body.spatial_reference {
+                            Some(SpatialReferenceEntry10_1::BackReference { key, .. }) => {
+                                !matches!(
+                                    staged.registered_class(key),
+                                    Some(
+                                        PROJECTED_COORDINATE_SYSTEM_CLASS_ID
+                                            | GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID
+                                            | UNKNOWN_COORDINATE_SYSTEM_CLASS_ID
+                                    )
+                                )
+                            }
+                            _ => false,
+                        }
+                    }),
+                }
+            })
+            || raster_io.as_ref().is_some_and(|io| {
+                match (&io.tag30_name, io.tag31_string.as_deref()) {
+                    // 无名称时原生跳过 tag 31，查找 tag 35。
+                    (None, _) => false,
+                    (Some(name), Some(path)) => {
+                        // RasterTypeName 不提供 IDatasetName，路径展开直接返回。
+                        !name.open_without_result()
+                            || (!path.is_empty()
+                                && !matches!(
+                                    name.as_ref(),
+                                    RasterDatasetNameEntryBody10_1::RasterType(_)
+                                ))
+                    }
+                    _ => true,
+                }
+            }))
+    {
+        return Err(unsupported("v12 含尚未核对的子对象或 RasterIO 回调"));
+    }
     // v12 由原生数据集打开结果选择是否读取这对槽，且其后没有其他字段。
     // 父条目到界则省略，有剩余时两槽必须完整读取并恰好到界。
-    let has_transform_pair = version >= 13 || (version == 12 && trial.remaining() != 0);
+    let has_transform_pair = version >= 13
+        || (version == 12 && boundary == RasterLayerBoundary::Bounded && trial.remaining() != 0);
     let end = |reader: &mut Reader<'_>, refs: &mut RefTable10_1, has_empty_third_slot| {
         read_raster_layer_end(
             reader,
@@ -2447,6 +2525,21 @@ mod tests {
             assert_eq!(reader.position(), 0);
             assert!(refs.is_empty());
         }
+    }
+
+    #[test]
+    fn raster_related_name_rejects_null_with_nonzero_presence_flag() {
+        let mut bytes = vec![0; 26 + 4 + 8 + 32];
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+        bytes.extend(0_i32.to_le_bytes());
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let error = read_raster_layer_tail_10_1(&mut reader, 6, 4096, &mut refs).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
     }
 
     #[test]

@@ -4,6 +4,8 @@
 
 use crate::layers::layer_list::{LayerBodyPrefix10_1, read_complete_layer_body_10_1};
 use crate::layers::na_layer::NA_LAYER_CLASS_ID;
+use crate::layers::raster_basemap_layer::RASTER_BASEMAP_LAYER_CLASS_ID;
+use crate::layers::raster_catalog_layer::GDB_RASTER_CATALOG_LAYER_CLASS_ID;
 use crate::layers::terrain_layer::TERRAIN_LAYER_CLASS_ID;
 use crate::layers::tin_layer::TIN_LAYER_CLASS_ID;
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
@@ -86,14 +88,6 @@ const GRAPHICS_SUB_LAYER_CLASS_ID: [u8; 16] = [
     0x7d, 0xd3, 0xa9, 0xd3, 0x3c, 0xec, 0xc7, 0x40, 0x87, 0xb6, 0x70, 0x57, 0xae, 0xb6, 0x05, 0xf2,
 ];
 
-const GDB_RASTER_CATALOG_LAYER_CLASS_ID: [u8; 16] = [
-    0x6d, 0x79, 0x7d, 0x29, 0x4e, 0x38, 0xf8, 0x48, 0xa1, 0x89, 0xe0, 0x34, 0x72, 0x81, 0xac, 0x7d,
-];
-
-const RASTER_BASEMAP_LAYER_CLASS_ID: [u8; 16] = [
-    0x61, 0x02, 0x52, 0x57, 0x08, 0x26, 0x0b, 0x43, 0x90, 0x4e, 0x7b, 0x0d, 0x48, 0xc5, 0x78, 0xd5,
-];
-
 // 这些类尚无图层体读取器，但已确认不消费遮罩记录。
 pub(crate) fn is_unparsed_layer_without_masking_10_1(class_id: [u8; 16]) -> bool {
     matches!(
@@ -137,11 +131,15 @@ pub fn known_layer_masking_support_10_1(class_id: &[u8; 16]) -> LayerMaskingSupp
     use crate::layers::process_layer::PROCESS_LAYER_CLASS_ID;
 
     use crate::layers::layer_list::RASTER_LAYER_CLASS_ID;
+    use crate::layers::raster_basemap_layer::MOSAIC_LAYER_CLASS_ID;
     use crate::layers::wcs_layer::WCS_LAYER_CLASS_ID;
 
     if matches!(
         *class_id,
-        GROUP_LAYER_CLASS_ID | BASEMAP_LAYER_CLASS_ID | PROCESS_LAYER_CLASS_ID
+        GROUP_LAYER_CLASS_ID
+            | BASEMAP_LAYER_CLASS_ID
+            | PROCESS_LAYER_CLASS_ID
+            | MOSAIC_LAYER_CLASS_ID
     ) {
         LayerMaskingSupport10_1::Supported
     } else if *class_id == FEATURE_LAYER_CLASS_ID

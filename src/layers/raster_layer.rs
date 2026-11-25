@@ -251,12 +251,6 @@ pub(super) fn read_inline_raster_body_10_1(
     let mut trial = reader.clone();
     let mut staged = table.clone();
     let mut body = read_raster_layer_prefix_10_1(&mut trial, max_bytes)?;
-    if body.version == 12 {
-        return Err(io::Error::new(
-            ErrorKind::Unsupported,
-            "RasterLayer v12 的可选变换和包络槽需要对象体边界",
-        ));
-    }
     let count = read_name_list_prefix(&mut trial, max_bytes, &mut body)?;
     read_raster_layer_names(&mut trial, max_bytes, &mut staged, &mut body, count)?;
 
@@ -271,14 +265,26 @@ pub(super) fn read_inline_raster_body_10_1(
             "RasterLayer 渲染器体未完整读取",
         ));
     }
+    let first_name = body
+        .names
+        .iter()
+        .find(|name| name.entry != ObjectEntry10_1::Null);
+    let boundary = if body.version == 12
+        && renderer.entry == ObjectEntry10_1::Null
+        && let Some(name) = first_name
+        && match name.entry {
+            ObjectEntry10_1::NewObject { key, .. } | ObjectEntry10_1::BackReference { key, .. } => {
+                staged.raster_name_opens_without_result(key)
+            }
+            ObjectEntry10_1::Null => false,
+        } {
+        // 空标识和空镶嵌槽使 RasterTypeName::Open 返回空指针。
+        RasterLayerBoundary::InlineWithoutDataset
+    } else {
+        RasterLayerBoundary::Inline
+    };
     body.renderer = Some(Box::new(renderer));
-    let tail = read_raster_layer_tail(
-        &mut trial,
-        body.version,
-        max_bytes,
-        &mut staged,
-        RasterLayerBoundary::Inline,
-    )?;
+    let tail = read_raster_layer_tail(&mut trial, body.version, max_bytes, &mut staged, boundary)?;
     require_loaded_extensions(&tail)?;
     body.tail = Some(Box::new(tail));
     *reader = trial;
@@ -781,6 +787,416 @@ mod tests {
                 assert!(refs.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn inline_raster_v12_ends_without_transform_after_known_open_failure() {
+        use super::super::raster_dataset_name::RASTER_TYPE_NAME_CLASS_ID;
+        use crate::layers::layer_list::{
+            LayerBodyPrefix10_1, LayerEntryObject, RASTER_LAYER_CLASS_ID, read_layer_list_10_1,
+        };
+
+        let suffix_offset = {
+            let mut prefix = body_prefix(12, 1);
+            dataset_name(&mut prefix, 60);
+            prefix.len()
+        };
+        let standard = raster_with_empty_slots(12, false);
+        let mut bytes = body_prefix(12, 1);
+        bytes.extend(RASTER_TYPE_NAME_CLASS_ID);
+        bytes.extend(60_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(encoded_string(""));
+        bytes.extend(encoded_string(""));
+        bytes.extend((-1_i32).to_le_bytes());
+        bytes.extend([0; 16]);
+        bytes.extend(&standard[suffix_offset..]);
+        let end = bytes.len();
+        bytes.extend([0xa5; 16]);
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            let mut refs = RefTable10_1::new();
+            assert!(read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        let tail = layer.tail.unwrap();
+        assert!(tail.geodata_xform_v13.is_none());
+        assert!(tail.envelope_v13.is_none());
+        assert_eq!(reader.position(), end);
+        assert_eq!(refs.registered_class(60), Some(RASTER_TYPE_NAME_CLASS_ID));
+
+        let header_offset = body_prefix(12, 1).len();
+        let body_end = header_offset + 20 + 2 + encoded_string("").len() * 2 + 4 + 16;
+        let mut reference = bytes.clone();
+        reference.drain(header_offset + 20..body_end);
+        let mut reader = Reader::new(&reference);
+        let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(matches!(
+            layer.names[0].entry,
+            ObjectEntry10_1::BackReference { key: 60, .. }
+        ));
+        assert!(layer.tail.unwrap().geodata_xform_v13.is_none());
+        assert_eq!(reader.position(), end - (body_end - header_offset - 20));
+
+        let mut with_nulls = body_prefix(12, 3);
+        let name_offset = with_nulls.len();
+        let mut null = vec![0; 16];
+        null.extend(encoded_string(""));
+        let name_end = name_offset + 20 + 2 + encoded_string("").len() * 3 + 4 + 16;
+        with_nulls.extend(&null);
+        with_nulls.extend_from_slice(&bytes[name_offset..name_end]);
+        with_nulls.extend(&null);
+        with_nulls.extend_from_slice(&bytes[name_end..]);
+        let mut reader = Reader::new(&with_nulls);
+        let mut refs = RefTable10_1::new();
+        let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert_eq!(layer.names.len(), 3);
+        assert_eq!(layer.names[0].entry, ObjectEntry10_1::Null);
+        assert_eq!(layer.names[2].entry, ObjectEntry10_1::Null);
+        assert!(layer.tail.unwrap().geodata_xform_v13.is_none());
+        assert_eq!(reader.position(), end + 2 * null.len());
+        assert_eq!(refs.registered_class(60), Some(RASTER_TYPE_NAME_CLASS_ID));
+
+        let extension_count_at = name_end + 16 + 22 + 4;
+        let relationship_count_at = extension_count_at + 4 + 8 + 32 + 4;
+        let mut with_empty_slots = bytes.clone();
+        with_empty_slots[relationship_count_at..relationship_count_at + 4]
+            .copy_from_slice(&1_i32.to_le_bytes());
+        with_empty_slots.splice(
+            relationship_count_at + 4..relationship_count_at + 4,
+            [0; 16],
+        );
+        with_empty_slots[extension_count_at..extension_count_at + 4]
+            .copy_from_slice(&2_i32.to_le_bytes());
+        let mut extensions = vec![0; 8];
+        extensions.extend(16_u32.to_le_bytes());
+        extensions.extend([0; 20]);
+        with_empty_slots.splice(extension_count_at + 4..extension_count_at + 4, extensions);
+        let mut reader = Reader::new(&with_empty_slots);
+        let mut refs = RefTable10_1::new();
+        let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        let tail = layer.tail.unwrap();
+        assert_eq!(tail.extra_safe_extensions.len(), 2);
+        assert!(
+            tail.extra_safe_extensions
+                .iter()
+                .all(|slot| slot.entry == ObjectEntry10_1::Null)
+        );
+        assert_eq!(tail.related_objects.len(), 1);
+        assert_eq!(tail.related_objects[0].entry, ObjectEntry10_1::Null);
+        assert_eq!(reader.position(), end + 8 + 24 + 16);
+
+        use crate::maps::standalone_table::{OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID};
+
+        for table_class in [TABLE_NAME_CLASS_ID, OBJECT_CLASS_NAME_CLASS_ID] {
+            let name_flag_at = relationship_count_at - 4;
+            let mut related_name = 1_i32.to_le_bytes().to_vec();
+            related_name.extend(table_class);
+            related_name.extend(63_u32.to_le_bytes());
+            related_name.extend(1_u16.to_le_bytes());
+            for _ in 0..3 {
+                related_name.extend(encoded_string(""));
+            }
+            related_name.extend([0; 16]);
+            let name_len = related_name.len();
+            let mut with_related_name = bytes.clone();
+            with_related_name.splice(name_flag_at..relationship_count_at, related_name);
+            let mut reader = Reader::new(&with_related_name);
+            let mut refs = RefTable10_1::new();
+            let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            let tail = layer.tail.unwrap();
+            assert!(tail.related_name.unwrap().body.is_some());
+            assert!(tail.geodata_xform_v13.is_none());
+            assert_eq!(reader.position(), end + name_len - 4);
+            assert_eq!(refs.registered_class(63), Some(table_class));
+
+            let reference_flag_at = name_flag_at - (body_end - header_offset - 20);
+            let mut with_related_reference = reference.clone();
+            let mut related_reference = 1_i32.to_le_bytes().to_vec();
+            related_reference.extend(RASTER_TYPE_NAME_CLASS_ID);
+            related_reference.extend(63_u32.to_le_bytes());
+            with_related_reference
+                .splice(reference_flag_at..reference_flag_at + 4, related_reference);
+            let mut reader = Reader::new(&with_related_reference);
+            let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            let tail = layer.tail.unwrap();
+            let name = tail.related_name.unwrap();
+            assert_eq!(
+                name.entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: table_class,
+                    key: 63
+                }
+            );
+            assert!(name.body.is_none());
+            assert!(tail.geodata_xform_v13.is_none());
+            assert_eq!(
+                reader.position(),
+                end - (body_end - header_offset - 20) + 20
+            );
+
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes);
+            read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            let mut header = table_class.to_vec();
+            header.extend(63_u32.to_le_bytes());
+            crate::storage::object_refs::read_object_entry_10_1(
+                &mut Reader::new(&header),
+                &mut refs,
+            )
+            .unwrap();
+            let before = refs.clone();
+            let mut reader = Reader::new(&with_related_reference);
+            assert_eq!(
+                read_inline_raster_body_10_1(&mut reader, 4096, &mut refs)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Unsupported
+            );
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, before);
+
+            let mut reader = Reader::new(&with_related_name[..name_flag_at + name_len - 1]);
+            let mut refs = RefTable10_1::new();
+            assert!(read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+
+        let mut second_name = Vec::new();
+        dataset_name(&mut second_name, 61);
+        second_name.extend(encoded_string(""));
+        for first_fails in [false, true] {
+            let mut multiple = body_prefix(12, 2);
+            if !first_fails {
+                multiple.extend(&second_name);
+            }
+            multiple.extend_from_slice(&bytes[name_offset..name_end]);
+            if first_fails {
+                multiple.extend(&second_name);
+            }
+            multiple.extend_from_slice(&bytes[name_end..]);
+            let mut reader = Reader::new(&multiple);
+            let mut refs = RefTable10_1::new();
+            let result = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs);
+            if first_fails {
+                let layer = result.unwrap();
+                assert_eq!(layer.names.len(), 2);
+                assert!(layer.tail.unwrap().geodata_xform_v13.is_none());
+                assert_eq!(reader.position(), end + second_name.len());
+                assert!(refs.contains(60) && refs.contains(61));
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+        }
+
+        let io_offset = end - 16 - encoded_string("尾段").len();
+        let mut envelope_reference = Vec::from(RASTER_TYPE_NAME_CLASS_ID);
+        envelope_reference.extend(61_u32.to_le_bytes());
+        let mut with_reference = reference.clone();
+        let reference_io_offset = io_offset - (body_end - header_offset - 20);
+        with_reference.splice(
+            reference_io_offset - 16..reference_io_offset,
+            envelope_reference,
+        );
+        for (version, with_spatial_reference) in [(1_u16, false), (3, false), (3, true)] {
+            use crate::objects::envelope::ENVELOPE_CLASS_ID;
+            use crate::objects::spatial_reference_slots::UNKNOWN_COORDINATE_SYSTEM_CLASS_ID;
+
+            let mut envelope = Vec::from(ENVELOPE_CLASS_ID);
+            envelope.extend(61_u32.to_le_bytes());
+            envelope.extend(version.to_le_bytes());
+            for coordinate in [1.0_f64, 2.0, 3.0, 4.0] {
+                envelope.extend(coordinate.to_le_bytes());
+            }
+            if version == 3 {
+                envelope.extend([0; 4]);
+                if with_spatial_reference {
+                    envelope.extend(UNKNOWN_COORDINATE_SYSTEM_CLASS_ID);
+                    envelope.extend(62_u32.to_le_bytes());
+                    envelope.extend(1_u16.to_le_bytes());
+                    for _ in 0..4 {
+                        envelope.extend(encoded_string(""));
+                    }
+                    envelope.extend([0; 56]);
+                } else {
+                    envelope.extend([0; 16]);
+                }
+            }
+            let mut with_envelope = bytes.clone();
+            with_envelope.splice(io_offset - 16..io_offset, envelope.iter().copied());
+            let mut reader = Reader::new(&with_envelope);
+            let mut refs = RefTable10_1::new();
+            let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            let tail = layer.tail.unwrap();
+            let envelope_body = tail.envelope_f0.unwrap().body.unwrap();
+            if with_spatial_reference {
+                use crate::objects::envelope::SpatialReferenceEntry10_1;
+
+                assert!(matches!(
+                    envelope_body.spatial_reference,
+                    Some(SpatialReferenceEntry10_1::UnknownCoordinateSystem { key: 62, .. })
+                ));
+                assert_eq!(
+                    refs.registered_class(62),
+                    Some(UNKNOWN_COORDINATE_SYSTEM_CLASS_ID)
+                );
+                let mut with_sr_reference = reference.clone();
+                let sr_body_at = envelope.len() - (2 + 4 * encoded_string("").len() + 56);
+                let mut referenced_envelope = envelope[..sr_body_at].to_vec();
+                referenced_envelope[16..20].copy_from_slice(&63_u32.to_le_bytes());
+                with_sr_reference.splice(
+                    reference_io_offset - 16..reference_io_offset,
+                    referenced_envelope,
+                );
+                let mut sr_reader = Reader::new(&with_sr_reference);
+                let layer = read_inline_raster_body_10_1(&mut sr_reader, 4096, &mut refs).unwrap();
+                assert!(matches!(
+                    layer
+                        .tail
+                        .unwrap()
+                        .envelope_f0
+                        .unwrap()
+                        .body
+                        .unwrap()
+                        .spatial_reference,
+                    Some(SpatialReferenceEntry10_1::BackReference { key: 62, .. })
+                ));
+                assert_eq!(
+                    sr_reader.position(),
+                    reference_io_offset + (end - io_offset) + sr_body_at - 16
+                );
+                let cut = io_offset - 16 + envelope.len() - 1;
+                let mut truncated = Reader::new(&with_envelope[..cut]);
+                let mut empty_refs = RefTable10_1::new();
+                assert!(
+                    read_inline_raster_body_10_1(&mut truncated, 4096, &mut empty_refs).is_err()
+                );
+                assert_eq!(truncated.position(), 0);
+                assert!(empty_refs.is_empty());
+            }
+            assert!(tail.geodata_xform_v13.is_none());
+            assert_eq!(reader.position(), end + envelope.len() - 16);
+            assert_eq!(refs.registered_class(61), Some(ENVELOPE_CLASS_ID));
+
+            let mut reader = Reader::new(&with_reference);
+            let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            let tail = layer.tail.unwrap();
+            let slot = tail.envelope_f0.unwrap();
+            assert_eq!(
+                slot.entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: ENVELOPE_CLASS_ID,
+                    key: 61,
+                }
+            );
+            assert!(slot.body.is_none());
+            assert!(tail.geodata_xform_v13.is_none());
+            assert_eq!(
+                reader.position(),
+                reference_io_offset + (end - io_offset) + 4
+            );
+        }
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(!refs.register(61));
+        let mut reader = Reader::new(&with_reference);
+        assert_eq!(
+            read_inline_raster_body_10_1(&mut reader, 4096, &mut refs)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(reader.position(), 0);
+
+        for (tag30, tag31) in [
+            (None, None),
+            (Some(false), None),
+            (None, Some("路径")),
+            (Some(false), Some("路径")),
+            (Some(true), Some("")),
+            (Some(true), Some("路径")),
+        ] {
+            let mut records = Vec::new();
+            records.extend(0xff00ff_i32.to_le_bytes());
+            records.extend(0_i32.to_le_bytes());
+            if let Some(has_name) = tag30 {
+                records.extend(30_i32.to_le_bytes());
+                records.extend((-1_i32).to_le_bytes());
+                if has_name {
+                    records.extend(RASTER_TYPE_NAME_CLASS_ID);
+                    records.extend(1_u16.to_le_bytes());
+                    records.extend(encoded_string(""));
+                    records.extend(encoded_string(""));
+                    records.extend((-1_i32).to_le_bytes());
+                    records.extend([0; 16]);
+                } else {
+                    records.extend([0; 16]);
+                }
+            }
+            if let Some(path) = tag31 {
+                records.extend(31_i32.to_le_bytes());
+                records.extend(encoded_string(path));
+            }
+            for tag in 35_i32..=37 {
+                records.extend(tag.to_le_bytes());
+                records.extend(2_i32.to_le_bytes());
+                records.extend(7_u16.to_le_bytes());
+            }
+            records.extend([0xff; 8]);
+            let records_len = records.len();
+            let mut with_io = bytes.clone();
+            with_io.splice(io_offset..io_offset, records);
+            let mut reader = Reader::new(&with_io);
+            let mut refs = RefTable10_1::new();
+            let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            let tail = layer.tail.unwrap();
+            assert!(tail.geodata_xform_v13.is_none());
+            assert!(tail.envelope_v13.is_none());
+            let io = tail.raster_io.unwrap();
+            assert_eq!(io.tag30_is_explicit_null, tag30 == Some(false));
+            assert_eq!(io.tag30_name.is_some(), tag30 == Some(true));
+            assert_eq!(io.tag31_string.as_deref(), tag31);
+            assert_eq!(io.shorts_35_to_37, [7; 3]);
+            assert_eq!(reader.position(), end + records_len);
+        }
+
+        let mut list = 2_i32.to_le_bytes().to_vec();
+        for is_new in [true, false] {
+            list.extend(1_u16.to_le_bytes()); // 普通对象，无 ExtraSafe 外界。
+            list.extend(RASTER_LAYER_CLASS_ID);
+            list.extend(55_u32.to_le_bytes());
+            if is_new {
+                list.extend(&bytes[..end]);
+            }
+        }
+        list.extend(1_i32.to_le_bytes()); // 活动图层索引。
+        let list_end = list.len();
+        list.extend([0xa5; 4]);
+        let mut reader = Reader::new(&list);
+        let mut refs = RefTable10_1::new();
+        let report = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(report.stop.is_none());
+        assert!(
+            matches!(report.entries[0].parsed.as_ref(), Some(LayerBodyPrefix10_1::RasterLayer(layer))
+            if layer.version == 12 && layer.tail.as_ref().is_some_and(|tail| tail.geodata_xform_v13.is_none()))
+        );
+        assert!(matches!(
+            report.entries[1].object,
+            LayerEntryObject::Entry(ObjectEntry10_1::BackReference { key: 55, .. })
+        ));
+        assert_eq!(report.active_index, Some(1));
+        assert_eq!(reader.position(), list_end);
+        assert_eq!(refs.registered_class(55), Some(RASTER_LAYER_CLASS_ID));
+        assert_eq!(refs.registered_class(60), Some(RASTER_TYPE_NAME_CLASS_ID));
     }
 
     #[test]

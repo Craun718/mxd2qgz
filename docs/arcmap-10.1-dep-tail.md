@@ -289,9 +289,39 @@ Globe 元素附加属性的定宽段按顺序如下：
 
 构造测试覆盖所有接受版本、LELP 后继标量、Globe 两个几何版本门、MarkerElement 与 Point 新对象和回引、非空模板扩展与零长度扩展、未知关联图层及逐前缀截断。对本地 66 个 MXD 路径的 `/Maps`、`/PageLayout` 和可提取的三个 `/3D Analyst` 流扫描两个 CLSID，未命中字节候选。没有真实非空宿主，也未进行 ArcMap/QGIS 人工验收。
 
+三维容器的 IEnvelope 回引沿用 SystemCore.dll 10.1.0.3035
+`0x7ffd0063` 的查键和接口查询路径。Scene `0x7d2a4b16` 与
+Globe `0x72f60153` 请求 IEnvelope，因此在共享表已记录类时
+采用登记类校验和呈现回引。构造测试覆盖两个容器的非空回引、
+后继边界及登记类错误时的事务回滚。真实三维宿主及 ArcMap/QGIS
+人工验收仍待验证。
+
+GlobeLayers.dll 10.1.0.3035 的 `0x72f60729` 和 `0x72f6075a`
+对 v6、v7 增补的两槽均调用 LoadObject，请求同一个 IGeometry IID。
+负 HRESULT 分别从 `0x72f60738` 和 `0x72f60769` 退出。按
+SystemCore.dll 的登记键接口查询路径，读取器以已登记类校验该回引，
+支持与几何新体相同的七个已确认类。构造测试覆盖 Point 的登记类
+覆盖回引头、非几何登记类的事务回滚，以及容器后继字节位置。
+真实三维宿主仍待人工验收。
+
+Scene.dll 的 `0x7d2a4c0d` 和 GlobeLayers.dll 的 `0x72f60819`
+经各自 IAT 调用 LayerLib.dll 10.1.0.3035 的
+`ExtensionHelper::LoadExtensions`（`0x786c22e0`）。
+[同一 helper 的扩展边界](mxd-terra-round9-table.md#独立表的未知扩展)
+表明无法创建实例时，原生按声明体长跨过该项。两类容器复用扩展
+列表的长度和预算校验，并保留未知类的原始体；已识别类仍需完整
+读取。构造用例验证非空未知扩展、后继字段及截断回滚。原始体未
+产生引用键，第三方扩展可实例化时的内部对象及人工验收仍待验证。
+
 ### LELP 容器和关联图层接线
 
 Scene.dll 的 `0x7d2a4af4` 和 GlobeLayers.dll 的 `0x72f60131` 都将同一个 `ILayer {34C20002-4D3C-11D0-92D8-00805F7C28B0}` 传给普通 `LoadObject`。两处 Save 分别以 `this+0x20` 和 `this+0x34` 的对象调用 SaveObject。普通对象槽没有可跳过的外层长度；关联槽仅在已有读取器证实读完 FeatureLayer、CompositeGraphicsLayer、FDOGraphicsLayer、GraphicsLayer3D 或 GlobeGraphicsLayer 的对象体后提交。其余图层的普通对象体或子槽仍待接入。两类 3D 图层也在 Map 图层列表按标志 1 或 ExtraSafe 分派，ExtraSafe 路径在条目范围内试读并检查完整消费。
+
+两处关联槽的回引走 SystemCore.dll 10.1.0.3035 的
+`0x7ffd0063` 按键查询 ILayer。解析器以登记类识别回引，复用
+逐层遮罩取证已确认的 ILayer 类集合，其中包括缺少遮罩接口的类。
+构造测试覆盖两个宿主、头部类与登记类不一致、非图层登记类的回滚
+以及后继字节位置。第三方类和真实三维宿主仍待验证。
 
 LELP 的 IGraphicsContainer 槽接入类型库及持久化链确认的六类内置对象。图形图层复用完整对象判定；Map 复用原有前缀/后缀的 `Complete` 终点；PageLayout 复用对象体读序，保留外层在 `0x7b708d00` 处理的打印设置。普通布局对象里的 IMap 回引要求对象头和共享表都确认 Map 身份。该身份只在读取已识别的 Map 新对象头后登记，随整个槽的试读回退。对象体未完整消费时，游标回到容器头之前，该对象及其子对象的键一并撤销。新对象每进入一次跨图层/图形容器的无界分派占用一级限额，最多 8 级；已见键的回引不占用限额。深度上限为读取器防栈耗尽设置。
 
@@ -1225,3 +1255,277 @@ LegendClassIndex 等于所选索引时，调用 GDI 绘制边界线。
 
 Rust 访问器从解析结果取得整数，旧版缺省为 3。测试覆盖保存值
 及缺省值，ArcMap/QGIS 人工验收待补。
+
+### DummyLayer 系列的关联槽边界
+
+复核 [Layer.dll 10.1.0.3035](mxd-luna-deep-layer-masking-20261118.md#其余内置-ilayer-实现)
+同摘要提取物。注册例程 `0x7866b7d0` 分别用 `0x7866f260`
+和 `0x7866f270` 的 CLSID 建立 DummyLayer 和 DummyGraduatedMarkerLayer
+工厂。两类对象的共用 QI `0x7865cf90` 在 `0x7865cfa9`
+比较 ILayer IID，另有 `0x7865cfd5` 的接口分支。未命中时
+委派 `0x786672b0`，比较 IUnknown 及另外两个接口 IID 后在
+`0x786673a2` 返回 E_NOINTERFACE。检查两段比较所引用的 PE
+数据，均无标准 IPersistStream 或 IPersistVariant IID。
+
+普通关联 ILayer 槽的已登记实例回引与首次加载的要求不同。
+在该 10.1 实现中，两类均可提供 ILayer，但其查询路径不给出
+ObjectStream 首次加载对象体所用的两个持久化接口。因此无界关联槽
+继续接受已登记的 ILayer 回引，首次出现的这两类仍返回不支持。
+这项取证仅覆盖上述模块和接口路径，尚未在 ArcMap 中运行验证。
+
+### GdbRasterCatalogLayer 的持久化入口
+
+复核同版 RasterLayer.dll 10.1.0.3035（SHA-256
+`9262bc1a05d4ca4cf65613682d3ade93b70c0112cf1caf3e21ea1b168f359de6`）。
+主 QI 在 `0x7c716e8a` 比较 IPersistStream，命中后由
+`0x7c71728a` 返回完整对象 `+0x50`。构造器 `0x7c7166d5`
+在此安装虚表 `0x7c768d30`。其 GetClassID `0x7c71a200`
+复制 `0x7c7691e0` 的 CLSID，Load/Save 为
+`0x7c71a230` / `0x7c71a890`。现有 Ghidra 导出显示这是栅格目录
+专用对象体，入口在四字节版本后探测 `0xff00ff` 的 RasterIO 记录块。
+
+Load 在 tag 30 读取动态对象数，并从 tag 31 起按序调用 ReadObj。
+这些 RasterIO 对象的外层为类标识、无普通 ObjectStream 键。
+RasterIO End 位于 `0x7c71a7ac`。复核 short 读取后的
+`0x7c71a7db..0x7c71a7dd`，非负 HRESULT 跳到 `0x7c71a801`，
+只有失败才从 `0x7c71a7e8` 返回。v3 起读取 short，v4 接着读取
+long，所有成功分支都进入 `0x7c71d350` 的 ExtraSafe 扩展循环。
+此前把失败返回块当作 v3 及以上的无条件终点，现已更正。
+
+Save 取 `0x7c7678ec` 的六项版本表 `[-1, 1, 1, 3, 3, 4]`，
+并写为有符号四字节值。保存端在 `0x7c71adf2` 结束 RasterIO，
+`0x7c71adfb` 和 `0x7c71ae32` 使用相同的 short/long 版本门，
+`0x7c71ae59` 调用 `0x7c71d290`。扩展段两端均先处理四字节计数，
+随后分别用 ExtraSafeReadObject 和 ExtraSafeWriteObject，
+Load 请求 IUnknown（IID 数据 `0x7c76775c`）。
+
+两个入口在扩展段后都查询完整对象 `+0x88` 的聚合对象。构造
+`0x7c715db0` 用 `0x7c769180` 的 FeatureLayer CLSID
+`{E663A651-8AAD-11D0-BEC7-00805F7C4268}` 创建它。Load 的
+`0x7c71a843` 与 Save 的 `0x7c71ae77` 经 `0x7c721080`
+获得持久化接口后，分别从 `0x7c71a853` / `0x7c71ae8b`
+把同一流传入其 Load/Save 槽。该尾段由委派体确定终点，
+尚需核对聚合 FeatureLayer 的实际读取分支和 RasterIO 动态记录类，
+然后才能接入普通 ILayer。真实宿主及 ArcMap/QGIS 人工验收待验证。
+
+#### 栅格目录的 RasterIO 槽分派
+
+复核同摘要 RasterLayer.dll 的 `0x7c71a230` 和 `0x7c71a890`，
+结合导入表区分 RasterIO 的 long、short、double 和宽字符串重载。
+tag 1、3–5、7–9 为 long，tag 6 为 double，tag 10 为 short，
+tag 11 为宽字符串。tag 2 经 `0x7c71a2ee` 调 ReadObj，随后
+`0x7c71a301 → 0x7c720340` 按 `0x7c769270` 查询
+ISpatialReference；Save 直接传持久化视图 `+0x84` 成员。
+
+tag 30 是渲染器集合计数。读取循环由 `0x7c71a453` 对
+`31 + i` 调 ReadObj，`0x7c71a468 → 0x7c7203b0` 查询
+`0x7c769450` 的 IRasterRenderer（与普通 RasterLayer 同 IID）。
+保存端从持久化视图 `+0x94` 的集合取第 i 项，查询同样的接口后
+才输出该项。因此声明计数与实际写出的对象标签数可能不同，不能以
+固定数量的连续对象体确定结束点。对象记录没有外层 ObjectStream 键，
+未知新类的体也没有可据以跳过的正长度，需要按类分派。已确认的
+空间参考与栅格渲染器持久化读取器可复用。
+
+设集合计数为 N，Load 从 v2 起查询 `31 + N` 的 long 选择值，
+值为 1 时查询 `32 + N .. 35 + N` 的 long；v3 起该分支另查
+`36 + N .. 39 + N` 的 long 和 `40 + N` 的宽字符串。
+这些字段的读取与后续接口设置见 `0x7c71a4ac..0x7c71a6c9`。
+布局对齐仍需验证缺失标签的遍历、嵌套渲染器完成状态及选择值为 1
+时的间接调用。对本机去重后的 106 份 MXD/MXT 筛查，成功提取的
+104 个 `/Maps` 和 104 个 `/PageLayout` 均未命中目录图层 CLSID。
+筛查限于这两条流内的类标识候选，解析器接线及人工验收仍开放。
+
+读取器已接入普通 ILayer 分派和 Map 有界条目。按递增标签读取
+RasterIO，允许动态渲染器标签省略，复用已确认的无键对象体。
+RasterIO 结束后按版本门读取 short、long，复用 ExtraSafe 扩展读取，
+最后以内联 FeatureLayer 的完成状态确认对象终点。聚合体没有独立
+对象头，不登记额外图层键。未知 RasterIO 类、未读完的委派体和
+截断都会使普通槽回滚；有界条目另校验声明终点。构造 Scene 宿主
+覆盖 v0–4、稀疏渲染器记录、版本化尾段、后继条目与截断回滚。
+真实宿主、第三方 RasterIO 对象和 ArcMap/QGIS 人工验收仍待验证。
+
+Scene 构造回归进一步使用 v3/v4 的非空 tag 32，将
+SimpleRasterRenderer 的 CLSID 直接接旧共用渲染器体。测试确认
+已省略的 tag 31 不影响分派、四个渲染器标量完整保留、外层不会
+登记渲染器键，且仍能读取后继选择值、聚合图层和宿主尾段。
+在渲染器体内截断会回滚整个关联槽，真实工程验收仍待进行。
+
+### RasterBasemapLayer 读写入口与版本门
+
+复核 BasemapLayer.dll 10.1.0.3035（SHA-256
+`c8f4692970c5311e5d591f317c5e6c0379e9e6b9ad62a2383c71ecb6c8f64aad`）。
+主 QI `0x6b688f40` 在 `0x6b689021` 匹配 IPersistStream，
+由 `0x6b68924f` 返回完整对象 `+0x220`。构造路径在
+`0x6b68842e` 安装子表 `0x6b6aec78`。GetClassID
+`0x6b68b370` 从 `0x6b6ae368` 写出
+`{57520261-2608-430B-904E-7B0D48C578D5}`，Load/Save 槽分别指向
+`0x6b68af00` 和 `0x6b68b1f0`，与普通 BasemapLayer 不共用对象体。
+
+Load 读有符号 short 版本，`0x6b68af5a` 检查上限 5。
+后续依次读 short、16 字节 GUID、ISpatialReference 普通槽
+（`0x6b68afea`）、请求 `{00A527CF-28DA-4043-9CF7-E9911172F05F}`
+的普通槽（`0x6b68b01e`）。版本恰为 2 时，
+`0x6b68b038` 跳过 `0x6b68b045/0x6b68b068` 两次 short
+读取。之后 `0x6b68b0b4` 调 ExtraSafeReadObject，请求
+`{D02371C7-35F7-11D2-B1F2-00C04F8EDEFF}`，结束时 v4 起
+读取字符串，v5 再在 `0x6b68b1c8` 调 ExtraSafeReadObject，
+请求 `{EF80DA8F-686B-4D8E-87ED-C2213273632F}`。
+
+Save 在 `0x6b68b218` 使用单项版本表 `[5]`。写端的 GUID、
+两个普通对象、两个 short、ExtraSafe 对象、字符串和最终
+ExtraSafe 对象调用与 v5 读序相符。接入前还需确认两个非空间参考
+接口的实现类、首个 ExtraSafe 槽对栅格子类的分派，以及尾槽边界。
+当前仅完成静态取证，尚无真实宿主或 ArcMap/QGIS 人工验收。
+
+同一 10.1 Desktop 介质的 esriCarto 类型库将三个槽的 IID 分别
+定名为 IArrayOfIShader、IRasterLayer、IMosaicLayer。
+IArrayOfIShader 的公开实现是 ArrayOfIShader，复用普通底图已核实
+的版本和计数。IRasterLayer 的已知实现 RasterLayer、WCSLayer 和
+ImageServerLayer 可在首个 ExtraSafe 槽的声明范围内试读，仅在
+完整消费时提交。IMosaicLayer 的 MosaicLayer 新体按声明长度保留，
+内部不做分派。两个 ExtraSafe 槽均检查边界，普通着色器数组仅接入
+已确认的空数组体。构造 Scene 宿主覆盖 v0–5、RasterLayer 回引、
+非空有界镶嵌原始体、后继边界和截断回滚。非空着色器、镶嵌体内部
+对象、真实工程和 ArcMap/QGIS 人工验收仍待验证。
+
+#### 普通和栅格底图的非空着色器数组
+
+BasemapLayer.dll 同摘要的 ArrayOfIShader::Load 在
+`0x6b66f86c` 调用完整对象虚表 `0x6b6adedc` 的 `+0x2c` 槽，
+到 `0x6b66f320`。助手在 `0x6b66f37b` 以普通 LoadObject
+请求 IUnknown，随后在 `0x6b66f39b` 查询 IShader
+（`{CB0F9195-3E7C-4A2B-8C95-A8F2FAC10C4C}`），没有外层体长。
+同介质 esriCarto 类型库列出 RasterShader 和 RasterDRAShader 两个
+实现。虚表 `0x6b6af540` 和 `0x6b6af364` 的 GetClassID
+分别确认 RasterShader 与 RasterDRAShader。前者的 Load
+`0x6b690180` 读 short 版本、两个 long 和 double；后者的
+Load `0x6b68f3f0` 读 short 版本、一个 long 和三个 float。
+两者的版本上限均为 1。float 类型经 `0x6b6aa1c4` 的导入签名确认。
+
+普通和栅格底图复用元素体读取器，按登记类识别回引。普通底图遇到
+未知元素仍停在数组头之前。构造 Scene 宿主验证两类非空元素、回引、
+后继槽和截断回滚。真实非空数组及 ArcMap/QGIS 人工验收仍待验证。
+
+### MosaicLayer 的独立持久化前缀
+
+从 ImageServerLayer.dll 10.1.0.3035（SHA-256
+`0256f97057275fedb550c947b0f8333184427755a394ef09099d22349fe5bb14`）
+补充 pyghidra 导出并以 objdump 核对。构造路径 `0x78017cfb`
+安装完整对象 `+0x7c` 的持久化表 `0x78032a4c`。
+GetClassID `0x78019750` 返回 MosaicLayer CLSID
+`{3452FCB8-D10C-44E4-B971-8C53DB39D517}`，Load/Save 为
+`0x78019780` / `0x78019950`。
+
+Load 读取 short 版本，`0x78019823..0x78019828` 仅接受 1、2。
+接着 `0x7801e060` 以普通 LoadObject 请求 IName
+（IID 数据 `0x78030630`），再读 AfCore String 和 short。
+`0x78019886..0x7801989a` 从完整对象 `+0xa8` 取得委派对象的
+IPersistStream，调用其 Load 并传入同一流。v2 随后依次调用
+TimeData、TimeDataDisplay 和 TimeTableDefinition 的读取方法。
+Save 的版本表 `0x7802ca70` 为 `[-1,-1,-1,-1,2]`；写出
+相同前缀、委派体与三个时间段。
+
+构造路径 `0x78017e0c` 调 `0x7801eb20`，为独立的 `+0xe8` 成员创建
+`{FFCAEE7F-B07F-45A0-8586-C9CE98F9B215}`。CartoXProvider.dll
+10.1.0.3035（SHA-256
+`1c4a6d3681e7527ca21e1b9afeb3b5a83922ad12f6c8a0e5c19dec33dd6f3cf5`）
+的注册指令 `0x6ced16ab..0x6ced16b5` 将该 CLSID 与
+`0x6cee3620` 的名称 MosaicLicenseHelper 绑定。同一模块
+`0x6ce4da99` 接受构造器所请求的接口
+`{DF72A438-E456-4F70-B776-B85238584AD4}`。该成员与上文的委派对象分开，见下节复核。RasterBasemapLayer
+仍保留 MosaicLayer 原始体。真实宿主与 ArcMap/QGIS
+人工验收尚未进行。
+
+#### 许可助手的本地接口边界
+
+CartoXProvider 同摘要 DLL 的 MosaicLicenseHelper 构造在
+`0x6ce4d955..0x6ce4d960` 保存控制 IUnknown；无聚合者时用完整对象
+自身。`0x6ce4d993` 安装主表 `0x6cee369c`，首槽
+`0x6ce4da80` 在 `0x6ce4dab0` 为自定义 IID 返回 `+0x30` 视图。
+该视图的 QI `0x6ce4d890` 经完整对象 `+0x08` 转发给控制
+IUnknown。ImageServerLayer 的创建调用 `0x7801eb4b` 传空聚合者，
+在 `0x7801eb78` 取得自定义视图。
+
+若对许可助手视图查询 IPersistStream，该 IID 沿上述转发到
+本地助手的主 QI。
+主 QI 匹配自定义 IID 以外走 `0x6cea5640`，只比较 IUnknown、
+ISupportErrorInfo 及 `{9F9650F1-5F49-4041-BA0F-D10BAFF1D7BC}`，
+未命中在 `0x6cea5732` 返回 E_NOINTERFACE。MosaicLayer 的持久化委派
+读取的是另一个成员，见下节。
+
+
+RasterBasemapLayer 的有界 MosaicLayer 槽现在尝试读取版本 1/2、
+普通 MosaicDatasetName 新体或回引（也接受空名称）、原始字符串和
+short。前缀完整时提交其登记键，并记录委派段相对对象体的起始偏移。
+整段原始字节仍保留。前缀不能完整读取时保留原有有界结果，撤销
+本次前缀试读的引用键。构造 Scene 宿主覆盖新名称体、委派起点、
+原始字节及后继容器字段。当时尚未对位委派体，后续复核见下。
+
+本机介质与历史提取目录按 SHA-256 去重后的 119 个 LYR 均为复合
+文档。用项目的 inspect/extract 读取其中全部 127 条流，包括
+119 条 `/Layer` 及各 4 条大小预览流，未命中 MosaicLayer、
+RasterBasemapLayer 或 MosaicLicenseHelper 的 CLSID 字节。在 106 份
+去重 MXD/MXT 中成功提取的各 104 条 `/Maps` 和 `/PageLayout`
+也未命中 MosaicLayer 或 MosaicLicenseHelper。该筛查不能发现无独立
+对象头的委派体，真实 MosaicLayer 的委派边界仍待取证。
+
+构造回归用完整名称体后接超限字符串长度，核对有界槽继续保留完整
+原始字节和外层 MosaicLayer 键，撤销前缀试读登记的名称键，并保留
+下一字段位置。ArcMap/QGIS 人工验收尚未进行。
+
+#### 许可助手的类工厂
+
+同版 `esri.clsid.ecfg` 解包后的类表将
+`{FFCAEE7F-B07F-45A0-8586-C9CE98F9B215}` 登记为
+MosaicLicenseHelper。CartoXProvider.dll 的注册代码
+`0x6ced16d3` 使用工厂构造器 `0x6ce9e770`，安装
+`0x6ceee95c`。CreateInstance 槽 `+0x0c` 到 `0x6ce9e910`。
+沿该入口的非聚合分支核对构造调用，`0x6ce9ec91` 向
+`0x6ce4d910` 传空控制对象，`0x6ce9ecb5..0x6ce9ecc0`
+从新对象 `+0x30` 的虚表查询调用者要求的 IID。
+聚合分支则在 `0x6ce9ec11` 传入调用者提供的外层对象。
+
+这把前节的本地 QI 结果绑定到已登记工厂的非聚合构造路径，
+介质中的类表只提供 CLSID 与程序标识。此工厂对应 `+0xe8` 成员，
+不决定持久化委派的边界。
+
+
+#### MosaicLayer 的聚合 GroupLayer
+
+复核同摘要 ImageServerLayer.dll 10.1.0.3035 的构造指令，修正
+此前把许可助手当作持久化委派对象的判断。`0x78017e00` 将
+`+0xe8` 地址交给许可助手构造调用，而 `0x78017e11` 切换到
+`+0xa8`。后者在 `0x78017e3e` 接收 AfCreateInstance 的输出：
+CLSID 数据 `0x78032c48` 是 GroupLayer
+`{EDAD6647-1810-11D1-86AE-0000F8751720}`，请求 IUnknown，
+聚合者为完整对象 `+0x6c`。Load 在 `0x78019886` 使用
+持久化视图 `+0x2c`，换算为完整对象 `+0xa8`，正是聚合 GroupLayer。
+由 `0x7801f331` 查询 IPersistStream 后，`0x7801989a` 直接
+把同一流交给 GroupLayer::Load。Save 对称调用其 Save。
+
+读取器在 MosaicLayer 前缀后复用已确认的 GroupLayer 完整体分派，
+没有独立对象头或新增 GroupLayer 键。v1 要求委派体到达对象边界；
+v2 保存 GroupLayer 终点供后续时间段读取。构造 Scene 宿主核对
+委派名称、终点和外层边界。真实宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+#### MosaicLayer v2 的时间段
+
+同摘要 ImageServerLayer.dll 的 `0x780198ad` 以 v2 为门，
+`0x780198b8`、`0x780198cd`、`0x780198e2` 依次通过
+LayerLib.dll 导入表调用 TimeData、TimeDataDisplay、
+TimeTableDefinition 的 Load。三个调用都从聚合 GroupLayer 返回
+后的同一流读取。Rust 复用相应的既有段读取器，按 MosaicLayer
+的顺序调用，并要求最后到达 ExtraSafe 对象体边界才提交时间段及
+其键。时间段不完整时仍保留已确认的前缀与 GroupLayer，剩余原始
+字节可复查。构造测试覆盖三个段中的不同标量及后继容器边界。
+真实非空宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+#### MosaicLayer 的普通 ILayer 宿主
+
+同一 10.1 介质的 esriCarto 类型库将 MosaicLayer 列为 ILayer
+实现。普通对象分派复用上述读序。v1 在聚合 GroupLayer 结束时提交，
+v2 到三个时间段全部读完时提交；失败回滚对象游标和引用表。
+Map 有界条目另核对声明终点，RasterBasemapLayer 的有界槽仍可在
+未知分支保留原始字节与已证前缀。构造 Scene 宿主覆盖 v1、v2 的
+后继字段和体内截断。真实宿主、逐层遮罩接口和 ArcMap/QGIS 人工
+验收仍待验证。

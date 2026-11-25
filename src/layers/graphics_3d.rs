@@ -2,11 +2,14 @@
 //! 字段序与版本门见 docs/arcmap-10.1-dep-tail.md「三维图形容器的对象体」。
 
 pub use crate::layers::layer_extensions::LayerExtensionEntry10_1 as Graphics3dExtension10_1;
-use crate::layers::layer_extensions::{LayerExtensionEntry10_1, read_layer_extensions_10_1};
+use crate::layers::layer_extensions::{
+    LayerExtensionEntry10_1, read_layer_extensions_preserving_unknown_10_1,
+};
 use crate::layers::layer_list::{LayerBodyPrefix10_1, read_complete_layer_body_10_1};
 use crate::maps::group_element::{
     GROUP_ELEMENT_CLASS_ID, GroupElement10_1, read_group_element_10_1,
 };
+use crate::maps::layer_masking::{LayerMaskingSupport10_1, known_layer_masking_support_10_1};
 use crate::maps::map_frame::MapFrame10_1;
 use crate::maps::page_layout_prefix::{MAP_FRAME_CLASS_ID, read_map_frame};
 use crate::maps::rectangle_element::{
@@ -22,7 +25,10 @@ use crate::objects::envelope::{
     ENVELOPE_CLASS_ID, Envelope10_1, SpatialReferenceEntry10_1, read_envelope_10_1,
     read_spatial_reference_entry_10_1,
 };
-use crate::objects::geometry::{GeometryBody10_1, read_keyed_geometry_body_10_1};
+use crate::objects::geometry::{
+    GEOMETRY_BAG_CLASS_ID, GeometryBody10_1, MULTIPATCH_CLASS_ID, MULTIPOINT_CLASS_ID,
+    POINT_CLASS_ID, POLYGON_CLASS_ID, POLYLINE_CLASS_ID, read_keyed_geometry_body_10_1,
+};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
 use crate::stream::native_string::read_string_10_1;
@@ -121,12 +127,21 @@ fn read_envelope(
     max: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<Graphics3dObject10_1<Envelope10_1>> {
-    read_object(r, refs, |cls, _, r, refs| {
+    let mut envelope = read_object(r, refs, |cls, _, r, refs| {
         if *cls != ENVELOPE_CLASS_ID {
             return Err(unsupported(cls, "三维图形容器的 IEnvelope 槽"));
         }
         read_envelope_10_1(r, max, refs)
-    })
+    })?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut envelope.entry
+        && let Some(registered) = refs.registered_class(*key)
+    {
+        if registered != ENVELOPE_CLASS_ID {
+            return Err(unsupported(&registered, "三维图形容器的 IEnvelope 回引"));
+        }
+        *class_id = registered;
+    }
+    Ok(envelope)
 }
 
 fn read_count(r: &mut Reader<'_>, min_entry_bytes: usize) -> io::Result<(i32, usize)> {
@@ -160,15 +175,36 @@ fn read_globe_element_properties(
         .to_vec();
     let mut geometries = Vec::new();
     for _ in 6..=version {
-        geometries.push(read_object(r, refs, |cls, key, r, refs| {
+        let mut geometry = read_object(r, refs, |cls, key, r, refs| {
             read_keyed_geometry_body_10_1(cls, key, r, max, refs)
-        })?);
+        })?;
+        if let ObjectEntry10_1::BackReference { class_id, key } = &mut geometry.entry
+            && let Some(registered) = refs.registered_class(*key)
+        {
+            if !matches!(
+                registered,
+                ENVELOPE_CLASS_ID
+                    | GEOMETRY_BAG_CLASS_ID
+                    | MULTIPATCH_CLASS_ID
+                    | MULTIPOINT_CLASS_ID
+                    | POINT_CLASS_ID
+                    | POLYGON_CLASS_ID
+                    | POLYLINE_CLASS_ID
+            ) {
+                return Err(unsupported(
+                    &registered,
+                    "Globe 元素附加属性的 IGeometry 回引",
+                ));
+            }
+            *class_id = registered;
+        }
+        geometries.push(geometry);
     }
     Ok(GlobeElementProperties10_1 { raw, geometries })
 }
 
 /// 在对象头后读取三维图形容器，只有完整读出时才提交游标和登记表。
-/// 关联图层的新对象须完整解析。未知元素、几何或非空未知扩展按错误回滚。
+/// 关联图层的新对象须完整解析。未知元素或几何按错误回滚；未知扩展按声明长度保留。
 pub fn read_graphics_3d_layer_10_1(
     class_id: &[u8; 16],
     reader: &mut Reader<'_>,
@@ -193,9 +229,18 @@ pub fn read_graphics_3d_layer_10_1(
     let shorts = (0..short_count)
         .map(|_| r.read_u16_le().map(|n| n as i16))
         .collect::<io::Result<_>>()?;
-    let associated = read_object(&mut r, &mut refs, |cls, _, r, refs| {
+    let mut associated = read_object(&mut r, &mut refs, |cls, _, r, refs| {
         read_complete_layer_body_10_1(r, *cls, max, refs)
     })?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut associated.entry
+        && let Some(registered) = refs.registered_class(*key)
+    {
+        // 遮罩能力表的已核对类均为 ILayer，实现遮罩接口并非此槽的条件。
+        if known_layer_masking_support_10_1(&registered) == LayerMaskingSupport10_1::Unresolved {
+            return Err(unsupported(&registered, "三维图形容器的 ILayer 回引"));
+        }
+        *class_id = registered;
+    }
     let envelope = read_envelope(&mut r, max, &mut refs)?;
     let (element_count, iterations) = read_count(&mut r, 16)?;
     let mut elements = Vec::new();
@@ -262,7 +307,7 @@ pub fn read_graphics_3d_layer_10_1(
         elements.push(item);
     }
     let tail = if globe {
-        let extensions = read_layer_extensions_10_1(&mut r, max, &mut refs)?;
+        let extensions = read_layer_extensions_preserving_unknown_10_1(&mut r, max, &mut refs)?;
         let shorts = [r.read_u16_le()? as i16, r.read_u16_le()? as i16];
         let envelopes = (version >= 4)
             .then(|| {
@@ -286,7 +331,7 @@ pub fn read_graphics_3d_layer_10_1(
                 .then(|| read_spatial_reference_entry_10_1(&mut r, max, &mut refs))
                 .transpose()?,
             extensions: (version >= 4)
-                .then(|| read_layer_extensions_10_1(&mut r, max, &mut refs))
+                .then(|| read_layer_extensions_preserving_unknown_10_1(&mut r, max, &mut refs))
                 .transpose()?,
             version_5_short: (version >= 5)
                 .then(|| r.read_u16_le().map(|n| n as i16))
@@ -313,6 +358,191 @@ mod tests {
     use super::*;
     use crate::maps::group_element::GroupChild10_1;
     use crate::maps::map_object::MAP_CLASS_ID;
+
+    #[test]
+    fn graphics_3d_associated_references_check_registered_class() {
+        for (class, short_bytes, tail_bytes) in [
+            (GRAPHICS_LAYER_3D_CLASS_ID, 8, 0),
+            (GLOBE_GRAPHICS_LAYER_CLASS_ID, 4, 8),
+        ] {
+            for registered in [GRAPHICS_LAYER_3D_CLASS_ID, MAP_CLASS_ID] {
+                let mut prior = registered.to_vec();
+                prior.extend(1_u32.to_le_bytes());
+                let mut refs = RefTable10_1::new();
+                read_object_entry_10_1(&mut Reader::new(&prior), &mut refs).unwrap();
+                let before = refs.clone();
+                let mut bytes = 1_u16.to_le_bytes().to_vec();
+                bytes.extend([2, 0, 0, 0, 0, 0]);
+                bytes.resize(bytes.len() + short_bytes, 0);
+                bytes.extend(MAP_CLASS_ID);
+                bytes.extend(1_u32.to_le_bytes());
+                bytes.resize(bytes.len() + 16 + 4 + tail_bytes, 0);
+                let end = bytes.len();
+                bytes.extend([0xa5; 16]);
+                let mut reader = Reader::new(&bytes);
+                let result = read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs);
+                if registered == GRAPHICS_LAYER_3D_CLASS_ID {
+                    let layer = result.unwrap();
+                    assert_eq!(
+                        layer.associated_layer,
+                        ObjectEntry10_1::BackReference {
+                            class_id: GRAPHICS_LAYER_3D_CLASS_ID,
+                            key: 1
+                        }
+                    );
+                    assert!(layer.associated_layer_body.is_none());
+                    assert_eq!(reader.position(), end);
+                } else {
+                    assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                    assert_eq!(reader.position(), 0);
+                }
+                assert_eq!(refs, before);
+            }
+        }
+    }
+
+    #[test]
+    fn graphics_3d_preserves_unknown_extensions_and_reads_successors() {
+        for (class, version, short_bytes) in [
+            (GRAPHICS_LAYER_3D_CLASS_ID, 5_u16, 8),
+            (GLOBE_GRAPHICS_LAYER_CLASS_ID, 4_u16, 4),
+        ] {
+            let globe = class == GLOBE_GRAPHICS_LAYER_CLASS_ID;
+            let mut bytes = version.to_le_bytes().to_vec();
+            bytes.extend([2, 0, 0, 0, 0, 0]);
+            bytes.resize(bytes.len() + short_bytes + 16 + 16 + 4, 0);
+            if !globe {
+                bytes.extend([0; 2 + 16]);
+            }
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend(3_u64.to_le_bytes());
+            bytes.extend([0xe1; 16]);
+            bytes.extend([1, 2, 3]);
+            let extension_end = bytes.len();
+            bytes.extend(42_u16.to_le_bytes());
+            if globe {
+                bytes.extend([0; 2 + 32]);
+            }
+            let end = bytes.len();
+            bytes.extend([0xa5; 16]);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let layer = read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).unwrap();
+            let extensions = match layer.tail {
+                Graphics3dTail10_1::Globe {
+                    extensions,
+                    shorts: [42, 0],
+                    ..
+                }
+                | Graphics3dTail10_1::Scene {
+                    extensions: Some(extensions),
+                    version_5_short: Some(42),
+                    ..
+                } => extensions,
+                tail => panic!("尾段不匹配：{tail:?}"),
+            };
+            assert_eq!(extensions[0].class_id, [0xe1; 16]);
+            assert_eq!(
+                extensions[0].unknown_body.as_deref(),
+                Some([1, 2, 3].as_slice())
+            );
+            assert_eq!(reader.position(), end);
+            assert!(refs.is_empty());
+
+            let mut reader = Reader::new(&bytes[..extension_end - 1]);
+            assert!(read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
+    fn globe_element_geometry_references_check_registered_class() {
+        let mut bytes = 6_u16.to_le_bytes().to_vec();
+        bytes.extend([2, 0, 0, 0, 0, 0]);
+        bytes.extend([0; 4 + 16 + 16]);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0; 16 + 258]);
+        bytes.extend(MAP_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0; 8 + 32]);
+        let end = bytes.len();
+        bytes.extend([0xa5; 16]);
+        for registered in [POINT_CLASS_ID, MAP_CLASS_ID] {
+            let mut prior = registered.to_vec();
+            prior.extend(1_u32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            read_object_entry_10_1(&mut Reader::new(&prior), &mut refs).unwrap();
+            let before = refs.clone();
+            let mut reader = Reader::new(&bytes);
+            let result = read_graphics_3d_layer_10_1(
+                &GLOBE_GRAPHICS_LAYER_CLASS_ID,
+                &mut reader,
+                4096,
+                &mut refs,
+            );
+            if registered == POINT_CLASS_ID {
+                let layer = result.unwrap();
+                let props = layer.elements[0].globe_properties.as_ref().unwrap();
+                assert_eq!(
+                    props.geometries[0].entry,
+                    ObjectEntry10_1::BackReference {
+                        class_id: POINT_CLASS_ID,
+                        key: 1
+                    }
+                );
+                assert!(props.geometries[0].body.is_none());
+                assert_eq!(reader.position(), end);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+            }
+            assert_eq!(refs, before);
+        }
+    }
+
+    #[test]
+    fn graphics_3d_envelope_references_check_registered_class() {
+        for (class, short_bytes, tail_bytes) in [
+            (GRAPHICS_LAYER_3D_CLASS_ID, 8, 0),
+            (GLOBE_GRAPHICS_LAYER_CLASS_ID, 4, 8),
+        ] {
+            for registered in [ENVELOPE_CLASS_ID, MAP_CLASS_ID] {
+                let mut previous = registered.to_vec();
+                previous.extend(1_u32.to_le_bytes());
+                let mut refs = RefTable10_1::new();
+                read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+                let before = refs.clone();
+                let mut bytes = 1_u16.to_le_bytes().to_vec();
+                bytes.extend([2, 0, 0, 0, 0, 0]);
+                bytes.resize(bytes.len() + short_bytes + 16, 0);
+                bytes.extend(MAP_CLASS_ID);
+                bytes.extend(1_u32.to_le_bytes());
+                bytes.resize(bytes.len() + 4 + tail_bytes, 0);
+                let end = bytes.len();
+                bytes.extend([0xa5; 16]);
+                let mut reader = Reader::new(&bytes);
+                let result = read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs);
+                if registered == ENVELOPE_CLASS_ID {
+                    let layer = result.unwrap();
+                    assert_eq!(
+                        layer.envelope.entry,
+                        ObjectEntry10_1::BackReference {
+                            class_id: ENVELOPE_CLASS_ID,
+                            key: 1
+                        }
+                    );
+                    assert!(layer.envelope.body.is_none());
+                    assert_eq!(reader.position(), end);
+                } else {
+                    assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                    assert_eq!(reader.position(), 0);
+                }
+                assert_eq!(refs, before);
+            }
+        }
+    }
 
     #[test]
     fn scene_group_resolves_only_confirmed_map_keys() {

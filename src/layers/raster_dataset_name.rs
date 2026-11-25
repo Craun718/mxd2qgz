@@ -308,6 +308,11 @@ pub enum RasterDatasetNameEntryBody10_1 {
 }
 
 impl RasterDatasetNameEntryBody10_1 {
+    pub(super) fn open_without_result(&self) -> bool {
+        matches!(self, Self::RasterType(name)
+            if name.name.is_empty() && name.mosaic_dataset.entry == ObjectEntry10_1::Null)
+    }
+
     pub(crate) fn dataset_name_body(&self) -> Option<&RasterDatasetNameBody10_1> {
         match self {
             Self::Dataset(name) | Self::Dataset83 { name, .. } => Some(name),
@@ -559,6 +564,9 @@ pub(super) fn read_name_slot(
     if let ObjectEntry10_1::NewObject { class_id, key } = entry
         && let Some(body) = &body
     {
+        if body.open_without_result() {
+            table.mark_raster_name_without_open_result(key);
+        }
         if let Some(name) = body.dataset_name_body().filter(|name| name.stop.is_none()) {
             table.mark_dataset_source(
                 class_id,
