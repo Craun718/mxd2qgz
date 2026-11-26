@@ -1273,6 +1273,10 @@ ObjectStream 首次加载对象体所用的两个持久化接口。因此无界�
 继续接受已登记的 ILayer 回引，首次出现的这两类仍返回不支持。
 这项取证仅覆盖上述模块和接口路径，尚未在 ArcMap 中运行验证。
 
+Scene 与 Globe 的构造测试覆盖两个类的已登记引用和首次出现。
+回引按登记类识别并读取完整容器；新对象返回 Unsupported，容器
+游标和引用表回滚。
+
 ### GdbRasterCatalogLayer 的持久化入口
 
 复核同版 RasterLayer.dll 10.1.0.3035（SHA-256
@@ -1529,3 +1533,1045 @@ Map 有界条目另核对声明终点，RasterBasemapLayer 的有界槽仍可在
 未知分支保留原始字节与已证前缀。构造 Scene 宿主覆盖 v1、v2 的
 后继字段和体内截断。真实宿主、逐层遮罩接口和 ArcMap/QGIS 人工
 验收仍待验证。
+
+### DimensionLayer 的持久化前缀
+
+对 [Dimension.dll 10.1.0.3035](mxd-luna-deep-layer-masking-20261118.md#dimensionlayertopologylayer-和-networklayer)
+同摘要 PE32 提取物执行 `objdump`。主 QI `0x6e9e97d0`
+于 `0x6e9e9817` 比较 IPersistStream IID（常量 `0x6e9f427c`），
+命中后在 `0x6e9e9b17` 返回完整对象 `+0x10`。构造指令
+`0x6e9e9506` 将持久化虚表 `0x6e9f4c68` 装在该偏移，
+Load、Save 分别为 `0x6e9eac80`、`0x6e9ead80`。
+
+Load 先读有符号 short，拒绝高于 4 的版本。在 `0x6e9eacd7`
+直接对构造时创建的聚合 FeatureLayer 持久化接口调用 Load，
+传入同一 IStream，因此聚合体前无独立对象头或引用键。外层仅 v2
+在 `0x6e9eaced` 调用 AfCore String::Read，再于
+`0x6e9ead17` 读两个字节。外层 v4 在 `0x6e9ead53`
+读取末尾四字节。需继续核对 Save、聚合体完成边界及末字段语义，
+然后接入普通 ILayer 分派。真实非空 3D 宿主和 ArcMap/QGIS
+人工验收未执行。
+
+同一镜像的 Save `0x6e9ead80` 在 `0x6e9ead97` 获取目标文档
+版本，`0x6e9eada7` 用 AfStreamGetSaveVersion 查
+`0x6e9f4aa0` 的四项 short 表 `[1, 3, 3, 4]`，
+并在 `0x6e9eadbc` 写出两字节对象版本。`0x6e9eaddb`
+直接调用同一聚合成员的 Save，传原 IStream 和清除脏标记参数。
+聚合 Save 失败时结束写出。随后比较的是目标文档版本索引；
+索引至少为 3 时，在 `0x6e9eae04` 写出成员 LONG，与读侧 v4
+末字段对应。该写出表没有对象版本 2，v2 附加字段仍需按读侧兼容。
+字段业务语义和真实 3D 宿主验收待核对。
+
+普通 ILayer 分派已接入 DimensionLayer。内联 FeatureLayer 必须读到
+`TailCompleted` 才能继续读取外层字段，失败时整个对象回滚。
+Scene 与 Globe 的构造输入覆盖 v1–v4、旧字段、末尾 LONG、
+外层引用键、后继容器边界和逐字节截断。真实宿主及 ArcMap/QGIS
+人工验收未执行。
+
+### TopologyLayer 的持久化入口
+
+复核 [FeatureLayer.dll 10.1.0.3035](mxd-luna-deep-layer-masking-20261118.md#dimensionlayertopologylayer-和-networklayer)
+同摘要 PE32 提取物。QI `0x6f72894b` 匹配 IPersistStream
+IID `0x6f74eb6c`，在 `0x6f728b18` 返回完整对象 `+0x60`。
+该偏移的虚表 `0x6f7b1784` 由 `0x6f728472` 安装。
+GetClassID `0x6f72b600`、Load `0x6f72aee0`、
+Save `0x6f72b3c0` 分别位于 `+0x0c/+0x14/+0x18`。
+
+Load 在 `0x6f72aefb` 读两字节版本，`0x6f72af08` 的
+有符号版本上限为 5。随后进入名称、定宽字段及对象槽读取。
+本次仅确定独立持久化入口和版本门。对象槽类型、旧版分支和完整体
+结束边界仍需对位后才能接入普通 ILayer 槽。未执行原生运行或
+ArcMap/QGIS 人工验收。
+
+#### TopologyLayer 的对象槽与尾段
+
+同版 FeatureLayer.dll 的 Load `0x6f72aee0` 在版本后调用
+AfCore String::Read（`0x6f72af1a`），再读三个 short 和两个
+八字节字段，随后于 `0x6f72afad` 请求 IName（IID 常量
+`0x6f7aaf28`）。v1 在 `0x6f72b043` 跳至收尾路径。
+继续时，`0x6f72b068` 请求 IFeatureRenderer（IID 常量
+`0x6f7a98cc`），循环索引与 6 比较。v2 在循环后结束。
+
+继续读取的路径于 `0x6f72b0bd` 请求 IUnknown（IID 常量
+`0x6f74eb7c`）。v3 跳过 `0x6f72b124` 的 short 并结束，
+v4 读该 short 后在 `0x6f72b165` 结束。v5 常规路径另读
+两个 short 和有符号 LONG 数量，正数循环每项读一个四字节值
+和一个 short（`0x6f72b1c9`、`0x6f72b1e9`）。
+计数为零或负数时跳过循环。仍需与 Save 交叉核对渲染器数量、
+早于 v1 的控制流及 IUnknown 槽的实际类。未进行 ArcMap/QGIS
+人工验收。
+
+#### TopologyLayer v5 的写出记录
+
+同版 FeatureLayer.dll 的 Save `0x6f72b3c0` 写出常量
+`0x6f74f188` 的 short 5。名称和定宽前缀后，
+`0x6f72b481` 调用名称写出帮助函数 `0x6f72b250`。
+渲染器循环从索引 0 开始，每次在 `0x6f72b4a8` 调用
+SaveObject，递增后按 `<= 6` 回跳，共写七个槽。随后
+`0x6f72b4d6` 无条件以空对象调用 SaveObject。这与 Load
+读取七个 IFeatureRenderer 槽后请求 IUnknown 的顺序吻合，
+也明确了同版原生写出的 IUnknown 槽为空。
+
+尾段依次写三个 short、一个 LONG 计数，再写计数项的四字节值
+与 short。地址分别是 `0x6f72b4f7/0x6f72b510/0x6f72b529`、
+`0x6f72b543`、`0x6f72b582/0x6f72b59e`。旧体中可能
+存在的非空 IUnknown 仍需独立证据。解析接入及 ArcMap/QGIS
+人工验收未执行。
+
+普通 ILayer 分派已支持 v1–v5。名称槽复用已核对的 IName 类体，
+七个渲染器槽复用已有矢量渲染器读取器，空或已登记的 IUnknown
+条目可继续，未知新对象体返回不支持。Scene 与 Globe 构造测试覆盖
+五种版本、尾记录、共享登记表、后继字段及逐字节截断回滚。
+未核对的非空名称与渲染器类、旧版 IUnknown 新对象
+以及真实宿主的 ArcMap/QGIS 人工验收仍待取证。
+
+#### TopologyLayer 渲染器数组的初始化
+
+同版 FeatureLayer.dll 构造函数在 `0x6f728531–0x6f72854a`
+以步长 4 初始化完整对象 `+0xe8` 起的七项数组。元素构造函数
+`0x6f6b6580` 只清零指针。Save 的循环从持久化接口基址
+`+0x88` 开始（完整对象 `+0xe8`），对应同一数组。
+非空对象由后续设置路径产生。当前定位到 `0x6f72958d`、
+`0x6f729959`、`0x6f729d25` 和 `0x6f729280` 的写入。
+
+其中写入首槽的路径在 `0x6f72943c` 调用 `0x6f728b50`，
+该帮助函数使用常量 `0x6f7adb34` 中的 SimpleFillSymbol CLSID
+`{7914E603-C892-11D0-8BB6-080009EE4E41}`。该标识属于内嵌符号，
+应继续沿外层对象的构造和持久化调用确定渲染器 CLSID。
+没有使用符号类标识推定渲染器类。实际非空拓扑图层和 ArcMap/QGIS
+人工验收仍待验证。
+
+首槽的外层对象来自 `0x6f72940e` 调用的构造帮助函数
+`0x6f7027d0`。该函数于 `0x6f7027fb` 将
+`0x6f7ae064` 的 CLSID `{F3435801-5779-11D0-98BF-00805F7CED21}`
+传给 AfCreateInstance，即 SimpleRenderer。
+`0x6f729455` 将 SimpleFillSymbol 设入该渲染器，
+`0x6f729572` 经 `0x6f704c80` 对同一对象查询
+IFeatureRenderer（IID 常量 `0x6f7ae694`），再写入首槽。
+Scene 与 Globe 构造测试覆盖此渲染器及其符号的新键、后续槽和截断回滚。
+其他渲染器槽的原生赋值类及真实宿主仍待核对。
+
+续查同版 FeatureLayer.dll 的两条赋值链。第二槽（完整对象
+`+0xec`）在 `0x6f7297ee` 调用同一 SimpleRenderer 构造帮助函数
+`0x6f7027d0`，并在 `0x6f729808` 调用 `0x6f728cd0` 构造
+SimpleLineSymbol（`0x6f7aaff8`，CLSID
+`{7914E5F9-C892-11D0-8BB6-080009EE4E41}`）。在
+`0x6f72993e` 查询 IFeatureRenderer 后，`0x6f729959` 写入第二槽。
+第三槽（`+0xf0`）对应构造点 `0x6f729bba`，符号构造点
+`0x6f729bd4` 调用 `0x6f728e10`，使用 `0x6f7ab018`
+的 SimpleMarkerSymbol CLSID `{7914E5FE-C892-11D0-8BB6-080009EE4E41}`。
+查询点为 `0x6f729d0a`，写入点为 `0x6f729d25`。
+两条路径的外层渲染器和内嵌符号均已有读取器。此处确认的是
+原生初始化路径，其他写入路径及真实工程验收仍待核对。
+
+第七槽（完整对象 `+0x100`）也使用 SimpleRenderer。
+`0x6f72917f` 调用构造帮助函数 `0x6f7027d0`，
+`0x6f7291a9` 构造 SimpleFillSymbol 并在 `0x6f7291c2`
+设入渲染器。经 `0x6f729207` 查询 IFeatureRenderer 后，
+`0x6f729280` 将对象写入第七槽。构造测试同时填入首槽与
+第七槽，核对各自的对象键、后继 IUnknown 槽及截断回滚。
+真实工程中的第七槽仍待验证。
+
+Scene 与 Globe 构造回归将上述线、点符号分别放入第二、第三槽，
+与首槽和第七槽的面符号共存。检查四个渲染器及符号的独立键、
+外层后继字段和逐字节截断回滚。真实工程验收未执行。
+
+#### TopologyLayer 的非正版本分支
+
+同版 FeatureLayer.dll 的 Load `0x6f72af08–0x6f72af0d` 用有符号
+比较拒绝大于 5 的版本。其后在 `0x6f72b03e`、`0x6f72b09a`、
+`0x6f72b105` 和 `0x6f72b160` 分别仅对 1、2、3、4 提前收尾。
+因此 v0 与负版本走完整路径，包括七个渲染器、IUnknown、
+三个尾 short 及计数数组。读取器已对齐，Scene 和 Globe 构造回归
+覆盖 v0、-1 和后继字段边界。尚未在实档中验证非正版本。
+
+TopologyLayer 的七个渲染器槽经 `0x6f72b068` 请求
+IFeatureRenderer，普通对象流沿用按键取实例再查询接口的规则。
+共用读取器现在从引用表确认已核对的渲染器类。Scene 与 Globe
+构造输入验证回引头为 Map、登记实例为 SimpleRenderer 时可继续，
+以及回引头为 SimpleRenderer、登记实例为 TopologyLayer 时
+整个容器回滚。未核对的第三方渲染器及真实宿主仍待取证。
+
+#### TopologyLayer 的 SDK 实档
+
+对仓库样本和本地提取件的 MXD、MXT、SXD、3DD 文件按 SHA-256
+去重，得到 142 份 CFB。用 CLI 提取 140 条 /Maps、140 条
+/PageLayout 和 16 条 /3D Analyst 流，扫描 TopologyLayer 的
+CLSID 内存序。唯一候选位于 .NET SDK 的 Montgomery.mxd，
+/Maps `0x19fe`。该位置经实际分派确认是条目 2 的新对象，键 95、
+对象版本 5。名称槽在 `0x1a52` 使用 TopologyName，键 96。
+
+SDK 回归确认名称对象体可完整读取，保留七个渲染器槽和空 IUnknown，
+且未解析剩余为零，下一图层条目始于 `0x2380`。扫描未发现
+/3D Analyst 中的同类字节候选。实档验证覆盖 SDK MXD 的 Map
+宿主，ArcMap/QGIS 人工验收及真实 3D 宿主仍待完成。
+
+#### DimensionLayer 的 SDK 实档
+
+10.1 .NET SDK 的 Montgomery.mxd 在 /Maps `0x291` 有
+DimensionLayer 条目，登记键为 31。SDK 回归确认外层版本为 4，
+内联 FeatureLayer 读到 TailCompleted，随后读取外层 LONG，
+未解析剩余为零。下一条 TopologyLayer 从 `0x19f4` 开始。
+实档证据覆盖 Map 宿主及 v4 布局。真实 3D 宿主、旧版实档和
+ArcMap/QGIS 人工验收仍待验证。
+
+### NetworkLayer 的 SDK 实档
+
+10.1 .NET SDK 的 SanFrancisco.mxd 与 Java SDK 的 portland.mxd
+分别在 /Maps `0xd0596` 和 `0x75f98` 包含有界 NetworkLayer。
+实档回归确认两者都含非空渲染器记录，读取条数等于声明计数，
+两个条目的未解析剩余均为零。真实 3D 宿主与 ArcMap/QGIS
+人工验收仍待验证。
+
+### SchematicLayer 的持久化入口
+
+Desktop 介质的 SchematicLayer.dll 为 PE32，版本资源 10.1.0.3035，
+SHA-256 为 `b2dcc605e8953f5e28a3ca25249c4bf5763557173dc52a994d744b6ca69e4d02`。
+GetClassID `0x7d8e9b90` 从 `0x7d90b854` 复制
+`{2EF082D6-0B5F-4B70-9416-35D75EFA7FED}`，与介质类登记一致。
+QI 在 `0x7d8e46c6` 比较 IPersistStream IID 并在
+`0x7d8e4958` 返回完整对象 `+0x40`。构造指令
+`0x7d8e3be1` 在该偏移安装虚表 `0x7d90cb74`，其中
+Load 为 `0x7d8e8b40`、Save 为 `0x7d8e9500`。
+
+Load 在 `0x7d8e8b55` 读取两字节版本，`0x7d8e8b66`
+比较有符号上限 7。v1、v2 附加分支分别从
+`0x7d8e8c2c`、`0x7d8e8c4d` 判定。后继对象槽和完整消费
+边界仍待对位，尚未接入读取器或进行 ArcMap/QGIS 人工验收。
+
+#### SchematicLayer 的名称与关联图层槽
+
+同版 SchematicLayer.dll 的 Load 在通用前缀读取字符串、两个
+short、三个八字节字段和另一字符串。v1 起在 `0x7d8e8c3c`
+读一个 short。v2 起在 `0x7d8e8c67/0x7d8e8c7f` 读两个
+八字节字段，随后于 `0x7d8e8c9c` 请求 IName，IID
+`{4BA33331-D55F-11D1-8882-0000F877762D}` 位于 `0x7d90cd88`。
+
+v4 起在 `0x7d8e8dc6/0x7d8e8dee` 读取两个同接口槽，
+IID `{1B077914-38C5-11D0-92D2-00805F7C28B0}` 位于 `0x7d90cde8`。
+v5 起在 `0x7d8e8e1d` 读取有符号 LONG 项数，正数分支
+在 `0x7d8e8e6c` 请求 ILayer（IID 位于 `0x7d90ce48`），
+随即读条目字符串。计数循环后在 `0x7d8e8f7c`、
+`0x7d8e8f98`、`0x7d8e8fb8`、`0x7d8e8fd4`
+依次读 short、double、short、short。旧记录分支、每项完整布局、
+末段的流消费及写侧版本差异仍需核对。未进行原生运行验收。
+
+#### SchematicLayer 关联项的写出边界
+
+同版 Save `0x7d8e9500` 在 `0x7d8e9520` 用
+AfStreamGetSaveVersion 查 `0x7d90c334`。该地址前六项 short
+为 `[-1, 4, 4, 4, 6, 7]`。写侧另在 `0x7d8e9640`
+检查对象版本是否至少为 6。表长度和各分支的完整适用范围仍需
+结合版本参数和控制流复核。
+
+读侧 v5 起的每个关联项先在 `0x7d8e8e6c` 调 LoadObject，
+再在 `0x7d8e8e8c` 调 String::Read。到计数回跳
+`0x7d8e8f61` 之前，其余调用处理内存中的对象与字符串。
+写侧计数循环对应地在 `0x7d8e9abf` 调 SaveObject，在
+`0x7d8e9ae1` 调 String::Write，并于 `0x7d8e9afe`
+比较循环计数。关联项的持久化边界因此为 ILayer 和一个字符串。
+早期兼容记录以及循环前后的整段版本条件仍待核对。
+
+#### SchematicLayer 末段的流边界
+
+v4 起的成对对象槽使用的 IID `{1B077914-38C5-11D0-92D2-00805F7C28B0}`
+是 IEnvelope，可复用[已核实的范围对象读取器](mxd-10.1-raster-layer-tail.md)。
+在 v5–v7 的 Load 路径中，最后一个流读取是 `0x7d8e8fd4`
+的 short。其后 `0x7d8e8fe6` 起使用已载入对象和成员恢复
+运行状态。包括 `0x7d8e906c` 的 ConvertToFullPath，入参为
+字符串和 IName，`0x7d8e909f` 的间接调用也使用已取得的对象，
+没有传入当前 IStream。Save 在关联项循环后依次于
+`0x7d8e9b18/0x7d8e9b2d/0x7d8e9b46/0x7d8e9b58`
+写 short、double、short、short，与读侧末段对齐。
+末字段的业务语义和真实工程验收仍待核对。
+
+#### SchematicLayer v3–v5 的兼容记录
+
+同版 Load 在 `0x7d8e8cac–0x7d8e8cb6` 先将版本减 3，
+再按无符号 short 与 2 比较，只有 v3–v5 进入此段。v0–v2
+跳过此段，v6–v7 也跳过。进入后依次在 `0x7d8e8cc9`
+读字符串，在 `0x7d8e8cfc` 读有符号 LONG 数量，并在
+`0x7d8e8d2c` 按正数计数逐项调用 LoadObject。请求 IID
+`{3036D35D-EDE5-11D0-87FE-080009EC732A}` 位于 `0x7d90cf88`，
+是[已核实的 IHyperlink](arcmap-10.1-hyperlink.md)。
+循环后在 `0x7d8e8d51/0x7d8e8d8b` 分别读字符串和 LONG。
+最后一个 LONG 直接进入清理路径，无第二个条目循环。
+
+Save 在 `0x7d8e9640–0x7d8e9645` 对对象版本至少为 6
+直接跳过兼容段；低版本写出两个空字符串和两个零 LONG。
+读侧允许非空 IHyperlink 集合，仍需以构造记录验证复用读取器
+以及后继 IEnvelope 槽边界。真实工程验收未执行。
+
+普通 ILayer 分派已接入上述版本记录。v1 的额外 short 按
+`0x7d8e8c31` 的等值分支读取。关联图层递归使用已有完整体分派和
+深度限制。Scene、Globe 构造输入覆盖 -1 和 v0–v7、非空
+FeatureHyperlink、嵌套 SchematicLayer、末字段与截断回滚。
+未核对的非空名称或子图层类仍按各共用槽的支持范围处理。
+真实工程及 ArcMap/QGIS 人工验收未执行。
+
+#### SchematicLayer 的 SDK 实档
+
+按 SHA-256 去重的 142 份本地 CFB 工程共提取 296 条
+/Maps、/PageLayout、/3D Analyst 流。SchematicLayer CLSID
+候选仅见于 .NET SDK 的 SchematicsForServerSample.mxd 的 /Maps。
+SDK 回归沿用同一引用表读取四个根条目，在两个直接 Map 对象的
+`0x121c2`、`0x20312` 验证 v6 示意图层。两层均含非空关联
+子图层，实际条目数与声明一致，未解析剩余均为零，根列表末尾
+保留四字节流尾。ArcMap/QGIS 人工验收未执行。
+
+SDK 回归现也遍历 Map 持久化集合中的内嵌 Map。该对象在根列表
+由键 533 回引，其中 `0xcd41` 的第三个 SchematicLayer v6
+与另外两个条目通过同样的关联层计数和完整消费检查。
+
+### TemporalFeatureLayer 的持久化入口
+
+复核[同摘要的 TrackingLayer.dll 10.1.0.3035](mxd-luna-deep-layer-masking-20261118.md#temporalfeaturelayer-的聚合查询)。
+PE 数据中两套虚表 `0x808a12a0`、`0x808a1f58` 共用
+GetClassID `0x8086eb90`、Load `0x8086ebd0` 和 Save
+`0x8086f840`，分别位于槽 `+0x0c/+0x14/+0x18`。
+
+Load 在 `0x8086ec27` 调内部 Variant 读取帮助函数
+`0x8087ca70`。该函数在 `0x8087cae0` 从原流读取两字节
+VARTYPE。外层在 `0x8086ec36` 比较的是此 Variant 的类型 5
+（VT_R8），在 `0x8086ec48` 将其 double 值与常量
+`0x808b07c8` 的 1.51 比较。达到该阈值的路径另读一个 LONG，
+并连续四次调用 `0x8087c940`。因此解析应先核对 Variant 线格式
+和 double 版本分支。其余阈值、内联 FeatureLayer 的流位置和
+末段尚待对位。未执行 ArcMap/QGIS 人工验收。
+
+#### TemporalFeatureLayer 的内联持久化调用
+
+复核同版 TrackingLayer.dll，`0x8086ef26` 从当前持久化接口
+基址 `+0x2450` 取成员，`0x8086ef45` 向它查询
+IPersistStream（IID 常量 `0x8089f340`）。`0x8086ef55`
+直接用原 IStream 调用该接口的 Load 槽，前面没有另读该成员
+的对象头。成功后 `0x8086efa6` 另调用 `0x8087c940`，
+随后 `0x8086efc6–0x8086f001` 还可能对另一成员调用 Load。
+须继续追踪成员初始化，确认这些接口分别对应哪个具体类。
+
+首个 VT_R8 的另外三个比较阈值为 10.0（`0x8086ecbf`）、
+1.5（`0x8086eea4`）和 1.2（`0x8086eed2`），均由同镜像
+常量解码得到。外围分支和各委派体的结束边界仍待对位。
+
+#### TemporalFeatureLayer 的两个内联接收类
+
+两套持久化虚表的 MSVC Complete Object Locator
+（`0x808a6354/0x808a545c`）都给出接口偏移 `+0x10`。
+因此 Load 的成员偏移 `+0x2450/+0x2458` 分别对应完整对象
+`+0x2460/+0x2468`。在同版 TrackingLayer.dll 的初始化路径，
+`0x8086a59e` 取 `+0x2460` 地址作为 CoCreateInstance 出参，
+`0x8086a5b3` 使用 `0x8089f280` 的 CLSID
+`{B2034200-7C86-11D6-B84D-00010265ADC5}`。介质登记将该类命名为
+TemporalOperator。其内联 Load 位于 `0x8086ef55`。
+
+第二个成员对应[聚合 FeatureLayer 的初始化](mxd-luna-deep-layer-masking-20261118.md#temporalfeaturelayer-的聚合查询)。
+Load 在 `0x8086efc6` 检查它是否存在，随后用 `0x8089d54c`
+的 IPersistStream IID 查询接口，成功时在 `0x8086f001`
+直接传原 IStream 加载。两处均为内联体。中间的
+`0x8087c940` 字段、TemporalOperator 自身的 Load 布局
+及第二次委派后的末段仍待核对。
+
+#### TemporalOperator 的内联体边界
+
+Desktop 介质的 TrackingCore.dll 是 PE32，版本资源为 10.1.0.3035，
+SHA-256 `3a023ddedd06d9859843383bf5c2daa5e21bc3119428765d24cfeb71d816a166`。
+CoTemporalOperator 的接口表 `0x8072e6d0` 将 IPersistStream
+映射到 `+0x10`。CComObject 实例的该偏移虚表为 `0x8072f760`，
+其中 GetClassID `0x80706a60`、Load `0x80706aa0`、
+Save `0x80706c70`。另一个返回同 CLSID 的入口 `0x807122f0`
+位于 ClassID 辅助对象的虚表。
+
+Load 在 `0x80706ae7/0x80706b20/0x80706b39` 依次读取
+4、4、8 字节，随后于 `0x80706b5c` 调用 `0x8071ed70`。
+以首个四字节值中的 `0xff00` 掩码作比较，小于 `0x100` 时额外在
+`0x80706b79/0x80706b96/0x80706bb3` 读 LONG、int、double。
+ArcMap/QGIS 人工验收未执行。
+
+`0x80706af4–0x80706b08` 将首个 LONG 拆为低字节和
+`0xff00` 掩码。条件比较用的是掩码结果，因此仅当该字节为零
+才读额外的 16 字节，首字段的高 16 位不参与判断。
+`0x80706b5c` 的帮助函数 `0x8071ed70` 接收的是已读
+八字节值的两个半字及成员指针。它对成员调用两个虚表槽，
+没有传入 IStream，因而不占额外流字节。
+
+Save `0x80706c70` 在 `0x80706ca8` 获取文档版本索引。
+索引至少为 1 时给首个 LONG 置 `0x100` 位，随后写两个
+四字节值和一个八字节值（`0x80706ce2/0x80706d01/0x80706d55`）。
+索引小于 1 才进入额外三个定宽字段的写出分支。
+这将内联 TemporalOperator 的流长度闭合为 16 或 32 字节。
+外层时态图层的中间字符串和尾段仍待接入。
+
+#### 时态图层的内联体之间的字符串
+
+同版 TrackingLayer.dll 的 `0x8087c940` 在 `0x8087c99a`
+读四字节长度。零值仅消费长度字段。非零长度包含两个末尾字节，
+上限为 `0x100000`，最小为 2。在 `0x8087c9e4` 按
+长度减 2 分配 BSTR，并分别在 `0x8087ca06/0x8087ca26`
+读取载荷和两个尾字节。该路径检查实际读取字节数，未比较
+尾字节内容。写侧 `0x8087cc70` 以 BSTR 字节长度加 2 写出
+非空指针的长度，空指针写零。此布局对应项目的 ATL 字节 BSTR
+读取器，可保留载荷中的嵌入零。
+
+外层 Load 在 TemporalOperator 之后的 `0x8086efa6` 使用
+该帮助函数，Save 在写聚合 FeatureLayer 之前的 `0x8086fc30`
+使用对应写函数。相同读助手也用于外层版本大于等于 1.51 的
+四个早期字段。聚合 FeatureLayer 后的其余尾段仍待取证。
+
+#### 时态图层的聚合体后继读取
+
+同版 TrackingLayer.dll 的 Load 在聚合 FeatureLayer 返回后，
+先释放成员 `+0x24a4/+0x24a8` 的原有引用，再依据流接口选择
+读取方式。判定依据和写侧对应关系见下节。
+
+在上述成员之后，`0x8086f168/0x8086f198/0x8086f1b3`
+依次读取四字节整数、字节 BSTR、short。Save 的对应调用是
+`0x8086fd92/0x8086fdae/0x8086fdcc`。`0x8086f238`
+比较版本 10.0，且由运行状态参与判定是否继续。对于继续路径，
+`0x8086f264` 先记流位置，`0x8086f2a4` 尝试内联 Load；
+失败时 `0x8086f2c1` 恢复先前位置。此后至少还存在
+`0x8086f3e8/0x8086f40a/0x8086f42c` 三个定宽读取，
+因此前述 short 不能作为对象终点。后段完整布局仍待核对。
+
+#### 时态图层的末段版本门
+
+同版 TrackingLayer.dll 的 Load 在前述试读和运行时设置之后，
+依次读取 short、double、short、字节 BSTR、两个 Variant
+（`0x8086f3e8/0x8086f40a/0x8086f42c/0x8086f449`、
+`0x8086f46f/0x8086f4e5`）。Save 的对应调用位于
+`0x8086fe37–0x8086ff44`。在 `0x8086f557` 比较的
+`0x808b07b0` 常量为 double 9.3，Save 在 `0x8086ff74`
+使用同一阈值。较早版本在这里收尾。
+
+达到阈值的正常读序为 double、两个 short、四字节 int、
+Variant、四字节 int、两个 short、两个 Variant、三个 double、
+最后一个 short。最后四项读取点为
+`0x8086f79f/0x8086f7ba/0x8086f7d5/0x8086f7f0`，
+与 Save `0x80870119/0x80870134/0x8087014f/0x8087016a`
+的定宽写出一致。非空 Variant 对象类和前段依赖运行状态的读取
+分支仍需取证，尚未在 ArcMap 或 QGIS 中人工验收。
+
+#### 时态图层后继对象的流接口分派
+
+Load 在 `0x8086ec11` 向输入流查询 IObjectStream，IID
+`{18A45BA7-1266-11D1-86AD-0000F8751720}` 位于
+`0x8089efa0`，结果保存在调用帧 `[esp+0x10]`。
+聚合体之后，`0x8086f03b` 和 `0x8086f0d0` 依据该结果
+选择对象读取方式。取得接口时，通过虚表 `+0x44` 读取有键对象，
+两个请求 IID 分别为 `{B75D7088-1333-11D5-B7C9-00010265ADC5}`
+和 `{78C74237-17CF-11D5-B7CF-00010265ADC5}`。
+缺少接口时，才在 `0x8086f074/0x8086f0ff` 按 Variant 读取，
+并在对象非空时查询相同接口。
+
+Save 对称地在 `0x8086fcd6/0x8086fd3c` 调对象流虚表
+`+0x40`，或者在 `0x8086fcfd/0x8086fd69` 写
+VT_UNKNOWN。两路分派取决于流是否提供 IObjectStream。
+实际持久化类以及其他末段 Variant 槽仍待取证。
+
+#### 时态图层后继接口的类型库对位
+
+从 10.1 Desktop 的 esriTrackingAnalyst.olb（SHA-256
+`cd21f8b0c5b767092929b4e100cf3a64fea06f8c4f951e0a8b5b23828fa9632a`）
+提取 MSFT 类型库。按 GUID 表定位 TypeInfo，再用名称表和
+coclass 接口引用链交叉核对。聚合 FeatureLayer 后第一个槽的 IID
+`B75D7088-1333-11D5-B7C9-00010265ADC5` 对应 ITemporalLegendGroup，
+第二个槽的 IID `78C74237-17CF-11D5-B7CF-00010265ADC5`
+对应 ITemporalReference。类型库分别列出 TemporalLegendGroup
+和 TemporalReference coclass。介质注册表把它们绑定到
+TrackingRenderer.dll 的 CLSID `5F947261-1406-11D5-B7CA-00010265ADC5`
+与 `78C7423A-17CF-11D5-B7CF-00010265ADC5`。
+后续须核对这两个类的 Load 以及实际写出对象是否还包括其他实现。
+
+#### 时态图例组与时间参考的持久化入口
+
+核对 Desktop 的 TrackingRenderer.dll PE32 版本 10.1.0.3035，
+SHA-256 `4126f9a4fc669d4e2c287eacb20227c446db3d699c11e6ba42f426055ce0cda1`。
+通过两个 CComObject 的 MSVC RTTI 和持久化 GetClassID 核对虚表：
+
+| 类 | 接口偏移及虚表 | GetClassID | Load | Save |
+| --- | --- | --- | --- | --- |
+| TemporalLegendGroup | `+0x08` / `0x8093af0c` | `0x808ffe30` | `0x808ff850` | `0x808ffaa0` |
+| TemporalReference | `+0x18` / `0x8093b03c` | `0x80901a40` | `0x80901a80` | `0x80901b60` |
+
+TemporalLegendGroup 的 Load 有八字节读、两个字符串助手调用和
+Variant 对象循环，后续布局需与 Save 对位。TemporalReference
+在 `0x80901a9c` 读八字节，在 `0x80901ac3` 委派，
+并于 `0x80901af4/0x80901b09/0x80901b24/0x80901b36`
+另读 8、8、4、4 字节。委派对象身份和分支条件尚待核对，
+ArcMap/QGIS 人工验收未执行。
+
+#### TemporalReference 的 32 字节体
+
+同版 TrackingRenderer.dll 的 Load `0x80901a80` 先在
+`0x80901a9c` 读取 64 位整数。`0x80901ac3/0x80901ad9`
+把它的低、高 32 位分别交给内存成员处理，调用均未传入 IStream。
+成功路径随后读取两个 double 和两个四字节 int，最后的
+`0x80901b52` 仅调用接收一个零值的成员方法。因而成功读取的
+对象体固定为 32 字节，无独立版本或内联对象头。
+
+Save 在 `0x80901ba7` 写出由两个成员值合成的 64 位整数，
+再于 `0x80901bc6/0x80901bdb/0x80901bf6/0x80901c0b`
+写出对应 double、double、int、int。字段业务语义和真实时态图层
+宿主仍待核对，ArcMap/QGIS 人工验收未执行。
+
+#### TemporalLegendGroup 的版本化记录
+
+TrackingRenderer.dll 10.1.0.3035 的 Load `0x808ff850`
+依次读 double 版本、两个字节 BSTR 和有符号四字节计数。
+字符串助手 `0x808f3440` 以四字节长度开头，非零长度含两个
+尾字节，与时态图层的字节 BSTR 约定一致。正计数时每项在
+`0x808ff964` 读取 Variant，非空 VT_UNKNOWN 在
+`0x808ff9a2` 查询 IID `167C5E9E-AF20-11D1-8817-080009EC732A`，
+即[图例类别接口](arcmap-10.1-featurelayer-tail.md)。
+
+循环后固定读取两个 short，版本至少 2.0 在 `0x808ffa37`
+再读一个 short，至少 10.1 在 `0x808ffa70` 再读一个字节 BSTR。
+阈值常量分别在 `0x8093d358/0x8093d368`。Save 使用相同
+末段判断（`0x808ffc61/0x808ffc8e`），文档版本索引 0–4
+写出对象版本 1.0，其余索引写 10.1。
+Variant 内嵌对象的线格式及非空实例仍需验证后接入读取器。
+
+#### 时态图例组的 Variant 对象头
+
+TrackingRenderer.dll 10.1.0.3035 的 Variant 读取助手
+`0x808f3590` 在对象分支 `0x808f3681` 调用 `0x808f32d0`。
+它在 `0x808f3318` 直接调 OLE ReadClassStm，从输入流读
+CLSID，随后尝试创建对象，查询 IPersistStream（IID 常量
+`0x809389c4`），并于 `0x808f33d2` 将原 IStream 传给
+对象 Load。这一层无 ObjectStream 键，也无外层对象体长度。
+图例类别对象体内部若再次读对象，其格式仍由该类的 Load
+和原输入流接口决定，须单独核对。当前只确认 Variant 中对象头
+的边界，非空图例类别和 ArcMap/QGIS 人工验收仍待验证。
+
+#### TemporalLegendClass 的对象体
+
+在 TrackingRenderer.dll 10.1.0.3035 中，TemporalLegendGroup Save
+于 `0x808ffb9f`–`0x808ffbfb` 将类别数组中的对象作为 VT_UNKNOWN
+写出。组内的兼容转换路径于 `0x808fff1d` 创建 TemporalLegendClass。
+该类的 CLSID 为 `CB53C720-14A6-11D5-B7CE-00010265ADC5`，
+GetClassID `0x808fc7e0` 从 `0x80938eb4` 复制该值。持久化虚表
+`0x8093acf4` 的 Load 为 `0x808fc100`，Save 为 `0x808fc420`。
+
+| 依序 | 流字段 | Load / Save |
+|---|---|---|
+| 1 | f64 版本、4 字节整数 | `0x808fc180`、`0x808fc1a0` / `0x808fc46e`、`0x808fc48a` |
+| 2 | 2 字节存在标记，等于 `0xffff` 时附 Variant；加载 VT_UNKNOWN 时查询 ISymbol | `0x808fc1be`、`0x808fc205` / `0x808fc4bd`、`0x808fc509` |
+| 3 | 两个字节 BSTR | `0x808fc274`、`0x808fc296` / `0x808fc526`、`0x808fc538` |
+| 4 | 2 字节存在标记，等于 `0xffff` 时附 Variant；加载 VT_UNKNOWN 时查询 ILegendClassFormat | `0x808fc2b5`、`0x808fc2fc` / `0x808fc567`、`0x808fc5b3` |
+| 5 | f64、4 字节整数、f64 | `0x808fc367`、`0x808fc388`、`0x808fc3aa` / `0x808fc5d2`、`0x808fc5ea`、`0x808fc602` |
+| 6 | 版本至少 2.0 时追加 4 字节整数，阈值常量在 `0x8093d358` | `0x808fc3d6`–`0x808fc3eb` / `0x808fc619`–`0x808fc62f` |
+
+两个 Variant 都调用同组共用的助手，因此对象分支从无键 CLSID
+开始。子对象的 Load 仍接收原 IStream，接入前须核对符号和
+LegendClassFormat 的对象体内部是否继续调用有键 IObjectStream。
+上述读写顺序来自静态反汇编，尚无真实非空类别和软件人工验收。
+
+#### 时态图例格式的内层对象流
+
+Desktop 介质的 Layer.dll 和 AfCore.dll 均为 PE32、10.1.0.3035。
+其 SHA-256 分别为
+`fe52bd9988b66f9d6f906b014e5684f28fc20e9b97b53c90909fa3d44e9efed8`、
+`031858c414c0105b3b978c754f3d0f31ba1d98f15d44ff15b1589c9adcc47c17`。
+LegendClassFormat Load 在 `0x78664b8c/0x78664bae/0x78664bd5/0x78664bf3`
+用原流调用 AfCore LoadObject（导出 `0x68a7b6d0`）。
+该函数通过 `0x68a7c4b0` 查询 IObjectStream（IID 常量
+`0x68c6dca8`），成功时在 `0x68a7b72c` 调虚表 `+0x44`。
+查询失败时转到 `0x68a7b490` 读取 16 字节类标识，在非空路径
+`0x68a7b530` 委派对象加载。
+
+因此，在提供 IObjectStream 的 MXD 路径中，Variant 内的
+LegendClassFormat 本体只有无键类标识，体内四槽仍按普通有键对象槽读取。
+接入时可复用现有体读取器及原流登记表，外层 Variant 不登记新键。
+普通 IStream 的回退路径、实际非空类别及软件人工验收仍待验证。
+
+#### 时态图层 10.0 内联试读的接收者
+
+TrackingLayer.dll 10.1.0.3035 的 Load、Save 在入口将
+IPersistStream 指针存入 EBX（`0x8086ebe2`、`0x8086f973`）。
+该接口在完整对象 `+0x10`，所以试读采用的 EBX 相对成员
+`+0x2494` 实为完整对象 `+0x24a4`。此前追踪的 IFind
+是 `0x808721c5` 设置的完整对象 `+0x2494`，其委派 QI
+虽会回到外层对象，但不属于本次内联试读。
+
+构造时 `0x80869f92` 把完整对象 `+0x24a4` 地址交给
+`0x8087a8b0`。该助手创建 CLSID
+`DD2FE1F0-224B-11D5-B7D5-00010265ADC5`（类型库中的
+TemporalRecordSet），调用 OleRun，再将查询得到的 ITxFeatureClass
+存入该成员。Load 于 `0x8086f266`、Save 于 `0x8086fdef`
+读取该成员，经 `0x8087b6a0` 查询 IPersistStream。
+Load 仅在外层版本至少 10.0 且 `0x8086f228` 的
+ITemporalFeatureClass 查询结果为空时试读，失败时恢复原流位置。
+Save 依据版本和 IPersistStream 可用性决定是否写体，未写独立存在标记。
+
+Desktop 的 TrackingWorkspace.dll 为 PE32、10.1.0.3035，
+SHA-256 `892c7b52d27d0f0c3d2f4ee8954273cc603e744d1ee79292183a4517eea21e8e`。
+TemporalRecordSet 接口表 `0x80ad2f7c` 记录 ITxFeatureClass
+于 `+0x0c`、IPersistStream 于 `+0x10`（表项 `0x80ad3078`）。
+共用 GetClassID、Load、Save 为 `0x80a8ba40/0x80a8ba80/0x80a8bb00`。
+Load 先在 `0x80a8baa1` 读两字节版本，仅版本 1 继续读取
+四字节整数，随后调用 `0x80aac410`。Save 在文档版本索引
+至少 4 时写出该前缀，并于 `0x80a8bb7a` 调用 `0x80aac360`。
+内联子记录仍待闭合，尚无原生样本和人工验收。
+
+#### 时态图层 10.0 的前置时间对象
+
+Save `0x8086f86d` 取得文档版本索引，跳表 `0x808701b8`
+对索引 0 返回失败、1 和 2 写外层版本 1.51、3 写 9.3，
+大于 3 写 10.0。因此 ArcMap 10.1 当前文档版本索引 5
+走外层版本 10.0 分支。
+
+版本 10.0 的早期附加段依次为字节 BSTR、三个 short、
+ITimeReference 对象、字节 BSTR、double、四字节 int、
+两个 ITimeExtent 对象、short。读侧调用位于
+`0x8086ece1`–`0x8086ee93`，写侧位于
+`0x8086fa29`–`0x8086fb54`。三个对象槽只在查询到
+IObjectStream 时存在，未取得接口时直接读写后续字段。
+请求 IID `0x8089f020/0x8089f030` 通过 esriSystem.olb
+对位到 ITimeReference 和 ITimeExtent，可复用现有两类读取器。
+实际工程中的非空实现及 ArcMap/QGIS 人工验收仍待核实。
+
+#### TemporalRecordSet 的内联子记录
+
+TrackingWorkspace.dll 10.1.0.3035 的 Load `0x80a8ba80`
+在 v1 的四字节值后调用 `0x80aac410`。子记录另起一个 short
+版本，同样仅接受 1，随后读取 LONG、两个字节 BSTR、一个 short、
+最后一个字节 BSTR。调用地址依次是
+`0x80aac440/0x80aac460/0x80aac481/0x80aac49e/0x80aac4b0/0x80aac4d1`。
+三个字符串共用 `0x80a61ee0`，读取四字节长度，非零长度包含
+两个尾字节，范围为 2 至 `0x100000`。同版 Save
+`0x80aac360`–`0x80aac402` 按同序写出，三个字符串共用
+`0x80a61b00`。子记录没有对象头，最短完整体连同外层前缀为
+26 字节。
+
+原生外层在 `0x80a8bae4` 调用子记录 Load 后，于
+`0x80a8bae9` 返回此前四字节读取的 HRESULT。因此原生
+试读可能在子记录出错后仍保留部分流消费。Rust 读取器只有
+在两个版本及全部字段验证通过时推进游标，避免将未证实的
+偏移作为后续图层字段起点。缺省记录和不完整记录的外层
+试读分派仍需随时态图层接入核对。用构造数据验证内联体、
+后继字段、版本异常与截断，尚未在 ArcMap 或 QGIS 中人工验收。
+
+#### 时态图例组和类别读取器
+
+MXD 的 IObjectStream 路径读取类别、类别符号和类别格式的
+VT_UNKNOWN 无键头。符号调用共用符号体分派，格式调用
+LegendClassFormat 体读取器。两处调用以诊断占位键 0 构造体，
+不向表登记该键，体内经原流读取的子对象照常登记。符号共用
+体的原生依据见 [DisplayCore 符号槽](arcmap-10.1-display-slots-round3.md)；
+格式的前述 AfCore 分派证据适用于相同原流。
+
+构造记录验证非空类别、无键 SimpleLineSymbol、其有键 RGB
+颜色、无键 LegendClassFormat 及后继边界。截断造成整个组
+回退，包括已登记的嵌套键。未知 Variant 类型、未知无界对象类
+或内层停止均返回错误。非 IObjectStream 路径与真实工程的
+ArcMap/QGIS 人工验收仍待验证。
+
+#### 时态图层前段读取器
+
+TrackingLayer.dll 10.1.0.3035 的 Load 在
+`0x8086eec1` 为版本至少 1.5 读取四字节值，在
+`0x8086eef9/0x8086ef17` 为版本至少 1.2 再读两个 short，
+随后在 `0x8086ef55` 加载 TemporalOperator。本轮实现
+1.51、9.3 和 10.0 三个确认的写出版本，包含 10.0 的有键
+时间对象槽及 TemporalOperator 两种长度。聚合 FeatureLayer
+复用现有读取器，只有达到 TailCompleted 才提交游标和引用表。
+
+构造测试逐个核对版本路径及操作器长度，验证抵达聚合体后仍能
+读取其版本，聚合体截断时回退。此入口尚需连上外层后继段和
+普通 ILayer 分派。ArcMap/QGIS 人工验收尚未执行。
+
+#### 时态图层接入普通图层读取
+
+TrackingLayer.dll 10.1.0.3035 的尾部 Variant 助手
+`0x8087ca70` 以 `0x8087cc54` 的类型索引表分派定宽值、
+ATL BSTR 和对象。对象分支 `0x8087c7d0` 在 `0x8087c818`
+调用 ReadClassStm。当前接入定宽值、BSTR 和空对象标记。
+非空尾部 Variant 实现仍需逐槽对位。
+
+聚合体之后读取有键时态图例组与时间参考，并在 10.0 路径
+试读 TemporalRecordSet 的两个 v1 版本和完整字段。无运行时
+接口查询结果可供静态解析，因此记录试读以其可完整解析为条件。
+普通无长度 ILayer 仅在后继字段全部读出后提交，有外层长度的
+条目还要求恰好消费其体。图层名称、可见性和数据源沿用聚合
+FeatureLayer。构造测试覆盖三个版本的尾部边界和截断。
+真实时态图层样本、少见旧版本、非空尾部 Variant 以及
+ArcMap/QGIS 人工验收仍待核实。
+
+#### 时态图层尾部的文本符号和颜色
+
+TrackingLayer.dll 10.1.0.3035 在 `0x8086f4c2` 和
+`0x8086f515` 分别查询 ITextSymbol 和 IActionCollection。
+后者的常规创建点 `0x808728e2` 使用类型库中 ActionCollection
+的 CLSID `4C48C64E-9199-11D5-B7FE-00010265ADC5`。
+9.3 以后最后三个 Variant 共用 `0x8087ab50` 转换，
+其首个目标接口是 IColor。前两个来源成员在
+`0x8086a0b6` 和 `0x8086a142` 附近创建 RgbColor
+（CLSID 常量 `0x8089eb24`），第三个成员可为空。
+
+读取器复用 TextSymbol 和现有颜色体读取器。无键 Variant
+保留内部对象槽对原引用表的访问。写侧 `0x8086ffeb` 对
+空的第三成员使用 VT_EMPTY，通用写侧 `0x8087ced1`
+把此类 Variant 转成并写出字节 BSTR。构造测试核对无键
+RGB 颜色、空 Variant 的边界及颜色截断。ActionCollection
+对象体与其他实现类仍待研究，未进行 ArcMap/QGIS 人工验收。
+
+#### ActionCollection 的集合体
+
+Desktop 的 TrackingActions.dll 为 PE32、10.1.0.3035，
+SHA-256 `b12b5e3ac5bf92a24e8bd6d9f7847c33ac2b659351f2533abcff97837c7f0e74`。
+CoActionCollection 的 IPersistStream 在完整对象 `+0x18`，
+CComObject 虚表 `0x80592334` 的 GetClassID、Load、Save 分别为
+`0x804da890/0x804da8d0/0x804daa50`。`0x8052b640` 也返回该
+CLSID，但属于 ClassID 辅助对象。
+
+Load 调 `0x804b7650`，按顺序读取 double 版本、四个字节
+BSTR、double、int 和两个字节。Save 共用对称助手
+`0x804b7730`。BSTR 读助手 `0x804b8330` 验证非零长度
+含两尾字节且不超过 `0x100000`。版本至少 1.0
+（阈值在 `0x80596a48`）时，Load 在
+`0x804da937/0x804da949/0x804da958/0x804da968` 再读四个
+四字节值，末值为有符号计数。正计数逐项调用 Variant 助手
+`0x804c41f0`，其中对象分支经 `0x804c4050` 在
+`0x804c409e` 调 ReadClassStm。非空 VT_UNKNOWN 对象在
+`0x804da9e4` 查询 IAction。
+
+时态图层的无键 ActionCollection 现在可消费集合字段和空条目，
+未知动作体返回明确停止错误。构造测试覆盖非空集合对象的
+后继字段边界、未知动作和截断。实际动作类体及真实工程在
+ArcMap/QGIS 中的人工验收仍待完成。
+
+#### ActionCollection 的嵌套集合
+
+TrackingActions.dll 10.1.0.3035 的 CoActionCollection 接口表在
+`0x80590de0` 将 IAction（IID `CC018A6E-24FB-11D4-B34C-00104BA2ABCC`，
+常量 `0x8058d9a4`）映射到完整对象 `+0x10`。
+集合循环 `0x804da9e4` 查询的正是该接口。因此无键动作项可为
+另一个 ActionCollection，其对象体仍按相同的版本和计数递归读取。
+读取器限制最多 16 层，构造测试验证限额内的后继边界及超过限额
+的错误。其他 IAction 类体与软件人工验收仍待验证。
+
+#### 邮件告警动作的持久化入口
+
+TrackingActions.dll 10.1.0.3035 的
+`CComObject<CoEmailAlertAction>` 通过 RTTI 绑定到完整对象
+`+0x22c` 的 IPersistStream 虚表 `0x80593d34`。
+GetClassID `0x804fa210` 读常量 `0x8058fb08`，
+与登记的 EmailAlertAction CLSID
+`2719A8FA-AD90-4E69-8DB2-20224D4A1A6A` 一致。
+Load 槽 thunk `0x8052cd00` 调整 this 后进入 `0x804ec2a0`，
+Save 槽 thunk `0x8052def0` 进入 `0x804fa250`。
+
+两侧分别在 `0x804ec2e7/0x804fa29b` 对成员查询得到的
+IPersistStream 传递原 IStream，随后通过另一个成员虚表
+于 `0x804ec2f4/0x804fa2b2` 再次委派。调用之间无
+外层 CLSID、键或长度。该类内层边界需逐个绑定委派接收者
+后才能接入集合。初始化另外存在 GeometryBag 创建路径
+`0x804faaa4`，该步骤本身只确认运行时成员身份，尚未
+证明 GeometryBag 对应上述任一流段。
+
+对照的 ActionBase 持久化 Load thunk `0x8052c5f0`
+经 `0x804da270` 调 `0x804c0240`，Save 包装器
+`0x804da2d0` 调 `0x804c0770`。双方先消费与动作集合
+共用的设置前缀，再分别调用 `0x804d7900/0x804d7a10`
+及 `0x805129a0/0x80512c00`。基类 Load 此后比较
+9.3 和 9.2（常量 `0x80596b28/0x80596b20`）。
+这些是进一步核对共享体的入口，尚未确认
+EmailAlertAction 中的内联记录完整边界，未做软件人工验收。
+
+#### 邮件告警动作的两个内联接收者
+
+TrackingActions.dll 10.1.0.3035 的 Load thunk `0x8052cd00`
+从完整对象 `+0x22c` 减去 `0x220`。因此
+`0x804ec2a8` 的接口相对 `+0x248` 是完整对象
+`+0x254`。邮件告警初始化在 `0x804f9f6d`–`0x804f9f83`
+以该地址创建 ActionBase（CLSID 常量 `0x8058ee50`，
+`EB7DAC60-5052-49EF-9F70-E1484557E419`），请求 IUnknown。
+第一段即 ActionBase 的内联持久化体。
+
+第二次调用在 `0x804ec2e9`–`0x804ec2f4` 将接口
+指针减去 `0x0c`，使用邮件告警对象自身的主虚表。
+构造入口 `0x80525990` 在 `0x8052599c` 安装主虚表
+`0x80593c6c`，其 `+0x14/+0x18` 指向邮件字段
+Load `0x804f9ac0` 和 Save `0x804f9cd0`。
+
+这段的读写顺序已对位到八字节值、IMessageTemplate Variant、
+两个字节 BSTR、四字节项目数及正计数循环。前四项读侧
+`0x804f9af9/0x804f9b51/0x804f9b80/0x804f9b8c`，
+写侧 `0x804f9d00/0x804f9d76/0x804f9d8b/0x804f9da0`。
+计数写于 `0x804f9de5`，读侧的循环在 `0x804f9c42`
+和 `0x804f9c4e` 各调用一个助手，后者为字节 BSTR。
+循环首助手的流宽、IMessageTemplate 的实现类以及 ActionBase
+完整流边界尚待核实。尚无真实记录与软件人工验收。
+
+#### 邮件地址与消息模板的记录边界
+
+TrackingActions.dll 10.1.0.3035 的邮件地址循环每项只读
+一个字节 BSTR。Load 的 `0x804f9c42` 先调用 `0x804c83c0`
+清理内存字符串，该调用没有 IStream 参数。实际读流在
+`0x804f9c4e`，写侧对应 `0x804f9f0f`。因此计数之后
+按条目连续读取 BSTR 即可。
+
+Save 在 `0x804f9d43` 为缺省模板创建 MessageTemplate，
+使用 CLSID `A7B7EF92-36AE-4318-A122-431B8892E0F3`，
+并在 `0x804f9d76` 以 VT_UNKNOWN 写入。该类 GetClassID
+`0x80535b00` 与 IPersistStream 虚表 `0x80593f68` 的
+Load `0x805353b0`、Save `0x80535620` 相连。
+模板体依次为 8 字节值、一个字节 BSTR、4 字节值、四个
+字节 BSTR、4 字节计数、计数项循环。读侧定宽字段分别在
+`0x80535404/0x80535435/0x805354b7`，写侧对应
+`0x80535668/0x80535691/0x80535702`。每项由
+`0x8053557f/0x80535593` 读取 BSTR 与 4 字节值，
+对应 `0x80535800/0x80535816`。消息模板 Variant
+的无键类标识沿用集合中已核对的 Variant 助手。
+ActionBase 的完整边界仍需闭合后才能连上邮件告警动作，
+尚无真实 MXD 或软件人工验收。
+
+#### ActionBase 的图层条件与兼容前缀
+
+TrackingActions.dll 10.1.0.3035 的 ActionBase Load
+`0x804c0240` 在共用设置前缀后调用 `0x804d7900`。
+该助手在 `0x804d794c` 查询 IObjectStream，有接口时于
+`0x804d7971` 走虚表 `+0x44`，请求 ILayer
+（IID 常量 `0x8058e3d0`）。无接口时改走 `0x804d799a`
+的 Variant 助手。两个分支随后都在 `0x804d79cd` 读
+一个四字节整数。Save `0x804d7a10` 在
+`0x804d7a8b` 写有键对象，或在 `0x804d7a9c` 写
+Variant，再于 `0x804d7aae` 写四字节值。
+
+下一助手 `0x805129a0` 通过 IStream::Clone 或记录位置后
+Seek 回退试探首个 LONG。若值为 `0x000bf894`，原流
+在 `0x80512a60/0x80512aa7/0x80512aed` 读取该标记和
+后续两个四字节值。之后固定读取两个字节 BSTR、两个四字节值。
+Save `0x80512c00` 在文档版本索引大于 4 时才写
+标记与两值（`0x80512c65/0x80512c9c/0x80512cca`），
+再写固定尾段（`0x80512cee`–`0x80512d54`）。
+
+返回 ActionBase 后，版本至少 9.3 时先读 short 标记，
+随后读无键 IPropertySet Variant（`0x804c0362/0x804c0396`）。
+随后存在随版本变化的字符串与计数段。成功的 IObjectStream
+路径在 `0x804c0542` 还有一个 ILayer 槽，部分分支在
+`0x804c0582` 再读 IName。这里的 ILayer 与前缀中的
+ILayer 属于不同字段。字符串分支和计数段仍待与 Save 对位，
+尚未接入解析或完成软件人工验收。
+
+#### ActionBase 的末段字符串和计数记录
+
+TrackingActions.dll 10.1.0.3035 的 ActionBase Load 在
+对象版本至少 1.0 时才进入末段（`0x804c03d6`）。
+首先读一个字节 BSTR（`0x804c03ed`），版本至少 9.2 再读
+一个（`0x804c0421`）。较早版本调用的 `0x804b1f60`
+直接复制前一个内存字符串，不读取流。文档版本索引为 0
+时再读一个兼容 BSTR（`0x804c0452`），随后固定读取三个
+BSTR（`0x804c0465/0x804c047b/0x804c048d`）。
+Save 对应调用为 `0x804c0921/0x804c0947/0x804c099d`
+和 `0x804c09d0/0x804c09e8/0x804c0a00`。
+
+随后内联助手 `0x804c2960` 在 `0x804c29b4` 读取
+四字节有符号计数，正计数时在 `0x804c29f3` 逐项读取
+一个字节 BSTR。对称写助手 `0x804c2840` 在
+`0x804c2899` 写计数，并于 `0x804c2907/0x804c2923`
+逐项写长度和字节。末段计数之后是 1、4、4 字节三个
+标量（读 `0x804c04b4/0x804c04cf/0x804c04ea`，
+写 `0x804c0a32/0x804c0a58/0x804c0a74`）。
+对于提供 IObjectStream 且所有调用成功的路径，接着读写
+ILayer 槽。文档索引非零时再读写 IName 槽
+（Load `0x804c0542/0x804c0582`，Save
+`0x804c0aaf/0x804c0acf`）。此后 Load 的分支用于恢复
+运行时状态。
+
+共用设置前缀的保存跳表 `0x804b780c` 以
+`0x8053fd40` 调整后的版本索引为输入，0/1 对应对象
+版本 1.0，2 对应 9.2，3 对应 9.3，4 及以上对应 10.0。
+因此文档索引与对象自身版本需要分别处理。真实工程中的
+非空 IName 实现与 ArcMap/QGIS 人工验收仍待验证。
+
+
+#### 邮件告警动作接入集合
+
+TrackingActions.dll 10.1.0.3035 在 `0x804c036b`–`0x804c037b`
+把 short 转为条件状态标志，`0x804c0396` 的 IPropertySet
+Variant 读取只受前一步读取结果控制。写侧 `0x804c0833`
+和 `0x804c08ce` 也在成功路径依次写标志和 Variant。
+因此标志为零时依然消费 Variant。
+
+读取器接入 ActionBase 9.3 与 10.0 的 MXD IObjectStream
+写出路径，两者均走非零文档版本索引布局。图层和数据集名称
+复用现有已闭合分派。IPropertySet 与 MessageTemplate 的
+无键对象头直接读取，体内对象引用继续使用原表。构造集合
+含非空邮件告警、非空消息模板和收件地址，校验后继偏移及
+截断。较早对象版本仍需文档索引或真实记录佐证，尚未在
+ArcMap 或 QGIS 中人工验收。
+
+#### 数据修改动作的内联记录
+
+TrackingActions.dll 10.1.0.3035 的
+`CComObject<CoDataModificationAction>` 持久化虚表
+`0x80593a1c` 位于完整对象 `+0x22c`。
+GetClassID `0x804ec260` 从 `0x8058f97c` 返回
+`D7E27D9F-7810-4410-A9CA-878F42C7A1B2`。
+Load 和 Save 复用邮件告警的两段委派包装器。构造侧
+`0x804ebfc0`–`0x804ebfd8` 将 ActionBase 创建到
+同一个完整对象偏移 `+0x254`。第二段经主虚表
+`0x80593964` 进入本类 Load `0x804ebee0` 和 Save
+`0x804ebf50`。
+
+第二段依次为八字节值与一个字节 BSTR。Load 调用点
+`0x804ebf07/0x804ebf2c`，Save 对应
+`0x804ebf67/0x804ebf79`；写侧八字节常量
+`0x805bd0e8` 为 double 1.0。读取器复用已有的
+9.3 与 10.0 ActionBase 路径，构造测试核对非空 BSTR、
+下一动作 CLSID、集合后继字段和截断。真实工程的
+ArcMap/QGIS 人工验收尚待验证。
+
+#### 数据分区动作的内联记录
+
+TrackingActions.dll 10.1.0.3035 的 DataPartitionAction
+GetClassID `0x804f2bf0` 返回常量 `0x8058f9ec`，
+即 `65AB5EA8-DC59-4C7F-87A1-AD9FCD70EA40`。
+Load 包装器 `0x804f2c30` 依次委派给构造点
+`0x804f2908` 创建的 ActionBase（完整对象 `+0x25c`）
+及主虚表上的本类 Load `0x804f25d0`。
+本类 Save 为 `0x804f2800`，写出 double 10.1
+（常量 `0x805bd0e0`）。
+
+本类字段依次为 double 版本、两个字节 BSTR、一个字节、
+有符号计数及每项两个字节 BSTR、另一个有符号计数及每项
+一个四字节整数。数组读写助手为 `0x804f3150/0x804f2f50`。
+版本至少 10.1 时，读侧 `0x804f267a` 放行追加字段，
+`0x804f269e` 读无键 Variant，非空时查询 ISpatialReference，
+随后在 `0x804f27ba/0x804f27c0` 读两个字节 BSTR。
+相应写调用在 `0x804f2886/0x804f2891/0x804f289c`。
+读取器复用已知坐标系体和 9.3、10.0 ActionBase 路径。
+构造测试覆盖两种尾部分支、非空数组及截断，真实工程的
+ArcMap/QGIS 人工验收仍待完成。
+
+#### 数据汇总动作的内联记录
+
+TrackingActions.dll 10.1.0.3035 的 DataSummaryAction
+IPersistStream 虚表 `0x805941f8` 中，GetClassID
+`0x804f4860` 返回 `A5AF3B32-3506-4115-9C6E-E325E5C3DECD`。
+Load/Save 包装器 `0x804f48a0/0x804f4920` 先调用
+完整对象 `+0x258` 的 ActionBase（构造点 `0x804f45dc`），
+再通过主虚表 `0x805940d4` 的 `+0x24/+0x28`
+进入本类 `0x804f4190/0x804f43f0`。
+
+本类先消费 double 版本和四个四字节值。读侧计数助手
+`0x804f5290` 在 `0x804f5329` 读四字节计数，正计数
+每项在 `0x804f533d`–`0x804f538b` 读 BSTR、四字节值
+及四个单字节。写侧助手为 `0x804f4f80`。其后固定
+七个 BSTR 和三个单字节，版本至少 1.0 再读一个 BSTR
+（读门 `0x804f439d`、写门 `0x804f4534`）。
+Save 写 double 9.3（常量 `0x805bd0d8`）。
+
+动作集合接入上述边界，构造测试覆盖非空计数项、两种末尾
+版本路径、后继字段及截断。真实工程中的字段语义及
+ArcMap/QGIS 人工验收仍待验证。
+
+#### 时态图层中的旧版 ActionBase
+
+TrackingLayer.dll 10.1.0.3035 的 TemporalFeatureLayer Save
+跳表 `0x808701b8` 在文档版本索引为 0 时返回失败，索引
+1 和 2 写 1.51，索引 3 写 9.3，更高索引写 10.0。
+三种已接入的时态图层写出版本均使用非零索引，内部动作沿用
+原流。因此在这个宿主范围内，ActionBase 1.0 和 9.2
+可以使用已确定的非零索引布局，有 IName 槽且省略索引 0
+专用字符串。对象版本 1.0 还省略 9.2 的第二个 BSTR，
+两者均省略 9.3 的 short 和属性集 Variant。
+
+构造测试用数据修改动作验证两种旧版基类及其后继边界和
+截断。范围限于已接入的时态图层写出路径，未用真实旧档
+或 ArcMap/QGIS 人工验收。
+
+#### 动作集合中的独立 ActionBase
+
+TrackingActions.dll 10.1.0.3035 的 CoActionBase 接口表
+`0x80591210` 将 IAction 映射到完整对象 `+0x40`，表项
+`0x80591270` 将 IPersistStream 映射到 `+0x48`。
+后者的虚表 `0x805935ac` 经 GetClassID `0x804da230`
+返回 `EB7DAC60-5052-49EF-9F70-E1484557E419`，
+Load 和 Save 分别沿 `0x8052c5f0/0x8052d980`
+读取和写入已核对的基类记录。因此该类可直接占据集合的
+IAction Variant 槽，读完基类体即可读取下一项。
+
+构造样例在独立 ActionBase 后放置第二个动作和后继字段，
+核对对象体终点及无键语义。未在真实 MXD 或 ArcMap/QGIS
+中人工验收。
+
+#### 过滤和标记动作的内联记录
+
+TrackingActions.dll 10.1.0.3035 的 FilterAction 持久化
+虚表 `0x80592ac4` 中 GetClassID `0x804d48f0` 返回
+`2DEAF6A0-BDBD-4878-88D3-A8C71FE8004A`。
+Load/Save 的调整 thunk 转到 `0x804d4930/0x804d49c0`。
+先经 `0x804c0240/0x804c0770` 处理 ActionBase，
+随后在 `0x804d4992/0x804d4a26` 读写一个四字节 int。
+
+TagAction 虚表 `0x80592e74` 中 GetClassID
+`0x80513eb0` 返回 `4893C608-AE40-47D7-875F-242F8EFA131C`。
+Load/Save 经 thunk 转到 `0x80513ef0/0x80513f70`，
+同样先处理 ActionBase，随后通过 `0x80513f4d/0x80513fd0`
+读写单个字节 BSTR。两类记录均没有额外的内联类标识或长度。
+
+构造测试串联这两种动作，核对标记字符串、集合边界和截断。
+真实 MXD 与 ArcMap/QGIS 人工验收尚待验证。
+
+#### 高亮抑制动作的有键符号
+
+TrackingActions.dll 10.1.0.3035 的 HighlightSuppressionAction
+持久化虚表 `0x80594368` 的 GetClassID `0x804d55e0`
+返回 `322415E4-35D3-4813-9D7D-DFAF7D453DF6`。
+Load/Save 包装器 `0x804d5620/0x804d57f0` 先处理
+完整对象 `+0x25c` 的 ActionBase（构造点 `0x804d5498`），
+再调用本类 `0x804d56a0/0x804d5870`。
+
+本类在 `0x804d5717/0x804d5728` 读取八字节值及四字节
+整数，随后于 `0x804d576b` 经 IObjectStream 读取
+ISymbol（IID 常量 `0x8058ee00`）。写侧相应调用为
+`0x804d58a1/0x804d58b2/0x804d58e7`，首值写 double 9.3。
+动作本身在集合中的头无键，符号槽沿用原流的有键登记。
+构造测试覆盖非空 SimpleLineSymbol、符号键、后继和截断。
+真实 MXD 及 ArcMap/QGIS 人工验收仍待验证。
+
+#### 时态图层末尾三个颜色槽
+
+TrackingLayer.dll 10.1.0.3035 的三个 Variant Load 调用
+`0x8086f612/0x8086f6d9/0x8086f73a` 均使用
+`0x8087ab50`，该短助手只查询 IColor（常量
+`0x8089eca4`）。紧邻的其他 QI 帮助函数有自己的入口，
+不属于此调用。三个 setter 位于完整对象 `+0x7c`
+的虚表 `0x808a175c`，槽 `+0x20/+0x40/+0x78`
+分别指向 `0x80877e00/0x80877f80/0x808782f0`。
+它们以同一个 IColor IID（常量 `0x8089eb14`）设置
+完整对象 `+0x2560/+0x2564/+0x2568` 的成员。
+这三个成员与写侧基于 IPersistStream 指针读取的
+`+0x2550/+0x2554/+0x2558` 一一对应。
+
+构造回归在三个槽同时装入无键 RgbColor，校验尾部定宽
+字段、后继偏移及引用表。其他厂商 IColor 实现与真实
+工程的 ArcMap/QGIS 人工验收仍待验证。
+
+#### 时态图层本地实档检索
+
+按 CFB 签名枚举仓库的 `samples/` 和 `temp/`，不依赖
+扩展名。对文件做 SHA-256 去重后，以 cfb 读取全部流，
+在各流重组后的字节中查找 TemporalFeatureLayer 的小端
+CLSID `3334CE40-1A1D-11D5-B7CF-00010265ADC5`。
+143 份 CFB 共读取 5429 个流，无读取错误或候选命中。
+另外枚举本机用户目录四层内扩展名为 MXD 或 LYR 的文件，
+11 份 CFB 共读取 365 个流，亦无候选。第二次计数可能与
+仓库样本重复。
+
+此次检索覆盖本地找到的未压缩 CLSID 字节，无法验证实际
+TemporalRecordSet 的存在条件或解析边界。仍需 ArcMap
+10.1 保存的时态工程或同版运行取证。ArcMap 和 QGIS
+人工验收均未执行。
+
+#### 普通图层列表中的时态图层回归
+
+构造 Map 普通图层列表（条目标志 1），首条时态图层对象版本
+10.0 包含完整的聚合 FeatureLayer、空图例组与时间参考槽、
+短 TemporalOperator 以及全部尾段。分别构造存在和省略
+TemporalRecordSet 的两条路径。均验证首条图层名、后继图层
+回引起点及列表末尾的活动索引，再读取后续哨兵值。
+
+此测试贯穿普通 ILayer 分派与内联记录读取。真实时态图层的
+写出条件及 ArcMap/QGIS 人工验收仍待完成。

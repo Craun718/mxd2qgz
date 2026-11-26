@@ -162,6 +162,10 @@ pub enum LayerBodyPrefix10_1 {
     RasterLayer(crate::layers::raster_layer::RasterLayerPrefix10_1),
     WcsLayer(Box<WcsLayer10_1>),
     TiledLayer(Box<TiledLayer10_1>),
+    TopologyLayer(Box<TopologyLayer10_1>),
+    SchematicLayer(Box<super::schematic_layer::SchematicLayer10_1>),
+    TemporalFeatureLayer(Box<super::temporal_feature_layer::TemporalFeatureLayer10_1>),
+    DimensionLayer(Box<DimensionLayer10_1>),
     RasterCatalogLayer(Box<super::raster_catalog_layer::RasterCatalogLayer10_1>),
     RasterBasemapLayer(Box<super::raster_basemap_layer::RasterBasemapLayer10_1>),
     MosaicLayer(Box<super::raster_basemap_layer::MosaicLayerPrefix10_1>),
@@ -193,6 +197,10 @@ impl LayerBodyPrefix10_1 {
             Self::NetworkLayer(body) => &body.name,
             Self::NaLayer(body) => &body.name,
             Self::TiledLayer(body) => body.name(),
+            Self::SchematicLayer(body) => &body.name,
+            Self::TemporalFeatureLayer(body) => &body.prefix.feature.name,
+            Self::TopologyLayer(body) => &body.name,
+            Self::DimensionLayer(body) => &body.feature.name,
             Self::RasterCatalogLayer(body) => &body.feature.name,
             Self::RasterBasemapLayer(body) => body.name.as_deref().unwrap_or(""),
             Self::MosaicLayer(body) => body.group.as_ref().map_or("", |group| group.name.as_str()),
@@ -614,6 +622,10 @@ pub fn read_layer_list_10_1(
                         | LayerBodyPrefix10_1::CadAnnotationLayer(_)
                         | LayerBodyPrefix10_1::CoverageAnnotationLayer(_)
                         | LayerBodyPrefix10_1::TiledLayer(_)
+                        | LayerBodyPrefix10_1::SchematicLayer(_)
+                        | LayerBodyPrefix10_1::TemporalFeatureLayer(_)
+                        | LayerBodyPrefix10_1::TopologyLayer(_)
+                        | LayerBodyPrefix10_1::DimensionLayer(_)
                         | LayerBodyPrefix10_1::RasterCatalogLayer(_)
                         | LayerBodyPrefix10_1::RasterBasemapLayer(_)
                         | LayerBodyPrefix10_1::MosaicLayer(_)
@@ -1017,6 +1029,7 @@ fn read_entry(
                 super::process_layer::PROCESS_LAYER_CLASS_ID
                     | super::tin_layer::TIN_LAYER_CLASS_ID
                     | super::terrain_layer::TERRAIN_LAYER_CLASS_ID
+                    | crate::maps::layer_masking::TEMPORAL_FEATURE_LAYER_CLASS_ID
             ) && let Some((end, _)) = bound
             {
                 let len = end
@@ -1126,6 +1139,161 @@ fn read_group_layer_list_body(
     parse_body_prefix(reader, GROUP_LAYER_CLASS_ID, max_bytes, table, 0)
 }
 
+/// 尺寸标注图层及其内联要素图层。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DimensionLayer10_1 {
+    pub version: i16,
+    pub feature: super::feature_layer::FeatureLayerPrefix10_1,
+    pub legacy: Option<(String, i16)>,
+    pub tail_long: Option<i32>,
+}
+
+fn read_dimension_layer(
+    reader: &mut Reader<'_>,
+    max: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<DimensionLayer10_1> {
+    use super::feature_layer::{FeatureLayerStop10_1, read_feature_layer_prefix_10_1};
+    use super::feature_layer_tail::SuccessorStop10_1;
+    use crate::stream::native_string::read_string_10_1;
+
+    let mut trial = reader.clone();
+    let mut refs = table.clone();
+    let version = trial.read_u16_le()? as i16;
+    if version > 4 {
+        return Err(invalid(reader.position(), "DimensionLayer 版本超过 4"));
+    }
+    let feature = read_feature_layer_prefix_10_1(&mut trial, max, &mut refs)?;
+    if !matches!(
+        feature.stop,
+        FeatureLayerStop10_1::Successor(SuccessorStop10_1::TailCompleted)
+    ) {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "DimensionLayer 聚合 FeatureLayer 体未读完",
+        ));
+    }
+    let legacy = (version == 2)
+        .then(|| {
+            Ok::<_, io::Error>((
+                read_string_10_1(&mut trial, max)?,
+                trial.read_u16_le()? as i16,
+            ))
+        })
+        .transpose()?;
+    let tail_long = (version >= 4)
+        .then(|| trial.read_u32_le().map(|v| v as i32))
+        .transpose()?;
+    *reader = trial;
+    *table = refs;
+    Ok(DimensionLayer10_1 {
+        version,
+        feature,
+        legacy,
+        tail_long,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TopologyLayer10_1 {
+    pub version: i16,
+    pub name: String,
+    pub shorts: [i16; 3],
+    pub wide_fields: [[u8; 8]; 2],
+    pub dataset_name: crate::objects::dataset_name_more::DatasetNameMoreSlot10_1,
+    pub renderers: Vec<super::feature_layer::RendererSlot10_1>,
+    pub legacy_object: Option<ObjectEntry10_1>,
+    pub tail_shorts: Vec<i16>,
+    pub raw_count: Option<i32>,
+    pub rows: Vec<(u32, i16)>,
+}
+
+fn read_topology_layer(
+    reader: &mut Reader<'_>,
+    max: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<TopologyLayer10_1> {
+    use crate::objects::dataset_name_more::read_overlay_name_slot_10_1;
+    use crate::stream::native_string::read_string_10_1;
+
+    let mut r = reader.clone();
+    let mut refs = table.clone();
+    let version = r.read_u16_le()? as i16;
+    if version > 5 {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            format!("TopologyLayer 版本 {version} 未支持"),
+        ));
+    }
+    let name = read_string_10_1(&mut r, max)?;
+    let shorts = [
+        r.read_u16_le()? as i16,
+        r.read_u16_le()? as i16,
+        r.read_u16_le()? as i16,
+    ];
+    let wide_fields = [
+        r.read_bytes(8)?.try_into().unwrap(),
+        r.read_bytes(8)?.try_into().unwrap(),
+    ];
+    let mut stop = None;
+    let dataset_name = read_overlay_name_slot_10_1(&mut r, max, &mut refs, &mut stop)?;
+    if let Some(stop) = stop {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            format!("TopologyLayer 名称体未读完：{stop:?}"),
+        ));
+    }
+    // 原生对 v1–v4 分别做等值分支，非正版本走完整尾段。
+    let renderers = if version != 1 {
+        (0..7)
+            .map(|_| super::feature_layer::read_drawing_feature_renderer(&mut r, max, &mut refs))
+            .collect::<io::Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    let legacy_object = (!matches!(version, 1 | 2))
+        .then(|| read_object_entry_10_1(&mut r, &mut refs))
+        .transpose()?;
+    if matches!(legacy_object, Some(ObjectEntry10_1::NewObject { .. })) {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "TopologyLayer 的 IUnknown 新对象尚未核对",
+        ));
+    }
+    let short_count = match version {
+        1..=3 => 0,
+        4 => 1,
+        _ => 3,
+    };
+    let tail_shorts = (0..short_count)
+        .map(|_| r.read_u16_le().map(|n| n as i16))
+        .collect::<io::Result<Vec<_>>>()?;
+    let raw_count = (short_count == 3)
+        .then(|| r.read_u32_le().map(|n| n as i32))
+        .transpose()?;
+    let count = raw_count.unwrap_or(0).max(0) as usize;
+    if count > r.remaining().min(max) / 6 {
+        return Err(invalid(r.position(), "TopologyLayer 尾记录数量超限"));
+    }
+    let rows = (0..count)
+        .map(|_| Ok((r.read_u32_le()?, r.read_u16_le()? as i16)))
+        .collect::<io::Result<Vec<_>>>()?;
+    *reader = r;
+    *table = refs;
+    Ok(TopologyLayer10_1 {
+        version,
+        name,
+        shorts,
+        wide_fields,
+        dataset_name,
+        renderers,
+        legacy_object,
+        tail_shorts,
+        raw_count,
+        rows,
+    })
+}
+
 /// 按类标识分派新对象体的已确认前缀解析（组图层子图层递归共用，见
 /// [`crate::layers::group_layer`]）。
 ///
@@ -1143,6 +1311,28 @@ pub(crate) fn parse_body_prefix(
     trial_table: &mut RefTable10_1,
     depth: u32,
 ) -> io::Result<Option<LayerBodyPrefix10_1>> {
+    if class_id == crate::maps::layer_masking::TEMPORAL_FEATURE_LAYER_CLASS_ID {
+        return super::temporal_feature_layer::read_temporal_feature_layer_10_1(
+            trial,
+            max_bytes,
+            trial_table,
+        )
+        .map(|body| Some(LayerBodyPrefix10_1::TemporalFeatureLayer(Box::new(body))));
+    }
+    if class_id == crate::maps::layer_masking::SCHEMATIC_LAYER_CLASS_ID {
+        return trial_table.with_nested_graphics(|refs| {
+            super::schematic_layer::read_schematic_layer_10_1(trial, max_bytes, refs)
+                .map(|body| Some(LayerBodyPrefix10_1::SchematicLayer(Box::new(body))))
+        });
+    }
+    if class_id == crate::maps::layer_masking::TOPOLOGY_LAYER_CLASS_ID {
+        return read_topology_layer(trial, max_bytes, trial_table)
+            .map(|body| Some(LayerBodyPrefix10_1::TopologyLayer(Box::new(body))));
+    }
+    if class_id == crate::maps::layer_masking::DIMENSION_LAYER_CLASS_ID {
+        return read_dimension_layer(trial, max_bytes, trial_table)
+            .map(|body| Some(LayerBodyPrefix10_1::DimensionLayer(Box::new(body))));
+    }
     if class_id == super::raster_basemap_layer::MOSAIC_LAYER_CLASS_ID {
         return super::raster_basemap_layer::read_mosaic_layer_10_1(trial, max_bytes, trial_table)
             .map(|body| Some(LayerBodyPrefix10_1::MosaicLayer(Box::new(body))));
@@ -1244,6 +1434,14 @@ pub(crate) fn read_complete_layer_body_10_1(
     use crate::layers::feature_layer::FeatureLayerStop10_1;
     use crate::layers::feature_layer_tail::SuccessorStop10_1;
 
+    // 示意图读取器已经检查完整对象体。
+    if class_id == crate::maps::layer_masking::SCHEMATIC_LAYER_CLASS_ID {
+        return table.with_nested_graphics(|refs| {
+            super::schematic_layer::read_schematic_layer_10_1(reader, max_bytes, refs)
+                .map(|body| LayerBodyPrefix10_1::SchematicLayer(Box::new(body)))
+        });
+    }
+
     let unsupported = |reason| {
         io::Error::new(
             ErrorKind::Unsupported,
@@ -1303,6 +1501,10 @@ pub(crate) fn read_complete_layer_body_10_1(
         | LayerBodyPrefix10_1::TerrainLayer(_)
         | LayerBodyPrefix10_1::TinLayer(_)
         | LayerBodyPrefix10_1::TiledLayer(_)
+        | LayerBodyPrefix10_1::SchematicLayer(_)
+        | LayerBodyPrefix10_1::TemporalFeatureLayer(_)
+        | LayerBodyPrefix10_1::TopologyLayer(_)
+        | LayerBodyPrefix10_1::DimensionLayer(_)
         | LayerBodyPrefix10_1::RasterCatalogLayer(_)
         | LayerBodyPrefix10_1::RasterBasemapLayer(_)
         | LayerBodyPrefix10_1::MosaicLayer(_) => true,

@@ -86,12 +86,18 @@ use crate::layers::wcs_name::{
     WMTS_CONNECTION_NAME_CLASS_ID,
 };
 use crate::maps::map_surround::{
-    BookmarkNameEntry10_1, FILE_NAME_CLASS_ID, LAS_DATASET_NAME_CLASS_ID, LOCATOR_NAME_CLASS_ID,
-    LOCATOR_WORKSPACE_NAME_CLASS_ID, LasDatasetName10_1, REPRESENTATION_CLASS_NAME_CLASS_ID,
-    RepresentationClassName10_1, SCHEMATIC_WORKSPACE_NAME_CLASS_ID, SHORTCUT_NAME_CLASS_ID,
-    read_file_name_body_10_1, read_las_dataset_name_body_10_1, read_locator_name_body_10_1,
-    read_locator_workspace_name_body_10_1, read_representation_class_name_body_10_1,
-    read_shortcut_name_body_10_1,
+    BookmarkNameEntry10_1, FILE_NAME_CLASS_ID, GP_DATA_TYPE_NAME_CLASS_ID,
+    GP_FUNCTION_NAME_CLASS_ID, GP_MULTI_VALUE_TYPE_NAME_CLASS_ID,
+    GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID, GP_VALUE_TABLE_TYPE_NAME_CLASS_ID, GpDataTypeName10_1,
+    GpFunctionName10_1, GpSaTopoFeaturesTypeName10_1, LAS_DATASET_NAME_CLASS_ID,
+    LOCATOR_NAME_CLASS_ID, LOCATOR_WORKSPACE_NAME_CLASS_ID, LasDatasetName10_1,
+    REPRESENTATION_CLASS_NAME_CLASS_ID, RepresentationClassName10_1,
+    SCHEMATIC_WORKSPACE_NAME_CLASS_ID, SHORTCUT_NAME_CLASS_ID, read_file_name_body_10_1,
+    read_gp_data_type_name_body_10_1, read_gp_function_name_body_10_1,
+    read_gp_multi_value_type_name_body_10_1, read_gp_sa_topo_features_type_name_body_10_1,
+    read_gp_value_table_type_name_body_10_1, read_las_dataset_name_body_10_1,
+    read_locator_name_body_10_1, read_locator_workspace_name_body_10_1,
+    read_representation_class_name_body_10_1, read_shortcut_name_body_10_1,
 };
 use crate::maps::standalone_table::{
     FGDB_TABLE_NAME_CLASS_ID, OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID, TableNameBody10_1,
@@ -389,6 +395,11 @@ pub enum DatasetNameMoreBody10_1 {
     File(Box<BookmarkNameEntry10_1>),
     Shortcut(Box<BookmarkNameEntry10_1>),
     Locator(Box<BookmarkNameEntry10_1>),
+    GpFunctionName(Box<GpFunctionName10_1>),
+    GpDataTypeName(Box<GpDataTypeName10_1>),
+    GpSaTopoFeaturesTypeName(Box<GpSaTopoFeaturesTypeName10_1>),
+    GpMultiValueTypeName(Box<BookmarkNameEntry10_1>),
+    GpValueTableTypeName(Box<BookmarkNameEntry10_1>),
     LocatorWorkspace(Box<BookmarkNameEntry10_1>),
     RepresentationClass(Box<RepresentationClassName10_1>),
     LasDataset(Box<LasDatasetName10_1>),
@@ -1294,6 +1305,36 @@ fn read_dataset_name_object_body_10_1(
             )?)),
             None,
         )),
+        GP_VALUE_TABLE_TYPE_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::GpValueTableTypeName(Box::new(
+                read_gp_value_table_type_name_body_10_1(reader, max_bytes, table, 0)?,
+            )),
+            None,
+        )),
+        GP_MULTI_VALUE_TYPE_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::GpMultiValueTypeName(Box::new(
+                read_gp_multi_value_type_name_body_10_1(reader, max_bytes, table, 0)?,
+            )),
+            None,
+        )),
+        GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::GpSaTopoFeaturesTypeName(Box::new(
+                read_gp_sa_topo_features_type_name_body_10_1(reader, max_bytes, table, 0)?,
+            )),
+            None,
+        )),
+        GP_DATA_TYPE_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::GpDataTypeName(Box::new(read_gp_data_type_name_body_10_1(
+                reader, max_bytes, table,
+            )?)),
+            None,
+        )),
+        GP_FUNCTION_NAME_CLASS_ID => Ok((
+            DatasetNameMoreBody10_1::GpFunctionName(Box::new(read_gp_function_name_body_10_1(
+                reader, max_bytes, table,
+            )?)),
+            None,
+        )),
         LOCATOR_NAME_CLASS_ID => Ok((
             DatasetNameMoreBody10_1::Locator(Box::new(read_locator_name_body_10_1(
                 reader, max_bytes, table, 0,
@@ -1680,6 +1721,11 @@ pub(crate) fn read_overlay_name_slot_10_1(
                     | WMS_CONNECTION_NAME_CLASS_ID
                     | WMTS_CONNECTION_NAME_CLASS_ID
                     | WORKSPACE_NAME_CLASS_ID
+                    | GP_DATA_TYPE_NAME_CLASS_ID
+                    | GP_VALUE_TABLE_TYPE_NAME_CLASS_ID
+                    | GP_MULTI_VALUE_TYPE_NAME_CLASS_ID
+                    | GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID
+                    | GP_FUNCTION_NAME_CLASS_ID
                     | LOCATOR_NAME_CLASS_ID
                     | LOCATOR_WORKSPACE_NAME_CLASS_ID
                     | SHORTCUT_NAME_CLASS_ID
@@ -2534,6 +2580,275 @@ mod tests {
         );
         assert_eq!(refs.registered_class(90), Some(SHORTCUT_NAME_CLASS_ID));
         assert_eq!(refs.registered_class(91), Some(SHORTCUT_NAME_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_stops_at_builtin_names_without_loadable_bodies() {
+        // GdbCore 的 UnknownDatasetName 无 IPersistStream，RasterSDE8x 的
+        // SdeRasterTableName::Load 直接返回 E_FAIL。
+        let classes = [
+            [
+                0xb1, 0x3d, 0x78, 0x06, 0xee, 0xe5, 0xd1, 0x11, 0xb0, 0xa2, 0, 0, 0xf8, 0x78, 0x08,
+                0x2e,
+            ],
+            [
+                0xc0, 0xc1, 0x2a, 0x94, 0xc4, 0xfe, 0xd3, 0x11, 0x8d, 0x6f, 0, 0xc0, 0x4f, 0x5b,
+                0x87, 0xb2,
+            ],
+        ];
+        for class_id in classes {
+            let mut bytes = entry(&class_id, 90);
+            bytes.extend(str_bytes("格网编号"));
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let mut stop = None;
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+            assert_eq!(
+                slot,
+                DatasetNameMoreSlot10_1::Unsupported { class_id, key: 90 }
+            );
+            assert_eq!(
+                stop,
+                Some(DatasetNameMoreStop10_1::SlotUnsupported { class_id, key: 90 })
+            );
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
+    fn overlay_gp_value_table_type_name_preserves_versioned_columns_and_grid_field() {
+        for version in [1_i16, 2, 3] {
+            let mut bytes = entry(&GP_VALUE_TABLE_TYPE_NAME_CLASS_ID, 90).to_vec();
+            bytes.extend(version.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(entry(&GP_DATA_TYPE_NAME_CLASS_ID, 91));
+            bytes.extend(2_i16.to_le_bytes());
+            bytes.extend(2_i16.to_le_bytes());
+            bytes.extend([0; 16]);
+            if version == 1 {
+                bytes.extend([0; 16]);
+            }
+            bytes.extend(str_bytes("列"));
+            bytes.extend((-2_i32).to_le_bytes());
+            if version == 3 {
+                bytes.extend([0; 16]);
+            }
+            let end = bytes.len();
+            bytes.extend(str_bytes("格网编号"));
+
+            let mut refs = RefTable10_1::new();
+            for cut in 0..end {
+                let mut reader = Reader::new(&bytes[..cut]);
+                assert!(
+                    read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+
+            let mut reader = Reader::new(&bytes);
+            let mut stop = None;
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+            let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpValueTableTypeName(body)) =
+                slot
+            else {
+                panic!("应读取 GPValueTableTypeName");
+            };
+            let BookmarkNameEntry10_1::GpValueTableTypeName {
+                version: actual,
+                raw_column_count,
+                columns,
+            } = *body
+            else {
+                panic!("应保留值表列记录");
+            };
+            assert_eq!((actual, raw_column_count), (version, 1));
+            let [column] = columns.as_slice() else {
+                panic!("应读取一列");
+            };
+            assert_eq!(column.name, "列");
+            assert_eq!(column.raw_long, -2);
+            assert_eq!(column.legacy_domain.is_some(), version == 1);
+            assert_eq!(column.uid.is_some(), version == 3);
+            assert_eq!(refs.registered_class(91), Some(GP_DATA_TYPE_NAME_CLASS_ID));
+            assert!(stop.is_none());
+            assert_eq!(reader.position(), end);
+            assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+        }
+    }
+
+    #[test]
+    fn overlay_gp_sa_topo_features_type_name_reads_legacy_rows_and_v4() {
+        for version in [3_i16, 4] {
+            let mut bytes = entry(&GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID, 90).to_vec();
+            bytes.extend(version.to_le_bytes());
+            if version == 3 {
+                bytes.extend(1_i32.to_le_bytes());
+                bytes.extend(entry(&GP_DATA_TYPE_NAME_CLASS_ID, 91));
+                bytes.extend(2_i16.to_le_bytes());
+                bytes.extend(2_i16.to_le_bytes());
+                bytes.extend([0; 16]);
+                bytes.extend(str_bytes("拓扑"));
+                bytes.extend((-2_i32).to_le_bytes());
+                bytes.extend([0; 16]);
+            }
+            let end = bytes.len();
+            bytes.extend(str_bytes("格网编号"));
+
+            let mut refs = RefTable10_1::new();
+            for cut in 0..end {
+                let mut reader = Reader::new(&bytes[..cut]);
+                assert!(
+                    read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+
+            let mut reader = Reader::new(&bytes);
+            let mut stop = None;
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+            let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpSaTopoFeaturesTypeName(
+                body,
+            )) = slot
+            else {
+                panic!("应读取 GPSATopoFeaturesTypeName");
+            };
+            assert_eq!(body.version, version);
+            if version == 3 {
+                let [row] = body.legacy_entries.as_slice() else {
+                    panic!("应读取一条旧记录");
+                };
+                assert_eq!(row.string, "拓扑");
+                assert_eq!(row.value, -2);
+                assert_eq!(refs.registered_class(91), Some(GP_DATA_TYPE_NAME_CLASS_ID));
+            } else {
+                assert!(body.legacy_count.is_none());
+                assert!(body.legacy_entries.is_empty());
+            }
+            assert!(stop.is_none());
+            assert_eq!(reader.position(), end);
+            assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+        }
+    }
+
+    #[test]
+    fn overlay_gp_multi_value_type_name_preserves_nested_key_and_following_field() {
+        let mut bytes = entry(&GP_MULTI_VALUE_TYPE_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(1_i16.to_le_bytes());
+        bytes.extend(entry(&GP_DATA_TYPE_NAME_CLASS_ID, 91));
+        bytes.extend(2_i16.to_le_bytes());
+        bytes.extend(2_i16.to_le_bytes());
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+
+        let mut reader = Reader::new(&bytes);
+        let mut stop = None;
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpMultiValueTypeName(body)) =
+            slot
+        else {
+            panic!("应读取 GPMultiValueTypeName");
+        };
+        assert!(
+            matches!(*body, BookmarkNameEntry10_1::GpMultiValueTypeName {
+            version: 1, element_type,
+        } if matches!(*element_type, BookmarkNameEntry10_1::GpDataTypeName(_)))
+        );
+        assert!(stop.is_none());
+        assert_eq!(
+            refs.registered_class(90),
+            Some(GP_MULTI_VALUE_TYPE_NAME_CLASS_ID)
+        );
+        assert_eq!(refs.registered_class(91), Some(GP_DATA_TYPE_NAME_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_gp_data_type_name_reads_legacy_uid_and_following_field() {
+        let mut bytes = entry(&GP_DATA_TYPE_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(1_i16.to_le_bytes());
+        bytes.extend(3_i16.to_le_bytes());
+        for _ in 0..4 {
+            bytes.extend(0_u32.to_le_bytes());
+        }
+        bytes.extend([0; 16]);
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+
+        let mut reader = Reader::new(&bytes);
+        let mut stop = None;
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpDataTypeName(body)) = slot
+        else {
+            panic!("应读取 GPDataTypeName");
+        };
+        assert_eq!(body.version, 1);
+        assert_eq!(body.base_version, 3);
+        assert_eq!(body.base_uid.unwrap().entry, ObjectEntry10_1::Null);
+        assert_eq!(body.legacy_uid.unwrap().entry, ObjectEntry10_1::Null);
+        assert!(stop.is_none());
+        assert_eq!(refs.registered_class(90), Some(GP_DATA_TYPE_NAME_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_gp_function_name_reads_v4_and_preserves_following_field() {
+        let mut bytes = entry(&GP_FUNCTION_NAME_CLASS_ID, 90).to_vec();
+        bytes.extend(4_i16.to_le_bytes());
+        bytes.extend(2_i16.to_le_bytes());
+        for _ in 0..4 {
+            bytes.extend(0_u32.to_le_bytes());
+        }
+        bytes.extend(12_i32.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend((-3_i32).to_le_bytes());
+        bytes.extend(42_i32.to_le_bytes());
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+
+        let mut reader = Reader::new(&bytes);
+        let mut stop = None;
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpFunctionName(body)) = slot
+        else {
+            panic!("应读取 GPFunctionName");
+        };
+        assert_eq!(body.v3_fields, Some((12, String::new(), -3)));
+        assert_eq!(body.v4_value, Some(42));
+        assert!(stop.is_none());
+        assert_eq!(refs.registered_class(90), Some(GP_FUNCTION_NAME_CLASS_ID));
         assert_eq!(reader.position(), end);
         assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
     }

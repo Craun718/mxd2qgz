@@ -677,3 +677,141 @@ fn sdk_conservation_raster_v12_has_a_bounded_tail() {
         assert_eq!(entry.body.as_ref().map(|body| body.len), Some(0));
     }
 }
+
+#[test]
+#[ignore = "需要 10.1 SDK 安装介质提取文件"]
+fn sdk_montgomery_reads_complete_topology_layer() {
+    use mxd2qgz::objects::dataset_name_more::DatasetNameMoreSlot10_1;
+
+    let map = read_sdk_map(
+        "temp/terra-round8-old/sdk-dotnet/Montgomery.mxd.89833ED7_0681_4032_BE76_9AB6C721CEB2",
+    );
+    let entry = &map.layer_list.entries[1];
+    let Some(LayerBodyPrefix10_1::TopologyLayer(layer)) = &entry.parsed else {
+        panic!("应读取 Montgomery 的 TopologyLayer");
+    };
+    assert_eq!(entry.offset, 0x19f4);
+    assert_eq!(entry.body.as_ref().unwrap().len, 0);
+    assert_eq!(map.layer_list.entries[2].offset, 0x2380);
+    assert_eq!(layer.version, 5);
+    assert!(matches!(
+        layer.dataset_name,
+        DatasetNameMoreSlot10_1::Body(_)
+    ));
+    assert_eq!(layer.renderers.len(), 7);
+    assert_eq!(layer.legacy_object, Some(ObjectEntry10_1::Null));
+}
+
+#[test]
+#[ignore = "需要 10.1 SDK 安装介质提取文件"]
+fn sdk_montgomery_reads_complete_dimension_layer() {
+    use mxd2qgz::layers::{
+        feature_layer::FeatureLayerStop10_1, feature_layer_tail::SuccessorStop10_1,
+    };
+
+    let map = read_sdk_map(
+        "temp/terra-round8-old/sdk-dotnet/Montgomery.mxd.89833ED7_0681_4032_BE76_9AB6C721CEB2",
+    );
+    let entry = &map.layer_list.entries[0];
+    let Some(LayerBodyPrefix10_1::DimensionLayer(layer)) = &entry.parsed else {
+        panic!("应读取 Montgomery 的 DimensionLayer");
+    };
+    assert_eq!(entry.offset, 0x291);
+    assert_eq!(entry.body.as_ref().unwrap().len, 0);
+    assert_eq!(map.layer_list.entries[1].offset, 0x19f4);
+    assert_eq!(layer.version, 4);
+    assert_eq!(
+        layer.feature.stop,
+        FeatureLayerStop10_1::Successor(SuccessorStop10_1::TailCompleted)
+    );
+    assert!(layer.tail_long.is_some());
+}
+
+#[test]
+#[ignore = "需要 10.1 SDK 安装介质提取文件"]
+fn sdk_maps_read_network_layers_through_their_renderer_records() {
+    for (path, index, offset) in [
+        (
+            "sdk-dotnet/SanFrancisco.mxd.89833ED7_0681_4032_BE76_9AB6C721CEB2",
+            8,
+            0xd0596,
+        ),
+        (
+            "sdk-java/portland.mxd.4896861F_D89C_46BA_ABEC_17591162B2B1",
+            20,
+            0x75f98,
+        ),
+    ] {
+        let map = read_sdk_map(&format!("temp/terra-round8-old/{path}"));
+        let entry = &map.layer_list.entries[index];
+        let Some(LayerBodyPrefix10_1::NetworkLayer(layer)) = &entry.parsed else {
+            panic!("应读取 SDK 工程的 NetworkLayer");
+        };
+        assert_eq!(entry.offset, offset);
+        let display = layer.display.as_ref().unwrap();
+        assert!(display.renderer_count > 0);
+        assert_eq!(layer.renderers.len(), display.renderer_count as usize);
+        assert_eq!(entry.body.as_ref().unwrap().len, 0);
+    }
+}
+
+#[test]
+#[ignore = "需要 10.1 SDK 安装介质提取文件"]
+fn sdk_schematics_reads_layer_with_associated_children() {
+    let mut doc = cfb::open(
+        "temp/terra-round8-old/sdk-dotnet/SchematicsForServerSample.mxd.89833ED7_0681_4032_BE76_9AB6C721CEB2",
+    ).unwrap();
+    let mut maps = Vec::new();
+    doc.open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut maps)
+        .unwrap();
+    let mut r = Reader::new(&maps);
+    let mut refs = RefTable10_1::new();
+    assert_eq!(r.read_u32_le().unwrap(), 4);
+    let mut found = Vec::new();
+    let mut root_references = Vec::new();
+    for _ in 0..4 {
+        match read_object_entry_10_1(&mut r, &mut refs).unwrap() {
+            ObjectEntry10_1::NewObject {
+                class_id: MAP_CLASS_ID,
+                ..
+            } => {}
+            ObjectEntry10_1::BackReference {
+                class_id: MAP_CLASS_ID,
+                key,
+            } => {
+                root_references.push(key);
+                continue;
+            }
+            entry => panic!("意外的数据框条目 {entry:?}"),
+        }
+        let map = read_map_suffix_10_1(&mut r, 16_000_000, &mut refs).unwrap();
+        for body in std::iter::successors(Some(&map), |body| {
+            body.post_border_tail
+                .persist_collections
+                .as_ref()?
+                .map_interface
+                .as_ref()?
+                .body
+                .as_deref()
+                .map(|(_, suffix)| suffix)
+        }) {
+            for entry in &body.layer_list.entries {
+                let Some(LayerBodyPrefix10_1::SchematicLayer(layer)) = &entry.parsed else {
+                    continue;
+                };
+                assert_eq!(entry.body.as_ref().unwrap().len, 0);
+                assert_eq!(layer.version, 6);
+                let associated = layer.associated.as_ref().unwrap();
+                assert!(associated.count > 0);
+                assert_eq!(associated.layers.len(), associated.count as usize);
+                assert!(associated.layers.iter().any(|item| item.body.is_some()));
+                found.push(entry.offset);
+            }
+        }
+    }
+    assert_eq!(found, [0xcd41, 0x121c2, 0x20312]);
+    assert_eq!(root_references, [533]);
+    assert_eq!(r.remaining(), 4);
+}

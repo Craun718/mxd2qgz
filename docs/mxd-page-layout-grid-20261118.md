@@ -360,3 +360,54 @@ Geocoding.dll 10.1.0.3035 的 LocatorName QI `0x7135dbd0`
 [同一对象体读取器和深度限制](mxd-terra-round9-bookmark.md#locatorname)。
 构造 MapFrame 核对地址定位器名称、对象键和后继格网字符串。
 真实格网中的打开结果与 ArcMap 显示仍待验证。
+
+### 叠加格网的 GPFunctionName
+
+10.1 的 esriGeoprocessing 类型库在 GPFunctionName 上声明 IName。
+CustomOverlayGrid::Load 在 `0x7954ead4` 请求该接口。格网复用
+[GpObjects.dll 10.1.0.3035 Load `0x746e0f20` 的对象体读取器](mxd-terra-round9-bookmark.md#gpfunctionname)，
+沿用 GPName 基类的版本和 IUID 检查。构造测试检查 v4 字段、对象键、
+后续格网字符串及所有截断前缀的回滚。真实格网宿主及 ArcMap 中
+IName::Open 的结果仍待验证。
+
+### 叠加格网的 GPDataTypeName
+
+FeatureDataElements.dll 10.1.0.3035 的 GPDataTypeName QI
+`0x6f6228b0` 支持 IName，满足 CustomOverlayGrid::Load
+`0x7954ead4` 的接口要求。格网复用
+[Load `0x6f622b90` 及 GPName 基类的读取器](mxd-terra-round9-bookmark.md#gpdatatypename)。
+构造输入检查外层 v1 与基类 v3 同时存在的两个 IUID 槽、名称键、
+后继格网字符串及逐前缀截断回滚。真实格网宿主及 ArcMap
+中的 IName::Open 结果仍待验证。
+
+### 叠加格网的 GPMultiValueTypeName
+
+GpObjects.dll 10.1.0.3035 的 QI `0x746f0810` 支持 IName，
+可用于 CustomOverlayGrid::Load `0x7954ead4` 的名称槽。
+格网与书签共用 [Load `0x746f0d00` 对应的读取器](mxd-terra-round9-bookmark.md#gpmultivaluetypename)，
+包括子槽的 IGPName 检查和嵌套深度上限。构造输入核对母子对象键、
+后继格网字符串以及截断回滚。真实格网宿主和 ArcMap 中的打开结果待验证。
+
+### 叠加格网的 GPSATopoFeaturesTypeName
+
+GPSACore.dll 10.1.0.3035 的 QI `0x748f9600` 支持 IName，
+格网复用 [Load `0x748f99c0` 对应的读取器](mxd-terra-round9-bookmark.md#gpsatopofeaturestypename)。
+构造输入覆盖 v3 旧记录、嵌套类型键、v4 仅版本体、后继格网字符串和
+截断回滚。真实格网宿主及 ArcMap 中的 IName::Open 结果待验证。
+
+### 叠加格网的 GPValueTableTypeName
+
+GpObjects.dll 10.1.0.3035 的 QI 在 `0x747559f7` 匹配 IName。
+格网与书签共用 [Load `0x74756190` 的列记录读取器](mxd-terra-round9-bookmark.md#gpvaluetabletypename)。
+构造输入覆盖 v1–v3 列、版本控制的域和 UID 槽、嵌套类型键、
+后继格网字符串和逐前缀截断回滚。真实格网宿主及 ArcMap 中的
+IName::Open 结果待验证。
+
+### 叠加格网中无法加载的内置名称
+
+在 10.1.0.3035 中，[GdbCore 的 UnknownDatasetName](mxd-terra-round9-bookmark.md#unknowndatasetname)
+支持 IName，但其 QI `0x709ba910` 及回退 `0x70a60800` 不提供
+普通对象流要求的 IPersistStream。[RasterSDE8x 的 SdeRasterTableName](mxd-terra-round9-old.md#sderastertablename-的持久化入口)
+在 Load `0x7c9e2e70` 直接返回 E_FAIL。两者均无可供格网读取的新对象体。
+构造测试确认读取器保留原始类和键作为停止点，且不消费紧接的格网字符串
+或提交新键。结论限于所核对的内置实现，真实格网宿主仍待验证。

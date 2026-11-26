@@ -539,3 +539,101 @@ E_NOINTERFACE。类的 CLSID 可由 `0x714f7348` 与工厂登记交叉核对。
 因此 10.1 的普通 ObjectStream 不能通过这两个持久化接口读取
 该内置类的新对象体，ConverterOption 保持现有分派。外部注册替代
 实现和真实布局宿主仍待取证。
+
+### 布局扩展的内置注册项检索
+
+复用本页已核对身份的 PageLayout.dll 10.1.0.3035。Ghidra 导出的
+Load `0x7b6e4e30` 与 `objdump` 指令一致：`0x7b6e5f4c`
+取得布局对象的 `+0x1a4` 数组，`0x7b6e5f53` 清理旧值，
+随后检查版本是否至少为 10，`0x7b6e5f76` 将同一数组交给
+LayerLib::ExtensionHelper::LoadExtensions。Save `0x7b6e6a00`
+的 Ghidra 导出也将该数组交给 SaveExtensions。这两个调用点
+均不提供逐类白名单。
+
+在 10.1 的 `esri.clsid.ecfg` 解包 XML（SHA-256
+`71179ed661d9baa9366d603eb561141711ab0520b10c3c3a506a3f9003803e01`）
+中，检索名称同时包含 Layout 和 Extension 的注册项，仅返回
+CartoConverter 的 MapOptimizationLayoutExtension
+`{6C29D89F-B7BA-4FB0-A88D-FEA77A03BA0E}`，其读取器已接入。
+这个名称筛选无法排除采用其他命名的注册类或外部扩展，仍需从数组
+写入路径或实际布局记录确定其他类标识。ArcMap/QGIS 人工验收未执行。
+
+### IPageLayoutExtensions 的数组写入路径
+
+在同一 PageLayout.dll 10.1.0.3035 中，构造函数 `0x7b6ccaf0`
+于 `0x7b6cce51` 将 `IPageLayoutExtensions` 实现虚表
+`0x7b71fa88` 安装在完整对象的 `+0x6c`。虚表的四个业务槽
+依次是取数量 `0x7b6e9ce0`、按索引取对象 `0x7b6e9d10`、
+添加 `0x7b6e9df0` 和按索引删除 `0x7b6e9d80`。
+
+添加入口检查输入是否为空，随后在 `0x7b6e9e0f` 调用传入对象的
+AddRef，并于 `0x7b6e9e20` 把该对象追加到接口基址 `+0x198`
+的数组。该路径没有按 CLSID 分派，也没有查询其他接口。持久化
+虚表 `0x7b71fa34` 安装在完整对象的 `+0x60`，其 Load
+和 Save 的数组偏移为 `+0x1a4`。两条路径换算到完整对象均为
+`+0x204`，因此外部调用可直接向序列化所用的数组添加对象。
+
+证据来自既有 Ghidra 导出及 `objdump` 对构造指令、虚表和添加入口
+的复核。其他实际写入的类及其对象体仍需逐类取证。ArcMap/QGIS
+人工验收未执行。
+
+### 布局扩展的写出接口筛选
+
+用 `objdump` 复核本页所列 LayerLib.dll 10.1.0.3035。
+`ExtensionHelper::SaveExtensions` `0x786c1cf0` 先扫描数组，
+在 `0x786c1dca` 调用 `0x786ac4d0`。该帮助函数向对象请求
+`0x7871fd28` 处的 IID `00000109-0000-0000-C000-000000000046`
+（IPersistStream）。结果为空时从 `0x786c1de7` 跳到下一项。
+因此 IPageLayoutExtensions 能添加的 IUnknown 范围大于写侧候选范围。
+
+在写体阶段，`0x786c2133` 调用持久化虚表的 `+0x0c` 取
+CLSID，`0x786c2172` 调用 `+0x18` 写对象体。此前还会按
+目标流版本筛选写出实例：
+
+- `0x786c2f70` 查询 `0x78721084` 处的 IID
+  `C9E7A782-3DDC-411F-8A66-908C579F123D`（IDocumentVersionSupport）。
+  `0x786c1e38` 调 `+0x0c` 查询版本支持。支持时在 `0x786c208b`
+  将原对象加入待写数组，否则在 `0x786c1e66` 调 `+0x10`
+  请求替代对象，并在 `0x786c1e89` 将返回对象交给持久化接口转换。
+- 私有接口缺失时，`0x786c3020` 查询 `0x78721054` 处的 IID
+  `BB75DA81-8DFE-4122-A9C2-86F07C539AD5`（IDocumentVersionSupportGEN）。
+  GEN 缺失或报告支持时沿用原对象。不支持时在 `0x786c1f77`
+  请求 VARIANT 替代对象，只接受 VT_UNKNOWN 或 VT_DISPATCH，
+  且在 `0x786c1f96` 重新查询 IPersistStream。转换失败、
+  类型不符或缺少持久化接口时，该分支不加入写出条目。
+
+接口命名见 [AfCore 同版分派复核](mxd-simple-object-dispatch-20261118.md)。
+实际布局中哪些扩展会返回替代类、替代体内容及 ArcMap/QGIS 人工验收仍待取证。
+
+### 本地工程中的布局扩展类
+
+扫描 `samples/` 和 `temp/` 中以 `.mxd` 结尾或带
+MSI 文件名后缀的文件。271 个路径按 SHA-256 去重为 221 个内容，
+其中 113 个有 CFB 文件头。临时探针读取 CFB 的 `/Maps`、
+`/PageLayout` 和可用的 `/Version`，调用
+`parse_mxd_streams_10_1_with_version`，汇总已解析的
+`PageLayoutTail10_1` 扩展数组。
+
+113 份 CFB 中，109 份返回布局尾部，两份未返回布局尾部，
+两份缺少探针所需的命名流。已返回的尾部共记录 38 条
+MapOptimizationLayoutExtension，未见其他类或不透明条目。
+另 108 个内容不具备 CFB 文件头，未纳入此统计。结果只覆盖
+解析器实际到达的布局尾部，其中没有可供识别其他扩展体的 CLSID。
+未执行 ArcMap/QGIS 人工验收。
+
+### 布局扩展的实例化与 Load 分派
+
+在同版 LayerLib.dll 的 `ExtensionHelper::LoadExtensions`
+`0x786c22e0` 中，`0x786c23e1` 将条目的 CLSID 传给
+`0x786c2d70`。该函数于 `0x786c2d99` 调用 AfCreateInstance
+请求 IUnknown（IID 位于 `0x7871ea38`），再于 `0x786c2dc6`
+查询 IPersistStream（IID 位于 `0x7871fd28`）。未取得持久化接口
+时，`0x786c2426` 按声明长度从当前位置跳过。因此即使 CLSID
+可实例化，也可能走跳过分支。
+
+取得 IPersistStream 且体长非零时，`0x786c240b` 将原 IStream
+交给 Load，失败 HRESULT 由 `0x786c2430` 分派到退出路径。
+该调用路径不创建受长度限制的子流。体长为零时绕过 Load，但仍可
+在 `0x786c245b` 查询 IUnknown 并于 `0x786c247e` 加入布局数组。
+Rust 按声明体长限制读取范围，以便检查对象体边界。尚未发现其他
+实际写出的内置扩展类，ArcMap/QGIS 人工验收未执行。
