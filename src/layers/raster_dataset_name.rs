@@ -309,8 +309,26 @@ pub enum RasterDatasetNameEntryBody10_1 {
 
 impl RasterDatasetNameEntryBody10_1 {
     pub(super) fn open_without_result(&self) -> bool {
-        matches!(self, Self::RasterType(name)
-            if name.name.is_empty() && name.mosaic_dataset.entry == ObjectEntry10_1::Null)
+        match self {
+            Self::RasterType(name) => {
+                name.name.is_empty() && name.mosaic_dataset.entry == ObjectEntry10_1::Null
+            }
+            // IName::Open 在瓦片读取器为空或整数字段为 -1 时返回 S_FALSE。
+            Self::InternetTiledLayer(name) => {
+                name.tile_reader.entry == ObjectEntry10_1::Null || name.integer == -1
+            }
+            // IName::Open 在连接名称为空时直接返回 E_FAIL。
+            Self::WcsCoverage(name) => name.connection.entry == ObjectEntry10_1::Null,
+            // NetCDF 的工作空间打开助手先检查已加载的工作空间名称。
+            Self::NetCdf(name) => matches!(name.workspace, RasterDatasetWorkspaceSlot10_1::Null),
+            // 内嵌 IName 为空时，影像服务栅格名称直接返回 E_PENDING。
+            Self::ImageService(name) => name.name.entry == ObjectEntry10_1::Null,
+            // 空文本和空属性集使 ImageServerName::Open 返回 E_PENDING。
+            Self::ImageServerReference(name) => {
+                name.text.is_empty() && name.properties == ObjectEntry10_1::Null
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn dataset_name_body(&self) -> Option<&RasterDatasetNameBody10_1> {

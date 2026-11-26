@@ -16,7 +16,10 @@ use crate::layers::raster_stretch_renderer::{
 use crate::layers::raster_unique_value::{
     RASTER_UNIQUE_VALUE_RENDERER_CLASS_ID, RasterUniqueValueRenderer10_1, read_raster_unique_value,
 };
-use crate::objects::color_ramp::{ColorRampSlot10_1, read_color_ramp_slot_10_1};
+use crate::objects::color_ramp::{
+    ALGORITHMIC_COLOR_RAMP_CLASS_ID, ColorRampSlot10_1, MULTI_PART_COLOR_RAMP_CLASS_ID,
+    PRESET_COLOR_RAMP_CLASS_ID, RANDOM_COLOR_RAMP_CLASS_ID, read_color_ramp_slot_10_1,
+};
 use crate::objects::display_color::{
     ColorSlot10_1, read_color_body_for_class_10_1, read_color_slot_10_1,
 };
@@ -302,9 +305,10 @@ pub fn read_raster_renderer_slot_prefix_10_1(
     let mut trial = reader.clone();
     let mut staged = table.clone();
     let mut entry = read_object_entry_10_1(&mut trial, &mut staged)?;
-    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
-        && let Some(registered) = staged.registered_class(*key)
-    {
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry {
+        let registered = staged
+            .registered_class(*key)
+            .ok_or_else(|| invalid(format!("IRasterRenderer 回引键 {key} 缺少登记类")))?;
         if !supports_raster_renderer_body_10_1(registered) {
             return Err(invalid(format!(
                 "IRasterRenderer 回引键 {key} 的登记类不受支持"
@@ -546,18 +550,43 @@ fn read_discrete_color_renderer(
     })
 }
 
+pub(super) fn is_supported_color_ramp_class(class_id: [u8; 16]) -> bool {
+    matches!(
+        class_id,
+        RANDOM_COLOR_RAMP_CLASS_ID
+            | MULTI_PART_COLOR_RAMP_CLASS_ID
+            | PRESET_COLOR_RAMP_CLASS_ID
+            | ALGORITHMIC_COLOR_RAMP_CLASS_ID
+    )
+}
+
 pub(super) fn read_renderer_color_ramp(
     reader: &mut Reader<'_>,
     max_bytes: usize,
     table: &mut RefTable10_1,
 ) -> io::Result<ColorRampSlot10_1> {
     let offset = reader.position();
-    let (ramp, stop) =
-        read_color_ramp_slot_10_1(reader, max_bytes, table, MAX_SYMBOL_NESTING_DEPTH, offset)?;
+    let mut trial = reader.clone();
+    let (ramp, stop) = read_color_ramp_slot_10_1(
+        &mut trial,
+        max_bytes,
+        table,
+        MAX_SYMBOL_NESTING_DEPTH,
+        offset,
+    )?;
     if let Some(stop) = stop {
         return Err(invalid(format!("栅格渲染器颜色梯度未闭合：{stop:?}")));
     }
-    ramp.ok_or_else(|| invalid("栅格渲染器颜色梯度槽缺失"))
+    let ramp = ramp.ok_or_else(|| invalid("栅格渲染器颜色梯度槽缺失"))?;
+    if let ColorRampSlot10_1::BackReference { key, .. } = &ramp
+        && !table
+            .registered_class(*key)
+            .is_some_and(is_supported_color_ramp_class)
+    {
+        return Err(invalid("栅格渲染器颜色梯度回引键未登记为 IColorRamp"));
+    }
+    *reader = trial;
+    Ok(ramp)
 }
 
 fn read_colormap_tail(

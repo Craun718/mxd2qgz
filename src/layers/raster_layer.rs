@@ -11,15 +11,376 @@
 //! 读取第一条 AfCore String 到 persist-interface this+0x88。独立续段可再读
 //! 第二串、定长短值及版本控制的 IName 列表。
 
+use super::feature_layer_tail::{
+    LEGEND_CLASS_CLASS_ID, LEGEND_GROUP_CLASS_ID, LegendClassEntry10_1, LegendClassFormatSlot10_1,
+    LegendClassPrefix10_1, LegendGroupPrefix10_1, LegendGroupSlot10_1, NumberFormatSlot10_1,
+    supports_number_format_class,
+};
+use super::legend_format::{
+    LEGEND_CLASS_FORMAT_CLASS_ID, LegendClassFormatSlot10_1 as FormatMember,
+};
+use super::patch::{AREA_PATCH_CLASS_ID, LINE_PATCH_CLASS_ID, PatchGeometrySlot10_1};
+use super::raster_classify_renderer::ClassificationMethod10_1;
 use super::raster_dataset_name::{
     RasterDatasetNameEntryBody10_1, read_supported_raster_name_entry_10_1,
 };
-use super::raster_renderer::read_raster_renderer_slot_prefix_10_1;
+use super::raster_renderer::{
+    DOUBLE_ARRAY_CLASS_ID, PansharpeningSlot10_1, RasterRendererPrefix10_1,
+    RasterRendererShared10_1, RasterRendererSharedLayout10_1, is_supported_color_ramp_class,
+    read_raster_renderer_slot_prefix_10_1, supports_raster_renderer_body_10_1,
+};
+use super::raster_stretch_renderer::RasterStretchLayout10_1;
+use super::raster_unique_value::{
+    RasterUniqueValueLayout10_1, UNIQUE_VALUES_CLASS_ID, UniqueValuesSlot10_1,
+};
+use crate::maps::map_surround::LegendItemSlot10_1;
+use crate::objects::{
+    callout_background::{
+        BALLOON_CALLOUT_CLASS_ID, CalloutSlot10_1, GeometrySlotEntry10_1, LINE_CALLOUT_CLASS_ID,
+        MARKER_TEXT_BACKGROUND_CLASS_ID, PointSlotEntry10_1, SIMPLE_LINE_CALLOUT_CLASS_ID,
+    },
+    color_ramp::{ColorRampSlot10_1, RANDOM_COLOR_RAMP_CLASS_ID},
+    display_color::{
+        CMYK_COLOR_CLASS_ID, ColorSlot10_1, GRAY_COLOR_CLASS_ID, HLS_COLOR_CLASS_ID,
+        HSV_COLOR_CLASS_ID, RGB_COLOR_CLASS_ID,
+    },
+    display_symbol::{
+        SIMPLE_FILL_SYMBOL_CLASS_ID, SIMPLE_LINE_SYMBOL_CLASS_ID, SIMPLE_MARKER_SYMBOL_CLASS_ID,
+        SymbolSlotFull10_1,
+    },
+    element_body::{FontSlot10_1, TEXT_SYMBOL_CLASS_ID},
+    envelope::SpatialReferenceEntry10_1,
+    geometry::{
+        GeometryBody10_1, MULTIPOINT_CLASS_ID, POINT_CLASS_ID, POLYGON_CLASS_ID, POLYLINE_CLASS_ID,
+    },
+    ole_font::STDFONT_CLASS_ID,
+    property_set::{PropertyValue10_1, PropertyValueObjectStream10_1},
+    spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID,
+    spatial_reference_slots::{
+        GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, UNKNOWN_COORDINATE_SYSTEM_CLASS_ID,
+    },
+};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1};
 use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
+
+// 这些 IColor 实现的持久化与转换只访问颜色自身的状态。
+const RASTER_RENDERER_COLOR_CLASSES: [[u8; 16]; 5] = [
+    RGB_COLOR_CLASS_ID,
+    GRAY_COLOR_CLASS_ID,
+    HLS_COLOR_CLASS_ID,
+    HSV_COLOR_CLASS_ID,
+    CMYK_COLOR_CLASS_ID,
+];
+
+// DisplayCore.dll 内置的文字路径和解析器只由原样 CLSID 激活。
+const SIMPLE_TEXT_PATH_CLASS_ID: [u8; 16] = [
+    0x76, 0x3e, 0x5a, 0xb6, 0x93, 0x29, 0xd1, 0x11, 0x9a, 0x43, 0, 0x80, 0xc7, 0xec, 0x5c, 0x96,
+];
+const BEZIER_TEXT_PATH_CLASS_ID: [u8; 16] = [
+    0, 0x10, 0xe2, 0x2d, 0xeb, 0xbd, 0xd1, 0x11, 0x97, 0x0b, 0, 0x80, 0xc7, 0xe0, 0x41, 0x96,
+];
+const SIMPLE_TEXT_PARSER_CLASS_ID: [u8; 16] = [
+    0x91, 0x9b, 0x09, 0xd7, 0x98, 0xe2, 0x9e, 0x49, 0x97, 0x57, 0x72, 0xbb, 0x39, 0xe5, 0x5c, 0xf3,
+];
+
+fn simple_symbol_preserves_empty_dataset(
+    symbol: &SymbolSlotFull10_1,
+    table: &RefTable10_1,
+) -> bool {
+    let color_is_known = |color: &ColorSlot10_1| {
+        matches!(color, ColorSlot10_1::Null) || is_known_renderer_color(color, table)
+    };
+    match symbol {
+        SymbolSlotFull10_1::Null => true,
+        SymbolSlotFull10_1::BackReference { key, .. } => matches!(
+            table.registered_class(*key),
+            Some(
+                SIMPLE_MARKER_SYMBOL_CLASS_ID
+                    | SIMPLE_LINE_SYMBOL_CLASS_ID
+                    | SIMPLE_FILL_SYMBOL_CLASS_ID
+            )
+        ),
+        SymbolSlotFull10_1::SimpleMarkerSymbol(marker) => {
+            color_is_known(&marker.color)
+                && marker.outline_color.as_ref().is_some_and(color_is_known)
+        }
+        SymbolSlotFull10_1::SimpleLineSymbol(line) => color_is_known(&line.color),
+        SymbolSlotFull10_1::SimpleFillSymbol(fill) => {
+            fill.color.as_ref().is_some_and(color_is_known)
+                && simple_symbol_preserves_empty_dataset(&fill.outline, table)
+        }
+        _ => false,
+    }
+}
+
+fn spatial_reference_preserves_empty_dataset(
+    reference: Option<&SpatialReferenceEntry10_1>,
+    table: &RefTable10_1,
+) -> bool {
+    match reference {
+        None
+        | Some(
+            SpatialReferenceEntry10_1::Null
+            | SpatialReferenceEntry10_1::Projected { .. }
+            | SpatialReferenceEntry10_1::Geographic { .. }
+            | SpatialReferenceEntry10_1::UnknownCoordinateSystem { .. },
+        ) => true,
+        Some(SpatialReferenceEntry10_1::BackReference { key, .. }) => {
+            matches!(
+                table.registered_class(*key),
+                Some(
+                    PROJECTED_COORDINATE_SYSTEM_CLASS_ID
+                        | GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID
+                        | UNKNOWN_COORDINATE_SYSTEM_CLASS_ID
+                )
+            )
+        }
+    }
+}
+
+fn callout_point_preserves_empty_dataset(
+    anchor: Option<&PointSlotEntry10_1>,
+    table: &RefTable10_1,
+) -> bool {
+    match anchor {
+        Some(PointSlotEntry10_1::Null) => true,
+        Some(PointSlotEntry10_1::BackReference { key, .. }) => {
+            table.registered_class(*key) == Some(POINT_CLASS_ID)
+        }
+        Some(PointSlotEntry10_1::Point(point)) => {
+            spatial_reference_preserves_empty_dataset(point.spatial_reference.as_ref(), table)
+        }
+        None => false,
+    }
+}
+
+fn anchor_geometry_preserves_empty_dataset(
+    geometry: &GeometryBody10_1,
+    table: &RefTable10_1,
+) -> bool {
+    let reference = match geometry {
+        GeometryBody10_1::Point(point) => &point.spatial_reference,
+        GeometryBody10_1::Multipoint(points) => &points.spatial_reference,
+        GeometryBody10_1::Polyline(line) => &line.spatial_reference,
+        GeometryBody10_1::Polygon(area) => &area.spatial_reference,
+        _ => return false,
+    };
+    spatial_reference_preserves_empty_dataset(reference.as_ref(), table)
+}
+
+fn legend_format_preserves_empty_dataset(
+    format: &LegendClassFormatSlot10_1,
+    table: &RefTable10_1,
+) -> bool {
+    match format {
+        LegendClassFormatSlot10_1::Null => true,
+        LegendClassFormatSlot10_1::BackReference { key, .. } => {
+            table.registered_class(*key) == Some(LEGEND_CLASS_FORMAT_CLASS_ID)
+        }
+        LegendClassFormatSlot10_1::Format(format) => {
+            let patch_is_known = |slot: &FormatMember, class_id| match slot {
+                FormatMember::Null => true,
+                FormatMember::BackReference { key, .. } => {
+                    table.registered_class(*key) == Some(class_id)
+                }
+                FormatMember::LinePatch(patch) | FormatMember::AreaPatch(patch) => {
+                    patch.version == 3
+                        && match &patch.geometry {
+                            PatchGeometrySlot10_1::Null => true,
+                            PatchGeometrySlot10_1::BackReference { key, .. } => matches!(
+                                table.registered_class(*key),
+                                Some(POLYLINE_CLASS_ID | POLYGON_CLASS_ID)
+                            ),
+                            PatchGeometrySlot10_1::Geometry(body) => {
+                                matches!(
+                                    body,
+                                    GeometryBody10_1::Polyline(_) | GeometryBody10_1::Polygon(_)
+                                ) && anchor_geometry_preserves_empty_dataset(body, table)
+                            }
+                            _ => false,
+                        }
+                }
+                _ => false,
+            };
+            let text_is_known = |slot: &FormatMember| match slot {
+                FormatMember::Null => true,
+                FormatMember::BackReference { key, .. } => {
+                    table.registered_class(*key) == Some(TEXT_SYMBOL_CLASS_ID)
+                }
+                FormatMember::TextSymbol(text) => {
+                    [
+                        [0; 16],
+                        SIMPLE_TEXT_PATH_CLASS_ID,
+                        BEZIER_TEXT_PATH_CLASS_ID,
+                    ]
+                    .contains(&text.raw_path_clsid)
+                        && text.tail_path_clsid.is_none_or(|class_id| {
+                            class_id == [0; 16] || class_id == SIMPLE_TEXT_PARSER_CLASS_ID
+                        })
+                        && match &text.background {
+                            None | Some(CalloutSlot10_1::Null) => true,
+                            Some(CalloutSlot10_1::BackReference { key, .. }) => {
+                                matches!(
+                                    table.registered_class(*key),
+                                    Some(
+                                        MARKER_TEXT_BACKGROUND_CLASS_ID
+                                            | BALLOON_CALLOUT_CLASS_ID
+                                            | LINE_CALLOUT_CLASS_ID
+                                            | SIMPLE_LINE_CALLOUT_CLASS_ID
+                                    )
+                                )
+                            }
+                            Some(CalloutSlot10_1::Balloon(callout)) => {
+                                callout_point_preserves_empty_dataset(
+                                    callout.anchor.as_ref(),
+                                    table,
+                                ) && simple_symbol_preserves_empty_dataset(&callout.symbol, table)
+                            }
+                            Some(CalloutSlot10_1::Line(callout)) => {
+                                callout_point_preserves_empty_dataset(
+                                    callout.anchor.as_ref(),
+                                    table,
+                                ) && callout.symbols.iter().all(|symbol| {
+                                    simple_symbol_preserves_empty_dataset(symbol, table)
+                                })
+                            }
+                            Some(CalloutSlot10_1::SimpleLine(callout)) => {
+                                callout_point_preserves_empty_dataset(
+                                    callout.anchor.as_ref(),
+                                    table,
+                                ) && match &callout.anchor_geometry {
+                                    Some(GeometrySlotEntry10_1::Null) => true,
+                                    Some(GeometrySlotEntry10_1::BackReference { key, .. }) => {
+                                        matches!(
+                                            table.registered_class(*key),
+                                            Some(
+                                                POINT_CLASS_ID
+                                                    | POLYLINE_CLASS_ID
+                                                    | POLYGON_CLASS_ID
+                                                    | MULTIPOINT_CLASS_ID
+                                            )
+                                        )
+                                    }
+                                    Some(GeometrySlotEntry10_1::Body(body)) => {
+                                        anchor_geometry_preserves_empty_dataset(body, table)
+                                    }
+                                    None => false,
+                                } && match &callout.line_symbol {
+                                    Some(SymbolSlotFull10_1::Null) => true,
+                                    Some(symbol @ SymbolSlotFull10_1::SimpleLineSymbol(_)) => {
+                                        simple_symbol_preserves_empty_dataset(symbol, table)
+                                    }
+                                    Some(SymbolSlotFull10_1::BackReference { key, .. }) => {
+                                        table.registered_class(*key)
+                                            == Some(SIMPLE_LINE_SYMBOL_CLASS_ID)
+                                    }
+                                    _ => false,
+                                }
+                            }
+                            Some(CalloutSlot10_1::MarkerBackground(background)) => {
+                                match &background.symbol {
+                                    SymbolSlotFull10_1::BackReference { key, .. } => {
+                                        table.registered_class(*key)
+                                            == Some(SIMPLE_MARKER_SYMBOL_CLASS_ID)
+                                    }
+                                    SymbolSlotFull10_1::Null
+                                    | SymbolSlotFull10_1::SimpleMarkerSymbol(_) => {
+                                        simple_symbol_preserves_empty_dataset(
+                                            &background.symbol,
+                                            table,
+                                        )
+                                    }
+                                    _ => false,
+                                }
+                            }
+                        }
+                        && [&text.color1, &text.color2].into_iter().all(|color| {
+                            matches!(color, ColorSlot10_1::Null)
+                                || is_known_renderer_color(color, table)
+                        })
+                        && simple_symbol_preserves_empty_dataset(&text.fill_symbol, table)
+                        && simple_symbol_preserves_empty_dataset(&text.symbol2, table)
+                        && match text.font {
+                            FontSlot10_1::Null | FontSlot10_1::StdFont(_) => true,
+                            FontSlot10_1::BackReference { key, .. } => {
+                                table.registered_class(key) == Some(STDFONT_CLASS_ID)
+                            }
+                        }
+                }
+                _ => false,
+            };
+            text_is_known(&format.label_symbol)
+                && text_is_known(&format.description_symbol)
+                && patch_is_known(&format.line_patch, LINE_PATCH_CLASS_ID)
+                && patch_is_known(&format.area_patch, AREA_PATCH_CLASS_ID)
+        }
+        LegendClassFormatSlot10_1::Unsupported { .. } => false,
+    }
+}
+
+fn legend_class_preserves_empty_dataset(
+    class: &LegendClassPrefix10_1,
+    table: &RefTable10_1,
+) -> bool {
+    simple_symbol_preserves_empty_dataset(&class.symbol, table)
+        && legend_format_preserves_empty_dataset(&class.format, table)
+}
+
+fn legend_group_body_preserves_empty_dataset(
+    group: &LegendGroupPrefix10_1,
+    table: &RefTable10_1,
+) -> bool {
+    group.classes.iter().all(|entry| match entry {
+        LegendClassEntry10_1::Null => true,
+        LegendClassEntry10_1::BackReference { key, .. } => {
+            table.registered_class(*key) == Some(LEGEND_CLASS_CLASS_ID)
+        }
+        LegendClassEntry10_1::NewObject(class) => {
+            legend_class_preserves_empty_dataset(class, table)
+        }
+    })
+}
+
+fn legend_groups_preserve_empty_dataset(
+    groups: &[LegendGroupSlot10_1],
+    table: &RefTable10_1,
+) -> bool {
+    groups.iter().all(|slot| match slot {
+        LegendGroupSlot10_1::Null => true,
+        LegendGroupSlot10_1::LegendGroup(group) => {
+            legend_group_body_preserves_empty_dataset(group, table)
+        }
+        LegendGroupSlot10_1::BackReference { key, .. } => {
+            table.registered_class(*key) == Some(LEGEND_GROUP_CLASS_ID)
+        }
+    })
+}
+
+fn is_inline_unique_value_scalar(value: &PropertyValueObjectStream10_1) -> bool {
+    matches!(
+        value,
+        PropertyValueObjectStream10_1::Inline(
+            PropertyValue10_1::Raw4(_) | PropertyValue10_1::Raw8(_) | PropertyValue10_1::String(_)
+        )
+    )
+}
+
+fn unique_values_preserve_empty_dataset(slot: &UniqueValuesSlot10_1, table: &RefTable10_1) -> bool {
+    match slot.entry {
+        ObjectEntry10_1::Null => true,
+        ObjectEntry10_1::BackReference { key, .. } => {
+            table.registered_class(key) == Some(UNIQUE_VALUES_CLASS_ID)
+        }
+        ObjectEntry10_1::NewObject { .. } => slot.body.as_ref().is_some_and(|body| {
+            body.values
+                .iter()
+                .all(|(value, _)| is_inline_unique_value_scalar(value))
+        }),
+    }
+}
 
 pub use super::raster_layer_tail::RasterLayerTail10_1;
 
@@ -269,8 +630,157 @@ pub(super) fn read_inline_raster_body_10_1(
         .names
         .iter()
         .find(|name| name.entry != ObjectEntry10_1::Null);
+    let has_scalar_renderer = matches!(
+        renderer.body.as_ref(),
+        Some(
+            RasterRendererPrefix10_1::Simple { shared, .. }
+            | RasterRendererPrefix10_1::Sai { shared, .. }
+        ) if renderer_shared_preserves_empty_dataset(shared, &staged)
+    );
+    let has_legacy_rgb_renderer = matches!(
+        renderer.body.as_ref(),
+        Some(RasterRendererPrefix10_1::LegacyRgb(rgb))
+            if renderer_shared_preserves_empty_dataset(&rgb.shared, &staged)
+                && rgb.colors.iter().all(|color| is_known_renderer_color(color, &staged))
+    );
+    let has_rgb_renderer = matches!(
+        renderer.body.as_ref(),
+        Some(RasterRendererPrefix10_1::Rgb { tail: Some(rgb), .. })
+            if is_known_renderer_io_color(&rgb.color)
+                && match &rgb.pansharpening {
+                    None | Some(PansharpeningSlot10_1::Null) => true,
+                    Some(PansharpeningSlot10_1::Filter(filter)) => {
+                        filter.rasters.iter().all(Option::is_none)
+                    }
+                }
+                && rgb.double_arrays.iter().all(|slot| match slot.entry {
+                    ObjectEntry10_1::Null => true,
+                    ObjectEntry10_1::NewObject { key, .. }
+                    | ObjectEntry10_1::BackReference { key, .. } => {
+                        staged.registered_class(key) == Some(DOUBLE_ARRAY_CLASS_ID)
+                    }
+                })
+                && renderer_shared_preserves_empty_dataset(&rgb.shared, &staged)
+    );
+    let has_colormap_renderer = matches!(
+        renderer.body.as_ref(),
+        Some(RasterRendererPrefix10_1::Colormap { legend_groups, tail: Some(tail), .. })
+            if legend_groups_preserve_empty_dataset(legend_groups, &staged)
+                && renderer_shared_preserves_empty_dataset(&tail.shared, &staged)
+    );
+    let has_discrete_renderer = matches!(
+        renderer.body.as_ref(),
+        Some(RasterRendererPrefix10_1::Discrete(discrete))
+            if color_ramp_preserves_empty_dataset(&discrete.ramp, &staged)
+                && renderer_shared_preserves_empty_dataset(&discrete.shared, &staged)
+    );
+    let has_unique_value_renderer = matches!(
+        renderer.body.as_ref(),
+        Some(RasterRendererPrefix10_1::UniqueValue(unique))
+            if simple_symbol_preserves_empty_dataset(&unique.symbol, &staged)
+                && legend_groups_preserve_empty_dataset(&unique.legend_groups, &staged)
+                && unique.classes.iter().all(|class| {
+                    class.values.iter().all(is_inline_unique_value_scalar)
+                })
+                && match &unique.layout {
+                    RasterUniqueValueLayout10_1::Legacy { legend_item, colors, samples, .. } => {
+                        matches!(legend_item, LegendItemSlot10_1::Null)
+                            && colors.entry == ObjectEntry10_1::Null
+                            && samples.is_empty()
+                    }
+                    RasterUniqueValueLayout10_1::Modern { unique_values, ramp } => {
+                        unique_values_preserve_empty_dataset(unique_values, &staged)
+                            && ramp.as_ref().is_none_or(|ramp| {
+                                color_ramp_preserves_empty_dataset(ramp, &staged)
+                            })
+                    }
+                }
+                && renderer_shared_preserves_empty_dataset(&unique.shared, &staged)
+    );
+    let has_classify_renderer = matches!(
+        renderer.body.as_ref(),
+        Some(RasterRendererPrefix10_1::Classify(classify))
+            if matches!(classify.classification_method, ClassificationMethod10_1::LegacyString(_) | ClassificationMethod10_1::Guid { flag: 0, .. })
+                && legend_groups_preserve_empty_dataset(&classify.legend_groups, &staged)
+                && matches!(classify.legend_item, LegendItemSlot10_1::Null)
+                && classify.numeric_fields.as_ref().is_none_or(|fields| {
+                    match &fields.format {
+                        NumberFormatSlot10_1::BackReference { key, .. } => {
+                            staged.registered_class(*key).is_some_and(supports_number_format_class)
+                        }
+                        // 数值格式对象体只包含标量、字符串或内联数值格式核心。
+                        _ => true,
+                    }
+                })
+                && classify.value_bounds.as_ref().is_none_or(|bounds| {
+                    bounds.values.iter().all(|value| {
+                        matches!(value, PropertyValueObjectStream10_1::Inline(PropertyValue10_1::Empty))
+                            || is_inline_unique_value_scalar(value)
+                    })
+                        && if bounds.legend_selector == -1 {
+                            matches!(classify.legend_groups.first(),
+                                Some(LegendGroupSlot10_1::LegendGroup(_))
+                                | Some(LegendGroupSlot10_1::BackReference { .. }))
+                        } else {
+                            bounds.legend_class.as_ref().is_some_and(|slot| {
+                            match slot.entry {
+                                ObjectEntry10_1::Null => true,
+                                ObjectEntry10_1::BackReference { key, .. } => {
+                                    staged.registered_class(key) == Some(LEGEND_CLASS_CLASS_ID)
+                                }
+                                ObjectEntry10_1::NewObject { .. } => slot.body.as_ref().is_some_and(|class| {
+                                    legend_class_preserves_empty_dataset(class, &staged)
+                                }),
+                            }
+                        })
+                        }
+                })
+                && classify.unique_values.as_ref().is_none_or(|slot| {
+                    unique_values_preserve_empty_dataset(slot, &staged)
+                })
+                && renderer_shared_preserves_empty_dataset(&classify.shared, &staged)
+    );
+    let has_legacy_stretch_renderer = matches!(
+        renderer.body.as_ref(),
+        Some(RasterRendererPrefix10_1::Stretch(stretch))
+            if matches!(
+                &stretch.layout,
+                RasterStretchLayout10_1::Legacy { ramp, colors, legend_group, legend_item: LegendItemSlot10_1::Null, .. }
+                    if stretch_ramp_preserves_empty_dataset(ramp, &staged)
+                        && (matches!(colors[0], ColorSlot10_1::Null) || is_known_renderer_color(&colors[0], &staged))
+                        && is_known_renderer_color(&colors[1], &staged)
+                        && !matches!(legend_group, LegendGroupSlot10_1::Null)
+                        && legend_groups_preserve_empty_dataset(std::slice::from_ref(legend_group), &staged)
+            ) && renderer_shared_preserves_empty_dataset(&stretch.shared, &staged)
+    );
+    let has_modern_stretch_renderer = matches!(
+        renderer.body.as_ref(),
+        Some(RasterRendererPrefix10_1::Stretch(stretch))
+            if matches!(&stretch.layout, RasterStretchLayout10_1::RasterIo(io)
+                    if io.ramp_body.as_ref().is_none_or(|ramp| {
+                        stretch_ramp_preserves_empty_dataset(ramp, &staged)
+                    })
+                        && io.color.as_deref().is_none_or(is_known_renderer_io_color)
+                        && legend_group_body_preserves_empty_dataset(&io.legend_group_body, &staged))
+                && renderer_shared_preserves_empty_dataset(&stretch.shared, &staged)
+    );
+    let has_known_renderer_reference = matches!(
+        renderer.entry,
+        ObjectEntry10_1::BackReference { key, .. }
+            if staged.registered_class(key).is_some_and(supports_raster_renderer_body_10_1)
+    );
     let boundary = if body.version == 12
-        && renderer.entry == ObjectEntry10_1::Null
+        && (renderer.entry == ObjectEntry10_1::Null
+            || has_scalar_renderer
+            || has_legacy_rgb_renderer
+            || has_rgb_renderer
+            || has_colormap_renderer
+            || has_discrete_renderer
+            || has_unique_value_renderer
+            || has_classify_renderer
+            || has_legacy_stretch_renderer
+            || has_modern_stretch_renderer
+            || has_known_renderer_reference)
         && let Some(name) = first_name
         && match name.entry {
             ObjectEntry10_1::NewObject { key, .. } | ObjectEntry10_1::BackReference { key, .. } => {
@@ -278,7 +788,7 @@ pub(super) fn read_inline_raster_body_10_1(
             }
             ObjectEntry10_1::Null => false,
         } {
-        // 空标识和空镶嵌槽使 RasterTypeName::Open 返回空指针。
+        // 首个有效名称的已知 Open 分支未提供数据集。
         RasterLayerBoundary::InlineWithoutDataset
     } else {
         RasterLayerBoundary::Inline
@@ -290,6 +800,101 @@ pub(super) fn read_inline_raster_body_10_1(
     *reader = trial;
     *table = staged;
     Ok(body)
+}
+
+fn renderer_shared_preserves_empty_dataset(
+    shared: &RasterRendererShared10_1,
+    table: &RefTable10_1,
+) -> bool {
+    match &shared.layout {
+        RasterRendererSharedLayout10_1::Legacy(_) => true,
+        RasterRendererSharedLayout10_1::RasterIo { color, .. } => {
+            is_known_renderer_io_color(color)
+                && shared
+                    .color_ramp
+                    .as_ref()
+                    .is_none_or(|ramp| color_ramp_preserves_empty_dataset(ramp, table))
+        }
+    }
+}
+
+fn is_known_renderer_io_color(color: &[u8]) -> bool {
+    color.get(..16).is_some_and(|class_id| {
+        RASTER_RENDERER_COLOR_CLASSES
+            .iter()
+            .any(|known| class_id == known)
+    })
+}
+
+fn is_known_renderer_color(color: &ColorSlot10_1, table: &RefTable10_1) -> bool {
+    match color {
+        ColorSlot10_1::Color { class_id, .. } => RASTER_RENDERER_COLOR_CLASSES.contains(class_id),
+        ColorSlot10_1::BackReference { key, .. } => table
+            .registered_class(*key)
+            .is_some_and(|class_id| RASTER_RENDERER_COLOR_CLASSES.contains(&class_id)),
+        _ => false,
+    }
+}
+
+fn stretch_ramp_preserves_empty_dataset(ramp: &ColorRampSlot10_1, table: &RefTable10_1) -> bool {
+    match ramp {
+        ColorRampSlot10_1::Null | ColorRampSlot10_1::Random(_) => true,
+        ColorRampSlot10_1::Algorithmic(_) => color_ramp_preserves_empty_dataset(ramp, table),
+        ColorRampSlot10_1::Preset(preset) => {
+            // 生成失败时，拉伸加载器会释放色带并继续读取。
+            preset
+                .colors
+                .iter()
+                .all(|color| is_known_renderer_color(color, table))
+        }
+        ColorRampSlot10_1::BackReference { key, .. } => {
+            table.registered_class(*key) == Some(RANDOM_COLOR_RAMP_CLASS_ID)
+        }
+        ColorRampSlot10_1::MultiPart(multipart) => {
+            let weights = (0..multipart.ramps.len())
+                .filter_map(|index| multipart.loaded_weight_bits(index).map(f64::from_bits));
+            let total = weights.clone().sum::<f64>();
+            let default_weights = weights.clone().all(|weight| weight == 1.0);
+            weights.clone().count() == multipart.ramps.len()
+                && weights
+                    .clone()
+                    .all(|weight| weight.is_finite() && weight >= 0.0)
+                && total.is_finite()
+                && (multipart.ramps.is_empty() || total > 0.0)
+                && multipart.ramps.iter().all(|child| {
+                    if matches!(child, ColorRampSlot10_1::Null) {
+                        default_weights
+                    } else {
+                        stretch_ramp_preserves_empty_dataset(child, table)
+                    }
+                })
+        }
+    }
+}
+
+fn color_ramp_preserves_empty_dataset(ramp: &ColorRampSlot10_1, table: &RefTable10_1) -> bool {
+    match ramp {
+        ColorRampSlot10_1::Null | ColorRampSlot10_1::Random(_) => true,
+        ColorRampSlot10_1::Preset(ramp) => {
+            ramp.raw_int32 <= 0
+                && ramp
+                    .colors
+                    .iter()
+                    .all(|color| is_known_renderer_color(color, table))
+        }
+        ColorRampSlot10_1::Algorithmic(ramp) => ramp.colors.iter().all(|color| match color {
+            Some(ColorSlot10_1::Null) => true,
+            Some(color) => is_known_renderer_color(color, table),
+            None => false,
+        }),
+        ColorRampSlot10_1::BackReference { key, .. } => table
+            .registered_class(*key)
+            .is_some_and(is_supported_color_ramp_class),
+        ColorRampSlot10_1::MultiPart(ramp) => ramp
+            .ramps
+            .iter()
+            .all(|child| color_ramp_preserves_empty_dataset(child, table)),
+    }
 }
 
 fn require_loaded_extensions(tail: &RasterLayerTail10_1) -> io::Result<()> {
@@ -790,6 +1395,65 @@ mod tests {
     }
 
     #[test]
+    fn inline_raster_v12_accepts_internet_tile_name_without_open_result() {
+        use super::super::raster_dataset_name::INTERNET_TILED_LAYER_NAME_CLASS_ID;
+
+        let mut standard_prefix = body_prefix(12, 1);
+        dataset_name(&mut standard_prefix, 60);
+        let standard = raster_with_empty_slots(12, false);
+
+        let mut bytes = body_prefix(12, 1);
+        bytes.extend(INTERNET_TILED_LAYER_NAME_CLASS_ID);
+        bytes.extend(60_u32.to_le_bytes());
+        bytes.extend(1_i16.to_le_bytes());
+        bytes.extend(encoded_string("Tiles"));
+        let index_offset = bytes.len();
+        bytes.extend((-1_i32).to_le_bytes());
+        let tile_offset = bytes.len();
+        bytes.extend([
+            0x16, 0xec, 0xb2, 0x48, 0xdb, 0xb0, 0x85, 0x4d, 0x9a, 0x86, 0x1d, 0xdb, 0x04, 0x04,
+            0x85, 0x79,
+        ]); // MapTileReader。
+        bytes.extend(61_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(encoded_string(""));
+        bytes.extend(encoded_string(""));
+        bytes.extend([0; 4]);
+        bytes.extend(encoded_string("tiles"));
+        bytes.extend([0; 16 + 2]); // 空栅格名称和选择子。
+        let name_end = bytes.len();
+        bytes.extend(&standard[standard_prefix.len()..]);
+        let end = bytes.len();
+        bytes.extend([0xa5; 16]);
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let raster = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(raster.tail.unwrap().geodata_xform_v13.is_none());
+        assert_eq!(reader.position(), end);
+        assert!(refs.raster_name_opens_without_result(60));
+
+        let name_body = body_prefix(12, 1).len() + 20;
+        let mut back_reference = bytes.clone();
+        back_reference.drain(name_body..name_end);
+        let mut reader = Reader::new(&back_reference);
+        read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert_eq!(reader.position(), end - (name_end - name_body));
+
+        bytes[index_offset..index_offset + 4].copy_from_slice(&0_i32.to_le_bytes());
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        assert!(read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+
+        bytes.splice(tile_offset..name_end, [0; 16]);
+        let mut reader = Reader::new(&bytes);
+        read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert_eq!(reader.position(), end - (name_end - tile_offset) + 16);
+    }
+
+    #[test]
     fn inline_raster_v12_ends_without_transform_after_known_open_failure() {
         use super::super::raster_dataset_name::RASTER_TYPE_NAME_CLASS_ID;
         use crate::layers::layer_list::{
@@ -828,6 +1492,888 @@ mod tests {
         assert!(tail.envelope_v13.is_none());
         assert_eq!(reader.position(), end);
         assert_eq!(refs.registered_class(60), Some(RASTER_TYPE_NAME_CLASS_ID));
+
+        let mut simple = super::super::raster_renderer::SIMPLE_RASTER_RENDERER_CLASS_ID.to_vec();
+        simple.extend(65_u32.to_le_bytes());
+        simple.extend(1_i32.to_le_bytes()); // 渲染器版本。
+        simple.extend(1_i32.to_le_bytes()); // 共用体版本。
+        simple.extend([0; 16]);
+        let renderer_at = end - (standard.len() - suffix_offset) + encoded_string("").len();
+        let mut sai = super::super::raster_renderer::SAI_RENDERER_CLASS_ID.to_vec();
+        sai.extend(65_u32.to_le_bytes());
+        sai.extend(1_i32.to_le_bytes());
+        sai.extend([0; 2 + 16]); // short 和两个 double。
+        sai.extend(1_i32.to_le_bytes());
+        sai.extend([0; 16]);
+        let mut simple_raster_io = simple[..24].to_vec();
+        simple_raster_io.extend(8_i32.to_le_bytes());
+        simple_raster_io.extend(0x00ff_00ff_i32.to_le_bytes());
+        simple_raster_io.extend(0_i32.to_le_bytes());
+        for tag in 1_i32..=5 {
+            simple_raster_io.extend(tag.to_le_bytes());
+            simple_raster_io.extend(4_i32.to_le_bytes());
+            simple_raster_io.extend(0_i32.to_le_bytes());
+        }
+        simple_raster_io.extend(6_i32.to_le_bytes());
+        simple_raster_io.extend((-1_i32).to_le_bytes());
+        let color_at = simple_raster_io.len();
+        simple_raster_io.extend([0; 16]); // 空颜色。
+        simple_raster_io.extend(7_i32.to_le_bytes());
+        simple_raster_io.extend(24_i32.to_le_bytes());
+        simple_raster_io.extend([0; 24]);
+        simple_raster_io.extend([0xff; 8]);
+        simple_raster_io.extend([0; 2 + 4 + 4 + 1 + 2]); // v4–v8 的标量后缀。
+        let mut rgb = RGB_COLOR_CLASS_ID.to_vec();
+        rgb.extend([1, 0, 1, 0, 1]); // 两个版本与整数颜色分支。
+        rgb.extend([0; 6]); // 颜色 LONG、标志和透明度。
+        let mut colored_v8 = simple_raster_io.clone();
+        colored_v8.splice(color_at..color_at + 16, rgb);
+        let mut colored_v9 = colored_v8.clone();
+        colored_v9[24..28].copy_from_slice(&9_i32.to_le_bytes());
+        colored_v9.extend([0; 16]); // 空色带。
+        let mut random_ramp = colored_v9[..colored_v9.len() - 16].to_vec();
+        random_ramp.extend(RANDOM_COLOR_RAMP_CLASS_ID);
+        random_ramp.extend(66_u32.to_le_bytes());
+        random_ramp.extend(1_u16.to_le_bytes());
+        random_ramp.extend(0_u32.to_le_bytes()); // 空 BSTR。
+        random_ramp.extend(7_i32.to_le_bytes());
+        random_ramp.extend(1_u16.to_le_bytes());
+        random_ramp.extend(42_i32.to_le_bytes());
+        for value in [10_u16, 200, 20, 210, 30, 220] {
+            random_ramp.extend(value.to_le_bytes());
+        }
+        let mut preset_ramp = colored_v9[..colored_v9.len() - 16].to_vec();
+        preset_ramp.extend(crate::objects::color_ramp::PRESET_COLOR_RAMP_CLASS_ID);
+        preset_ramp.extend(67_u32.to_le_bytes());
+        preset_ramp.extend(1_u16.to_le_bytes());
+        preset_ramp.extend(0_u32.to_le_bytes()); // 空 BSTR。
+        preset_ramp.extend(0_i32.to_le_bytes()); // 请求尺寸。
+        preset_ramp.extend(6_i32.to_le_bytes()); // 五条新颜色和一条回引。
+        for (key, class_id) in (68_u32..).zip(RASTER_RENDERER_COLOR_CLASSES) {
+            preset_ramp.extend(class_id);
+            preset_ramp.extend(key.to_le_bytes());
+            preset_ramp.extend([1, 0, 1, 0, 1]);
+            preset_ramp.extend([0; 6]);
+        }
+        preset_ramp.extend(RGB_COLOR_CLASS_ID);
+        preset_ramp.extend(72_u32.to_le_bytes());
+        let mut algorithmic_ramp = colored_v9[..colored_v9.len() - 16].to_vec();
+        algorithmic_ramp.extend(crate::objects::color_ramp::ALGORITHMIC_COLOR_RAMP_CLASS_ID);
+        algorithmic_ramp.extend(67_u32.to_le_bytes());
+        algorithmic_ramp.extend(1_u16.to_le_bytes());
+        algorithmic_ramp.extend(0_u32.to_le_bytes()); // 空 BSTR。
+        algorithmic_ramp.extend(0_i32.to_le_bytes());
+        let endpoint_offset = algorithmic_ramp.len();
+        algorithmic_ramp.extend(RGB_COLOR_CLASS_ID);
+        algorithmic_ramp.extend(68_u32.to_le_bytes());
+        algorithmic_ramp.extend([1, 0, 1, 0, 1]);
+        algorithmic_ramp.extend([0; 6]);
+        algorithmic_ramp.extend(GRAY_COLOR_CLASS_ID);
+        algorithmic_ramp.extend(68_u32.to_le_bytes());
+        let mut empty_algorithmic_ramp = algorithmic_ramp[..endpoint_offset].to_vec();
+        empty_algorithmic_ramp.extend([0; 32]);
+        let mut multipart_ramp = colored_v9[..colored_v9.len() - 16].to_vec();
+        multipart_ramp.extend(crate::objects::color_ramp::MULTI_PART_COLOR_RAMP_CLASS_ID);
+        multipart_ramp.extend(69_u32.to_le_bytes());
+        multipart_ramp.extend(2_u16.to_le_bytes());
+        multipart_ramp.extend(0_u32.to_le_bytes()); // 空 BSTR。
+        multipart_ramp.extend(2_i32.to_le_bytes());
+        multipart_ramp.extend(&random_ramp[colored_v9.len() - 16..]);
+        multipart_ramp.extend(&algorithmic_ramp[colored_v9.len() - 16..]);
+        multipart_ramp.extend(0.25_f64.to_le_bytes());
+        multipart_ramp.extend(0.75_f64.to_le_bytes());
+        let mut legacy_rgb = super::super::raster_renderer::RASTER_RGB_RENDERER_CLASS_ID.to_vec();
+        legacy_rgb.extend(65_u32.to_le_bytes());
+        legacy_rgb.extend(3_i32.to_le_bytes());
+        legacy_rgb.extend([0; 12 + 0x930 + 1 + 4 + 8 + 8 + 64]);
+        legacy_rgb.extend(RGB_COLOR_CLASS_ID);
+        legacy_rgb.extend(73_u32.to_le_bytes());
+        legacy_rgb.extend([1, 0, 1, 0, 1]);
+        legacy_rgb.extend([0; 6]);
+        legacy_rgb.extend(RGB_COLOR_CLASS_ID);
+        legacy_rgb.extend(73_u32.to_le_bytes());
+        let shared_at = legacy_rgb.len();
+        legacy_rgb.extend(1_i32.to_le_bytes());
+        legacy_rgb.extend([0; 16 + 8]); // 共用标量与旧 RGB 版本后缀。
+        let mut legacy_rgb_with_ramp = legacy_rgb[..shared_at].to_vec();
+        legacy_rgb_with_ramp.extend(&multipart_ramp[24..]);
+        legacy_rgb_with_ramp.extend([0; 8]); // RGB v2/v3 后缀。
+        let mut tagged_rgb = legacy_rgb[..20].to_vec();
+        tagged_rgb.extend(4_i32.to_le_bytes());
+        tagged_rgb.extend(0x00ff_00ff_i32.to_le_bytes());
+        tagged_rgb.extend(0_i32.to_le_bytes());
+        for (tag, width) in (1_i32..=11).zip([4_i32, 4, 4, 0x930, 1, 4, 8, 4, 4, 32, 2]) {
+            tagged_rgb.extend(tag.to_le_bytes());
+            tagged_rgb.extend(width.to_le_bytes());
+            tagged_rgb.resize(tagged_rgb.len() + width as usize, 0);
+        }
+        tagged_rgb.extend(12_i32.to_le_bytes());
+        tagged_rgb.extend((-1_i32).to_le_bytes());
+        tagged_rgb.extend(&colored_v8[color_at..color_at + 27]);
+        tagged_rgb.extend([0xff; 8]); // RGB RasterIO 结束。
+        tagged_rgb.extend(&simple[24..]); // 共用体 v1。
+        let tagged_tail_at = tagged_rgb.len() - 8 - (simple.len() - 24);
+        let mut tagged_rgb_with_arrays = tagged_rgb[..tagged_tail_at].to_vec();
+        tagged_rgb_with_arrays[20..24].copy_from_slice(&9_i32.to_le_bytes());
+        tagged_rgb_with_arrays.extend((-1_i32).to_le_bytes());
+        tagged_rgb_with_arrays.extend(0_u16.to_le_bytes());
+        let arrays_at = tagged_rgb_with_arrays.len();
+        tagged_rgb_with_arrays.extend([0; 16 * 4]);
+        tagged_rgb_with_arrays.extend(&tagged_rgb[tagged_tail_at..]);
+        let mut double_array = DOUBLE_ARRAY_CLASS_ID.to_vec();
+        double_array.extend(74_u32.to_le_bytes());
+        double_array.extend(1_u16.to_le_bytes());
+        double_array.extend(3_i32.to_le_bytes());
+        for number in [1.0_f64, 2.0, 3.0] {
+            double_array.extend(number.to_le_bytes());
+        }
+        double_array.extend(RGB_COLOR_CLASS_ID);
+        double_array.extend(74_u32.to_le_bytes());
+        let mut tagged_rgb_with_array_reference = tagged_rgb_with_arrays.clone();
+        tagged_rgb_with_array_reference.splice(arrays_at..arrays_at + 32, double_array);
+        let mut histogram = 14_i32.to_le_bytes().to_vec();
+        histogram.extend((-1_i32).to_le_bytes());
+        histogram.extend(super::super::raster_renderer::STATS_HISTOGRAM_CLASS_ID);
+        histogram.extend(3_i32.to_le_bytes());
+        histogram.extend([0; 6 * 8]);
+        histogram.extend(1_i32.to_le_bytes());
+        histogram.extend(5.0_f64.to_le_bytes());
+        histogram.extend(0.0_f64.to_le_bytes());
+        let mut tagged_rgb_with_histogram = tagged_rgb_with_array_reference.clone();
+        tagged_rgb_with_histogram.splice(tagged_tail_at..tagged_tail_at, histogram.iter().copied());
+        let mut filter = 18_i32.to_le_bytes().to_vec();
+        filter.extend((-1_i32).to_le_bytes());
+        filter.extend(super::super::raster_renderer::PANSHARPENING_FILTER_CLASS_ID);
+        filter.extend(1_i32.to_le_bytes());
+        filter.extend([0; 32]); // 两个 LoadRaster 空槽。
+        filter.extend(3_i32.to_le_bytes());
+        filter.extend([0; 32]); // 权重。
+        let mut tagged_rgb_with_filter = tagged_rgb.clone();
+        tagged_rgb_with_filter.splice(tagged_tail_at..tagged_tail_at, filter);
+        let mut colormap =
+            super::super::raster_renderer::RASTER_COLORMAP_RENDERER_CLASS_ID.to_vec();
+        colormap.extend(65_u32.to_le_bytes());
+        colormap.extend(3_i32.to_le_bytes());
+        colormap.extend(0_i32.to_le_bytes()); // 无图例组。
+        colormap.extend(2_i32.to_le_bytes());
+        colormap.extend(0x010203_i32.to_le_bytes());
+        colormap.extend(0x040506_i32.to_le_bytes());
+        colormap.extend(&colored_v9[24..]);
+        colormap.extend([0; 12]); // 色表 v2/v3 后缀。
+        let mut groups = 3_i32.to_le_bytes().to_vec();
+        groups.extend([0; 16]);
+        groups.extend(LEGEND_GROUP_CLASS_ID);
+        groups.extend(75_u32.to_le_bytes());
+        groups.extend(1_u16.to_le_bytes());
+        groups.extend(0_i16.to_le_bytes());
+        groups.extend(encoded_string(""));
+        groups.extend(3_i32.to_le_bytes());
+        groups.extend([0; 16]); // 空图例类别槽。
+        groups.extend(LEGEND_CLASS_CLASS_ID);
+        groups.extend(76_u32.to_le_bytes());
+        groups.extend(1_u16.to_le_bytes());
+        groups.extend(SIMPLE_MARKER_SYMBOL_CLASS_ID);
+        groups.extend(77_u32.to_le_bytes());
+        groups.extend(1_u16.to_le_bytes());
+        groups.extend([0; 16]); // 空主色。
+        groups.extend([0; 53]); // 标量、角度、偏移和轮廓宽度。
+        groups.extend([0; 16]); // 空轮廓色。
+        groups.extend(encoded_string("类别"));
+        groups.extend(encoded_string(""));
+        groups.extend(LEGEND_CLASS_FORMAT_CLASS_ID);
+        groups.extend(80_u32.to_le_bytes());
+        groups.extend(2_u16.to_le_bytes());
+        groups.extend(TEXT_SYMBOL_CLASS_ID);
+        groups.extend(96_u32.to_le_bytes());
+        groups.extend(4_u16.to_le_bytes());
+        groups.extend([0; 16 + 12 + 2 + 24 + 8 + 16 + 16 + 8 + 24 + 1 + 8 + 4 + 8 + 1]);
+        groups.extend(SIMPLE_TEXT_PATH_CLASS_ID);
+        let background_at = groups.len();
+        groups.extend(MARKER_TEXT_BACKGROUND_CLASS_ID);
+        groups.extend(97_u32.to_le_bytes());
+        groups.extend(1_u16.to_le_bytes());
+        groups.extend(0_u16.to_le_bytes());
+        groups.extend(RGB_COLOR_CLASS_ID); // 标记符号使用既有键。
+        groups.extend(77_u32.to_le_bytes());
+        let background_end = groups.len();
+        groups.extend([0; 16]); // 空填充符号。
+        groups.extend(encoded_string("标签"));
+        groups.extend([0; 8 + 4 + 8 + 16 + 16]); // 大小、遮罩参数、符号及字体。
+        groups.extend(0_u16.to_le_bytes());
+        groups.extend(SIMPLE_TEXT_PARSER_CLASS_ID);
+        groups.extend(0_u16.to_le_bytes());
+        groups.extend(RGB_COLOR_CLASS_ID);
+        groups.extend(96_u32.to_le_bytes()); // 描述符号回引。
+        let mut patch_geometries = Vec::new();
+        for (class_id, key) in [(LINE_PATCH_CLASS_ID, 81_u32), (AREA_PATCH_CLASS_ID, 82)] {
+            groups.extend(class_id);
+            groups.extend(key.to_le_bytes());
+            groups.extend(3_u16.to_le_bytes());
+            let (geometry_class, kind, points) = if class_id == LINE_PATCH_CLASS_ID {
+                (POLYLINE_CLASS_ID, 3_u32, &[[0.0_f64, 0.0], [1.0, 1.0]][..])
+            } else {
+                (
+                    POLYGON_CLASS_ID,
+                    5_u32,
+                    &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]][..],
+                )
+            };
+            let geometry_at = groups.len();
+            groups.extend(geometry_class);
+            groups.extend((key + 10).to_le_bytes());
+            groups.extend(2_u16.to_le_bytes());
+            groups.extend((48 + points.len() as u32 * 16).to_le_bytes());
+            groups.extend(kind.to_le_bytes());
+            for coordinate in [0.0_f64, 0.0, 1.0, 1.0] {
+                groups.extend(coordinate.to_le_bytes());
+            }
+            groups.extend(1_u32.to_le_bytes()); // 一个路径或环。
+            groups.extend((points.len() as u32).to_le_bytes());
+            groups.extend(0_u32.to_le_bytes()); // 起点索引。
+            for [x, y] in points {
+                groups.extend(x.to_le_bytes());
+                groups.extend(y.to_le_bytes());
+            }
+            if geometry_class == POLYGON_CLASS_ID {
+                groups.extend(RGB_COLOR_CLASS_ID); // 回引头按既有键识别。
+                groups.extend(94_u32.to_le_bytes());
+            } else {
+                groups.extend(UNKNOWN_COORDINATE_SYSTEM_CLASS_ID);
+                groups.extend(95_u32.to_le_bytes());
+                groups.extend(1_u16.to_le_bytes());
+                for value in ["Unknown", "", "", ""] {
+                    groups.extend(encoded_string(value));
+                }
+                groups.extend([0; 7 * 8]); // v1 精度参数。
+            }
+            let mut anchor = groups[geometry_at..].to_vec();
+            anchor[16..20].copy_from_slice(&(key + 20).to_le_bytes());
+            if geometry_class == POLYLINE_CLASS_ID {
+                let reference_at = 20 + 6 + 48 + points.len() * 16;
+                anchor[reference_at + 16..reference_at + 20]
+                    .copy_from_slice(&105_u32.to_le_bytes());
+            }
+            patch_geometries.push(anchor);
+            groups.extend(encoded_string("补丁"));
+            groups.extend(0_u16.to_le_bytes());
+        }
+        groups.extend([0; 16]); // 补丁宽高。
+        groups.extend(RGB_COLOR_CLASS_ID);
+        groups.extend(76_u32.to_le_bytes());
+        groups.extend(RGB_COLOR_CLASS_ID);
+        groups.extend(75_u32.to_le_bytes());
+        let mut colormap_with_groups = colormap.clone();
+        colormap_with_groups.splice(24..28, groups.iter().copied());
+        let colormaps_with_callouts = [
+            (
+                BALLOON_CALLOUT_CLASS_ID,
+                4 + 4 * 8 + 2 * 16 + 8,
+                4 + 4 * 8 + 16,
+            ),
+            (LINE_CALLOUT_CLASS_ID, 4 * 16 + 8 + 4 + 5 * 8, 3 * 16),
+            (SIMPLE_LINE_CALLOUT_CLASS_ID, 8 + 2 + 3 * 16, 8 + 2),
+        ]
+        .map(|(class_id, body_len, point_offset)| {
+            let mut background = class_id.to_vec();
+            background.extend(97_u32.to_le_bytes());
+            background.extend(1_u16.to_le_bytes());
+            let point_at = background.len() + point_offset;
+            background.resize(background.len() + body_len, 0);
+            if class_id == SIMPLE_LINE_CALLOUT_CLASS_ID {
+                let point_slot = point_at + 32;
+                let mut point_ref = RGB_COLOR_CLASS_ID.to_vec();
+                point_ref.extend(98_u32.to_le_bytes());
+                background.splice(point_slot..point_slot + 16, point_ref);
+            }
+            let mut point = POINT_CLASS_ID.to_vec();
+            point.extend(98_u32.to_le_bytes());
+            point.extend(2_u16.to_le_bytes());
+            point.extend(20_u32.to_le_bytes());
+            point.extend(1_u32.to_le_bytes());
+            point.extend(1.0_f64.to_le_bytes());
+            point.extend(2.0_f64.to_le_bytes());
+            point.extend([0; 16]); // 空空间参考。
+            background.splice(point_at..point_at + 16, point);
+            let mut groups = groups.clone();
+            groups.splice(background_at..background_end, background);
+            let mut renderer = colormap.clone();
+            renderer.splice(24..28, groups);
+            renderer
+        });
+        let mut multipoint = MULTIPOINT_CLASS_ID.to_vec();
+        multipoint.extend(103_u32.to_le_bytes());
+        multipoint.extend(2_u16.to_le_bytes());
+        multipoint.extend(20_u32.to_le_bytes());
+        multipoint.extend(1_u32.to_le_bytes());
+        multipoint.extend(1.0_f64.to_le_bytes());
+        multipoint.extend(2.0_f64.to_le_bytes());
+        multipoint.extend([0; 16]); // 空空间参考。
+        patch_geometries.push(multipoint);
+        let colormaps_with_shape_anchors: Vec<_> = patch_geometries
+            .into_iter()
+            .map(|geometry| {
+                let mut background = SIMPLE_LINE_CALLOUT_CLASS_ID.to_vec();
+                background.extend(97_u32.to_le_bytes());
+                background.extend(1_u16.to_le_bytes());
+                background.extend([0; 10]); // 标量。
+                background.extend(geometry);
+                background.extend([0; 32]); // 空引线和点锚。
+                let mut groups = groups.clone();
+                groups.splice(background_at..background_end, background);
+                let mut renderer = colormap.clone();
+                renderer.splice(24..28, groups);
+                renderer
+            })
+            .collect();
+        let mut discrete = super::super::raster_renderer::DISCRETE_COLOR_RENDERER_CLASS_ID.to_vec();
+        discrete.extend(65_u32.to_le_bytes());
+        discrete.extend(1_i32.to_le_bytes());
+        discrete.extend(2_i32.to_le_bytes());
+        discrete.extend(0x010203_u32.to_le_bytes());
+        discrete.extend(0x040506_u32.to_le_bytes());
+        discrete.extend(encoded_string("颜色"));
+        discrete.extend(&random_ramp[colored_v9.len() - 16..]);
+        discrete.extend(&colored_v9[24..]);
+        let mut unique =
+            super::super::raster_unique_value::RASTER_UNIQUE_VALUE_RENDERER_CLASS_ID.to_vec();
+        unique.extend(65_u32.to_le_bytes());
+        unique.extend(3_i32.to_le_bytes());
+        for _ in 0..3 {
+            unique.extend(encoded_string(""));
+        }
+        unique.extend(0_u16.to_le_bytes());
+        let unique_symbol_at = unique.len();
+        unique.extend([0; 16]);
+        unique.extend(encoded_string(""));
+        unique.extend(0_i32.to_le_bytes()); // 图例组数。
+        let unique_classes_at = unique.len();
+        unique.extend([0; 6]); // 类别数、第二个 short。
+        unique.extend([0; 16]); // 空 IUniqueValues。
+        let mut unique_v1 = unique[..20].to_vec();
+        unique_v1.extend(1_i32.to_le_bytes());
+        for _ in 0..2 {
+            unique_v1.extend(encoded_string(""));
+        }
+        unique_v1.extend(0_u16.to_le_bytes());
+        unique_v1.extend([0; 16]); // 空符号。
+        unique_v1.extend(encoded_string(""));
+        unique_v1.extend(0_i32.to_le_bytes()); // 图例组前的标量。
+        let legacy_groups_at = unique_v1.len();
+        unique_v1.extend(0_i32.to_le_bytes()); // 图例组数。
+        unique_v1.extend([0; 16]); // 空图例项。
+        let legacy_classes_at = unique_v1.len();
+        unique_v1.extend([0; 6]); // 类别数、第二个 short。
+        unique_v1.extend([0; 20]); // 空旧统计对象及样本数。
+        unique_v1.extend(&colored_v9[24..]);
+        let mut unique_v2 = unique_v1.clone();
+        unique_v2[20..24].copy_from_slice(&2_i32.to_le_bytes());
+        let mut unique_with_values = unique[..unique.len() - 16].to_vec();
+        unique_with_values.extend(UNIQUE_VALUES_CLASS_ID);
+        unique_with_values.extend(67_u32.to_le_bytes());
+        unique_with_values.extend(1_i32.to_le_bytes());
+        unique_with_values.extend(1_i32.to_le_bytes());
+        unique_with_values.extend(3_u16.to_le_bytes()); // VT_I4。
+        unique_with_values.extend([0; 14]);
+        unique_with_values.extend(17_i32.to_le_bytes());
+        unique_with_values.extend(4_i32.to_le_bytes());
+        unique_with_values.extend(&colored_v9[24..]);
+        let mut unique_with_classes = unique_with_values.clone();
+        let mut class = 1_i32.to_le_bytes().to_vec();
+        class.extend(9_u32.to_le_bytes());
+        class.extend(1_i32.to_le_bytes());
+        class.extend(3_u16.to_le_bytes()); // VT_I4。
+        class.extend([0; 14]);
+        class.extend(17_i32.to_le_bytes());
+        let mut unique_v1_with_classes = unique_v1.clone();
+        unique_v1_with_classes.splice(legacy_classes_at..legacy_classes_at + 4, class.clone());
+        let mut unique_v2_with_classes = unique_v2.clone();
+        unique_v2_with_classes.splice(legacy_classes_at..legacy_classes_at + 4, class.clone());
+        unique_with_classes.splice(unique_classes_at..unique_classes_at + 4, class);
+        unique_v1_with_classes.splice(
+            legacy_groups_at..legacy_groups_at + 4,
+            groups.iter().copied(),
+        );
+        unique_with_classes.splice(
+            unique_classes_at - 4..unique_classes_at,
+            groups.iter().copied(),
+        );
+        let mut unique_with_ramp = unique.clone();
+        unique_with_ramp[20..24].copy_from_slice(&4_i32.to_le_bytes());
+        unique_with_ramp.extend(&random_ramp[colored_v9.len() - 16..]);
+        unique.extend(&colored_v9[24..]);
+        unique_with_ramp.extend(&colored_v9[24..]);
+        let mut fill = SIMPLE_FILL_SYMBOL_CLASS_ID.to_vec();
+        fill.extend(78_u32.to_le_bytes());
+        fill.extend(1_u16.to_le_bytes());
+        fill.extend(SIMPLE_LINE_SYMBOL_CLASS_ID);
+        fill.extend(79_u32.to_le_bytes());
+        fill.extend(1_u16.to_le_bytes());
+        fill.extend([0; 36]); // 线符号空颜色和标量。
+        fill.extend([0; 28]); // 面符号空颜色和标量。
+        let mut unique_with_fill = unique.clone();
+        unique_with_fill.splice(unique_symbol_at..unique_symbol_at + 16, fill);
+        let classify = [1_i32, 2, 3, 4, 5].map(|version| {
+            let mut bytes =
+                super::super::raster_classify_renderer::RASTER_CLASSIFY_RENDERER_CLASS_ID.to_vec();
+            bytes.extend(65_u32.to_le_bytes());
+            bytes.extend(version.to_le_bytes());
+            if version == 1 {
+                bytes.extend(7_i32.to_le_bytes());
+            }
+            bytes.extend(encoded_string(""));
+            bytes.extend(encoded_string(""));
+            if version == 1 {
+                bytes.extend(encoded_string("旧分类方法"));
+            } else {
+                bytes.push(0); // 无分类方法 GUID。
+            }
+            bytes.extend(encoded_string(""));
+            if version == 4 {
+                bytes.extend(&groups);
+            } else if version == 5 {
+                bytes.extend(2_i32.to_le_bytes());
+                bytes.extend(&groups[20..]); // 首个图例组必须可查询。
+            } else {
+                bytes.extend(0_i32.to_le_bytes());
+            }
+            bytes.extend([0; 16]); // 空图例项。
+            if version == 1 {
+                bytes.extend(1_i32.to_le_bytes());
+                bytes.extend(17_i32.to_le_bytes());
+            }
+            bytes.extend(2_i32.to_le_bytes());
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend(2.0_f64.to_le_bytes());
+            if version >= 2 {
+                use crate::objects::number_format::CURRENCY_FORMAT_CLASS_ID;
+                bytes.extend(0_u16.to_le_bytes());
+                match version {
+                    2 => {
+                        bytes.extend(CURRENCY_FORMAT_CLASS_ID);
+                        bytes.extend(99_u32.to_le_bytes());
+                        bytes.extend(1_u16.to_le_bytes());
+                    }
+                    3 => {
+                        bytes.extend(RGB_COLOR_CLASS_ID); // 按预登记类识别。
+                        bytes.extend(100_u32.to_le_bytes());
+                    }
+                    _ => bytes.extend([0; 16]),
+                }
+                bytes.extend([0; 10]); // 第二个 short 和 double。
+            }
+            if version >= 3 {
+                bytes.extend([0; 32]); // VT_EMPTY ×2。
+                bytes.extend((if version == 5 { -1_i16 } else { 0 }).to_le_bytes());
+                match version {
+                    3 => {
+                        bytes.extend(LEGEND_CLASS_CLASS_ID);
+                        bytes.extend(107_u32.to_le_bytes());
+                        bytes.extend(1_u16.to_le_bytes());
+                        bytes.extend([0; 16]); // 空符号。
+                        bytes.extend(encoded_string("断点类别"));
+                        bytes.extend(encoded_string(""));
+                        bytes.extend([0; 16]); // 空格式。
+                    }
+                    4 => {
+                        bytes.extend(RGB_COLOR_CLASS_ID);
+                        bytes.extend(76_u32.to_le_bytes()); // 回引当前图例组中登记的类别。
+                    }
+                    5 => {} // 选择子 −1 没有独立图例类别槽。
+                    _ => bytes.extend([0; 16]),
+                }
+            }
+            if version == 4 {
+                bytes.extend(UNIQUE_VALUES_CLASS_ID);
+                bytes.extend(104_u32.to_le_bytes());
+                bytes.extend(1_i32.to_le_bytes());
+                bytes.extend(1_i32.to_le_bytes());
+                bytes.extend(3_u16.to_le_bytes()); // VT_I4。
+                bytes.extend([0; 14]);
+                bytes.extend(3_i32.to_le_bytes());
+                bytes.extend(7_i32.to_le_bytes());
+            } else if version == 5 {
+                bytes.extend(RGB_COLOR_CLASS_ID);
+                bytes.extend(106_u32.to_le_bytes());
+            }
+            if version >= 5 {
+                bytes.extend(0_u16.to_le_bytes());
+            }
+            bytes.extend(&colored_v9[24..]);
+            bytes
+        });
+        let stretch = [1_i32, 2].map(|version| {
+            let mut renderer =
+                super::super::raster_stretch_renderer::RASTER_STRETCH_RENDERER_CLASS_ID.to_vec();
+            renderer.extend(65_u32.to_le_bytes());
+            renderer.extend(version.to_le_bytes());
+            renderer.extend(0_i32.to_le_bytes());
+            renderer.extend(encoded_string("拉伸"));
+            renderer.extend([0; 0x930 + 28]); // 查找表和标量。
+            renderer.extend([0; 32]); // 空色带及首色。
+            renderer.extend(RGB_COLOR_CLASS_ID);
+            renderer.extend(108_u32.to_le_bytes());
+            renderer.extend(&colored_v8[color_at + 16..color_at + 27]);
+            renderer.extend(LEGEND_GROUP_CLASS_ID);
+            renderer.extend(109_u32.to_le_bytes());
+            renderer.extend(1_u16.to_le_bytes());
+            renderer.extend(0_i16.to_le_bytes());
+            renderer.extend(encoded_string(""));
+            renderer.extend(0_i32.to_le_bytes());
+            renderer.extend([0; 16]); // 空图例项。
+            if version == 2 {
+                renderer.extend(0_i32.to_le_bytes());
+            }
+            renderer.extend(&colored_v9[24..]);
+            renderer
+        });
+        let mut modern_stretch = stretch[0][..20].to_vec();
+        modern_stretch.extend(3_i32.to_le_bytes());
+        modern_stretch.extend(encoded_string("拉伸"));
+        let mut record = |tag: i32, payload: &[u8]| {
+            modern_stretch.extend(tag.to_le_bytes());
+            modern_stretch.extend((payload.len() as i32).to_le_bytes());
+            modern_stretch.extend(payload);
+        };
+        record(0x00ff_00ff, &[]);
+        record(1, &[0; 4]);
+        record(2, &[0; 0x930]);
+        for (tag, len) in [(3, 4), (4, 8), (5, 4), (6, 8)] {
+            record(tag, &[0; 8][..len]);
+        }
+        let modern_stretch_color_at = modern_stretch.len();
+        modern_stretch.extend(8_i32.to_le_bytes());
+        modern_stretch.extend((-1_i32).to_le_bytes());
+        modern_stretch.extend(&colored_v8[color_at..color_at + 27]);
+        let modern_stretch_color_end = modern_stretch.len();
+        modern_stretch.extend(9_i32.to_le_bytes());
+        modern_stretch.extend((-1_i32).to_le_bytes());
+        modern_stretch.extend(LEGEND_GROUP_CLASS_ID);
+        modern_stretch.extend(&groups[40..groups.len() - 20]);
+        let modern_stretch_end_at = modern_stretch.len();
+        modern_stretch.extend([0xff; 8]);
+        modern_stretch.extend(&colored_v9[24..]);
+        let mut modern_stretch_with_histogram = modern_stretch.clone();
+        histogram[..4].copy_from_slice(&17_i32.to_le_bytes());
+        modern_stretch_with_histogram
+            .splice(modern_stretch_end_at..modern_stretch_end_at, histogram);
+        let mut modern_stretch_with_null_histogram = modern_stretch.clone();
+        let mut null_histogram = 17_i32.to_le_bytes().to_vec();
+        null_histogram.extend((-1_i32).to_le_bytes());
+        null_histogram.extend([0; 16]);
+        modern_stretch_with_null_histogram
+            .splice(modern_stretch_end_at..modern_stretch_end_at, null_histogram);
+        let ramp_body = &random_ramp[colored_v9.len() - 16..];
+        let legacy_ramp_at = 28 + encoded_string("拉伸").len() + 0x930 + 28;
+        let mut legacy_stretch_with_ramp = stretch[1].clone();
+        legacy_stretch_with_ramp.splice(
+            legacy_ramp_at..legacy_ramp_at + 16,
+            ramp_body.iter().copied(),
+        );
+        let mut raster_io_ramp = 7_i32.to_le_bytes().to_vec();
+        raster_io_ramp.extend((-1_i32).to_le_bytes());
+        raster_io_ramp.extend(RANDOM_COLOR_RAMP_CLASS_ID);
+        raster_io_ramp.extend(&ramp_body[20..]);
+        let mut modern_stretch_with_ramp = modern_stretch.clone();
+        modern_stretch_with_ramp.splice(
+            modern_stretch_color_at..modern_stretch_color_at,
+            raster_io_ramp,
+        );
+        let mut modern_stretch_with_algorithmic_ramp = modern_stretch.clone();
+        let ramp_body = &algorithmic_ramp[colored_v9.len() - 16..];
+        let mut raster_io_ramp = 7_i32.to_le_bytes().to_vec();
+        raster_io_ramp.extend((-1_i32).to_le_bytes());
+        raster_io_ramp.extend(&ramp_body[..16]);
+        raster_io_ramp.extend(&ramp_body[20..]);
+        modern_stretch_with_algorithmic_ramp.splice(
+            modern_stretch_color_at..modern_stretch_color_at,
+            raster_io_ramp,
+        );
+        let mut modern_stretch_with_preset_ramp = modern_stretch.clone();
+        let ramp_body = &preset_ramp[colored_v9.len() - 16..];
+        let mut raster_io_ramp = 7_i32.to_le_bytes().to_vec();
+        raster_io_ramp.extend((-1_i32).to_le_bytes());
+        raster_io_ramp.extend(&ramp_body[..16]);
+        raster_io_ramp.extend(&ramp_body[20..]);
+        let mut modern_stretch_with_rejected_preset = modern_stretch.clone();
+        modern_stretch_with_rejected_preset.splice(
+            modern_stretch_color_at..modern_stretch_color_at,
+            raster_io_ramp.iter().copied(),
+        );
+        let mut legacy_stretch_with_rejected_preset = stretch[0].clone();
+        legacy_stretch_with_rejected_preset.splice(
+            legacy_ramp_at..legacy_ramp_at + 16,
+            ramp_body.iter().copied(),
+        );
+        raster_io_ramp[34..38].copy_from_slice(&13_i32.to_le_bytes());
+        for _ in 0..7 {
+            raster_io_ramp.extend(RGB_COLOR_CLASS_ID);
+            raster_io_ramp.extend(68_u32.to_le_bytes());
+        }
+        modern_stretch_with_preset_ramp.splice(
+            modern_stretch_color_at..modern_stretch_color_at,
+            raster_io_ramp,
+        );
+        let mut modern_stretch_with_multipart_ramp = modern_stretch.clone();
+        let ramp_body = &multipart_ramp[colored_v9.len() - 16..];
+        let mut raster_io_ramp = 7_i32.to_le_bytes().to_vec();
+        raster_io_ramp.extend((-1_i32).to_le_bytes());
+        raster_io_ramp.extend(&ramp_body[..16]);
+        raster_io_ramp.extend(&ramp_body[20..]);
+        let mut modern_stretch_with_zero_weight = modern_stretch.clone();
+        let mut zero_weight_ramp = raster_io_ramp.clone();
+        let first_weight_at = zero_weight_ramp.len() - 16;
+        zero_weight_ramp[first_weight_at..first_weight_at + 8].fill(0);
+        modern_stretch_with_zero_weight.splice(
+            modern_stretch_color_at..modern_stretch_color_at,
+            zero_weight_ramp,
+        );
+        modern_stretch_with_multipart_ramp.splice(
+            modern_stretch_color_at..modern_stretch_color_at,
+            raster_io_ramp,
+        );
+        let mut modern_stretch_with_empty_multipart = modern_stretch.clone();
+        let mut empty_ramp = 7_i32.to_le_bytes().to_vec();
+        empty_ramp.extend((-1_i32).to_le_bytes());
+        empty_ramp.extend(&ramp_body[..16]);
+        empty_ramp.extend(2_u16.to_le_bytes());
+        empty_ramp.extend([0; 8]); // 空 BSTR 和零子项。
+        modern_stretch_with_empty_multipart
+            .splice(modern_stretch_color_at..modern_stretch_color_at, empty_ramp);
+        let mut modern_stretch_with_null_subramp = modern_stretch.clone();
+        let mut null_subramp = 7_i32.to_le_bytes().to_vec();
+        null_subramp.extend((-1_i32).to_le_bytes());
+        null_subramp.extend(&ramp_body[..16]);
+        null_subramp.extend(1_u16.to_le_bytes()); // 旧版子项默认权重 1。
+        null_subramp.extend(0_u32.to_le_bytes());
+        null_subramp.extend(1_i32.to_le_bytes());
+        null_subramp.extend([0; 16]);
+        modern_stretch_with_null_subramp.splice(
+            modern_stretch_color_at..modern_stretch_color_at,
+            null_subramp,
+        );
+        let mut modern_stretch_default_color = modern_stretch.clone();
+        modern_stretch_default_color.drain(modern_stretch_color_at..modern_stretch_color_end);
+        let mut future_unique = unique_with_ramp.clone();
+        future_unique[20..24].copy_from_slice(&i32::MAX.to_le_bytes());
+        let mut future_classify = classify[4].clone();
+        future_classify[20..24].copy_from_slice(&i32::MAX.to_le_bytes());
+        let mut future_stretch = modern_stretch.clone();
+        future_stretch[20..24].copy_from_slice(&i32::MAX.to_le_bytes());
+        let mut versioned_stretch_fields = 21_i32.to_le_bytes().to_vec();
+        versioned_stretch_fields.extend(4_i32.to_le_bytes());
+        versioned_stretch_fields.extend(0_i32.to_le_bytes()); // 零采样。
+        versioned_stretch_fields.extend([0; 16 + 4 + 16]); // v6、v7 和 v9 标量。
+        future_stretch.splice(
+            modern_stretch_end_at..modern_stretch_end_at,
+            versioned_stretch_fields,
+        );
+        for renderer in [
+            &simple,
+            &sai,
+            &colored_v8,
+            &colored_v9,
+            &random_ramp,
+            &preset_ramp,
+            &algorithmic_ramp,
+            &empty_algorithmic_ramp,
+            &multipart_ramp,
+            &legacy_rgb,
+            &legacy_rgb_with_ramp,
+            &tagged_rgb,
+            &tagged_rgb_with_arrays,
+            &tagged_rgb_with_array_reference,
+            &tagged_rgb_with_histogram,
+            &tagged_rgb_with_filter,
+            &colormap,
+            &colormap_with_groups,
+            &colormaps_with_callouts[0],
+            &colormaps_with_callouts[1],
+            &colormaps_with_callouts[2],
+            &colormaps_with_shape_anchors[0],
+            &colormaps_with_shape_anchors[1],
+            &colormaps_with_shape_anchors[2],
+            &discrete,
+            &unique_v1,
+            &unique_v2,
+            &unique_v1_with_classes,
+            &unique_v2_with_classes,
+            &unique,
+            &unique_with_ramp,
+            &unique_with_fill,
+            &unique_with_values,
+            &unique_with_classes,
+            &classify[0],
+            &classify[1],
+            &classify[2],
+            &classify[3],
+            &classify[4],
+            &stretch[0],
+            &stretch[1],
+            &legacy_stretch_with_ramp,
+            &modern_stretch,
+            &modern_stretch_with_ramp,
+            &modern_stretch_with_algorithmic_ramp,
+            &modern_stretch_with_preset_ramp,
+            &modern_stretch_with_multipart_ramp,
+            &modern_stretch_with_zero_weight,
+            &modern_stretch_with_empty_multipart,
+            &modern_stretch_with_null_subramp,
+            &modern_stretch_with_rejected_preset,
+            &legacy_stretch_with_rejected_preset,
+            &modern_stretch_with_histogram,
+            &modern_stretch_with_null_histogram,
+            &modern_stretch_default_color,
+            &future_unique,
+            &future_classify,
+            &future_stretch,
+        ] {
+            let mut with_renderer = bytes.clone();
+            with_renderer.splice(renderer_at..renderer_at + 16, renderer.iter().copied());
+            let mut reader = Reader::new(&with_renderer);
+            let mut refs = RefTable10_1::new();
+            let mut gcs = GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID.to_vec();
+            gcs.extend(94_u32.to_le_bytes());
+            crate::storage::object_refs::read_object_entry_10_1(&mut Reader::new(&gcs), &mut refs)
+                .unwrap();
+            let mut format = crate::objects::number_format::CURRENCY_FORMAT_CLASS_ID.to_vec();
+            format.extend(100_u32.to_le_bytes());
+            crate::storage::object_refs::read_object_entry_10_1(
+                &mut Reader::new(&format),
+                &mut refs,
+            )
+            .unwrap();
+            let mut values = UNIQUE_VALUES_CLASS_ID.to_vec();
+            values.extend(106_u32.to_le_bytes());
+            crate::storage::object_refs::read_object_entry_10_1(
+                &mut Reader::new(&values),
+                &mut refs,
+            )
+            .unwrap();
+            let parsed = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(parsed.renderer.unwrap().body.is_some());
+            assert!(parsed.tail.unwrap().geodata_xform_v13.is_none());
+            assert_eq!(reader.position(), end + renderer.len() - 16);
+            assert!(refs.contains(65));
+        }
+
+        // 回引头的类标识不参与原生接口查询。
+        let mut ramp_reference = random_ramp[..colored_v9.len() - 16].to_vec();
+        ramp_reference.extend(RGB_COLOR_CLASS_ID);
+        ramp_reference.extend(66_u32.to_le_bytes());
+        let mut with_ramp_reference = bytes.clone();
+        with_ramp_reference.splice(
+            renderer_at..renderer_at + 16,
+            ramp_reference.iter().copied(),
+        );
+        for class_id in [
+            RANDOM_COLOR_RAMP_CLASS_ID,
+            crate::objects::color_ramp::PRESET_COLOR_RAMP_CLASS_ID,
+            crate::objects::color_ramp::ALGORITHMIC_COLOR_RAMP_CLASS_ID,
+            crate::objects::color_ramp::MULTI_PART_COLOR_RAMP_CLASS_ID,
+        ] {
+            let mut registered = RefTable10_1::new();
+            let mut registered_ramp = class_id.to_vec();
+            registered_ramp.extend(66_u32.to_le_bytes());
+            crate::storage::object_refs::read_object_entry_10_1(
+                &mut Reader::new(&registered_ramp),
+                &mut registered,
+            )
+            .unwrap();
+            let mut reader = Reader::new(&with_ramp_reference);
+            read_inline_raster_body_10_1(&mut reader, 4096, &mut registered).unwrap();
+            assert_eq!(reader.position(), end + ramp_reference.len() - 16);
+        }
+
+        let mut wrong_class = RefTable10_1::new();
+        let ramp_header = &ramp_reference[ramp_reference.len() - 20..];
+        crate::storage::object_refs::read_object_entry_10_1(
+            &mut Reader::new(ramp_header),
+            &mut wrong_class,
+        )
+        .unwrap();
+        let mut reader = Reader::new(&with_ramp_reference);
+        assert!(read_inline_raster_body_10_1(&mut reader, 4096, &mut wrong_class).is_err());
+        assert_eq!(reader.position(), 0);
+        assert_eq!(wrong_class.registered_class(66), Some(RGB_COLOR_CLASS_ID));
+        assert!(!wrong_class.contains(65));
+
+        for class_id in [
+            GRAY_COLOR_CLASS_ID,
+            HLS_COLOR_CLASS_ID,
+            HSV_COLOR_CLASS_ID,
+            CMYK_COLOR_CLASS_ID,
+        ] {
+            let mut renderer = colored_v8.clone();
+            renderer[color_at..color_at + 16].copy_from_slice(&class_id);
+            let mut with_color = bytes.clone();
+            with_color.splice(renderer_at..renderer_at + 16, renderer.iter().copied());
+            let mut reader = Reader::new(&with_color);
+            let mut refs = RefTable10_1::new();
+            read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert_eq!(reader.position(), end + renderer.len() - 16);
+        }
+
+        for original in [&simple, &sai] {
+            let mut with_renderer = bytes.clone();
+            with_renderer.splice(renderer_at..renderer_at + 16, original.iter().copied());
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&with_renderer);
+            read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+
+            let name_header = body_prefix(12, 1).len() + 20;
+            let removed = 2 + encoded_string("").len() * 2 + 4 + 16;
+            let mut with_renderer_ref = bytes.clone();
+            let mut renderer_ref = RGB_COLOR_CLASS_ID.to_vec();
+            renderer_ref.extend(65_u32.to_le_bytes());
+            with_renderer_ref.splice(renderer_at..renderer_at + 16, renderer_ref);
+            with_renderer_ref.drain(name_header..name_header + removed);
+            let mut reader = Reader::new(&with_renderer_ref);
+            let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(matches!(
+                layer.renderer.unwrap().entry,
+                ObjectEntry10_1::BackReference { key: 65, .. }
+            ));
+            assert_eq!(reader.position(), end + 4 - removed);
+        }
+
+        for class_id in [
+            super::super::raster_renderer::RASTER_COLORMAP_RENDERER_CLASS_ID,
+            super::super::raster_renderer::RASTER_RGB_RENDERER_CLASS_ID,
+            super::super::raster_renderer::DISCRETE_COLOR_RENDERER_CLASS_ID,
+            super::super::raster_unique_value::RASTER_UNIQUE_VALUE_RENDERER_CLASS_ID,
+            super::super::raster_classify_renderer::RASTER_CLASSIFY_RENDERER_CLASS_ID,
+            super::super::raster_stretch_renderer::RASTER_STRETCH_RENDERER_CLASS_ID,
+        ] {
+            let mut refs = RefTable10_1::new();
+            let mut registered_renderer = class_id.to_vec();
+            registered_renderer.extend(65_u32.to_le_bytes());
+            crate::storage::object_refs::read_object_entry_10_1(
+                &mut Reader::new(&registered_renderer),
+                &mut refs,
+            )
+            .unwrap();
+            let mut with_renderer_ref = bytes.clone();
+            let mut renderer_ref = RGB_COLOR_CLASS_ID.to_vec();
+            renderer_ref.extend(65_u32.to_le_bytes());
+            with_renderer_ref.splice(renderer_at..renderer_at + 16, renderer_ref);
+            let mut reader = Reader::new(&with_renderer_ref);
+            let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert_eq!(
+                layer.renderer.unwrap().entry,
+                ObjectEntry10_1::BackReference { class_id, key: 65 }
+            );
+            assert_eq!(reader.position(), end + 4);
+        }
+
+        let mut with_empty_color = bytes.clone();
+        with_empty_color.splice(renderer_at..renderer_at + 16, simple_raster_io);
+        let mut reader = Reader::new(&with_empty_color);
+        let mut rejected_refs = RefTable10_1::new();
+        let error =
+            read_inline_raster_body_10_1(&mut reader, 4096, &mut rejected_refs).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert_eq!(reader.position(), 0);
+        assert!(rejected_refs.is_empty());
 
         let header_offset = body_prefix(12, 1).len();
         let body_end = header_offset + 20 + 2 + encoded_string("").len() * 2 + 4 + 16;
@@ -891,6 +2437,68 @@ mod tests {
         assert_eq!(reader.position(), end + 8 + 24 + 16);
 
         use crate::maps::standalone_table::{OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID};
+
+        use super::super::image_server_layer_tail::IMAGE_SERVER_NAME_CLASS_ID;
+        // 同一 RasterTypeName 键可作为关联槽的 IName 回引。
+        let mut related_reference = 1_i32.to_le_bytes().to_vec();
+        related_reference.extend(IMAGE_SERVER_NAME_CLASS_ID);
+        related_reference.extend(60_u32.to_le_bytes());
+        let mut with_related_reference = bytes.clone();
+        with_related_reference.splice(
+            relationship_count_at - 4..relationship_count_at,
+            related_reference,
+        );
+        let mut reader = Reader::new(&with_related_reference);
+        let mut refs = RefTable10_1::new();
+        let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert_eq!(
+            layer.tail.unwrap().related_name.unwrap().entry,
+            ObjectEntry10_1::BackReference {
+                class_id: RASTER_TYPE_NAME_CLASS_ID,
+                key: 60,
+            }
+        );
+        assert_eq!(reader.position(), end + 20);
+        with_related_reference.splice(renderer_at..renderer_at + 16, simple.iter().copied());
+        let mut reader = Reader::new(&with_related_reference);
+        let mut refs = RefTable10_1::new();
+        let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(layer.renderer.unwrap().body.is_some());
+        assert!(layer.tail.unwrap().related_name.is_some());
+        assert_eq!(reader.position(), end + 20 + simple.len() - 16);
+
+        for text in ["", "service"] {
+            let mut related = 1_i32.to_le_bytes().to_vec();
+            related.extend(IMAGE_SERVER_NAME_CLASS_ID);
+            related.extend(63_u32.to_le_bytes());
+            related.extend(1_u16.to_le_bytes());
+            related.extend(encoded_string(text));
+            related.extend([0; 16]);
+            let end = end + related.len() - 4;
+            let mut with_related = bytes.clone();
+            with_related.splice(relationship_count_at - 4..relationship_count_at, related);
+            let mut reader = Reader::new(&with_related);
+            let mut refs = RefTable10_1::new();
+            let result = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs);
+            if text.is_empty() {
+                assert!(
+                    result
+                        .unwrap()
+                        .tail
+                        .unwrap()
+                        .related_name
+                        .unwrap()
+                        .body
+                        .is_some()
+                );
+                assert_eq!(reader.position(), end);
+                assert!(refs.raster_name_opens_without_result(63));
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+        }
 
         for table_class in [TABLE_NAME_CLASS_ID, OBJECT_CLASS_NAME_CLASS_ID] {
             let name_flag_at = relationship_count_at - 4;
@@ -1117,13 +2725,29 @@ mod tests {
         );
         assert_eq!(reader.position(), 0);
 
-        for (tag30, tag31) in [
-            (None, None),
-            (Some(false), None),
-            (None, Some("路径")),
-            (Some(false), Some("路径")),
-            (Some(true), Some("")),
-            (Some(true), Some("路径")),
+        use super::super::raster_dataset_name::{
+            INTERNET_TILED_LAYER_NAME_CLASS_ID, NETCDF_RASTER_DATASET_NAME_CLASS_ID,
+        };
+        use crate::layers::wcs_name::WCS_COVERAGE_NAME_CLASS_ID;
+
+        use super::super::raster_dataset_name::IS_RASTER_DATASET_NAME_CLASS_ID;
+
+        for (tag30, tag31, class_id) in [
+            (None, None, [0; 16]),
+            (Some(false), None, [0; 16]),
+            (None, Some("路径"), [0; 16]),
+            (Some(false), Some("路径"), [0; 16]),
+            (Some(true), Some(""), RASTER_TYPE_NAME_CLASS_ID),
+            (Some(true), Some("路径"), RASTER_TYPE_NAME_CLASS_ID),
+            (Some(true), Some("路径"), WCS_COVERAGE_NAME_CLASS_ID),
+            (Some(true), Some("路径"), IMAGE_SERVER_NAME_CLASS_ID),
+            (Some(true), Some("路径"), IS_RASTER_DATASET_NAME_CLASS_ID),
+            (Some(true), Some("路径"), INTERNET_TILED_LAYER_NAME_CLASS_ID),
+            (
+                Some(true),
+                Some("路径"),
+                NETCDF_RASTER_DATASET_NAME_CLASS_ID,
+            ),
         ] {
             let mut records = Vec::new();
             records.extend(0xff00ff_i32.to_le_bytes());
@@ -1132,14 +2756,79 @@ mod tests {
                 records.extend(30_i32.to_le_bytes());
                 records.extend((-1_i32).to_le_bytes());
                 if has_name {
-                    records.extend(RASTER_TYPE_NAME_CLASS_ID);
-                    records.extend(1_u16.to_le_bytes());
-                    records.extend(encoded_string(""));
-                    records.extend(encoded_string(""));
-                    records.extend((-1_i32).to_le_bytes());
+                    records.extend(class_id);
+                    match class_id {
+                        RASTER_TYPE_NAME_CLASS_ID => {
+                            records.extend(1_u16.to_le_bytes());
+                            records.extend(encoded_string(""));
+                            records.extend(encoded_string(""));
+                            records.extend((-1_i32).to_le_bytes());
+                        }
+                        IS_RASTER_DATASET_NAME_CLASS_ID => {
+                            records.extend(1_u16.to_le_bytes());
+                            for _ in 0..6 {
+                                records.extend(encoded_string(""));
+                            }
+                            records.extend(0_i32.to_le_bytes());
+                            records.extend([0; 16]); // 空工作空间。
+                        }
+                        IMAGE_SERVER_NAME_CLASS_ID => {
+                            records.extend(1_u16.to_le_bytes());
+                            records.extend(encoded_string(""));
+                        }
+                        WCS_COVERAGE_NAME_CLASS_ID => {
+                            records.extend(1_u16.to_le_bytes());
+                            records.extend(1_u32.to_le_bytes());
+                            records.extend(u16::from(b'a').to_le_bytes());
+                            records.extend(0_u16.to_le_bytes());
+                        }
+                        INTERNET_TILED_LAYER_NAME_CLASS_ID => {
+                            records.extend(1_u16.to_le_bytes());
+                            records.extend(encoded_string("Tiles"));
+                            records.extend((-1_i32).to_le_bytes());
+                        }
+                        NETCDF_RASTER_DATASET_NAME_CLASS_ID => {
+                            records.extend(2_i32.to_le_bytes());
+                            for _ in 0..8 {
+                                records.extend(encoded_string(""));
+                            }
+                            records.extend([0; 32]); // 两个数组均为空。
+                        }
+                        _ => unreachable!(),
+                    }
                     records.extend([0; 16]);
                 } else {
                     records.extend([0; 16]);
+                }
+            }
+            if tag30 == Some(true) {
+                // 将同一个名称体分别放入关联槽的新对象和回引记录。
+                let name_body = &records[32..];
+                let flag_at = relationship_count_at - 4;
+                let mut refs = RefTable10_1::new();
+                for is_new in [true, false] {
+                    let key = 64_u32;
+                    let mut related = 1_i32.to_le_bytes().to_vec();
+                    related.extend(class_id);
+                    related.extend(key.to_le_bytes());
+                    if is_new {
+                        related.extend(name_body);
+                    }
+                    let related_len = related.len();
+                    let (mut with_related, removed) = if is_new {
+                        (bytes.clone(), 0)
+                    } else {
+                        (reference.clone(), body_end - header_offset - 20)
+                    };
+                    with_related
+                        .splice(flag_at - removed..relationship_count_at - removed, related);
+                    let mut reader = Reader::new(&with_related);
+                    let layer = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+                    let tail = layer.tail.unwrap();
+                    assert_eq!(tail.related_name.unwrap().body.is_some(), is_new);
+                    assert!(tail.geodata_xform_v13.is_none());
+                    assert_eq!(refs.registered_class(key), Some(class_id));
+                    assert_eq!(reader.position(), end - removed + related_len - 4);
                 }
             }
             if let Some(path) = tag31 {
@@ -2175,6 +3864,50 @@ mod tests {
     }
 
     #[test]
+    fn inline_raster_v12_accepts_image_service_without_inner_name() {
+        use super::super::image_server_layer_tail::IMAGE_SERVER_NAME_CLASS_ID;
+        use super::super::raster_dataset_name::IS_RASTER_DATASET_NAME_CLASS_ID;
+
+        let mut standard_prefix = body_prefix(12, 1);
+        dataset_name(&mut standard_prefix, 60);
+        let standard = raster_with_empty_slots(12, false);
+        let mut bytes = body_prefix(12, 1);
+        bytes.extend(IS_RASTER_DATASET_NAME_CLASS_ID);
+        bytes.extend(60_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        for _ in 0..6 {
+            bytes.extend(encoded_string(""));
+        }
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend([0; 16]); // 空工作空间。
+        let inner_offset = bytes.len();
+        bytes.extend([0; 16]);
+        bytes.extend(&standard[standard_prefix.len()..]);
+        let end = bytes.len();
+        bytes.extend([0xa5; 16]);
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let raster = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(raster.tail.unwrap().geodata_xform_v13.is_none());
+        assert_eq!(reader.position(), end);
+        assert!(refs.raster_name_opens_without_result(60));
+
+        let mut inner = IMAGE_SERVER_NAME_CLASS_ID.to_vec();
+        inner.extend(61_u32.to_le_bytes());
+        inner.extend(1_u16.to_le_bytes());
+        inner.extend(encoded_string(""));
+        inner.extend([0; 16]);
+        bytes.splice(inner_offset..inner_offset + 16, inner);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let error = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
     fn image_service_name_reads_name_and_transform_with_shared_keys() {
         use super::super::image_server_layer_tail::IMAGE_SERVER_NAME_CLASS_ID;
         use super::super::raster_dataset_name::IS_RASTER_DATASET_NAME_CLASS_ID;
@@ -2489,6 +4222,80 @@ mod tests {
     }
 
     #[test]
+    fn inline_raster_v12_accepts_empty_image_server_name() {
+        use super::super::image_server_layer_tail::IMAGE_SERVER_NAME_CLASS_ID;
+
+        let mut standard_prefix = body_prefix(12, 1);
+        dataset_name(&mut standard_prefix, 60);
+        let standard = raster_with_empty_slots(12, false);
+
+        for text in ["", "service"] {
+            let mut bytes = body_prefix(12, 1);
+            bytes.extend(IMAGE_SERVER_NAME_CLASS_ID);
+            bytes.extend(60_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(encoded_string(text));
+            bytes.extend([0; 16]);
+            bytes.extend(&standard[standard_prefix.len()..]);
+            let end = bytes.len();
+            bytes.extend([0xa5; 16]);
+
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes);
+            let result = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs);
+            if text.is_empty() {
+                assert!(result.unwrap().tail.unwrap().geodata_xform_v13.is_none());
+                assert_eq!(reader.position(), end);
+                assert!(refs.raster_name_opens_without_result(60));
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn inline_raster_v12_accepts_wcs_coverage_without_connection() {
+        use crate::layers::wcs_name::{WCS_CONNECTION_NAME_CLASS_ID, WCS_COVERAGE_NAME_CLASS_ID};
+
+        let mut standard_prefix = body_prefix(12, 1);
+        dataset_name(&mut standard_prefix, 60);
+        let standard = raster_with_empty_slots(12, false);
+
+        let mut bytes = body_prefix(12, 1);
+        bytes.extend(WCS_COVERAGE_NAME_CLASS_ID);
+        bytes.extend(60_u32.to_le_bytes());
+        bytes.extend(1_i16.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(u16::from(b'a').to_le_bytes());
+        bytes.extend(0_u16.to_le_bytes());
+        let connection_offset = bytes.len();
+        bytes.extend([0; 16]);
+        bytes.extend(&standard[standard_prefix.len()..]);
+        let end = bytes.len();
+        bytes.extend([0xa5; 16]);
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let raster = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(raster.tail.unwrap().geodata_xform_v13.is_none());
+        assert_eq!(reader.position(), end);
+        assert!(refs.raster_name_opens_without_result(60));
+
+        let mut connection = WCS_CONNECTION_NAME_CLASS_ID.to_vec();
+        connection.extend(61_u32.to_le_bytes());
+        connection.extend(1_i16.to_le_bytes());
+        connection.extend([0; 16]);
+        bytes.splice(connection_offset..connection_offset + 16, connection);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        assert!(read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
     fn wcs_coverage_name_reference_retains_identifier() {
         use crate::layers::wcs_name::WCS_COVERAGE_NAME_CLASS_ID;
 
@@ -2519,6 +4326,41 @@ mod tests {
         assert!(parsed.names[1].body.is_none());
         assert_eq!(parsed.names[1].source_reference.as_ref(), Some(source));
         assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn inline_raster_v12_accepts_netcdf_name_without_workspace() {
+        use super::super::raster_dataset_name::NETCDF_RASTER_DATASET_NAME_CLASS_ID;
+
+        let mut standard_prefix = body_prefix(12, 1);
+        dataset_name(&mut standard_prefix, 60);
+        let standard = raster_with_empty_slots(12, false);
+
+        let mut bytes = body_prefix(12, 1);
+        bytes.extend(NETCDF_RASTER_DATASET_NAME_CLASS_ID);
+        bytes.extend(60_u32.to_le_bytes());
+        let name_body = bytes.len();
+        bytes.extend(2_i32.to_le_bytes());
+        for _ in 0..8 {
+            bytes.extend(encoded_string(""));
+        }
+        bytes.extend([0; 16 * 3]); // 两个数组和工作空间名称均为空。
+        let name_end = bytes.len();
+        bytes.extend(&standard[standard_prefix.len()..]);
+        let end = bytes.len();
+        bytes.extend([0xa5; 16]);
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let raster = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(raster.tail.unwrap().geodata_xform_v13.is_none());
+        assert_eq!(reader.position(), end);
+        assert!(refs.raster_name_opens_without_result(60));
+
+        bytes.drain(name_body..name_end);
+        let mut reader = Reader::new(&bytes);
+        read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert_eq!(reader.position(), end - (name_end - name_body));
     }
 
     #[test]
