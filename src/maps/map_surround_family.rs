@@ -2188,6 +2188,26 @@ mod tests {
     }
 
     #[test]
+    fn reads_scalebar_v1_with_legacy_common_prefix_v2() {
+        let mut data = scalebar_full_bytes();
+        let prefix_start = 20 + 2;
+        let envelope_end = prefix_start + common_prefix_bytes().len();
+        // 旧文档保存仅降低共同前缀版本，省略缓存包络。
+        data[prefix_start..prefix_start + 2].copy_from_slice(&2_u16.to_le_bytes());
+        data.drain(envelope_end - 32..envelope_end);
+        data.push(0x55);
+
+        let body = read_body(&data, read_scalebar_body_10_1).expect("旧文档 Scalebar 体");
+        assert_eq!(body.version, 1);
+        assert_eq!(body.common.version, 2);
+        assert_eq!(body.common.raw_envelope, None);
+        assert_eq!(body.head_ints, [7; 3]);
+        assert_eq!(body.last_uint, Some(0x44444444));
+        assert_eq!(body.stop, None);
+        assert_eq!(body.remaining_bytes, 1);
+    }
+
+    #[test]
     fn scalebar_uses_native_signed_version_gate() {
         for version in [i16::MIN, -1, 0, 1] {
             let mut data = scalebar_full_bytes();
@@ -2383,6 +2403,34 @@ mod tests {
         assert!(matches!(body.marker_element, SlotEntry10_1::Null));
         assert_eq!(body.stop, None);
         assert_eq!(body.remaining_bytes, 0);
+    }
+
+    #[test]
+    fn reads_marker_north_arrow_v2_with_base_v3() {
+        for prefix_version in [2_u16, 3] {
+            let mut data = mna_v2_bytes();
+            let prefix_start = 24;
+            let prefix_end = prefix_start + common_prefix_bytes().len();
+            let base_long_start = prefix_end + 3 * 8 + 16;
+            data[22..24].copy_from_slice(&3_u16.to_le_bytes());
+            data.drain(base_long_start..base_long_start + 4);
+            data[prefix_start..prefix_start + 2].copy_from_slice(&prefix_version.to_le_bytes());
+            if prefix_version == 2 {
+                data.drain(prefix_end - 32..prefix_end);
+            }
+            data.push(0x55);
+
+            let body = read_body(&data, read_marker_north_arrow_body_10_1).unwrap();
+            assert_eq!(body.version, 2);
+            assert_eq!(body.base_version, 3);
+            assert_eq!(body.common.version, prefix_version);
+            assert_eq!(body.base_double_c, Some(3.0));
+            assert_eq!(body.base_int32, None);
+            assert_eq!(body.legacy_marker_long, None);
+            assert!(matches!(body.marker_element, SlotEntry10_1::Null));
+            assert_eq!(body.stop, None);
+            assert_eq!(body.remaining_bytes, 1);
+        }
     }
 
     /// 元素共同前缀版本 6；VT_EMPTY、空名称与类型字符串。
