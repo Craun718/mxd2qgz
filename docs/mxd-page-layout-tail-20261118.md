@@ -878,3 +878,37 @@ IID 筛查的范围限于磁盘中显式出现的字节序列。ArcMap/QGIS
 PropertySet、UID、几何和未知扩展条目数均为零。
 `7_MapPages_DDP.mxd` 的非空 PageIndex 位于独立的版本化槽，
 因此这批工程提供了 PageIndex 实档证据，未提供其他布局扩展的类体。
+
+### 布局扩展中的 UnknownCoordinateSystem
+
+沿用 32 位 Wine 中的布局扩展探针，从 10.1.0.3035 Geometry.dll
+（SHA-256 `c57d154f207ee249adc69136574cf274771370ff93a15eb0be5682ce828f0d47`）
+类工厂创建 UnknownCoordinateSystem
+`{B286C06B-0879-11D2-AACA-00C04FA33C20}`，
+作为唯一元素交给 LayerLib 的 ExtensionHelper::SaveExtensions
+`0x786c1cf0`。返回 S_OK，输出 150 字节，含一个 122 字节的无键
+扩展体。体内是版本 3、名称 Unknown、三个空串、零精度标志、
+七个精度 double 和三个容差 double，十个 double 均为同一 NaN
+位模式 `0x7ff8000000000001`。
+
+布局扩展分派复用 UnknownCoordinateSystem 读取器，保留扩展索引，
+并检查声明长度。回归使用原生体核对后续槽，缩短和延长声明边界时
+均验证游标和引用表回滚。真实 MXD 中的该扩展及 ArcMap/QGIS
+人工验收尚未验证。
+
+### 布局扩展中的地理和投影坐标系
+
+复用 UnknownCoordinateSystem 探针及其同版 Geometry.dll、LayerLib.dll，
+分别用原生类工厂创建 GeographicCoordinateSystem
+`{A6A87A80-1DD1-11B2-BF51-08002022F573}` 和
+ProjectedCoordinateSystem `{2A626700-1DD2-11B2-BF51-08002022F573}`。
+两次 ExtensionHelper::SaveExtensions（`0x786c1cf0`）均返回 S_OK。
+地理坐标系写出 v7、121 字节对象体，投影坐标系写出 v6、105 字节
+对象体。两类对象体的默认 WKT 和域串皆为空，垂向标志和精度标志
+均为零。地理坐标系在精度段前另有两个范围 double。范围、精度和容差
+double 均为 `0x7ff8000000000001`。
+
+Rust 复用既有坐标系读取器消费声明区间内的无键对象体。回归将
+两类原生记录放入同一数组，核对顺序、后继槽和截短回滚。
+实际 MXD 中的布局扩展宿主、配置过的坐标系实例和 ArcMap/QGIS
+人工目视验收尚未验证。

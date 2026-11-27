@@ -1220,6 +1220,136 @@ fn layout_reads_native_point_extension_without_object_key() {
 }
 
 #[test]
+fn layout_reads_native_geographic_and_projected_coordinate_system_extensions() {
+    use mxd2qgz::maps::page_layout_tail::LayoutCoordinateSystemBody10_1;
+    use mxd2qgz::objects::{
+        spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID,
+        spatial_reference_slots::GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID,
+    };
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    let mut headers = Vec::new();
+    for (class_id, size, version, double_count) in [
+        (GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, 121_u64, 7_u16, 12),
+        (PROJECTED_COORDINATE_SYSTEM_CLASS_ID, 105, 6, 10),
+    ] {
+        headers.push(bytes.len());
+        bytes.extend(size.to_le_bytes());
+        bytes.extend(class_id);
+        bytes.extend(version.to_le_bytes());
+        bytes.extend([0; 21]); // 空 WKT、四个空域字符串、垂向标志。
+        for index in 0..double_count {
+            if index == double_count - 10 {
+                bytes.extend(0_u16.to_le_bytes()); // 精度标志在范围之后。
+            }
+            bytes.extend(0x7ff8_0000_0000_0001_u64.to_le_bytes());
+        }
+    }
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [geographic, projected] = tail.coordinate_system_extensions.as_slice() else {
+        panic!("应读取地理和投影坐标系扩展");
+    };
+    assert_eq!((geographic.index, projected.index), (0, 1));
+    let LayoutCoordinateSystemBody10_1::Geographic(geographic) = &geographic.body else {
+        panic!("应读取地理坐标系");
+    };
+    let LayoutCoordinateSystemBody10_1::Projected(projected) = &projected.body else {
+        panic!("应读取投影坐标系");
+    };
+    assert_eq!((geographic.save_version, projected.save_version), (7, 6));
+    assert!(geographic.wkt.is_empty() && projected.wkt.is_empty());
+    assert_eq!(
+        geographic.extent.unwrap().map(f64::to_bits),
+        [0x7ff8_0000_0000_0001; 2]
+    );
+    assert_eq!(
+        projected.trailing_doubles.unwrap().map(f64::to_bits),
+        [0x7ff8_0000_0000_0001; 3]
+    );
+    assert!(tail.opaque_extensions.is_empty());
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let baseline_refs = refs.len();
+    for header in headers {
+        let mut truncated = bytes.clone();
+        truncated[header] -= 1;
+        let mut reader = Reader::new(&truncated);
+        assert!(
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err()
+        );
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs.len(), baseline_refs);
+    }
+}
+
+#[test]
+fn layout_reads_native_unknown_coordinate_system_extension() {
+    use mxd2qgz::objects::spatial_reference_slots::UNKNOWN_COORDINATE_SYSTEM_CLASS_ID;
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(122_u64.to_le_bytes());
+    bytes.extend(UNKNOWN_COORDINATE_SYSTEM_CLASS_ID);
+    bytes.extend(3_u16.to_le_bytes());
+    bytes.extend(16_u32.to_le_bytes());
+    for unit in "Unknown".encode_utf16().chain([0]) {
+        bytes.extend(unit.to_le_bytes());
+    }
+    for _ in 0..3 {
+        bytes.extend([2, 0, 0, 0, 0, 0]);
+    }
+    bytes.extend(0_u16.to_le_bytes());
+    for _ in 0..10 {
+        bytes.extend(0x7ff8_0000_0000_0001_u64.to_le_bytes());
+    }
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [extension] = tail.unknown_coordinate_system_extensions.as_slice() else {
+        panic!("应读取一条 UnknownCoordinateSystem 扩展");
+    };
+    assert_eq!(extension.index, 0);
+    assert_eq!(extension.body.save_version, 3);
+    assert_eq!(extension.body.strings, ["Unknown", "", "", ""]);
+    let precision = extension.body.precision.as_ref().unwrap();
+    assert_eq!(precision.flags, 0);
+    assert_eq!(
+        precision.doubles.map(f64::to_bits),
+        [0x7ff8_0000_0000_0001; 7]
+    );
+    assert_eq!(
+        extension.body.tolerances.unwrap().map(f64::to_bits),
+        [0x7ff8_0000_0000_0001; 3]
+    );
+    assert!(tail.opaque_extensions.is_empty());
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let baseline_refs = refs.len();
+    for size in [121, 123] {
+        bytes[offset + 4] = size;
+        let mut reader = Reader::new(&bytes);
+        assert!(
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err()
+        );
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs.len(), baseline_refs);
+    }
+}
+
+#[test]
 fn layout_reads_native_envelope_extension_without_object_key() {
     use mxd2qgz::objects::envelope::{ENVELOPE_CLASS_ID, SpatialReferenceEntry10_1};
 

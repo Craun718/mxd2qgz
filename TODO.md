@@ -290,6 +290,8 @@
     - [x] 在 GeometryBag 缓存和成员槽保留首次登记的实际类。[指令取证](docs/mxd-round4-map-spatial-20261117.md#geometrybag-回引的登记类)
     - [x] 验证 GeometryBag 跨扩展共用键表及截断事务回滚。[构造回归](docs/mxd-page-layout-tail-20261118.md#geometrybag-的跨扩展键表)
     - [x] 接入布局扩展数组中原生可读取的 MultiPatch。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-multipatch)
+    - [x] 接入布局扩展数组中原生可写出的 UnknownCoordinateSystem。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-unknowncoordinatesystem)
+    - [x] 接入布局扩展数组中原生可写出的 GeographicCoordinateSystem 和 ProjectedCoordinateSystem。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的地理和投影坐标系)
     - [ ] 补齐跨流布局中尚未支持的扩展对象体。[布局尾段](docs/mxd-page-layout-tail-20261118.md)
     - [x] 对位 10.1 介质中布局扩展接口的直接查询与 PublishUI 的添加对象。[调用取证](docs/mxd-page-layout-tail-20261118.md#介质中布局扩展的调用者)
     - [x] 对位已实例化布局扩展的 Load 失败传播及成功后的流位置。[指令取证](docs/mxd-page-layout-tail-20261118.md#已实例化扩展的失败传播)

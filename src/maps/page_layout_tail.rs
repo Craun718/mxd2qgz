@@ -22,6 +22,15 @@ use crate::objects::geometry::{
 use crate::objects::property_set::{
     PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, read_property_set_object_stream_10_1,
 };
+use crate::objects::spatial_reference::{
+    PROJECTED_COORDINATE_SYSTEM_CLASS_ID, ProjectedCoordinateSystem10_1,
+    read_projected_coordinate_system_10_1,
+};
+use crate::objects::spatial_reference_slots::{
+    GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, GeographicCoordinateSystem10_1,
+    UNKNOWN_COORDINATE_SYSTEM_CLASS_ID, UnknownCoordinateSystem10_1,
+    read_geographic_coordinate_system_10_1, read_unknown_coordinate_system_10_1,
+};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::{native_string::read_string_10_1, reader::Reader};
 use std::io::{self, ErrorKind};
@@ -166,6 +175,26 @@ pub struct LayoutGeometryExtension10_1 {
     pub body: GeometryBody10_1,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayoutCoordinateSystemBody10_1 {
+    Geographic(GeographicCoordinateSystem10_1),
+    Projected(ProjectedCoordinateSystem10_1),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutCoordinateSystemExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: LayoutCoordinateSystemBody10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutUnknownCoordinateSystemExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: UnknownCoordinateSystem10_1,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpaqueLayoutExtension10_1 {
     /// 在原扩展序列中的零基索引。
@@ -245,6 +274,8 @@ pub struct PageLayoutTail10_1 {
     pub envelope_extensions: Vec<LayoutEnvelopeExtension10_1>,
     pub point_extensions: Vec<LayoutPointExtension10_1>,
     pub geometry_extensions: Vec<LayoutGeometryExtension10_1>,
+    pub coordinate_system_extensions: Vec<LayoutCoordinateSystemExtension10_1>,
+    pub unknown_coordinate_system_extensions: Vec<LayoutUnknownCoordinateSystemExtension10_1>,
     pub opaque_extensions: Vec<OpaqueLayoutExtension10_1>,
     pub version_11_slot: Option<ObjectEntry10_1>,
     pub page_index: Option<Box<PageIndex10_1>>,
@@ -583,6 +614,8 @@ struct LayoutExtensions10_1 {
     envelopes: Vec<LayoutEnvelopeExtension10_1>,
     points: Vec<LayoutPointExtension10_1>,
     geometries: Vec<LayoutGeometryExtension10_1>,
+    coordinate_systems: Vec<LayoutCoordinateSystemExtension10_1>,
+    unknown_coordinate_systems: Vec<LayoutUnknownCoordinateSystemExtension10_1>,
     opaque: Vec<OpaqueLayoutExtension10_1>,
 }
 
@@ -640,6 +673,34 @@ fn read_extensions(
                 index,
                 body: read_envelope_10_1(&mut body, max, refs)?,
             }),
+            (GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, 1..) => {
+                extensions
+                    .coordinate_systems
+                    .push(LayoutCoordinateSystemExtension10_1 {
+                        index,
+                        body: LayoutCoordinateSystemBody10_1::Geographic(
+                            read_geographic_coordinate_system_10_1(&mut body, max)?,
+                        ),
+                    });
+            }
+            (PROJECTED_COORDINATE_SYSTEM_CLASS_ID, 1..) => {
+                extensions
+                    .coordinate_systems
+                    .push(LayoutCoordinateSystemExtension10_1 {
+                        index,
+                        body: LayoutCoordinateSystemBody10_1::Projected(
+                            read_projected_coordinate_system_10_1(&mut body, max)?,
+                        ),
+                    });
+            }
+            (UNKNOWN_COORDINATE_SYSTEM_CLASS_ID, 1..) => {
+                extensions.unknown_coordinate_systems.push(
+                    LayoutUnknownCoordinateSystemExtension10_1 {
+                        index,
+                        body: read_unknown_coordinate_system_10_1(&mut body, max)?,
+                    },
+                );
+            }
             (UID_CLASS_ID, 1..) => extensions.uids.push(LayoutUidExtension10_1 {
                 index,
                 body: read_unkeyed_uid_body_10_1(&mut body)?,
@@ -957,6 +1018,8 @@ pub fn read_page_layout_tail_10_1(
         envelope_extensions: extensions.envelopes,
         point_extensions: extensions.points,
         geometry_extensions: extensions.geometries,
+        coordinate_system_extensions: extensions.coordinate_systems,
+        unknown_coordinate_system_extensions: extensions.unknown_coordinate_systems,
         opaque_extensions: extensions.opaque,
         version_11_slot: version_11_slot.as_ref().map(|slot| slot.entry),
         page_index: version_11_slot.and_then(|slot| slot.body).map(Box::new),
