@@ -103,3 +103,22 @@ Release；空入参还会在 `0x1006ef3a` 清理 +0x70 的 String。
 并经 `0x1006ee90` 使用 AfDoc +0x34 和 +0xc4 的成员。
 这两处导出的直接写点与保存索引 +0x14c 分离。其余委派
 及旧文档打开后的实际索引仍待运行验证。
+
+### afUILib 中同偏移的 ToolkitPro 对象
+
+用 objdump 复核 afUILib.dll 10.1.0.3035（SHA-256
+`35d41cf850cbe13c202cca84441cee05db487bc54421ab9d5012dc0b1cad7da4`）
+中对寄存器相对地址 `+0x14c` 的直接写入。PE 导入表表明，
+`0x1005ef11` 调 ToolkitPro 的 `CXTPCommandBars::GetDragControl`。
+返回指针经局部槽 `[ebp-0x10]` 进入 `0x1005f00b`，由
+`0x100ab7b6` 在原值为 -1 时写为 0。此接收者是拖动控件，
+可从 AfDoc 保存索引写点中排除。
+
+另一组写入位于 `0x100a6783`、`0x100a67b6` 和
+`0x100a67f5`。第一处暂存 ToolkitPro
+`CXTPCommandBar::GetFrameSite` 的结果（IAT `0x10121d20`），
+接着调用 `CXTPResourceManager::ShowMessageBox`（IAT
+`0x10121d24`）。后两处及异常清理 `0x100ad0b2` 写回原值。
+接收者由 MFC 的序号 4351 导入返回，字段临时装入的是窗口指针。
+这些直接写点未提供旧文档打开后改变保存索引的证据。
+间接写入及实际运行行为仍待核实。

@@ -816,3 +816,32 @@ DEVMODE 时须分别核实各自的版本文本。
 `SetStream` 反编译（`SystemCore/7ffcf7a0.c`）只替换底流
 接口指针，版本文本由独立的 `0x7ffd0530` 写入。
 这条传递链不能据此延伸到 `0x405b70` 内自行创建的实例。
+
+### 介质中布局扩展的调用者
+
+从 10.1 Desktop 的 esriCarto 类型库取得
+`IPageLayoutExtensions` 的 IID
+`50713BC8-4AB3-4903-9A4A-1C0FF1037019`。在介质提取目录的
+1204 个 DLL、EXE 和 OLB 文件中筛查该 IID 的 little-endian
+表示，随后按 PE 地址反汇编直接引用。除 PageLayout 实现外，
+原生 DLL 命中 CartoConverter、GpServerFunctions 和 PublishUI；
+类型库中的匹配不计作调用。三者均由 PE 版本资源确认为
+10.1.0.3035。
+
+- CartoConverter.dll 在 `0x6ccbf9e1` 查询该接口，随后在
+  `0x6ccbec84`、`0x6ccbecae` 使用业务槽 `+0x0c`、
+  `+0x10` 读取数量和条目，并在 `0x6ccbfa91` 对条目查询
+  IID `2F704FDB-E65D-4952-A5DC-131DA91556F9`。
+- GpServerFunctions.dll 在 `0x74bc8331` 查询布局扩展接口，
+  在 `0x74bba200`、`0x74bba226` 枚举，并在
+  `0x74bc83e1` 对条目查询同一 IID。
+- PublishUI.dll 在 `0x1001afb3` 查询布局扩展接口。新增分支
+  在 `0x10018c70` 以 `0x100d083c` 处的 CLSID
+  `6C29D89F-B7BA-4FB0-A88D-FEA77A03BA0E` 创建
+  MapOptimizationLayoutExtension，把同一返回指针交给
+  `0x10018ca1` 的 `+0x14` 添加槽。
+
+已确认的添加调用对应现有 MapOptimizationLayoutExtension 读取器。
+其他扩展仍需由不同的添加路径、持久化派发或真实 MXD 确认；
+IID 筛查的范围限于磁盘中显式出现的字节序列。ArcMap/QGIS
+人工验收待验证。
