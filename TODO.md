@@ -308,6 +308,7 @@
     - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPToolName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gptoolname)
     - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPInMemoryToolboxName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gpinmemorytoolboxname)
     - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPDragDropObjectName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gpdragdropobjectname)
+    - [x] 核对 Tracking Analyst 目录类 CoGxTrackingDatasetName 的 IName 与持久化接口。[原生取证](docs/mxd-page-layout-grid-20261118.md#tracking-analyst-的目录对象接口)
     - [ ] 验证 CustomOverlayGrid 已接入名称的真实布局宿主。
     - [ ] 取得显式使用 ObjectStream 版本文本 9.0 的旧 DEVMODE 宿主。
     - [ ] 取得 PostScript 打印机的真实布局宿主。
@@ -907,6 +908,10 @@
       - [x] 接入 TagAction 的字节 BSTR 尾段。[取证](docs/arcmap-10.1-dep-tail.md#过滤和标记动作的内联记录)
       - [x] 接入 HighlightSuppressionAction 的有键 ISymbol 槽。[取证](docs/arcmap-10.1-dep-tail.md#高亮抑制动作的有键符号)
       - [ ] 核实时态图层 10.0 内联记录在真实 MXD 中的存在条件与对象边界。
+      - [x] 对位时态图层内联记录写侧接口门及共同后继字段。[指令取证](docs/arcmap-10.1-dep-tail.md#时态图层内联记录的保存门与后继字段)
+      - [x] 区分时态记录集与相同指令位移的 BSTR 成员，并更正聚合图例组和参考对象的偏移基准。[指令取证](docs/arcmap-10.1-dep-tail.md#时态记录集与相同位移的字符串)
+      - [x] 对位时态内联记录集到图层 FeatureClass setter 的接口传递。[指令取证](docs/arcmap-10.1-dep-tail.md#时态记录集向图层传递要素类)
+      - [x] 验证时态内联试读已越过首个版本门后失败时仍能读取后继图层。[构造回归](docs/arcmap-10.1-dep-tail.md#普通图层列表中的时态图层回归)
       - [x] 扫描本地 CFB 全流寻找时态图层实档宿主。[取证](docs/arcmap-10.1-dep-tail.md#时态图层本地实档检索)
       - [x] 构造普通图层列表，验证时态图层有无内联记录均可抵达后继条目。[取证](docs/arcmap-10.1-dep-tail.md#普通图层列表中的时态图层回归)
       - [x] 接入两类 3D 容器关联槽中的 WMSLayer 对象体。[原生取证](docs/arcmap-10.1-dep-tail.md#wmslayer-的普通关联对象体)

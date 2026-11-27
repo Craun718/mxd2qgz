@@ -504,3 +504,17 @@ ToolboxExt.dll 10.1.0.3035 的 QI `0x10115e30` 在
 请求同一 IID，复用 [Load `0x10116100` 对应的读取器](mxd-terra-round9-bookmark.md#gpdragdropobjectname)。
 构造用例验证内联 UID、后继格网字段边界及截断回滚。
 真实格网宿主、其 IUnknown 子类分布及 ArcMap/QGIS 人工验收待验证。
+
+### Tracking Analyst 的目录对象接口
+
+核对 TrackingAnalystGx.dll 10.1.0.3035，SHA-256
+`787de13f49b5f66ce7db567894d02329dedb3014a84f6dcadc0ae3ac3260aba1`。
+PE RTTI 在基类描述符 `0x1001bd30` 标出 `CoGxTrackingDatasetName`，
+它位于 ATL 对象 `0x1001f620` 的继承树中。主表 `0x1001a350`
+的 QI `0x10011180` 经 `0x10011197` 将表 `0x1001a4a4`
+交给 ATL 查询例程。按 PE 字节解码，四项偏移分别为 0、4、8、12，
+对应 IGxDataset、IGxObject、IGxObjectEdit 与 IGxObjectUI，
+`0x1001a4d4` 终止。该表没有转发项，也没有 IName 或 IPersistStream。
+因此该目录类无法满足格网 Load 的 IName 请求。TrackingWorkspace.dll
+的 AMSDatasetName 是另一类，仍使用[现有读取器](#自定义叠加格网的要素来源)。
+其余模块的候选类及真实格网宿主仍待核对。
