@@ -1220,6 +1220,75 @@ fn layout_reads_native_point_extension_without_object_key() {
 }
 
 #[test]
+fn layout_reads_native_resaved_marker_north_arrow_extension() {
+    use mxd2qgz::maps::map_surround_family::{MARKER_NORTH_ARROW_CLASS_ID, SlotEntry10_1};
+    use mxd2qgz::objects::display_symbol::SymbolSlotFull10_1;
+
+    // Map.dll 10.1 重保存的 377 字节 MarkerNorthArrow v2 对象体。
+    let hex = concat!(
+        "0200040003000200000000000000000000000000000000000000000000000100",
+        "00000000f87f0000000000000000000000000000000000000000000000000000",
+        "00000000f43f0000000000000440000000000000000000000000000000000000",
+        "0000000000000000000012d70f530cefd01183a0080009b996cc000000000300",
+        "06000200000000000e0000004d00610072006b006500720000000000ffff0000",
+        "00000000000004000000fee5147992c8d0118bb6080009ee4e41010000000200",
+        "0000000000000000000000000000000000000000000018400000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000ffff41cba500da52d011a8",
+        "f200608c85ede502000000020014000000010000000000000000000000000000",
+        "00000000000000000000000000000000000000000000000000010000000000f8",
+        "7f000000000000000000000000000000000000000000000000",
+    );
+    let body: Vec<u8> = hex
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect();
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend((body.len() as u64).to_le_bytes());
+    bytes.extend(MARKER_NORTH_ARROW_CLASS_ID);
+    bytes.extend(&body);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [extension] = tail.marker_north_arrow_extensions.as_slice() else {
+        panic!("应读取一条原生指北针扩展");
+    };
+    let arrow = &extension.body;
+    assert_eq!(extension.index, 0);
+    assert_eq!(
+        (arrow.version, arrow.base_version, arrow.common.version),
+        (2, 4, 3)
+    );
+    assert_eq!((arrow.base_double_a, arrow.base_double_b), (1.25, 2.5));
+    assert_eq!(arrow.legacy_marker_long, None);
+    assert!(arrow.stop.is_none());
+    let SlotEntry10_1::Body(element) = &arrow.marker_element else {
+        panic!("应读取原生标记元素");
+    };
+    let SymbolSlotFull10_1::SimpleMarkerSymbol(symbol) = &element.symbol else {
+        panic!("应读取旧槽迁移后的简单标记符号");
+    };
+    assert_eq!(symbol.size, Some(6.0));
+    assert!(refs.contains(0) && refs.contains(1) && refs.contains(2));
+    assert!(tail.opaque_extensions.is_empty());
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    bytes[offset + 4] -= 1;
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+}
+
+#[test]
 fn layout_reads_native_default_scalebar_extension() {
     use mxd2qgz::maps::map_surround_family::SCALEBAR_CLASS_ID;
 

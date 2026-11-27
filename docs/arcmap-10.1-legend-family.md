@@ -592,3 +592,82 @@ MarkerNorthArrow CLSID 位于 `0x100ee2d4`。其 RTTI 持久化
 始终保存 IMarkerElement 槽。构造测试覆盖前两种组合及后继
 字节边界。旧符号槽之前的 LONG 属于自身 v0/v1，仍需更早
 的写侧实现或旧档取证。
+
+对旧槽边界增加了事务回归。构造自身 v1、基类 v4 的合法记录，
+先由基类新建并登记 IPoint，再进入弃读 LONG 的旧标记分支。
+在 LONG 的第四个字节前截断时，游标及此次登记的点键均回滚，
+先前的宿主键仍在。完整记录保留 LONG 原值和点对象键。
+旧字段写侧用途与真实旧版宿主仍待取证。
+
+### 旧指北针重保存探针的构造依赖
+
+为对照载入后重保存的字节，构造两条只在旧 LONG 上不同的
+v1 记录（0 与 `0x12345678`），准备通过同版 LayerLib
+LoadExtensions 进入 Map.dll 10.1.0.3035 的指北针加载器。
+32 位 Wine 中，原生类工厂在返回实例前发生空接口读取，
+两条记录均未进入 Load。第一次故障对位 Map.dll
+`0x79444702`。上游 `0x79444f50` 通过 AfCreateInstance
+创建 CharacterMarkerSymbol，再经 OleRun 和 QI 取得接口。
+
+补注册 CharacterMarkerSymbol 和 GraphicElements 的 MarkerElement
+后，故障移至 GraphicElements.dll 10.1.0.3035（SHA-256
+`f24451c8bf25cce7c1906ea67e5fa3ce351b8f9918c6ddcd2a40083151f77ae9`）
+的构造路径。依次注册 Point、SimpleMarkerSymbol、RgbColor、
+UID 时，首个空接口读取从 `0x7504c38c` 移至
+`0x7504c0e3`、`0x750517fd`、`0x7504c460`，
+最终移至 `0x7504c4a0`。模块地址按各进程实际基址和 PE 首选
+基址换算。此结果记录的是构造依赖，尚无成功重保存字节。
+旧写侧用途、真实旧版工程及人工验收仍待取证。
+
+#### 两个旧 LONG 值的原生加载边界
+
+GraphicElements 的 `0x7504c40a` 尝试初始化全局显示变换，
+对应 DisplayCore 的 DisplayTransformation CLSID
+`{EB16E596-B4F7-11D0-865F-0000F8751720}`。补登记该工厂后，
+故障移到同版 DisplayCore（SHA-256
+`9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`）
+`0x6eb9a1da`。故障读取对象 +0x12c；该槽由
+`0x6eb9a156 → 0x6eb3fcd0` 创建 FontSize
+`{936CE290-0971-11D3-BCAD-0080C7E04196}`。相邻的
+OleCreateFontIndirect 使用另一槽；独立传入同一 FONTDESC 与
+IID，Wine 内置入口和介质原生入口均返回 S_OK 及非空接口。
+登记 FontSize 后，指北针类工厂返回成功。
+
+分别构造旧 LONG 为 0 和 `0x12345678` 的 v1 记录，使用
+58 字节的共同前缀 v3、基类 v1 和空 IMarkerSymbol 槽。
+同版 LayerLib LoadExtensions 在两次运行均返回 S_OK，
+新增一项，消费至流位置 `0x7e`，并可读出后继 DWORD
+`0x12abcdef`。两次重保存均返回 `0x80004005`，
+尚无可比较的输出。因此这组实验确认了两种值的读取边界，
+旧版写入来源和非空符号重保存仍待取证。未进行 ArcMap/QGIS 人工验收。
+
+#### 非空旧标记的重保存对照
+
+默认构造的 SimpleMarkerSymbol 直接保存到裸 IStream 或带键
+ObjectStream 均返回 `0x80004005`。改用按同版 DisplayCore
+读取布局构造的 87 字节 SimpleMarkerSymbol v1，键为 77，
+标记尺寸 6.0、两个颜色槽为空。将它分别放入上节两条指北针
+记录的 IMarkerSymbol 槽，经同版 LayerLib LoadExtensions 和
+SystemCore ObjectStream 读取。两次均返回 S_OK，新增一条扩展，
+流位置均为 `0xd9`，后继哨兵保持 `0x12abcdef`。
+
+将各自加载得到的对象交给 `0x786c1cf0`，通过新建的
+ObjectStream 保存。两次均返回 S_OK，输出逐字节一致，
+总长 405 字节，声明体长 377，正文以自身 v2、基类 v4、
+共同前缀 v3 开头。输出 SHA-256 为
+`11c2b34ec4dd63bf52fca0f1907ecc09bd7c89e0f444b60c0ff0da2d7b9e9f6a`。
+这确认两种旧 LONG 在受控非空标记路径中对 10.1 重保存
+无可观测影响。字段的早期写入来源和真实工程人工验收仍待核对。
+
+Rust 回归直接消费上述原生重保存记录的 377 字节正文。
+标记元素、简单标记符号和 Point 的键依次为 0、1、2，
+标记尺寸仍为 6.0。回归检查对象体后的字节、末字节截断时
+的游标回滚及三个嵌套键的撤销。此测试使用受控原生输出，
+真实旧版工程和人工验收仍待验证。
+
+布局扩展分派现直接消费该无键记录。外层只有长度及类标识，
+内层标记元素、符号与点沿用布局 ObjectStream 引用表。
+回归从 PageLayout v11 尾段进入，在声明长度内读取完整正文，
+核对嵌套键、后继槽，以及截短时的整体回滚。未识别嵌套槽
+使整条扩展以原字节保留，并撤销其临时登记的键。
+真实工程中的这类布局扩展尚待验证。

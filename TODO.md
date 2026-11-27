@@ -298,6 +298,7 @@
     - [x] 按 10.1 原生加载结果读取 MapOptimizationAppExtension v7 旧槽之后的列表计数。[原生探针](docs/mxd-page-layout-tail-20261118.md#v7-旧单槽之后的列表边界)
     - [x] 以原生加载器复核 MapOptimizationAppExtension 的旧字段和有符号版本门。[原生探针](docs/mxd-page-layout-tail-20261118.md#地图优化应用扩展的旧版本边界)
     - [x] 接入原生可写出的独立 Scalebar 无键布局扩展。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的原生默认记录)
+    - [x] 接入原生可写出的 MarkerNorthArrow 无键布局扩展。[原生回归](docs/arcmap-10.1-legend-family.md#非空旧标记的重保存对照)
     - [ ] 补齐跨流布局中尚未支持的扩展对象体。[布局尾段](docs/mxd-page-layout-tail-20261118.md)
     - [x] 对位 10.1 介质中布局扩展接口的直接查询与 PublishUI 的添加对象。[调用取证](docs/mxd-page-layout-tail-20261118.md#介质中布局扩展的调用者)
     - [x] 对位已实例化布局扩展的 Load 失败传播及成功后的流位置。[指令取证](docs/mxd-page-layout-tail-20261118.md#已实例化扩展的失败传播)
@@ -1545,6 +1546,10 @@
       - [x] 按原生有符号版本门读取独立 Scalebar，并保留原始版本位模式。[原生读写](docs/arcmap-10.1-legend-family.md#二scalebar7a3f91db-体完全闭合证据确定的)
       - [x] 定性 MarkerNorthArrow 基类的大小、角度、校准角度、参考点和类型。[属性对位](docs/arcmap-10.1-legend-family.md#指北针的属性)
       - [x] 对位 MarkerNorthArrow 的 10.1 降版保存接口与固定自身版本。[原生取证](docs/arcmap-10.1-legend-family.md#101-的降版保存接口)
+      - [x] 在 MarkerNorthArrow 旧字段截断时回滚基类对象键。[回归](docs/arcmap-10.1-legend-family.md#markernortharrow-版本分支复核)
+      - [x] 用 10.1 原生加载器验证 MarkerNorthArrow 旧 LONG 的零值和非零值边界。[原生探针](docs/arcmap-10.1-legend-family.md#两个旧-long-值的原生加载边界)
+      - [x] 对照含非空标记的旧 LONG 零值和非零值在 10.1 中的重保存字节。[原生探针](docs/arcmap-10.1-legend-family.md#非空旧标记的重保存对照)
+      - [x] 用 10.1 重保存对象体验证 MarkerNorthArrow v2 的标记元素与原生嵌套键。[原生回归](docs/arcmap-10.1-legend-family.md#非空旧标记的重保存对照)
       - [ ] 确认 MarkerNorthArrow 旧版标记槽前弃读 int32 的历史写侧用途。
       - [x] 交叉核对 10.8 MarkerNorthArrow 的旧 LONG 读取和保存边界。[取证](docs/arcmap-10.1-legend-family.md#108-的旧-long-兼容路径)
       - [x] 对位旧标记符号 setter 的构造期 MarkerElement 接收者。[原生取证](docs/arcmap-10.1-legend-family.md#旧标记符号的接收者)

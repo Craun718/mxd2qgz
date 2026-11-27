@@ -797,8 +797,18 @@ pub fn read_marker_north_arrow_body_10_1(
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<MarkerNorthArrowBody10_1> {
+    read_marker_north_arrow_body(reader, max_bytes, table, key)
+}
+
+pub(super) fn read_marker_north_arrow_body<K>(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: K,
+) -> io::Result<MarkerNorthArrowBody10_1<K>> {
     let start = reader.position();
     let mut trial = reader.clone();
+    let mut staged = table.clone();
     let invalid = |reason: String| {
         io::Error::new(
             ErrorKind::InvalidData,
@@ -811,7 +821,7 @@ pub fn read_marker_north_arrow_body_10_1(
     if base_version > MAX_BASE_NORTH_ARROW_VERSION {
         return Err(invalid(format!("不支持的指北针基类版本 {base_version}")));
     }
-    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, table)?;
+    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, &mut staged)?;
     let base_double_a = trial.read_f64_le()?;
     let base_double_b = trial.read_f64_le()?;
     let mut base_double_c = None;
@@ -824,7 +834,7 @@ pub fn read_marker_north_arrow_body_10_1(
         let (slot, reason) = read_typed_slot_10_1(
             &mut trial,
             max_bytes,
-            table,
+            &mut staged,
             "base_point(IPoint)",
             &POINT_CLASS_ID,
             |reader, table, _key| read_point_body_10_1(reader, max_bytes, table),
@@ -849,14 +859,14 @@ pub fn read_marker_north_arrow_body_10_1(
             legacy_marker = match read_header_10_1(&mut trial.clone())? {
                 ObjectHeader::Object { class_id, key }
                     if !MARKER_SYMBOL_CLASSES
-                        .contains(&table.registered_class(key).unwrap_or(class_id)) =>
+                        .contains(&staged.registered_class(key).unwrap_or(class_id)) =>
                 {
                     SymbolSlotFull10_1::Unsupported { class_id, key }
                 }
                 _ => read_symbol_slot_full_10_1(
                     &mut trial,
                     max_bytes,
-                    table,
+                    &mut staged,
                     MAX_SYMBOL_NESTING_DEPTH,
                 )?,
             };
@@ -866,7 +876,7 @@ pub fn read_marker_north_arrow_body_10_1(
             let (slot, reason) = read_typed_slot_10_1(
                 &mut trial,
                 max_bytes,
-                table,
+                &mut staged,
                 "marker_element(IMarkerElement)",
                 &MARKER_ELEMENT_CLASS_ID,
                 |reader, table, _key| read_marker_element_body_10_1(reader, max_bytes, table),
@@ -881,9 +891,9 @@ pub fn read_marker_north_arrow_body_10_1(
         }
     }
 
-    let _ = key;
     let remaining = trial.remaining();
     *reader = trial;
+    *table = staged;
     Ok(MarkerNorthArrowBody10_1 {
         key,
         version: version as u16,
@@ -904,9 +914,9 @@ pub fn read_marker_north_arrow_body_10_1(
 
 /// MarkerNorthArrow 对象体（Load `0x79444b80` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
-pub struct MarkerNorthArrowBody10_1 {
+pub struct MarkerNorthArrowBody10_1<K = u32> {
     /// 对象头键。
-    pub key: u32,
+    pub key: K,
     /// 自身版本位模式，按有符号值选择标记槽。
     pub version: u16,
     /// 基类版本位模式，有符号上限为 4。
@@ -2592,6 +2602,39 @@ mod tests {
             assert_eq!(reader.position(), stop_offset);
             assert_eq!(refs.contains(50), is_back_reference);
         }
+    }
+
+    #[test]
+    fn marker_north_arrow_rolls_back_point_key_when_legacy_long_is_truncated() {
+        let mut data = mna_v2_bytes();
+        data[20..22].copy_from_slice(&1_u16.to_le_bytes());
+        let point_start = 24 + common_prefix_bytes().len() + 3 * 8;
+        let mut point = POINT_CLASS_ID.to_vec();
+        point.extend(71_u32.to_le_bytes());
+        point.extend(2_u16.to_le_bytes());
+        point.extend(20_u32.to_le_bytes());
+        point.extend(1_u32.to_le_bytes());
+        point.extend(2.0_f64.to_le_bytes());
+        point.extend(3.0_f64.to_le_bytes());
+        point.extend([0; 16]); // 空空间参考。
+        data.splice(point_start..point_start + 16, point);
+        let symbol_start = data.len() - 16;
+        data.splice(symbol_start..symbol_start, 42_i32.to_le_bytes());
+
+        let mut refs = RefTable10_1::new();
+        refs.register(30);
+        let mut reader = Reader::new(&data[20..symbol_start + 3]);
+        assert!(read_marker_north_arrow_body_10_1(&mut reader, 4096, &mut refs, 9).is_err());
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs.len(), 1);
+        assert!(refs.contains(30));
+
+        let mut reader = Reader::new(&data[20..]);
+        let arrow = read_marker_north_arrow_body_10_1(&mut reader, 4096, &mut refs, 9).unwrap();
+        assert!(matches!(arrow.base_point, SlotEntry10_1::Body(_)));
+        assert_eq!(arrow.legacy_marker_long, Some(42));
+        assert_eq!(reader.remaining(), 0);
+        assert_eq!(refs.registered_class(71), Some(POINT_CLASS_ID));
     }
 
     #[test]
