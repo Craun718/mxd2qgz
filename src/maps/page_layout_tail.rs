@@ -14,6 +14,11 @@ use crate::layers::layer_list::read_complete_layer_body_10_1;
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::element_decor::{DecorKind10_1, DecorSlot10_1};
 use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
+use crate::objects::geometry::{
+    GEOMETRY_BAG_CLASS_ID, GeometryBody10_1, MULTIPATCH_CLASS_ID, MULTIPOINT_CLASS_ID,
+    POINT_CLASS_ID, POLYGON_CLASS_ID, POLYLINE_CLASS_ID, PointBody10_1, read_geometry_body_10_1,
+    read_point_body_10_1,
+};
 use crate::objects::property_set::{
     PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, read_property_set_object_stream_10_1,
 };
@@ -140,6 +145,27 @@ pub struct LayoutUidExtension10_1 {
     pub body: UnkeyedUidBody10_1,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutEnvelopeExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: Envelope10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutPointExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: PointBody10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutGeometryExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: GeometryBody10_1,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpaqueLayoutExtension10_1 {
     /// 在原扩展序列中的零基索引。
@@ -216,6 +242,9 @@ pub struct PageLayoutTail10_1 {
     pub optimization_extensions: Vec<MapOptimizationExtension10_1>,
     pub property_set_extensions: Vec<LayoutPropertySetExtension10_1>,
     pub uid_extensions: Vec<LayoutUidExtension10_1>,
+    pub envelope_extensions: Vec<LayoutEnvelopeExtension10_1>,
+    pub point_extensions: Vec<LayoutPointExtension10_1>,
+    pub geometry_extensions: Vec<LayoutGeometryExtension10_1>,
     pub opaque_extensions: Vec<OpaqueLayoutExtension10_1>,
     pub version_11_slot: Option<ObjectEntry10_1>,
     pub page_index: Option<Box<PageIndex10_1>>,
@@ -551,6 +580,9 @@ struct LayoutExtensions10_1 {
     optimization: Vec<MapOptimizationExtension10_1>,
     property_sets: Vec<LayoutPropertySetExtension10_1>,
     uids: Vec<LayoutUidExtension10_1>,
+    envelopes: Vec<LayoutEnvelopeExtension10_1>,
+    points: Vec<LayoutPointExtension10_1>,
+    geometries: Vec<LayoutGeometryExtension10_1>,
     opaque: Vec<OpaqueLayoutExtension10_1>,
 }
 
@@ -587,6 +619,27 @@ fn read_extensions(
                         body: read_property_set_object_stream_10_1(&mut body, max, refs)?,
                     })
             }
+            (
+                GEOMETRY_BAG_CLASS_ID
+                | MULTIPATCH_CLASS_ID
+                | MULTIPOINT_CLASS_ID
+                | POLYGON_CLASS_ID
+                | POLYLINE_CLASS_ID,
+                1..,
+            ) => {
+                extensions.geometries.push(LayoutGeometryExtension10_1 {
+                    index,
+                    body: read_geometry_body_10_1(&class_id, &mut body, max, refs)?,
+                });
+            }
+            (POINT_CLASS_ID, 1..) => extensions.points.push(LayoutPointExtension10_1 {
+                index,
+                body: read_point_body_10_1(&mut body, max, refs)?,
+            }),
+            (ENVELOPE_CLASS_ID, 1..) => extensions.envelopes.push(LayoutEnvelopeExtension10_1 {
+                index,
+                body: read_envelope_10_1(&mut body, max, refs)?,
+            }),
             (UID_CLASS_ID, 1..) => extensions.uids.push(LayoutUidExtension10_1 {
                 index,
                 body: read_unkeyed_uid_body_10_1(&mut body)?,
@@ -901,6 +954,9 @@ pub fn read_page_layout_tail_10_1(
         optimization_extensions: extensions.optimization,
         property_set_extensions: extensions.property_sets,
         uid_extensions: extensions.uids,
+        envelope_extensions: extensions.envelopes,
+        point_extensions: extensions.points,
+        geometry_extensions: extensions.geometries,
         opaque_extensions: extensions.opaque,
         version_11_slot: version_11_slot.as_ref().map(|slot| slot.entry),
         page_index: version_11_slot.and_then(|slot| slot.body).map(Box::new),

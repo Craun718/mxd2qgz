@@ -306,6 +306,22 @@ IStream::Seek，起点为当前位置。`0x786c23f4–0x786c23fe`
 v11 槽和超限事务回滚。已识别优化扩展的非空准备结果和非空对象槽、
 其他扩展类的字段及 ArcMap/QGIS 人工验收仍待验证。
 
+#### 已实例化扩展的失败传播
+
+用上述 10.1.0.3035 的 LayerLib.dll 和 PageLayout.dll 复核
+objdump 指令。LayerLib `0x786c240b` 把原 IStream 交给
+已实例化扩展的 IPersistStream::Load。返回值在 `0x786c2428`
+保存，负 HRESULT 在 `0x786c2430` 跳到清理和返回路径。
+成功后由 `0x786c247e` 将对象加入数组，再进入下一轮。
+这条路径依赖扩展自行消费对象体，没有按声明长度重新定位。
+按长度 Seek 的 `0x786c2426` 属于无可用实例的分支。
+
+PageLayout 在 `0x7b6e5f76` 调 LoadExtensions 后，
+`0x7b6e5f86` 仅让非负 HRESULT 继续读后续布局字段。
+因此新增扩展类读取器时应保留失败传播。Rust 另以声明长度限制
+读取区间并要求完整消费，使失配的体无法读入下一条扩展。
+真实工程中扩展体长度失配的情况仍待验证。
+
 ### 优化扩展的 ArcGIS Server 连接名
 
 CartoConverter.dll x86 10.1.0.3035（SHA-256
@@ -664,3 +680,104 @@ Rust 与普通 UID 共用持久化字段读取器，保留扩展索引。
 布局扩展头不使用 ObjectStream 键。构造回归验证原生字节、后继槽、
 短体和声明范围内的多余字节。真实工程宿主及 ArcMap/QGIS 人工
 验收仍待验证。
+
+### 布局扩展中的 Envelope
+
+沿用 32 位 Wine 保存探针，从 Geometry.dll 10.1.0.3035
+（SHA-256 `c57d154f207ee249adc69136574cf274771370ff93a15eb0be5682ce828f0d47`）
+类工厂创建空 Envelope，并将其作为唯一元素交给同版 LayerLib.dll
+`ExtensionHelper::SaveExtensions`（`0x786c1cf0`）。保存返回 S_OK，
+写出 82 字节，其中扩展计数为 1，体长为 54。Envelope CLSID 后
+直接写出 v3、四个空范围的 double 位模式、零属性标志和空空间参考槽。
+
+Rust 在声明范围内复用 Envelope 读取器并保留扩展索引。测试用探针
+记录验证四个原始位模式、后继布局槽和短体回滚。真实布局中的
+Envelope 扩展及 ArcMap/QGIS 人工验收仍待验证。
+
+### 布局扩展中的 Point
+
+同版 Geometry.dll 的 Point 类工厂
+（CLSID `00A5CB41-52DA-11D0-A8F2-00608C85EDE5`）在 32 位 Wine
+中返回 IPersistStream。将默认构造的 Point 单独交给同版
+LayerLib.dll 的 SaveExtensions `0x786c1cf0`，返回 S_OK 并写出
+70 字节。声明体长 42，CLSID 后依次为版本 2、形状长度 20、
+形状类型 1、两个原始值为 `0xffefffffffffffff` 的坐标及空空间参考槽。
+沿用 [Point 的持久化读取器](arcmap-10.1-geometry.md)，回归验证
+原生字节、后继布局槽和短体回滚。真实 MXD 宿主及 ArcMap/QGIS
+人工验收待验证。
+
+### 布局扩展中的 Polyline、Polygon 和 Multipoint
+
+沿用同版 Geometry.dll 与 LayerLib.dll 的 32 位 Wine 探针。
+三个类工厂均提供 IPersistStream。分别作为唯一扩展调用
+SaveExtensions `0x786c1cf0`，三次均返回 S_OK。CLSID 后
+直接写入 v2 几何体，Polyline 和 Polygon 各 66 字节，
+Multipoint 为 62 字节。三个形状记录分别为类型 3、5、8，
+均含四个范围值、零计数和其后的空空间参考槽。
+
+Rust 在声明区间内复用几何类分派，并保留原扩展索引。
+回归将三份探针记录放入同一数组，核对后继布局槽及短体回滚。
+真实 MXD 宿主及 ArcMap/QGIS 人工验收待验证。
+
+### 布局扩展中的 GeometryBag
+
+同版 Geometry.dll 与 LayerLib.dll 的 32 位 Wine 探针中，
+以空 GeometryBag（CLSID `10B5F5C0-3781-11D2-BCC5-0000F875BCCE`）
+调用 SaveExtensions `0x786c1cf0`，返回 S_OK 并写出 67 字节。
+扩展无对象键，声明体长 39，依次为 short 版本 1、零计数、
+空缓存几何、空空间参考及零标志字节。Rust 复用几何集合读取器。
+回归验证探针记录、后继布局槽及短体回滚。
+
+同一探针能从 MultiPatch 类工厂取得 IPersistStream，但保存
+默认构造实例时在 Wine 中发生空地址读取异常。该类仍需有效的
+几何实例或真实布局取证。GeometryBag 真实工程宿主及 ArcMap/QGIS
+人工验收也待验证。
+
+#### MultiPatch 探针的失败位置
+
+追加一轮同版原生探针。先把构造的 v2、类型 `0x20` 记录
+（一个三角带、三个 XYZ 点、空空间参考）交给 MultiPatch 的
+IPersistStream::Load。Load 返回 S_OK，随后 SaveExtensions
+仍在与默认实例相同的 Geometry.dll 模块偏移 `+0x10078a`
+触发空地址读取。按 PE 基址 `0x717e0000` 还原到
+`0x718e078a`，该指令解引用从 `[esi+0x188]` 载入的指针。
+调用栈同时对位到 MultiPatch::Save 的 `0x718e4a08`，
+即调用形状输出虚槽之后的位置。两次故障均发生在写出几何正文
+之前，尚未得到可验证的扩展记录。该成员的初始化条件和真实布局
+宿主仍待确认。
+
+### 布局扩展中的 MultiPatch
+
+在同一 32 位 Wine 环境注册 Geometry.dll 10.1.0.3035
+的 MultiPatch 类工厂，使用 LayerLib.dll 同版
+`ExtensionHelper::LoadExtensions`（`0x786c22e0`）读取
+一条构造的无键扩展。对象体 162 字节，含 v2、140 字节的
+`0x20` 三角带记录及空空间参考。返回 S_OK，数组新增一项，
+流位置为 190，等于计数、扩展头及对象体的总字节数。
+
+Rust 据此复用已有 MultiPatch 几何分派。构造回归核对读入的
+面片记录、后继布局槽及短体回滚。保存故障见上节，真实 MXD
+宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+#### Envelope 的有符号版本门
+
+Geometry.dll 10.1.0.3035 的 Envelope::Load `0x71869b60`
+在 `0x71869ba1–0x71869ba5` 用 CMP AX,3 和 JLE 实现有符号上限。
+`0x71869bce` 仅对版本 1 使用短体，`0x71869d69` 仅对版本 3
+读取空间参考。负版本因此保留范围和属性标志，布局与 v0/v2 一致。
+
+同版 LayerLib 的 LoadExtensions 探针读取一条构造的版本
+`0xffff` Envelope，返回 S_OK，数组新增一项并停在第 66 字节，
+正好是计数、扩展头与 38 字节对象体之和。Rust 保留版本原始位模式，
+回归覆盖两个负值边界、后继字节和截断回滚。真实旧档及 ArcMap/QGIS
+人工验收待验证。
+
+#### GeometryBag 的跨扩展键表
+
+LayerLib.dll 10.1.0.3035 的 LoadExtensions 在 `0x786c240b`
+把同一原流传给各扩展的 Load。GeometryBag 在 `0x71873c89`
+用该流读取缓存几何。Rust 在扩展间传递共享登记表，并在布局
+外层统一提交。构造回归让首条扩展定义 Envelope，第二条用
+Point 类标识携带同一个键，验证原始回引头、实际登记类和后继
+布局槽。第二条扩展截断时，首条新增的键也随事务回滚。
+真实布局中的同类跨扩展回引及人工验收待验证。

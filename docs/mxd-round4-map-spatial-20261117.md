@@ -83,12 +83,41 @@ Multipoint、Polyline、Polygon 或 Envelope 的读取器，完整消费后读�
 
 | 类 | 10.1 接口及读写证据 | Rust 读取范围 |
 | --- | --- | --- |
-| GeometryBag `{10B5F5C0-3781-11D2-BCC5-0000F875BCCE}` | 主 QI `0x7186f650` 支持 IGeometry，IPersistStream 比对 `0x7186f8d7` 后返回 `this+0x38`。对应虚表 `0x71a15fec` 的 Load/Save 为 `0x71873be0/0x71873dc0`。Load 依次读 v0–1、int32 计数、缓存 IGeometry（`0x71873c89`）、各成员 IGeometry（`0x71873d13`）、ISpatialReference（`0x71873cb7`）及一个标志字节（`0x71873d7e`）。Save 表 `0x71a11e94` 为 `[-1,1]`。 | 缓存及成员复用完整几何体分派，允许嵌套 GeometryBag；各槽共享键表。计数、嵌套深度受限，未知新对象使集合整体回退。 |
+| GeometryBag `{10B5F5C0-3781-11D2-BCC5-0000F875BCCE}` | 主 QI `0x7186f650` 支持 IGeometry，IPersistStream 比对 `0x7186f8d7` 后返回 `this+0x38`。对应虚表 `0x71a15fec` 的 Load/Save 为 `0x71873be0/0x71873dc0`。Load 按有符号 short 上限 1 读取版本，再读 int32 计数、缓存 IGeometry（`0x71873c89`）、各成员 IGeometry（`0x71873d13`）、ISpatialReference（`0x71873cb7`）及一个标志字节（`0x71873d7e`）。Save 表 `0x71a11e94` 为 `[-1,1]`。 | 缓存及成员复用完整几何体分派，允许嵌套 GeometryBag；各槽共享键表。计数、嵌套深度受限，未知新对象使集合整体回退。 |
 | MultiPatch `{F3C041C6-AE4D-11D2-9C93-00C04FB17838}` | 主 QI `0x718dd880` 匹配 IGeometry，IPersistStream 比对 `0x718ddaa5` 后返回 `this+0x18`。对应虚表 `0x71a1f490` 的 Load/Save 为 `0x718e4610/0x718e4960`。Load `0x718e4656..0x718e4661` 只接受 v1/v2，随后读 int32 长度及其字节区间；v1 在内存中处理前 12 字节兼容字段，v2 直接把记录交给导入器（`0x718e48ad`），再从原流读取 ISpatialReference（`0x718e48d1`）。Save 表 `0x71a11e5c` 为 `[1,2]`。 | 读取完整长度界定的记录及其后坐标系，保留面片、纹理与压缩记录原始字节。记录的内部解码和导入器语义仍开放。 |
 
 两个类已接入 Map 照明后 IGeometry 槽及共享几何分派。构造测试覆盖递归集合、跨槽回引、两版面片记录之后的坐标系、坏计数、过深嵌套、截断及其后的 Map 边框与根尾。扫描两套介质的 134 个 `/Maps` 和 134 个 `/PageLayout` 流均未命中这两个 CLSID 的字节候选，因此本轮没有为两类取得实档对象佐证。ArcMap 与 QGIS 人工验收未做。
 
 本轮全量测试含忽略项 1043 项通过，格式及差异检查通过。CLI 回归覆盖仓库样例、66 份 10.1 介质工程和 68 份 10.8 补充对照，其地图根尾和布局对象终点均仍可读取。
+
+#### GeometryBag 的有符号版本门
+
+Geometry.dll 同版 Load `0x71873be0` 在 `0x71873c24–0x71873c29`
+用 CMP word 和 JLE 比较版本上限 1。以同版 LayerLib 的
+LoadExtensions 探针读取构造的 `0xffff` 版本集合，返回 S_OK，
+数组新增一项并停在第 67 字节，即包含 39 字节对象体的完整扩展边界。
+Rust 保留原始位模式。回归覆盖负版本内嵌集合、共享回引、
+高版本拒绝及截断回滚。真实 MXD 及 ArcMap/QGIS 人工验收待验证。
+
+#### GeometryBag 的负成员计数
+
+同摘要 Geometry.dll 10.1.0.3035 在 `0x71873ca1–0x71873ca7`
+以有符号比较决定是否进入成员循环。非正数直接落入
+`0x71873cb7` 的空间参考读取，尾部仍读取标志。
+用 LayerLib LoadExtensions 装载一条计数为 −1 的构造集合，
+原生返回 S_OK、数组新增一项，流位置为 67，恰好读完扩展。
+Rust 保存原始计数，对非正数跳过循环，并继续限制正计数。
+回归核对负计数、尾标志与后继字节。真实工程宿主及人工验收待验证。
+
+#### GeometryBag 回引的登记类
+
+Geometry.dll 10.1.0.3035 的缓存与成员槽分别在
+`0x71873c89`、`0x71873d13` 请求同一 IGeometry IID。
+SystemCore.dll 同版在 `0x7ffd0063` 按键查表，命中后在
+`0x7ffd007b` 对登记实例查询接口。Rust 在集合槽保留原始对象头
+和实际登记类，供调用方区分两者。构造测试用 Point 回引头指向
+已登记的 Envelope，并核对随后读取的坐标系和标志。
+真实工程中的同类回引及人工验收待验证。
 
 ### MultiPatch 面片记录和压缩封套
 

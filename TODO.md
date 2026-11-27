@@ -277,7 +277,17 @@
     - [x] 对位布局扩展读侧的实例化、持久化接口查询和零长度分支。[原生取证](docs/mxd-page-layout-tail-20261118.md#布局扩展的实例化与-load-分派)
     - [x] 接入布局扩展数组中原生可写出的 PropertySet。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-propertyset)
     - [x] 接入布局扩展数组中原生可写出的 UID。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-uid)
+    - [x] 接入布局扩展数组中原生可写出的 Envelope。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-envelope)
+    - [x] 接入布局扩展数组中原生可写出的 Point。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-point)
+    - [x] 接入布局扩展数组中原生可写出的 Polyline、Polygon 和 Multipoint。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-polylinepolygon-和-multipoint)
+    - [x] 接入布局扩展数组中原生可写出的 GeometryBag。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-geometrybag)
+    - [x] 按原生有符号版本门读取 GeometryBag。[指令与装载探针](docs/mxd-round4-map-spatial-20261117.md#geometrybag-的有符号版本门)
+    - [x] 按原生有符号计数读取 GeometryBag 并保留负计数。[指令与装载探针](docs/mxd-round4-map-spatial-20261117.md#geometrybag-的负成员计数)
+    - [x] 在 GeometryBag 缓存和成员槽保留首次登记的实际类。[指令取证](docs/mxd-round4-map-spatial-20261117.md#geometrybag-回引的登记类)
+    - [x] 验证 GeometryBag 跨扩展共用键表及截断事务回滚。[构造回归](docs/mxd-page-layout-tail-20261118.md#geometrybag-的跨扩展键表)
+    - [x] 接入布局扩展数组中原生可读取的 MultiPatch。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-multipatch)
     - [ ] 补齐跨流布局中尚未支持的扩展对象体。[布局尾段](docs/mxd-page-layout-tail-20261118.md)
+    - [x] 对位已实例化布局扩展的 Load 失败传播及成功后的流位置。[指令取证](docs/mxd-page-layout-tail-20261118.md#已实例化扩展的失败传播)
     - [x] 对位 PageLayout v11 非空槽的 PageIndex 接口和持久化入口。[原生取证](docs/mxd-page-layout-tail-20261118.md#pagelayout-v11-的-pageindex-接口)
     - [ ] 验证 PageLayout v11 起非空 PageIndex 的真实数据驱动页面宿主。[本地检索](docs/mxd-page-layout-tail-20261118.md#pageindex-实档检索)
     - [x] 读取 PageLayout v11 有界 PageIndex 的版本化字段与已知对象槽。[原生取证](docs/mxd-page-layout-tail-20261118.md#pageindex-的有界对象体)
@@ -1646,6 +1656,7 @@
       - [x] SDK Java 旧档的 13 个 FeatureLayer 顺序完整消费 TimeData 四段（宿主版本 34，四段版本均为 1），见 [旧档复核](docs/mxd-luna-deep-timedata-20261118.md)。嵌套 TimeReference 和 TimeExtent 均为空槽。
       - [ ] 取得 PropertySet 版本 0 分支的真实旧档字节；静态和合成测试已覆盖该读取布局。
       - [ ] 取得 Envelope v0 的真实旧档字节佐证（读取器已按 10.1 Load 的 v0/v2 同布局实现并验证合成边界）。
+      - [x] 按原生有符号版本门读取 Envelope 并保留版本位模式。[指令与装载探针](docs/mxd-page-layout-tail-20261118.md#envelope-的有符号版本门)
       - [x] 筛查本机 MXD/MXT 的根流中三个 v0 旧对象的候选字节。[筛查范围](docs/mxd-round2-needs-20261117.md#v0-旧对象介质筛查)
       - [x] 运行 10.1 FeatureDatasetName v0 Load 并核对 Rust 字段和对象结束位置。[原生取证](docs/arcmap-10.1-dataset-name.md#两个名称对象的版本-0-原生读取)
       - [x] 运行 10.1 TopologyName v0 Load 并核对 Rust 字段、嵌套名称和对象结束位置。[原生取证](docs/arcmap-10.1-dataset-name.md#两个名称对象的版本-0-原生读取)

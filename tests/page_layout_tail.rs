@@ -956,6 +956,294 @@ fn layout_reads_native_property_set_extension() {
 }
 
 #[test]
+fn layout_reads_multipatch_extension_accepted_by_native_loader() {
+    use mxd2qgz::objects::geometry::{GeometryBody10_1, MULTIPATCH_CLASS_ID};
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(162_u64.to_le_bytes());
+    bytes.extend(MULTIPATCH_CLASS_ID);
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(140_u32.to_le_bytes());
+    bytes.extend(0x20_u32.to_le_bytes());
+    for value in [0.0_f64, 0.0, 1.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    for value in [1_u32, 3, 0, 0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    for value in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0; 16]);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [extension] = tail.geometry_extensions.as_slice() else {
+        panic!("应读取一条 MultiPatch 扩展");
+    };
+    let GeometryBody10_1::MultiPatch(patch) = &extension.body else {
+        panic!("应读取 MultiPatch");
+    };
+    assert_eq!(extension.index, 0);
+    assert_eq!(patch.version, 2);
+    assert_eq!(patch.record_bytes.len(), 140);
+    assert!(patch.record.is_some());
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let baseline_refs = refs.len();
+    bytes[offset + 4] = 161;
+    let mut reader = Reader::new(&bytes);
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), baseline_refs);
+}
+
+#[test]
+fn layout_reads_native_geometry_bag_extension_without_object_key() {
+    use mxd2qgz::objects::geometry::{GEOMETRY_BAG_CLASS_ID, GeometryBody10_1};
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(39_u64.to_le_bytes());
+    bytes.extend(GEOMETRY_BAG_CLASS_ID);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend([0; 37]);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [extension] = tail.geometry_extensions.as_slice() else {
+        panic!("应读取一条 GeometryBag 扩展");
+    };
+    let GeometryBody10_1::GeometryBag(bag) = &extension.body else {
+        panic!("应读取 GeometryBag");
+    };
+    assert_eq!(extension.index, 0);
+    assert_eq!(bag.version, 1);
+    assert!(bag.members.is_empty());
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let baseline_refs = refs.len();
+    bytes[offset + 4] = 38;
+    let mut reader = Reader::new(&bytes);
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), baseline_refs);
+}
+
+#[test]
+fn layout_geometry_bags_share_nested_object_keys() {
+    use mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
+    use mxd2qgz::objects::geometry::{GEOMETRY_BAG_CLASS_ID, GeometryBody10_1, POINT_CLASS_ID};
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    for is_reference in [false, true] {
+        let mut bag = 1_u16.to_le_bytes().to_vec();
+        bag.extend(0_i32.to_le_bytes());
+        bag.extend(if is_reference {
+            POINT_CLASS_ID
+        } else {
+            ENVELOPE_CLASS_ID
+        });
+        bag.extend(90_u32.to_le_bytes());
+        if !is_reference {
+            bag.extend(1_u16.to_le_bytes());
+            bag.extend([0; 32]);
+        }
+        bag.extend([0; 17]); // 空空间参考和尾标志。
+        bytes.extend((bag.len() as u64).to_le_bytes());
+        bytes.extend(GEOMETRY_BAG_CLASS_ID);
+        bytes.extend(bag);
+    }
+    let after_extensions = bytes.len();
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes[..after_extensions - 1]);
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+
+    let mut reader = Reader::new(&bytes);
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [first, second] = tail.geometry_extensions.as_slice() else {
+        panic!("应读取两个几何集合扩展");
+    };
+    let (GeometryBody10_1::GeometryBag(first), GeometryBody10_1::GeometryBag(second)) =
+        (&first.body, &second.body)
+    else {
+        panic!("应读取 GeometryBag");
+    };
+    assert!(matches!(
+        first.cached_geometry.body.as_deref(),
+        Some(GeometryBody10_1::Envelope(_))
+    ));
+    assert_eq!(
+        second.cached_geometry.entry,
+        ObjectEntry10_1::BackReference {
+            class_id: POINT_CLASS_ID,
+            key: 90
+        }
+    );
+    assert_eq!(
+        second.cached_geometry.registered_class,
+        Some(ENVELOPE_CLASS_ID)
+    );
+    assert!(refs.contains(90));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn layout_reads_native_polyline_polygon_and_multipoint_extensions() {
+    use mxd2qgz::objects::geometry::{
+        GeometryBody10_1, MULTIPOINT_CLASS_ID, POLYGON_CLASS_ID, POLYLINE_CLASS_ID,
+    };
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(3_u32.to_le_bytes());
+    for (class, kind, counts_size) in [
+        (POLYLINE_CLASS_ID, 3_u32, 8_u32),
+        (POLYGON_CLASS_ID, 5, 8),
+        (MULTIPOINT_CLASS_ID, 8, 4),
+    ] {
+        let shape_size = 36 + counts_size;
+        bytes.extend(u64::from(22 + shape_size).to_le_bytes());
+        bytes.extend(class);
+        bytes.extend(2_u16.to_le_bytes());
+        bytes.extend(shape_size.to_le_bytes());
+        bytes.extend(kind.to_le_bytes());
+        for _ in 0..4 {
+            bytes.extend(0x7ff8_0000_0000_0001_u64.to_le_bytes());
+        }
+        bytes.extend(vec![0; counts_size as usize]);
+        bytes.extend([0; 16]);
+    }
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [line, polygon, points] = tail.geometry_extensions.as_slice() else {
+        panic!("应读取三条几何扩展");
+    };
+    assert_eq!([line.index, polygon.index, points.index], [0, 1, 2]);
+    assert!(matches!(line.body, GeometryBody10_1::Polyline(_)));
+    assert!(matches!(polygon.body, GeometryBody10_1::Polygon(_)));
+    assert!(matches!(points.body, GeometryBody10_1::Multipoint(_)));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let baseline_refs = refs.len();
+    bytes[offset + 4] -= 1;
+    let mut reader = Reader::new(&bytes);
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), baseline_refs);
+}
+
+#[test]
+fn layout_reads_native_point_extension_without_object_key() {
+    use mxd2qgz::objects::geometry::POINT_CLASS_ID;
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(42_u64.to_le_bytes());
+    bytes.extend(POINT_CLASS_ID);
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(20_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    for _ in 0..2 {
+        bytes.extend((-f64::MAX).to_le_bytes());
+    }
+    bytes.extend([0; 16]);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [point] = tail.point_extensions.as_slice() else {
+        panic!("应读取一条 Point 扩展");
+    };
+    assert_eq!(point.index, 0);
+    assert_eq!(point.body.version, 2);
+    assert_eq!(point.body.record.kind, 1);
+    assert_eq!(point.body.record.x, Some(-f64::MAX));
+    assert_eq!(point.body.record.y, Some(-f64::MAX));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let baseline_refs = refs.len();
+    bytes[offset + 4] = 41;
+    let mut reader = Reader::new(&bytes);
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), baseline_refs);
+}
+
+#[test]
+fn layout_reads_native_envelope_extension_without_object_key() {
+    use mxd2qgz::objects::envelope::{ENVELOPE_CLASS_ID, SpatialReferenceEntry10_1};
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(54_u64.to_le_bytes());
+    bytes.extend(ENVELOPE_CLASS_ID);
+    bytes.extend(3_u16.to_le_bytes());
+    for _ in 0..4 {
+        bytes.extend(0x7ff8_0000_0000_0001_u64.to_le_bytes());
+    }
+    bytes.extend([0; 20]); // 属性标志和空空间参考对象头。
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [envelope] = tail.envelope_extensions.as_slice() else {
+        panic!("应读取一条 Envelope 扩展");
+    };
+    assert_eq!(envelope.index, 0);
+    assert_eq!(envelope.body.version, 3);
+    assert_eq!(
+        envelope.body.coords.map(f64::to_bits),
+        [0x7ff8_0000_0000_0001; 4]
+    );
+    assert_eq!(envelope.body.attribute_flags, Some(0));
+    assert!(matches!(
+        envelope.body.spatial_reference,
+        Some(SpatialReferenceEntry10_1::Null)
+    ));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let baseline_refs = refs.len();
+    bytes[offset + 4] = 53;
+    let mut reader = Reader::new(&bytes);
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), baseline_refs);
+}
+
+#[test]
 fn layout_reads_native_uid_extension_without_object_key() {
     use mxd2qgz::layers::feature_layer_tail::UID_CLASS_ID;
 
