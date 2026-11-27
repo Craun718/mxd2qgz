@@ -644,14 +644,16 @@ fn reads_short_devmode_only_with_matching_version_and_complete_emf() {
 
 #[test]
 #[ignore = "需要本地提取的 ArcGIS 10.1 Java SDK 工程"]
-fn reads_yellowstone_print_settings_from_sdk_documents() {
+fn reads_print_settings_and_map_references_from_java_sdk_documents() {
+    use mxd2qgz::maps::map_object::MAP_CLASS_ID;
     use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1_with_version;
     use mxd2qgz::maps::print_settings::{EMF_PRINTER_CLASS_ID, PrinterBody10_1};
     use mxd2qgz::version::mxd_version::identify_version;
 
-    for (file_name, paper_version, layout_end) in [
-        ("Yellowstone.mxd", 2, 0x960),
-        ("YellowstoneGDB.mxd", 3, 0x1296),
+    for (file_name, paper_version, layout_end, cross_stream) in [
+        ("Yellowstone.mxd", 2, 0x960, Some((10, 24_u16, 7, 153))),
+        ("YellowstoneGDB.mxd", 3, 0x1296, None),
+        ("portland_shp.mxd", 3, 0xaf0, Some((13, 29_u16, 9, 133))),
     ] {
         let path = format!(
             "temp/terra-round8-old/sdk-java/{file_name}.4896861F_D89C_46BA_ABEC_17591162B2B1"
@@ -681,6 +683,25 @@ fn reads_yellowstone_print_settings_from_sdk_documents() {
         let layout = parsed.page_layout.unwrap();
         assert_eq!(page.len(), layout_end);
         assert_eq!(layout.consumed_end_offset(), layout_end);
+        if let Some((short, map_version, layout_version, frame_key)) = cross_stream {
+            assert_eq!(
+                (version.text.as_str(), version.compatibility_short),
+                ("9.0", short)
+            );
+            assert_eq!(&maps[24..26], &map_version.to_le_bytes());
+            assert_eq!(parsed.confirmed_tail.unwrap().0 + 4, maps.len());
+            assert_eq!(layout.prefix.version, layout_version);
+            let frame = &layout.map_frames[0].prefix;
+            assert_eq!(frame.version, 2);
+            assert_eq!(frame.frame_key, frame_key);
+            assert_eq!(
+                frame.map,
+                ObjectEntry10_1::BackReference {
+                    class_id: MAP_CLASS_ID,
+                    key: 31,
+                }
+            );
+        }
         let settings = layout.print_settings.unwrap();
         assert_eq!(settings.paper.version, paper_version);
         assert_eq!(settings.end_offset, layout_end);
@@ -1744,4 +1765,83 @@ fn page_layout_v11_reads_bounded_page_index_and_rolls_back_short_regions() {
             assert_eq!(reader.position(), bytes.len());
         }
     }
+}
+
+#[test]
+#[ignore = "需要本地下载的 ArcGIS Online 地图册示例"]
+fn map_book_data_driven_pages_reads_page_index() {
+    use mxd2qgz::layers::feature_layer::FEATURE_LAYER_CLASS_ID;
+    use mxd2qgz::layers::layer_list::{LayerBodyPrefix10_1, LayerEntryObject};
+    use mxd2qgz::maps::map_object::MAP_CLASS_ID;
+    use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1_with_version;
+    use mxd2qgz::maps::page_layout_prefix::MAP_FRAME_CLASS_ID;
+    use mxd2qgz::version::mxd_version::identify_version;
+
+    let mut document =
+        cfb::open("temp/pageindex-public/GenerateMapBookWithIndexPages_10_v2/7_MapPages_DDP.mxd")
+            .unwrap();
+    let mut read = |name| {
+        let mut bytes = Vec::new();
+        document
+            .open_stream(name)
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        bytes
+    };
+    let version = identify_version(&read("/Version")).unwrap();
+    assert_eq!(
+        (version.text.as_str(), version.compatibility_short),
+        ("10.0", 18)
+    );
+    let maps = read("/Maps");
+    let page = read("/PageLayout");
+    let report = parse_mxd_streams_10_1_with_version(&maps, Some(&page), Some(&version)).unwrap();
+    assert_eq!(report.confirmed_tail.unwrap().0 + 4, maps.len());
+    let layers = report.layer_list.unwrap();
+    let index_layer = &layers.entries[3];
+    assert_eq!(index_layer.offset, 0xbda4);
+    assert!(matches!(
+        index_layer.parsed,
+        Some(LayerBodyPrefix10_1::FeatureLayer(_))
+    ));
+    assert!(matches!(
+        index_layer.object,
+        LayerEntryObject::Entry(ObjectEntry10_1::NewObject {
+            class_id: FEATURE_LAYER_CLASS_ID,
+            key: 346,
+        })
+    ));
+    let layout = report.page_layout.unwrap();
+    let index_frame = &layout.map_frames[0].prefix;
+    assert_eq!(index_frame.frame_key, 706);
+    assert_eq!(
+        index_frame.map,
+        ObjectEntry10_1::BackReference {
+            class_id: MAP_CLASS_ID,
+            key: 29,
+        }
+    );
+    assert_eq!(layout.consumed_end_offset(), page.len());
+    let tail = layout.tail.unwrap();
+    let index = tail.page_index.unwrap();
+    assert_eq!(layout.prefix.version, 14);
+    assert_eq!(layout.consumed_elements, 32);
+    assert_eq!(index.version, 2);
+    assert_eq!(
+        index.frame,
+        ObjectEntry10_1::BackReference {
+            class_id: MAP_FRAME_CLASS_ID,
+            key: 706,
+        }
+    );
+    assert_eq!(
+        index.layer.entry,
+        ObjectEntry10_1::BackReference {
+            class_id: FEATURE_LAYER_CLASS_ID,
+            key: 346,
+        }
+    );
+    assert_eq!(index.strings, ["PageName", "PageNumber", "", "", "", ""]);
+    assert_eq!(index.loaded_index_modes(), [0, 2]);
 }

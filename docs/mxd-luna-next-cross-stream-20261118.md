@@ -10,7 +10,7 @@
 
 ## 原生根链：同一实例切换底层流
 
-PageLayout `0x7b708d00`（10.1 导出 `PageLayout/7b708d00.c`）在函数前段创建对象流局部对象 `local_18`。打开 `Mx Document` 后，它先连接版本流并读取根头/地图数量；在 `/Maps` 分支中，该对象流经虚表 `+0x38` 连接 Maps 流，循环按地图数量以 `+0x44` 加载对象；循环结束后读取 Maps 尾字段，再打开 `PageLayout` 存储，并对**同一 `local_18`** 再次调用 `+0x38` 连接 PageLayout 流，随后通过 `+0x44` 读取页面布局对象。对象流创建、Maps 循环、PageLayout 切换和读取顺序均在同一函数的控制流中。
+PageLayout `0x7b708d00`（10.1 导出 `PageLayout/7b708d00.c`）在函数前段创建对象流局部对象 `local_18`。`Mx Document` 分支直接读取该流的根头和地图数量；在分流 `/Maps` 分支中，该对象流经虚表 `+0x38` 连接 Maps 流，循环按地图数量以 `+0x44` 加载对象；循环结束后读取 Maps 尾字段，再打开 `PageLayout` 存储，并对**同一 `local_18`** 再次调用 `+0x38` 连接 PageLayout 流，随后通过 `+0x44` 读取页面布局对象。对象流创建、Maps 循环、PageLayout 切换和读取顺序均在同一函数的控制流中。
 
 SystemCore `0x7ffcf7a0` 是该对象流接口的 `SetStream` 实现。10.1 伪代码只替换对象的底层流指针并对新旧 IStream 做 AddRef/Release；不清读表或写表，也不重置键计数器。读侧 `0x7ffcff70` 在新键对象头后先登记，再调用该对象的 Load；回引依据是当前 ObjectStream 读表是否已有该键。相关读写细节及接口槽位见[对象体记录](arcmap-10.1-object-body.md)。因此静态实现证据支持：Maps 与 PageLayout 处在同一文档级 ObjectStream 引用会话中，后流可见前流登记的键。
 

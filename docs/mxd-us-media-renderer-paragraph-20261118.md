@@ -65,6 +65,8 @@ MapFrame v2 的 IMap 槽，并用同一引用表命中 `/Maps` 根 Map 键 31。
 原生 10.1 文档加载器共享 ObjectStream 的证据见
 [布局分流读取](mxd-page-layout-tail-20261118.md#旧版-paper-的分流读取)。
 以上实档结果覆盖两种 9.0 头部组合，其他版本与宿主仍需核查。
+Yellowstone 和 portland_shp 的根 Map 与布局版本、两流末端和实际
+回引键现由按需测试 `reads_print_settings_and_map_references_from_java_sdk_documents` 一并核对。
 ArcMap 10.1 和 QGIS 人工验证尚未进行。
 
 ### 非标准 /Version 组合的 SDK MapFrame 回引
@@ -131,3 +133,72 @@ LONG，PageLayout 对象结束后恰剩打印设置 short。八份均读到
 这批工程增加了 Map 边框后载有内嵌 FeatureLayer 和 Maplex
 放置属性时的跨流证据。尚无其他版本组合的新证据，ArcMap/QGIS
 人工验收尚未进行。
+
+### 10.1 IMapDocument 分流入口的版本条件
+
+PageLayout.dll 10.1.0.3035（SHA-256
+`ba9e71f42e00d06a2311a1492fc3d1aeca544c96d9ebd3926140a11b8de9d69f`）
+的 `0x7b708d00` 在 `Mx Document` 打开失败后进入分流分支。
+复核反编译和 objdump 指令，`0x7b7092b0` 连接 Maps，
+`0x7b70930f` 所在循环读取 IMap，`0x7b709479` 连接
+PageLayout，`0x7b7094ac` 读取布局。四次取流均来自同一
+栈槽 `[ebp-0x14]`。分流控制条件来自打开结果、流读取结果和
+Maps 计数。布局换流前没有读取或比较 `/Version` 文本。
+
+在 IMapDocument 的链 B，版本分类入口 `0x7b70a8e0` 位于
+上述主读取器成功返回之后，见
+[Open 调用链](arcmap-10.1-document-open-save.md#open-链闭合imapdocumentopen--0x7b708d00)。
+因此在这个 10.1 分流宿主内，能到达布局的工程共用同一张键表，
+即使后置版本分类结果不同。该静态结论覆盖入口的换流行为。
+其他宿主、对象版本自身的接受范围及 ArcMap/QGIS 实档运行
+仍需各自取证。
+
+用 calibrate 的实档 `/Version`（候选文本 8.1）回归
+Rust 分流入口。分别传入该候选和省略版本参数，两次均完整消费布局，
+MapFrame 从同一键表回引 `/Maps` 的 Map 键 31。
+按需测试 `old_map_v19_reads_calibrate_across_maps_and_page_layout`
+通过。此结果验证 Rust 以对象结构决定共用会话的行为。
+
+### 8.3 保存索引的跨流写侧
+
+复核 ArcMap.exe 10.1.0.3035 的保存入口 `0x466fb0`（SHA-256
+`1fb79eee6b442bd61c44dd3d0864ddfff06b1df882ddc59fb87380bb3ec5af97`）。
+`0x46743d` 从栈槽 `[ebp-0x158]` 取得 ObjectStream 并查询版本接口，
+`0x467474` 写入保存索引。`0x467672` 用同一索引查 short 表，其中
+索引 0 对应 10，英文版本资源为 8.3。Maps 循环在 `0x469899`
+经 SaveObject 写入 Map；PageLayout 在 `0x469c6c` 换底流，
+随后在 `0x469c9c` 经同一 SaveObject 导入写布局。三个调用的
+ObjectStream 来自上述同一栈槽。Map 循环结束时的 `0x4699e3`
+是尾标志查询，返回的 short 与 -1 比较后写入 Maps 尾部；
+从该点到布局 SaveObject 的成功路径上，换流不受保存索引控制。
+
+因此索引 0 在此写入宿主也共享对象流与键表。具体 IMap 槽是否
+产生回引，仍取决于保存时该槽引用的对象和各类版本布局。
+这一结论来自指令和 SystemCore SetStream 实现；尚缺按 8.3
+另存所得的实档及 ArcMap/QGIS 人工验证。
+
+Map.dll 10.1.0.3035（SHA-256
+`1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8`）
+的 Map::Save `0x79401850` 通过 `0x794018a4` 引用六项
+short 表 `0x79480dac`。按 PE 字节读得
+`[22, 29, 30, 31, 45, 51]`，索引 0 写 Map v22，
+并在 `0x794019a3` 进入旧双图层列表写入器。与布局、地图框
+写侧合并，10.1 按 8.3 保存的目标组合是 Map v22、
+PageLayout v7、MapFrame v2。
+
+用 CLI 从 142 份按 SHA-256 去重的本地 CFB 工程提取 Maps，
+检查根计数和首对象头之后的版本候选（偏移 `0x18`）。
+140 条具有该位置的 Maps 中没有值 22，低于 29 的两条分别为
+calibrate 的 19 和 Yellowstone 的 24。筛查仅用于选取
+首个 Map 实档，尚未取得与 8.3 写侧组合一致的工程。
+
+### PageIndex 跨流回引索引图层
+
+公开地图册 `7_MapPages_DDP.mxd` 的候选版本为 10.0 / short 18。
+从首个 Map 的图层列表顺序读取，`/Maps:0xbda4` 定义
+FeatureLayer 键 346。布局的第一个 MapFrame 键 706 回引
+根 Map 键 29；同一布局的 PageIndex v2 同时回引 MapFrame
+键 706 和 FeatureLayer 键 346。按需实档测试逐项核对定义和
+回引，确认在这一版本组合中键表同时服务 PageIndex 的
+同流地图框回引及跨流图层回引。
+[实档来源与复现](mxd-page-layout-tail-20261118.md#公开数据驱动页面工程的-pageindex)

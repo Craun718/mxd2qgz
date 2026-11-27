@@ -294,7 +294,7 @@
     - [x] 对位 10.1 介质中布局扩展接口的直接查询与 PublishUI 的添加对象。[调用取证](docs/mxd-page-layout-tail-20261118.md#介质中布局扩展的调用者)
     - [x] 对位已实例化布局扩展的 Load 失败传播及成功后的流位置。[指令取证](docs/mxd-page-layout-tail-20261118.md#已实例化扩展的失败传播)
     - [x] 对位 PageLayout v11 非空槽的 PageIndex 接口和持久化入口。[原生取证](docs/mxd-page-layout-tail-20261118.md#pagelayout-v11-的-pageindex-接口)
-    - [ ] 验证 PageLayout v11 起非空 PageIndex 的真实数据驱动页面宿主。[本地检索](docs/mxd-page-layout-tail-20261118.md#pageindex-实档检索)
+    - [x] 验证 PageLayout v11 起非空 PageIndex 的真实数据驱动页面宿主。[公开实档](docs/mxd-page-layout-tail-20261118.md#公开数据驱动页面工程的-pageindex)
     - [x] 读取 PageLayout v11 有界 PageIndex 的版本化字段与已知对象槽。[原生取证](docs/mxd-page-layout-tail-20261118.md#pageindex-的有界对象体)
     - [x] 接入 PageIndex 首次定义的 MapFrame。[原生取证](docs/mxd-page-layout-tail-20261118.md#pageindex-首次定义的-mapframe)
     - [x] 接入 PageIndex 列表中新定义的 FeatureLayer。[消费方取证](docs/mxd-page-layout-tail-20261118.md#pageindex-图层列表的-featurelayer)

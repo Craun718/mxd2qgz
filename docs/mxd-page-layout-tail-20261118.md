@@ -845,3 +845,36 @@ DEVMODE 时须分别核实各自的版本文本。
 其他扩展仍需由不同的添加路径、持久化派发或真实 MXD 确认；
 IID 筛查的范围限于磁盘中显式出现的字节序列。ArcMap/QGIS
 人工验收待验证。
+
+#### 公开数据驱动页面工程的 PageIndex
+
+[ArcGIS Online 的 GenerateMapBookWithIndexPages_10_v2 示例](https://www.arcgis.com/home/item.html?id=0588e23e83f245afaa8501e84e7b25e5)
+由 MapAutomationTeam 发布。其中 `7_MapPages_DDP.mxd` 的 SHA-256
+为 `0bf0c86e1c64a3dfe20645cadf7c21cc65019d3dbf670f2eb7cdc1dfa0cf9d8a`，
+`/Version` 为 10.0 / short 18。按需回归使用原始工程，顺序读取
+两条流至末尾。PageLayout v14 读取 32 个元素，PageIndex v2 回引
+同一布局中的 MapFrame 键 706 和 Maps 中的 FeatureLayer 键 346。
+字段字符串为 `PageName`、`PageNumber` 和四个空串，
+加载后的索引模式为 `[0, 2]`。
+
+复现时将示例内的 MXD 解压到
+`temp/pageindex-public/GenerateMapBookWithIndexPages_10_v2/`，
+运行 `cargo test --test page_layout_tail map_book_data_driven_pages_reads_page_index -- --ignored`。
+实档证明了非空对象在布局中的边界及回引。ArcMap 10.1 与 QGIS
+打开后的显示和页面切换未人工验证。
+
+同一公开示例中的前六份 MXD 也从 Map 入口读完布局。其中前五份
+的打印标记位于布局对象终点 `0x498`，打印机头在 `0x1332`，
+依文件顺序为新对象键 237、371、387、449、630，均读到流末端
+`0x1348`。第六份 `6_TitlePage.mxd` 的布局对象终点为
+`0xcd3`，打印机头在 `0x44ad`，键 289，读到流末端 `0x44c3`。
+六份均为 Paper v3，CLI 确认消费打印机槽；在上述尾段位置读取
+到 EmfPrinter CLSID、对象键和 v1 体。第七份数据驱动页面工程
+的打印标记为零。此批实档尚无 PostScript、ArcPress 或打印机
+回引宿主，ArcMap/QGIS 人工验收待验证。
+
+对该公开示例七份 MXD 复查布局扩展数组。均为 PageLayout v14，
+顺序读取均到达布局尾段，MapOptimizationLayoutExtension、
+PropertySet、UID、几何和未知扩展条目数均为零。
+`7_MapPages_DDP.mxd` 的非空 PageIndex 位于独立的版本化槽，
+因此这批工程提供了 PageIndex 实档证据，未提供其他布局扩展的类体。
