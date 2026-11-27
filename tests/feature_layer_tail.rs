@@ -2697,6 +2697,55 @@ mod tail_continuation {
         assert_eq!(reader.position(), end);
         assert_eq!(reader.read_u16_le().unwrap(), 0xabcd);
 
+        use mxd2qgz::objects::display_symbol::{
+            CO_TEXT_MARKER_SYMBOL_CLASS_ID, SymbolSlotFull10_1,
+        };
+
+        let mut marker = Vec::new();
+        push_entry_header(&mut marker, &CO_TEXT_MARKER_SYMBOL_CLASS_ID, 90);
+        marker.extend(9.0_f64.to_le_bytes());
+        marker.extend(5_u32.to_le_bytes());
+        marker.extend([b'A', 0, b'B', 0, 0]);
+        marker.extend(text_symbol_body_v4(None).0);
+        let marker_end = slot_start + marker.len();
+        let mut bytes = b.clone();
+        bytes.splice(slot_start..slot_end, marker);
+        let end = bytes.len();
+        bytes.extend(0xabcd_u16.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let result = read_feature_layer_successor_10_1(&mut reader, 34, 4096, &mut refs).unwrap();
+        assert_eq!(result.stop, SuccessorStop10_1::TailCompleted);
+        assert!(matches!(
+            result.symbol,
+            Some(SymbolSlotFull10_1::CoTextMarkerSymbol { key: 90, body, text })
+                if body.stop.is_none() && text.as_deref() == Some(b"A\0B")
+        ));
+        assert!(refs.contains(90));
+        assert_eq!(reader.position(), end);
+        assert_eq!(reader.read_u16_le().unwrap(), 0xabcd);
+
+        let mut unordered_version = bytes[slot_start..marker_end].to_vec();
+        unordered_version[20..28].copy_from_slice(&f64::NAN.to_le_bytes());
+        for invalid in [
+            &bytes[slot_start..marker_end - 1],
+            unordered_version.as_slice(),
+        ] {
+            let mut reader = Reader::new(invalid);
+            let mut refs = RefTable10_1::new();
+            assert!(
+                mxd2qgz::objects::display_symbol::read_symbol_slot_full_10_1(
+                    &mut reader,
+                    4096,
+                    &mut refs,
+                    8
+                )
+                .is_err()
+            );
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+
         for class_id in [
             mxd2qgz::objects::display_symbol::TEMPLATE_CLASS_ID,
             mxd2qgz::objects::display_symbol::LINE_DECORATION_CLASS_ID,

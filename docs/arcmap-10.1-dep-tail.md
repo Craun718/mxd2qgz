@@ -2867,3 +2867,30 @@ IMSConnector.dll 10.1.0.3035（SHA-256
 E_NOINTERFACE。因而此类的非委派接口不足以支持 FeatureLayer
 的 ISymbol 槽。完整对象 +0 的 `0x78074810` 转交控制未知接口，
 聚合外层及真实 MXD 中的对象分布仍待取证。
+
+### TrackingRenderer 的 CoTextMarkerSymbol
+
+TrackingRenderer.dll 10.1.0.3035（SHA-256
+`4126f9a4fc669d4e2c287eacb20227c446db3d699c11e6ba42f426055ce0cda1`）
+的非聚合主虚表 `0x8093b7b4` 通过 QI `0x8091ae90`
+进入 ATL 映射 `0x8093a2d8`。首项将 ISymbol 映射至
+对象 +4，`0x8093a314` 将 IPersistStream 映射至 +0x14。
+持久化虚表 `0x8093b868` 的 GetClassID `0x80902630`
+返回 `2B74125D-5C1B-4DBD-967A-7412DFFF1F09`，
+Load/Save 分别为 `0x80902670/0x80902780`。
+
+Load 读取八字节版本，并与 `0x8094a478` 中的 double 9.0
+比较。随后在 `0x80902707` 调 `0x808f3440` 读字节
+BSTR，并在 `0x8090271b` 调内联 IPersistStream::Load。
+保存端通过 `0x808f37b0` 写对应字符串，再在
+`0x809027e8` 写内联体。内联接收者来自完整对象 +0x24；
+`0x809022b6` 的初始化调用将 TextSymbol CLSID
+`B65A3E74-2993-11D1-9A43-0080C7EC5C96` 与同一成员关联。
+`0x809026aa–0x809026b8` 的 UCOMISD、LAHF、TEST AH,0x44
+和 JNP 组合只接受有序且等于 9.0 的输入。字符读取助手在
+`0x808f34c0–0x808f34e0` 接受零长度或 2 到 0x100000 字节，
+非零长度包含两个尾字节。内联 Load 使用同一流，无独立对象头。
+Rust 复用字节 BSTR 和 TextSymbol 读取器，在 BSTR 无效时报告错误。
+构造回归从 FeatureLayer ㉖ 入口核对嵌入零的字符串、内联对象、
+后继字段和流末尾，并验证无序版本及短体回滚。真实宿主和
+ArcMap/QGIS 人工验收待验证。
