@@ -518,3 +518,40 @@ PE RTTI 在基类描述符 `0x1001bd30` 标出 `CoGxTrackingDatasetName`，
 因此该目录类无法满足格网 Load 的 IName 请求。TrackingWorkspace.dll
 的 AMSDatasetName 是另一类，仍使用[现有读取器](#自定义叠加格网的要素来源)。
 其余模块的候选类及真实格网宿主仍待核对。
+
+### 公开 USNG 模板的格网类候选
+
+检查 ArcGIS Online 的三个公开地图包，合计解出六份 MXD。
+[USNG 1:24K Map Template](https://www.arcgis.com/home/item.html?id=b270947c36b04e1b8f2194da99146133)
+含 v10、v101、v103 三份；
+[USNG 1:24k ArcMap 10.3 Map Template](https://www.arcgis.com/home/item.html?id=228412c26f5f4045bbe83425934da9f2)
+含 v10、v103 两份；
+[USNationalGrid](https://www.arcgis.com/home/item.html?id=bb84efb8aff54f8c9d9887a08fc269d5)
+含一份。按可用流提取 `/Maps`、`/PageLayout` 与
+`/Mx Document`，检查完整的磁盘字节序 CLSID。上述流均未
+命中 CustomOverlayGrid；六份文件的布局或单文档流均出现
+MGRSGrid 类标识候选。部分打包版本仅有 `/Mx Document`，
+检索时也纳入了该流。此筛查尚未确认对象边界，暂不能用于
+验证 CustomOverlayGrid 名称体或 ArcMap 布局显示。
+
+用仓库 CLI 顺序复核三个含分流布局的文件。两份 v103 模板都在
+`/Maps:0x18` 读到 Map v52，超过 10.1 原生 Load 的上限 51。
+USNationalGrid 的 `/Version` 为 10.0 / short 18。解析器读到
+Map 的逐图层遮罩循环，但键 150 的 GroupLayer 子树尚未完整
+解析，因而在 `/Maps:0x131f3db` 保留 8896 字节未知尾段，
+未进入 `/PageLayout`。这三个入口的停止位置已记录；
+仍缺从已解析地图框顺序读出的格网对象证据。
+
+进一步检查 USNationalGrid 的键 150。GroupLayer v12 包含
+13 个 ExtraSafe FeatureLayer 子项，体长约 1.09 MB 至 4.46 MB，
+均超过默认字段限额 1 MiB。用解析器的带限额入口将上限设为
+16 MiB 后，组对象和逐图层遮罩均读完，`/Maps` 尾值 1
+占据最后四字节。随后同一键表读完 `/PageLayout` 的 79 个元素
+及尾段，并在顶层地图框中读到一个 MGRSGrid 对象体。
+按需测试 `usng_map_reads_large_group_before_layout` 覆盖这些边界。
+本次未调整 CLI 默认限额。未取得 CustomOverlayGrid 宿主；
+ArcMap/QGIS 人工验收仍待验证。
+
+CLI 可使用 `mxd2qgz parse <file.mxd> --max-field-bytes 16777216`
+复现。对 USNationalGrid 实测读到 `/Maps:0x1321697` 的根尾，
+并在 `/PageLayout:0xabec` 完成布局对象体。零值参数按无效输入拒绝。

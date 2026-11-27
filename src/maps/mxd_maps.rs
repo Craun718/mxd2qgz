@@ -145,7 +145,8 @@ pub fn parse_mxd_streams_10_1_with_version(
     parse_mxd_streams_10_1_with_limits(maps, page_layout, version, MAX_MAP_COUNT, MAX_FIELD_BYTES)
 }
 
-fn parse_mxd_streams_10_1_with_limits(
+/// 解析共享引用表的 Maps 和 PageLayout，使用调用方指定的数量与字段大小限额。
+pub fn parse_mxd_streams_10_1_with_limits(
     maps: &[u8],
     page_layout: Option<&[u8]>,
     version: Option<&MxdVersionReport>,
@@ -3531,5 +3532,47 @@ mod tests {
         let long_wkt = maps_stream(1, &long_wkt, &[]);
         let error = parse_maps_10_1_with_limits(&long_wkt, MAX_MAP_COUNT, 16).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    #[ignore = "需要公开 USNationalGrid 地图包的 MXD"]
+    fn usng_map_reads_large_group_before_layout() {
+        use std::io::Read;
+
+        let mut document = cfb::open(
+            r"temp/overlay-public/bb84efb8aff54f8c9d9887a08fc269d5/v10\USNationalGrid.mxd",
+        )
+        .unwrap();
+        let mut read = |name| {
+            let mut bytes = Vec::new();
+            document
+                .open_stream(name)
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .unwrap();
+            bytes
+        };
+        let maps = read("/Maps");
+        let page = read("/PageLayout");
+        let report = parse_mxd_streams_10_1_with_limits(
+            &maps,
+            Some(&page),
+            None,
+            MAX_MAP_COUNT,
+            16 * 1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(report.confirmed_tail, Some((maps.len() - 4, 1)));
+        let layout = report.page_layout.unwrap();
+        assert_eq!(layout.consumed_elements, 79);
+        assert_eq!(layout.consumed_end_offset(), page.len());
+        assert!(layout.tail_error.is_none());
+        let grids = layout
+            .map_frames
+            .iter()
+            .flat_map(|frame| &frame.grids)
+            .filter_map(|grid| grid.mgrs_grid.as_ref())
+            .collect::<Vec<_>>();
+        assert_eq!(grids.len(), 1);
     }
 }
