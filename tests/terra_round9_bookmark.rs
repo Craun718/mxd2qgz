@@ -9205,3 +9205,149 @@ fn feature_bookmark_reads_xml_index_with_reused_tags() {
         },
     );
 }
+
+#[test]
+fn feature_bookmark_reads_cad_dataset_and_workspace_chain() {
+    use mxd2qgz::layers::feature_layer::{
+        DatasetNameEntry10_1, FEATURE_CLASS_NAME_CLASS_ID, FeatureClassNameNested10_1,
+    };
+    use mxd2qgz::objects::dataset_name::{FEATURE_DATASET_NAME_CLASS_ID, WorkspaceNameSlot10_1};
+    use mxd2qgz::objects::dataset_name_more::DatasetNameMoreBody10_1;
+    use mxd2qgz::objects::workspace_name::WORKSPACE_NAME_CLASS_ID;
+
+    const EMPTY_STRING: [u8; 6] = [2, 0, 0, 0, 0, 0];
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(42_i32.to_le_bytes());
+    bytes.extend(FEATURE_CLASS_NAME_CLASS_ID);
+    bytes.extend(17_u32.to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(EMPTY_STRING.repeat(4));
+    bytes.extend([0; 8]);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(FEATURE_DATASET_NAME_CLASS_ID);
+    bytes.extend(18_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(EMPTY_STRING.repeat(4));
+    bytes.push(1);
+    bytes.extend(WORKSPACE_NAME_CLASS_ID);
+    bytes.extend(19_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend([4, 0, 0, 0, b'C', 0, 0, 0]);
+    bytes.extend(EMPTY_STRING.repeat(2));
+    bytes.extend([0; 16]);
+    bytes.extend([0; 5]);
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend([4, 0, 0, 0, b'B', 0, 0, 0]);
+    let end = bytes.len();
+    bytes.push(0xa5);
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    let BookmarkNameEntry10_1::FeatureClassName(feature) = bookmark.name_object else {
+        panic!("缺少 CAD 要素类名称");
+    };
+    let FeatureClassNameNested10_1::DatasetName(DatasetNameEntry10_1::NewObject(dataset)) =
+        feature.nested
+    else {
+        panic!("缺少嵌套数据集名称");
+    };
+    let DatasetNameMoreBody10_1::FeatureDataset(dataset) = *dataset else {
+        panic!("缺少 FeatureDatasetName");
+    };
+    assert_eq!(dataset.key, 18);
+    assert!(
+        matches!(dataset.workspace, WorkspaceNameSlot10_1::WorkspaceName(w) if w.key == 19 && w.stop.is_none())
+    );
+    assert_eq!(feature.version1_selector, Some(0));
+    assert_eq!(bookmark.name, "B");
+    assert_eq!(reader.position(), end);
+    assert!(refs.contains(17) && refs.contains(18) && refs.contains(19));
+
+    for cut in 0..end {
+        let mut reader = Reader::new(&bytes[..cut]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
+fn feature_bookmark_reads_native_bound_feature_class_name() {
+    // Map.dll 10.1 的 Save 输出，底层为带键的 SystemCore ObjectStream。
+    let mut bytes = vec![
+        0x01, 0x00, 0x2a, 0x00, 0x00, 0x00, 0xd0, 0x46, 0x88, 0x19, 0x42, 0xca, 0xd1, 0x11, 0xaa,
+        0x7c, 0x00, 0xc0, 0x4f, 0xa3, 0x3a, 0x15, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    let end = bytes.len();
+    bytes.push(0xa5);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert!(
+        matches!(bookmark.name_object, BookmarkNameEntry10_1::FeatureClassName(body) if body.key == 0)
+    );
+    assert!(bookmark.name.is_empty());
+    assert!(refs.contains(0));
+    assert_eq!(reader.position(), end);
+}
+
+#[test]
+fn feature_bookmark_reads_native_feature_query_name() {
+    // Map.dll 与 GdbCore.dll 10.1 经 SystemCore ObjectStream 的实际输出。
+    let mut bytes = vec![
+        0x01, 0x00, 0x2a, 0x00, 0x00, 0x00, 0xd9, 0xa5, 0xca, 0x81, 0xc5, 0x90, 0xd3, 0x11, 0x9f,
+        0x7b, 0x00, 0xc0, 0x4f, 0x6b, 0xc8, 0x86, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00,
+        0x00, 0x00, 0x00,
+    ];
+    let end = bytes.len();
+    bytes.push(0xa5);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert_eq!(bookmark.raw_int32, 42);
+    assert!(matches!(
+        bookmark.name_object,
+        BookmarkNameEntry10_1::FeatureQueryName(_)
+    ));
+    assert!(bookmark.name.is_empty());
+    assert!(refs.contains(0));
+    assert_eq!(reader.position(), end);
+}
+
+#[test]
+fn feature_bookmark_reads_native_fgdb_feature_class_name() {
+    // Map.dll 和 FileGDB.dll 10.1 的带键对象流输出。
+    let mut bytes = vec![
+        0x01, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x86, 0x00, 0xe1, 0x75, 0x26, 0x42, 0xac, 0x42, 0xaf,
+        0xec, 0xcb, 0xb9, 0xb7, 0x48, 0xf8, 0x47, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    let end = bytes.len();
+    bytes.push(0xa5);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert_eq!(bookmark.raw_int32, 42);
+    let BookmarkNameEntry10_1::FeatureClassName(body) = bookmark.name_object else {
+        panic!("缺少 FileGDB 要素类名称");
+    };
+    assert_eq!(body.key, 0);
+    assert_eq!(body.fgdb_wrapper.unwrap().version, 1);
+    assert!(bookmark.name.is_empty());
+    assert!(refs.contains(0));
+    assert_eq!(reader.position(), end);
+}

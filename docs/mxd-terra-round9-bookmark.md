@@ -5812,3 +5812,402 @@ Rust 在子槽复用参数模式读取器，并应用深度限制。
 Rust 共用已有参数模式读取器，回归以三份原生输出验证实例
 类型、同键回引及后继边界。真实 MXD 宿主和 ArcMap/QGIS
 人工验收尚未验证。
+
+## FeatureBookmark 保存时的名称来源
+
+复算 Map.dll 10.1.0.3035 的摘要与开篇一致。已有
+`Map/793b5d70.c` 将 SaveObject 的实参还原成常量空值，
+并标为不可达的清理分支。对照 x86 汇编，`0x793b5dd4`
+实际把书签完整对象 +0x1c 的要素类传给
+`0x79466510 → 0x79466ad0`。后者在 `0x79466b09`
+以 `0x79481fd0` 中的 IID 查询 IDataset。
+
+`0x793b5dfb` 通过 IDataset +0x10 调用 get_FullName，
+输出地址为 `[ebp+0xc]`。随后 `0x793b5e06` 从同一位置
+取结果，`0x793b5e0c` 将它传给 SaveObject。要素类为空、
+QI 失败或未得到名称时，初始化的空输出走同一保存调用。
+因此筛选标准书签保存时可用的名称类，可以沿要素类的
+IDataset::get_FullName 跟踪。已查的 Shapefile 与 FileGDB
+分支见 [数据源名称取证](mxd-page-layout-grid-20261118.md#filegdb-数据源的名称创建分支)。
+其他要素类实现及真实非空书签的 ArcMap/QGIS 验收仍待核对。
+
+### CAD 要素类的名称创建
+
+复算 CadFDB.dll 10.1.0.3035（SHA-256
+`bce09ad55072092626021a77c6fee857112f9ab3b850eb2aa675de30471f52a4`）。
+CadFeatureClass 的 RTTI 将 +0x10 接口视图定位到
+`0x6cada2fc`，其 +0x10 指向 `0x6cac0950`。
+`0x6cac0985–0x6cac0990` 以 `0x6cada60c` 的
+CLSID 创建 FeatureClassName，原字节解码为
+`{198846D0-CA42-11D1-AA7C-00C04FA33A15}`。
+
+同一入口在 `0x6cac0a52–0x6cac0a5b` 通过
+`0x6cad918c` 查询关联对象的 IDataset，在
+`0x6cac0a8f` 调该接口 +0x10 取得其完整名称，
+并经 `0x6cac0aa1 → 0x6cac3a20 → 0x6cac3c30`
+用 `0x6cad927c` 查询 IDatasetName。外层 FeatureClassName
+已有书签读取器覆盖。关联对象的具体运行类型以及真实 CAD
+书签中写出的嵌套名称，仍待原生保存验证。
+
+#### CAD 要素类的嵌套数据集名称
+
+同版 CadFDB.dll 的 `0x6cac4380` 在 `0x6cac4421`
+给完整对象安装 CadFeatureDataset 主表 `0x6cada8b4`。
+两个构造调用点 `0x6cac4506 / 0x6cac464d` 将该对象作为
+第二个参数传给 CadFeatureClass 构造器 `0x6cabfe00`；
+`0x6cabff80–0x6cabff83` 将参数存入完整要素类 +0x60。
+这与 `0x6cac0a35` 从 IDataset 视图 +0x50 读取的位置一致。
+
+CadFeatureDataset 的主 QI `0x6cac6000` 在
+`0x6cac6021` 为 IDataset 返回完整对象 +0x1c，其表
+`0x6cada944` 的 get_FullName 为 `0x6cac4970`。
+`0x6cac498d–0x6cac499c` 以 `0x6cada9f8` 的
+CLSID 创建 FeatureDatasetName
+（`{198846CF-CA42-11D1-AA7C-00C04FA33A15}`）。
+上述构造路径下，书签的 FeatureClassName 因此使用这一
+已支持的嵌套名称类。仍缺 ArcMap 10.1 实际保存的非空 CAD
+书签，尚未执行 ArcMap/QGIS 人工验收。
+
+#### CAD 数据集的工作空间名称分派
+
+在同版 CadFDB.dll 中，CadFeatureDataset 构造器
+`0x6cac4380` 用 `0x6cab6530` 从传入对象查询
+`0x6cad924c` 所指接口，将结果存入完整对象 +0x38。
+`0x6cac4970` 的关联名称路径在 `0x6cac4a4f` 取的
+正是这一成员（IDataset 视图 +0x1c）。它于
+`0x6cac4a67` 查询关联对象的 IDataset，在
+`0x6cac4a92` 调用 get_FullName。接着
+`0x6cac4a9d → 0x6cab6500 → 0x6cab65a0` 使用
+`0x6cad925c` 中的 IWorkspaceName IID
+`{FADD975C-E36F-11D1-AA81-00C04FA33A15}` 查询结果，
+`0x6cac4ae6` 将成功取得的接口传给
+FeatureDatasetName 的 WorkspaceName setter。
+
+调用链确认了工作空间槽所请求的接口。具体持久化子类取决于
+构造器接收的关联对象。真实 CAD 书签及 ArcMap/QGIS 人工验收
+仍待验证。
+
+#### CAD 工作空间打开路径所用的名称类
+
+同版 CadFDB.dll 的 CadWorkspace RTTI 将 `+0x30`
+视图对位到 `0x6cadb5f0`，表中 `+0x1c` 指向
+`0x6caca130`。该入口在 `0x6caca203–0x6caca20b`
+减去该视图偏移，把完整 CadWorkspace 作为第二个参数传给
+CadFeatureDataset 构造器。构造器查询的 IID 与
+CadWorkspace 主 QI `0x6cacc2f7` 所用常量逐字节一致，
+命中返回对象 +0x28。
+
+随后 CadFeatureDataset 查询关联对象 IDataset 时，
+CadWorkspace 在 `0x6cacc40f` 返回 +0x40 视图。
+其表 `0x6cadb6bc` 的 get_FullName 是 `0x6caca6a0`。
+该入口经 `0x6caca6c8 → 0x6caccd30` 创建标准
+WorkspaceName（`0x6cadb8ac`，
+`{5A350011-E371-11D1-AA82-00C04FA33A15}`）。
+这条工作空间打开路径的三层名称都已有读取器覆盖。
+真实 CAD 书签的对象字节及 ArcMap/QGIS 人工验收仍待验证。
+
+构造回归 `feature_bookmark_reads_cad_dataset_and_workspace_chain`
+从书签宿主入口读取三层新对象，检查各对象键、FeatureClassName 的
+第二选择子、书签名称和宿主后继字节。逐字节截断用例验证游标及引用
+登记均回滚。该回归使用按原生结构构造的字节。
+
+### ArcSDE 要素类的名称创建
+
+核对 SdeFDB.dll x86 固定版本资源 10.1.0.3035，映像基址
+`0x7e770000`，SHA-256
+`6b56d69e3e32736f08716c11f402bb90e9f67c74ed4e7cc017de1f9f3e6aeed0`。
+SdeClass RTTI 绑定 +0x28 视图至 `0x7e888414`；IDataset
+查询 `0x7e781317–0x7e781337` 从 +0x10 视图计算该地址。
+表的 +0x10 指向 get_FullName `0x7e7852d0`。
+
+该入口在普通要素分支依 `+0x1e8` 选择 FeatureQueryName 或
+FeatureClassName（`0x7e8893b0 / 0x7e889390`），表分支选择
+TableQueryName 或 TableName（`0x7e8893a0 / 0x7e889380`）。
+当对象 `+0x3c1 / +0x3c0` 标志任一非零时，
+`0x7e785419 → 0x7e7b3cb0` 使用 `0x7e8893c0` 创建
+RasterCatalogName。五类均已有书签名称读取器。仍需实档或
+运行证据确定书签绑定的 SdeClass 实例实际触发的分支。
+
+### OleFDB 要素类的名称创建
+
+核对 OleFDB.dll x86 文件版本 10.1.0.3035，映像基址
+`0x7b490000`，SHA-256
+`1123c3547b5bcd3b7385d87a9d30568a695d89b27ff6a820fabffd9a125453c2`。
+OleDBClass RTTI 将 +0x28 视图绑定到 `0x7b4f25cc`。
+IDataset 查询 `0x7b4960c7–0x7b4960e7` 从 +0x10
+视图计算该地址。表的 +0x10 指向 `0x7b499f50`。
+
+普通要素分支在 `0x7b499fad / 0x7b499fb4` 传入
+`0x7b4f30b4 / 0x7b4f3094`，分别创建 FeatureQueryName
+和 FeatureClassName。表分支在 `0x7b49a06c / 0x7b49a073`
+传入 `0x7b4f30a4 / 0x7b4f1218`，分别创建
+TableQueryName 和 TableName。栅格目录分支
+`0x7b49a0a6 → 0x7b4a1380` 从 `0x7b4f30c4`
+取 RasterCatalogName CLSID。这五种名称都已有书签读取器。
+真实个人地理数据库书签及 ArcMap/QGIS 人工验收仍待验证。
+
+### SQL 查询要素类的名称创建
+
+复算 SqlFDB.dll x86 文件版本 10.1.0.3035，SHA-256
+`fb440a01e9435947892f0ad9cbb76aaf1cd7ca40c09e5cea0cdba11c23294b8b`。
+SqlClass 主 QI `0x7fee16a0` 在 `0x7fee17fb` 比较
+IDataset IID，并在 `0x7fee1819` 返回完整对象 +0x18。
+该 RTTI 视图的表 `0x7ff2eff4` 的 get_FullName 为
+`0x7fedd890`。另一个 +0x28 视图的同偏移槽指向
+错误辅助入口 `0x7fee02d0`，不能用来判断 SqlClass 的名称类。
+
+get_FullName 在 `0x7fedd8b5` 判断接口相对 +0x76 字节，
+非零使用 `0x7ff2df60` 的 DBTableName CLSID，零使用
+`0x7ff2f5dc` 的 QueryTableName CLSID。两条路径均在
+`0x7fedd8cd` 创建对象，两类都已接入书签读取器。
+实际 SQL 要素书签的保存字节和 ArcMap/QGIS 人工验收仍待核对。
+
+### Coverage 要素类的名称创建
+
+核对 CoverageFDB.dll x86 固定文件版本 10.1.0.3035，SHA-256
+`d467ccf6733ab083b3cd5fdd783965c25968290285e23f98dc264508527a7270`。
+FeatureClass 的 +0x10 视图在 `0x6e0d6138` 比较
+`0x6e180e84` 的 IDataset IID，并于 `0x6e0d6152` 返回
+完整对象 +0x28。RTTI 对位显示 FeatureClass、ArcFeatureClass、
+AnnotationFeatureClass、FileFeatureClass 的 +0x28 表分别为
+`0x6e1825ac / 0x6e17e6ec / 0x6e150ea4 / 0x6e18387c`。
+它们的 get_FullName 槽均指向 `0x6e0d6e60`。
+
+该入口在 `0x6e0d6e80–0x6e0d6e8d` 用 `0x6e1820bc`
+的 CLSID `{72F77DE8-122A-11D3-9F31-00C04F79927C}`
+创建 CoverageFeatureClassName，已有书签读取器覆盖。
+真实 Coverage 书签的保存字节及 ArcMap/QGIS 人工验收仍待验证。
+
+### PC Coverage 要素类的名称创建
+
+核对 PCCoverageFDB.dll x86 固定文件版本 10.1.0.3035，SHA-256
+`bdf1209e6d49166eaedf7f08ea348d8dadaceda70b7ccec657a4ebe38381ede6`。
+`0x7b77bf97` 比较 IDataset IID，命中后在 `0x7b77bfb5`
+返回完整对象 +0x10。PE RTTI 对位 FeatureClass、
+ArcFeatureClass、AnnotationFeatureClass、PointFeatureClass、
+PolygonFeatureClass、TicFeatureClass 的该接口视图；六表的
++0x10 都指向 `0x7b77e9d0`。
+
+该入口在 `0x7b77e9ed–0x7b77e9fa` 使用 `0x7b78db4c`
+的 CLSID `{198846D0-CA42-11D1-AA7C-00C04FA33A15}`
+创建通用 FeatureClassName，已有书签读取器覆盖。
+普通 Coverage 模块的外层名称类见上一节。PC Coverage 的
+实际书签字节及 ArcMap/QGIS 人工验收仍待验证。
+
+### VPF 要素类的名称创建
+
+核对 VpfFDB.dll x86 固定文件版本 10.1.0.3035，SHA-256
+`ea437aef9f0ab9e5610715025e79bbefa19c8ea7b41eae6f5922e2746b081324`。
+VpfFeatureClass 主 QI 在 `0x80c1f917` 比较 IDataset IID，
+命中后由 `0x80c1f931` 返回完整对象 +0x10。RTTI 对位该视图
+的表为 `0x80c3def4`，get_FullName 槽指向 `0x80c1e5e0`。
+
+该入口在 `0x80c1e615–0x80c1e620` 使用
+`0x80c3c9e8` 的 CLSID `{198846D0-CA42-11D1-AA7C-00C04FA33A15}`
+创建标准 FeatureClassName，已有书签读取器覆盖。随后
+`0x80c1e6eb` 查询关联对象的 IDataset，`0x80c1e71f`
+取得其完整名称。仍需核对关联对象的嵌套名称类型及真实
+VPF 书签的保存结果。
+
+#### VPF 书签的嵌套数据集名称
+
+同版 VpfFDB.dll 中，VpfCoverage 构造器 `0x80c165d0`
+在 `0x80c16688` 安装 +0x10 虚表 `0x80c3d898`，
+随后在 `0x80c168d8 / 0x80c169fb` 将完整 VpfCoverage
+作为第二个参数传给 VpfFeatureClass 构造器 `0x80c1e070`。
+后者在 `0x80c1e1a6` 把该指针存到完整对象 +0x4c，
+与前述书签名称路径读取的接口相对 +0x3c 相符。
+
+VpfCoverage 的主 QI 在 `0x80c18317` 比较 IDataset IID，
+并于 `0x80c18331` 返回完整对象 +0x18。其表
+`0x80c3d8cc` 的 get_FullName 为 `0x80c16d10`，
+在 `0x80c16d2e–0x80c16d39` 使用 `0x80c3c830`
+的 CLSID `{198846CF-CA42-11D1-AA7C-00C04FA33A15}`
+创建 FeatureDatasetName。书签读取器已覆盖这一嵌套类型。
+真实 VPF 书签的保存字节及 ArcMap/QGIS 人工验收仍待验证。
+
+#### VPF 数据集的工作空间名称槽
+
+同版 VpfFDB.dll 的 VpfWorkspace 打开路径在
+`0x80c32352–0x80c32359` 将接口指针减去 0x18，
+把完整工作空间传给 VpfCoverage 构造器。该构造器经
+`0x80c166e0–0x80c166f3 → 0x80c15630` 查询传入对象，
+将接口保存在 VpfCoverage 完整对象 +0x3c。
+FeatureDatasetName 生成路径 `0x80c16ddd` 从
+IDataset 视图 +0x24 取该成员，于 `0x80c16df1`
+查询 IDataset，再在 `0x80c16e18` 调用 get_FullName。
+
+`0x80c16e23 → 0x80c15600 → 0x80c11a50` 用
+`0x80c3c8a0` 查询所得名称的 IWorkspaceName 接口。
+成功后 `0x80c16e70` 调用 FeatureDatasetName 的
+WorkspaceName setter。
+
+进一步核对 VpfWorkspace 主 QI `0x80c33c30`，IDataset
+匹配点 `0x80c33cff` 在 `0x80c33d1d` 返回完整对象
++0x20。该视图的 RTTI 虚表 `0x80c3ecac` 在 +0x10
+指向 `0x80c326d0`。此入口经 `0x80c326f8 → 0x80c34650`
+用 `0x80c3cda8` 的 CLSID
+`{5A350011-E371-11D1-AA82-00C04FA33A15}` 创建标准
+WorkspaceName。先前引用的 `0x80c31890` 属于 +0x10
+视图，读取缓存的行为不适用于这里的 IDataset 派发。
+因此这条 VPF 路径使用的三层名称均已有读取器覆盖。
+真实 VPF 书签的保存字节及 ArcMap/QGIS 人工验收仍待验证。
+
+#### PC Coverage 的嵌套数据集名称
+
+同版 PCCoverageFDB.dll 在 `0x7b77e505` 将
+要素类构造器的第二参数存入完整对象 +0x44。
+`0x7b77ea9c` 从 IDataset 视图 +0x34 读取该成员，
+在 `0x7b77eac2` 查询关联对象的 IDataset，然后于
+`0x7b77eaef` 调用其 +0x10 槽。
+
+当关联对象为 Coverage 时，主 QI `0x7b773db0`
+在 `0x7b773dd1` 返回 +0x14 的 IDataset 视图。
+该视图表 `0x7b78cdac` 的 get_FullName 为
+`0x7b772b70`，在 `0x7b772b8e–0x7b772ba3`
+用 `0x7b78cf00` 的 CLSID
+`{198846CF-CA42-11D1-AA7C-00C04FA33A15}`
+创建标准 FeatureDatasetName。书签读取器已覆盖这一嵌套类型。
+其他构造参数来源、工作空间子槽与实际书签仍待核对。
+
+#### PC Coverage 工作空间打开路径
+
+同版 PCCoverageFDB.dll 的打开路径在
+`0x7b7853af–0x7b7853b4` 将工作空间接口减去 0x18，
+把完整 Workspace 对象传给 Coverage 构造器 `0x7b7727c0`。
+构造器将其存到 +0x44（`0x7b7728a1`）。Coverage 的
+get_FullName 从 IDataset 视图 +0x30 取该指针，经
+`0x7b772c66 → 0x7b775440` 查询 IDataset，在
+`0x7b772c8e` 调用其 get_FullName。
+
+Workspace 对 IDataset 的 QI 在 `0x7b78458d`
+返回 +0x20 视图。表 `0x7b7bbb4c` 的 get_FullName
+`0x7b785a90` 经 `0x7b787520` 以 `0x7b78e72c` 的
+CLSID 创建标准 WorkspaceName。Coverage 于
+`0x7b772c99` 查询 IWorkspaceName，在 `0x7b772ce2`
+写入 FeatureDatasetName。该打开路径的三层名称均已有读取器
+覆盖。真实书签的保存字节及 ArcMap/QGIS 人工验收仍待验证。
+
+### 本地 MXD/MXT 书签实档筛查
+
+从仓库样本及本地已提取文件按 SHA-256 去重，使用
+cfb 0.7.3 打开 155 份 CFB 格式 MXD/MXT 候选。
+扫描全部 5664 条逻辑流，未检出 FeatureBookmark 的
+CLSID `{EC65B35B-4342-11D2-AE22-080009EC732A}`。
+另有 263 份同扩展名或带扩展名后缀的文件无 CFB 签名。
+哈希清单用 NUL 分隔，覆盖文件名含转义字符的样本。
+筛查范围为可打开的本地 CFB 及其未解码的流字节，
+仍缺真实非空 FeatureBookmark 宿主。
+
+### 默认书签的原生 DLL 保存探针
+
+在独立 Wine 前缀用 x86 PE 探针装载同摘要 Map.dll
+10.1.0.3035。通过 DllGetClassObject 创建默认
+FeatureBookmark 的 IPersistStream 视图，再调用 +0x18 的
+Save，将结果写入 CreateStreamOnHGlobal 的内存流。
+探针退出码为 0，输出 28 字节。前 2 字节为版本 1，
+接着是 4 字节零 FeatureId、16 字节空对象标记和
+6 字节空字符串编码（长度 2，随后 UTF-16 零字符）。
+
+该结果确认默认书签的空名称写侧行为，并验证同版 Map.dll
+可在隔离前缀用于后续非空名称探针。尚未绑定要素类，
+也未执行 ArcMap 工程保存或 QGIS 验收。
+
+### 非空书签的原生保存探针
+
+沿用隔离 Wine 前缀和同版 Map.dll、GdbCore.dll、SystemCore.dll。
+受控要素类接口仅实现这条保存链所需的 IDataset 查询和
+get_FullName，返回由 GdbCore 类工厂创建的真实 FeatureClassName。
+通过 IFeatureBookmark 设置要素类与 FeatureId 42 后，原生 Save
+恰调用一次 get_FullName。使用 SystemCore ObjectStream 时
+写出 86 字节，名称对象键为 0，名称体为 v2。直接用普通 IStream
+时写出 82 字节，省略对象键，因此只把带键版本用于 MXD 读取回归。
+
+新增测试直接使用带键探针输出，核对书签入口读取到名称对象及
+后继字节边界。要素类接口是探针替身，真实数据源打开及 ArcMap
+工程保存仍待验证。
+
+将同一探针的返回对象换成 GdbCore 10.1.0.3035 类工厂
+创建的默认 FeatureQueryName。Save 仍只调用一次
+get_FullName，带键对象流写出 108 字节，外层 FeatureId
+为 42，名称对象为键 0 的 v2 体。Rust 回归直接读该输出，
+验证名称类型、引用登记和后继字节边界。
+
+FileGDB.dll 专用 FgdbFeatureClassName 探针在 Wine 中
+发生空地址读取并超时，未取得该类的原生字节。上述结果只
+覆盖默认 FeatureQueryName 的书签保存路径，仍缺真实数据源
+及 ArcMap 工程保存验证。
+
+重试 FileGDB 探针时，通过 GdbCore 的 DllGetClassObject
+取得通用 FeatureClassName 工厂，并以 CoRegisterClassObject
+在探针进程内登记。这样 FileGDB 构造器可创建其委派实例。
+同一书签替身绑定路径随后由 Map.dll 及 SystemCore ObjectStream
+成功保存 90 字节。名称键为 0，FileGDB 外层 v1，内联通用
+名称体 v2。Rust 回归直接读取该输出，验证外层版本、对象键和
+后继边界。该证据覆盖两个名称体的原生委派，实际 FileGDB
+要素类打开和 ArcMap 工程保存仍待核对。
+
+同一原生探针另测 GdbCore 类工厂创建的默认 QueryTableName。
+书签调用一次 get_FullName 后 Save 返回成功，但带键对象流
+仅写出 28 字节，FeatureId 为 42，名称槽为 16 字节空标记。
+因此这个默认实例不能提供非空 SQL 查询名称的回归字节。
+带工作空间及查询描述的已配置实例仍待运行验证。
+
+CoverageFeatureClassName 探针在隔离 Wine 前缀中两次超时。
+第二次的阶段标记已到 CoverageFDB LoadLibraryA 返回点，
+尚未到类工厂取得成功后的标记。未取得该类的保存输出。
+
+### 默认 QueryTableName 为何写出空槽
+
+同版 GdbCore.dll 探针确认，默认 QueryTableName 可以查询
+IPersistStream，直接向 SystemCore ObjectStream 保存时输出
+52 字节的 v2 对象体。它也实现 IDocumentVersionSupportGEN，
+QI 在 `0x709331d1` 匹配该 IID，返回完整对象 +0x24。
+RTTI 表 `0x70ac5110` 的 +0x0c 为 `0x70932690`。
+版本索引 0–3 的查询成功并报告不支持，4–5 返回 E_FAIL。
+对后两者，汇编 `0x709326bc–0x709326c2` 在接口相对
++0x20 的指针为空时直接返回 E_FAIL。
+
+这解释了直接 Save 与完整书签保存的差别。默认实例可以产生
+对象体，但在带文档版本的书签对象流中未通过版本支持查询，
+最终只出现空槽。已配置实例的支持判断及真实 SQL 书签仍待验证。
+
+版本检查中的 +0x20 指针按 IDocumentVersionSupportGEN
+视图换算为完整对象 +0x44，与 QueryTableName 的
+WorkspaceName 成员一致。`0x709326e4` 调
+IWorkspaceName +0x2c。10.1 Geodatabase 互操作元数据
+的成员序将该槽定名为 get_ConnectionProperties。
+`0x7093270e` 随后向属性集查询 `0x70ac4fe8` 的
+UTF-16 字符串 DBCLIENT。该查询成功时标记支持，
+失败时版本索引至少为 5 的分支仍标记支持。
+这说明空工作空间指针与缺少 DBCLIENT 属性属于两个不同分支。
+
+用原生 WorkspaceName 和空 PropertySet 配置探针时，
+Wine 发生空地址读取，未得到完整书签字节。上述条件已静态
+对位，尚缺已配置对象的成功运行和真实 SQL 书签验收。
+
+重试时在探针进程内注册 SystemCore PropertySet 工厂。
+通过 ConnectionProperties setter 的路径在 setter 返回前
+触发空地址读取。改用 WorkspaceName 的 IPersistStream::Load
+装入带空 PropertySet 的构造体后，Load 返回成功，但随后
+调用 get_ConnectionProperties 时仍触发空地址读取，尚未进入
+书签 Save。阶段标记将这两次失败定位到工作空间属性配置和
+读取，不能据此判断已配置 SQL 书签的持久化行为。
+
+静态核对 IWorkspaceName 的 QI `0x70a26e69` 与
++0x20 表 `0x70ada8cc`，ConnectionProperties 的 setter
+和 getter 分别为 `0x70a275f0`、`0x70a276b0`。
+setter 在 `0x70a2762b` 调用取得的克隆接口；getter 在
+`0x70a27748–0x70a27761` 也取克隆接口并调用。
+两条路径都涉及克隆，故类工厂登记成功不足以确认
+工作空间属性已正确初始化。
+
+受控 IWorkspaceName 接口将 ConnectionProperties getter 指向原生空
+PropertySet，其余 QI 转交给原生 WorkspaceName。探针由此通过配置并进入
+FeatureBookmark Save。Wine 中的空地址读取映射至同版 GdbCore
+WorkspaceName Save 的 `0x70a27f02`。指令在 `0x70a27efb` 请求
+持久化视图 +0x30 所指对象的接口，紧接着解引用空接口指针。
+在构造输入中补入 ShapefileWorkspaceFactory CLSID 并在进程内注册
+该工厂后，WorkspaceName Load 阶段抛出 C++ 异常 `0xe06d7363`，
+未再次到达 Save。仍缺有效工作空间配置和非空原生书签字节，
+该结果未验证 ArcMap 工程中的 SQL 书签。
