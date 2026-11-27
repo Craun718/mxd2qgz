@@ -230,6 +230,9 @@
     - [x] 排除 `Document Info`、`Metadata`、`Templates` 的静态读写链被误归入 `/Version` 索引；见 [各流归属](docs/mxd-luna-deep-version-info-20261118.md)。
     - [x] 核对另存路径恢复原 AfDoc 保存索引的调用点。[取证](docs/mxd-terra-round9-save.md#另存临时索引与加载状态的区分)
     - [ ] 确认旧文档打开后版本索引是否改写；已验证分类值用于 [Metadata 加载](docs/mxd-terra-round9-save.md)，尚未覆盖间接调用及其他加载路径。
+    - [x] 对位 Serialize 加载尾段对 AfDoc 的直接调用及读取的标志地址。[指令取证](docs/mxd-terra-round9-save.md#serialize-加载尾段的-afdoc-调用)
+    - [x] 区分 CMxDoc 持有的 AfDoc 与另一条构造路径的局部实例。[指令取证](docs/mxd-terra-round9-save.md#cmxdoc-的-afdoc-指针来源)
+    - [x] 对位 AfDoc 关联 IStorage 时的直接写点。[指令取证](docs/mxd-terra-round9-save.md#afdoc-关联存储的写入范围)
 - [x] 原生片段运行验证 `/Version` 的六档保存版本映射及索引越界回退，见 [版本头部运行记录](docs/arcmap-10.1-native-baseline.md#101-version-保存片段运行验证)。
 - [x] 原生运行验证 `/Version` 读取分类输出（ArcMap 和 PageLayout 的 3/5 分支）。
 - [x] 2026-11-19 读取分类复核。区分 PageLayout 的 short 门槛、ArcMap 的 `Mx Document` 打开结果与 Build Number 分支，核对 Rust 严格前缀解析，见 [原生分类运行记录](docs/arcmap-10.1-native-baseline.md#101-version-读取分类运行验证)。

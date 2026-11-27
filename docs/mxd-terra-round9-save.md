@@ -56,3 +56,50 @@
 +0x14c 保存索引分属不同对象。上述写点限定了几个容易混淆的
 状态路径。旧工程加载时其他间接调用是否改写 AfDoc 保存索引
 仍待查，未在 ArcMap 10.1 中运行观察。
+
+### Serialize 加载尾段的 AfDoc 调用
+
+复核相同摘要的 ArcMap.exe 和 afUILib.dll 10.1.0.3035。
+Serialize 加载尾段在 `0x47aa29` 读取 CMxDoc +0x1a4 的
+AfDoc 指针，然后在 `0x47aa2f` 通过 IAT `0x5425ec` 调用
+`AfDoc::GetSaveInDocFlag`。afUILib 的同名导出位于
+`0x100fa8b0`，在 `0x100fa8ba` 只读 AfDoc +0xd8。
+返回值非零时，ArcMap 在 `0x47aa45` 对 CMxDoc +0x1a0
+的应用对象调用 `AfApp::ReShowStartupDockableWindows`。
+该分支读取的是停靠窗口状态相关的标志，AfDoc +0x14c
+保存索引的改写仍须检查其他委派及运行行为。
+
+### CMxDoc 的 AfDoc 指针来源
+
+同摘要 ArcMap.exe 10.1.0.3035 的 CMxDoc 构造例程
+`0x462630` 在 `0x462939` 清零 +0x1a4，随后在
+`0x462c65` 调 AfDoc 构造器 `0x423bd0`，于 `0x462c98`
+把返回值写入 +0x1a4。构造器将新实例的 +0x14c 初始化为 5。
+紧接的条件分支 `0x462cfd` 调 afUILib 的
+AfDoc::FlagAsLoadedFromCommandLine。该导出 `0x100fa870`
+在 `0x100fa87a` 将 AfDoc +0xdc 的一个字节置 1。
+
+ArcMap 的另一处 AfDoc 构造调用 `0x470f8e` 将返回值留在
+`[ebp-0xaf4]`，与 `0x470f47` 读取已有 +0x1a4 指针的
+分支汇合到局部槽 `[ebp-0x18]`。前者把新指针传给局部
+清理对象 `0x472970`，其析构 `0x4729b0` 会在指针非空时
+调用该对象的删除槽。同一汇合处后续对局部指针调用
+SetReferenceStyles 和 SetStorage。这里的构造结果与构造期
+写入 CMxDoc 成员的路径有明确区别。旧工程打开过程中经其他指针
+别名或委派改写保存索引的可能仍待运行取证。
+
+### AfDoc 关联存储的写入范围
+
+复核同摘要 afUILib.dll 10.1.0.3035 的两个导出。
+`AfDoc::SetReferenceStyles`（`0x100fa780`）在
+`0x100fa78d` 将参数写入 AfDoc +0x78。紧接其后的
+`AfDoc::SetStorage`（`0x1006ef20`）在 `0x1006ef61`
+更新 +0x30 的 IStorage 指针，对新旧对象分别调用 AddRef 和
+Release；空入参还会在 `0x1006ef3a` 清理 +0x70 的 String。
+
+`0x1006ef9c` 将 IStorage 交给 `0x10069570`，该助手在
+`0x100695c7` 调 IStorage::Stat。随后 `0x1006efaa` 调
+`0x1006edb0`，在 `0x1006ede9` 更新 +0x74 的 String，
+并经 `0x1006ee90` 使用 AfDoc +0x34 和 +0xc4 的成员。
+这两处导出的直接写点与保存索引 +0x14c 分离。其余委派
+及旧文档打开后的实际索引仍待运行验证。
