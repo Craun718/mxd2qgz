@@ -57,7 +57,7 @@ pub struct RasterBasemapLayer10_1 {
     pub shaders: ObjectEntry10_1,
     pub shader_array_version: Option<u16>,
     pub shader_entries: Vec<ShaderEntry10_1>,
-    pub shorts: Option<[i16; 2]>,
+    pub shorts: [Option<i16>; 2],
     pub raster: ObjectEntry10_1,
     pub raster_body: Option<Box<LayerBodyPrefix10_1>>,
     pub name: Option<String>,
@@ -73,9 +73,9 @@ pub(crate) fn read_raster_basemap_layer_10_1(
 ) -> io::Result<RasterBasemapLayer10_1> {
     let mut r = reader.clone();
     let mut refs = table.clone();
-    let version = r.read_u16_le()?;
+    let version = r.read_u16_le()? as i16;
     if version > 5 {
-        return Err(invalid("RasterBasemapLayer 版本超出 0–5"));
+        return Err(invalid("RasterBasemapLayer 版本超过原生上限 5"));
     }
     let short = r.read_u16_le()? as i16;
     let guid = r.read_bytes(16)?.try_into().unwrap();
@@ -95,9 +95,14 @@ pub(crate) fn read_raster_basemap_layer_10_1(
         } else {
             (None, Vec::new())
         };
-    let shorts = (version != 2)
-        .then(|| Ok::<_, io::Error>([r.read_u16_le()? as i16, r.read_u16_le()? as i16]))
-        .transpose()?;
+    let shorts = [
+        (version != 2)
+            .then(|| r.read_u16_le().map(|value| value as i16))
+            .transpose()?,
+        (version > 2)
+            .then(|| r.read_u16_le().map(|value| value as i16))
+            .transpose()?,
+    ];
     let mut region = read_region(&mut r, max)?;
     let raster = if region.remaining() == 0 {
         ObjectEntry10_1::Null
@@ -171,7 +176,7 @@ pub(crate) fn read_raster_basemap_layer_10_1(
     *reader = r;
     *table = refs;
     Ok(RasterBasemapLayer10_1 {
-        version,
+        version: version as u16,
         short,
         guid,
         spatial_reference,
@@ -342,7 +347,7 @@ mod tests {
 
     #[test]
     fn scene_reads_raster_basemap_versions_with_bounded_slots() {
-        for version in 0_u16..=5 {
+        for version in -1_i16..=5 {
             let mut bytes = 1_u16.to_le_bytes().to_vec();
             bytes.extend([2, 0, 0, 0, 0, 0]);
             bytes.extend([0; 8]);
@@ -373,7 +378,10 @@ mod tests {
             bytes.extend(43_u32.to_le_bytes());
             let shaders_end = bytes.len();
             if version != 2 {
-                bytes.extend([7, 0, 8, 0]);
+                bytes.extend(7_i16.to_le_bytes());
+            }
+            if version > 2 {
+                bytes.extend(8_i16.to_le_bytes());
             }
             bytes.extend(20_u32.to_le_bytes());
             bytes.extend(0_u32.to_le_bytes());
@@ -438,7 +446,7 @@ mod tests {
             else {
                 panic!("缺少栅格底图关联体");
             };
-            assert_eq!(layer.version, version);
+            assert_eq!(layer.version, version as u16);
             assert_eq!(layer.shader_array_version, Some(1));
             assert_eq!(
                 layer.shader_entries[0].body,
@@ -463,7 +471,10 @@ mod tests {
                     key: 43
                 }
             );
-            assert_eq!(layer.shorts, (version != 2).then_some([7, 8]));
+            assert_eq!(
+                layer.shorts,
+                [(version != 2).then_some(7), (version > 2).then_some(8)]
+            );
             assert_eq!(layer.name.as_deref(), (version >= 4).then_some("R"));
             assert_eq!(
                 layer.mosaic_body.as_deref(),

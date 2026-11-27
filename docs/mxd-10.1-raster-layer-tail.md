@@ -2785,3 +2785,15 @@ A 与 B 不同，分别验证底层 RasterLayer v12 有无变换与包络
 时均在区间末端停止，后续高程 double 值保持准确。截短对象体时，
 外层撤销高程属性和图层新增的键。真实高程宿主及 ArcMap/QGIS
 人工验收待验证。
+
+#### RasterBasemapLayer 中的 v12 子体边界
+
+BasemapLayer.dll 10.1.0.3035 的 RasterBasemapLayer Load
+`0x6b68af00` 在 `0x6b68b0b4` 读取第一个 ExtraSafe 槽，请求
+IRasterLayer。之后 v4 起读取底图名称，v5 再读取 IMosaicLayer。
+构造 v5 底图，让第一个槽的 A 与 B 不同，分别放入带或省略
+可选变换及包络的 RasterLayer v12。回归验证 B 界定的子体、
+新对象键、后继底图名称与镶嵌槽，以及裁掉末槽一字节后的
+游标和引用表回滚。该宿主验证的是有界子体。普通无界 v12
+在打开结果未知时的边界、真实工程和 ArcMap/QGIS 人工验收
+仍待验证。

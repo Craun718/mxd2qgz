@@ -727,6 +727,8 @@
       - [x] 接入 GroupLayer 完整体尾段及普通关联图层入口（由子对象完整性决定是否提交；SDK brazil.mxd 首个 v11 体完整对位）。
       - [x] 接入普通关联 ILayer 与 Map 普通图层条目的 RasterLayer v0–11、v13–17，保留后继对象边界。
       - [x] 核对 RasterLayer v12 的 RasterIO 二次打开对已有栅格成员的前置检查。[取证](docs/mxd-10.1-raster-layer-tail.md#二次打开要求图层已有栅格成员)
+      - [x] 按 10.1 有符号版本门读取 RasterBasemapLayer 有界栅格槽之前的两个可选 short。[指令取证](docs/arcmap-10.1-dep-tail.md#rasterbasemaplayer-读写入口与版本门)
+      - [x] 验证 RasterBasemapLayer 的有界 v12 栅格子体停在底图名称之前。[边界回归](docs/mxd-10.1-raster-layer-tail.md#rasterbasemaplayer-中的-v12-子体边界)
       - [ ] 补齐普通 RasterLayer v12 在数据集打开结果未知时的对象边界。[原生取证](docs/mxd-10.1-raster-layer-tail.md#v12-尾段的原生读取实验)
       - [x] 按原生失败分支拒绝 RasterLayer 列表中的空关系名称。[指令与回归](docs/mxd-10.1-raster-layer-tail.md#无界-v12-的已知打开失败组合)
       - [x] 接入数据集状态已知为空的普通 v12 非空关系名称列表。[原生追加路径](docs/mxd-10.1-raster-layer-tail.md#v12-非空关系名称与数据集状态)

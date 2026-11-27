@@ -1395,7 +1395,8 @@ Load 读有符号 short 版本，`0x6b68af5a` 检查上限 5。
 （`0x6b68afea`）、请求 `{00A527CF-28DA-4043-9CF7-E9911172F05F}`
 的普通槽（`0x6b68b01e`）。版本恰为 2 时，
 `0x6b68b038` 跳过 `0x6b68b045/0x6b68b068` 两次 short
-读取。之后 `0x6b68b0b4` 调 ExtraSafeReadObject，请求
+读取。v0、v1 和负版本通过 `0x6b68b056–0x6b68b05a` 的有符号
+比较跳过第二个 short，只读第一个。v3–v5 读取两个。之后 `0x6b68b0b4` 调 ExtraSafeReadObject，请求
 `{D02371C7-35F7-11D2-B1F2-00C04F8EDEFF}`，结束时 v4 起
 读取字符串，v5 再在 `0x6b68b1c8` 调 ExtraSafeReadObject，
 请求 `{EF80DA8F-686B-4D8E-87ED-C2213273632F}`。

@@ -3436,6 +3436,54 @@ mod tests {
     }
 
     #[test]
+    fn raster_basemap_bounds_raster_v12_before_name_and_mosaic_slots() {
+        use crate::layers::layer_list::{LayerBodyPrefix10_1, RASTER_LAYER_CLASS_ID};
+        use crate::layers::raster_basemap_layer::read_raster_basemap_layer_10_1;
+
+        for (pair, truncated) in [(false, false), (true, false), (true, true)] {
+            let mut object = RASTER_LAYER_CLASS_ID.to_vec();
+            object.extend(55_u32.to_le_bytes());
+            object.extend(raster_with_empty_slots(12, pair));
+            if truncated {
+                object.pop();
+            }
+            let mut bytes = 5_u16.to_le_bytes().to_vec();
+            bytes.extend([0; 2 + 16 + 16 + 16 + 4]);
+            bytes.extend(20_u32.to_le_bytes());
+            bytes.extend((object.len() as u32).to_le_bytes());
+            bytes.extend(object);
+            bytes.extend(encoded_string("底图名称"));
+            bytes.extend([0; 8]); // 空镶嵌槽。
+            let end = bytes.len();
+            bytes.extend([0xa5; 4]);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            refs.register(9);
+            let result = read_raster_basemap_layer_10_1(&mut reader, 4096, &mut refs);
+            if truncated {
+                assert!(result.is_err());
+                assert_eq!(reader.position(), 0);
+                assert_eq!(refs.len(), 1);
+                assert!(refs.contains(9));
+                continue;
+            }
+            let layer = result.unwrap();
+            let Some(LayerBodyPrefix10_1::RasterLayer(raster)) = layer.raster_body.as_deref()
+            else {
+                panic!("应读取有界栅格底图的栅格子体");
+            };
+            let tail = raster.tail.as_ref().unwrap();
+            assert_eq!(tail.geodata_xform_v13.is_some(), pair);
+            assert_eq!(tail.envelope_v13.is_some(), pair);
+            assert_eq!(layer.name.as_deref(), Some("底图名称"));
+            assert_eq!(layer.mosaic, Some(ObjectEntry10_1::Null));
+            assert_eq!(reader.position(), end);
+            assert!(refs.contains(55) && refs.contains(60));
+        }
+    }
+
+    #[test]
     fn globe_height_properties_bounds_raster_v12_before_height_fields() {
         use crate::layers::globe_layer_properties::{
             GLOBE_HEIGHT_PROPERTIES_CLASS_ID, read_bounded_globe_layer_properties,
