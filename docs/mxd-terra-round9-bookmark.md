@@ -6211,3 +6211,157 @@ WorkspaceName Save 的 `0x70a27f02`。指令在 `0x70a27efb` 请求
 该工厂后，WorkspaceName Load 阶段抛出 C++ 异常 `0xe06d7363`，
 未再次到达 Save。仍缺有效工作空间配置和非空原生书签字节，
 该结果未验证 ArcMap 工程中的 SQL 书签。
+
+#### IGPValue 槽中的 DEMapDocument 和 DEDiskConnection
+
+在 32 位 Wine 中，使用上文同摘要的 FileDataElements.dll
+10.1.0.3035。分别由原生类工厂取得 DEMapDocument
+`{C0BED5D9-13E2-469B-A7D8-22704B0C8630}` 与
+DEDiskConnection `{8E5E855A-7D60-4CE1-AFD0-45929C9F492C}`
+的 IPersistStream，再查询 IGPValue
+`{92EE08B6-C757-4178-803C-67CD665AC801}`。两类均返回
+S_OK 和非空指针。复核其持久化表 `0x6f9db2b8`、
+`0x6f9d9f80`，Load 槽均是 `0x6f9c3b90`，
+复用文件数据元素的版本字段和内联 DataElement。
+
+共享 IGPValue 分派现读取这两类的新对象和回引。
+构造回归比较 IDataElement 与 IGPValue 的读出结果，
+检查后继字节、有效回引和截断错误。真实编码值域宿主及
+ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的目录数据元素
+
+沿用同摘要 FileDataElements.dll 10.1.0.3035 的 32 位 Wine
+类工厂探针。DECatalogRoot、DERemoteDatabaseFolder 和
+DESpatialReferencesFolder 的 IPersistStream 实例均对 IGPValue
+`{92EE08B6-C757-4178-803C-67CD665AC801}` 返回 S_OK 和非空指针。
+它们的持久化表 `0x6f9d8f34`、`0x6f9db84c`、`0x6f9dbf8c`
+共用 Load `0x6f9c3b90`，因此共享 IGPValue 槽复用现有
+文件数据元素读取器。回归覆盖新对象、同键回引、截短和后继字节。
+
+同批探针确认 DEPrjFile 和 DETextFile 也返回 IGPValue，
+两类有不同持久化路径，其专有字段分派仍待接入。
+真实编码值域宿主与 ArcMap/QGIS 人工验收尚待验证。
+
+#### IGPValue 槽中的 DEPrjFile
+
+同批原生接口探针对 FileDataElements.dll 10.1.0.3035
+的 DEPrjFile 返回 IGPValue S_OK。持久化表 `0x6f9db56c`
+的 Load `0x6f9c17c0` 在文件数据元素基类后通过
+`0x6f9c181d` 读 ISpatialReference。共享 IGPValue 槽复用
+文件体和空间参考读取器，并在投影文件值中保留空间参考对象。
+构造回归比较 IDataElement 与 IGPValue 的非空空间参考、
+对象键、回引、后继字节及截短错误。真实编码值域宿主及
+ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DETextFile
+
+同批 FileDataElements.dll 10.1.0.3035 探针由原生类工厂取得
+DETextFile 的 IPersistStream，再查询 IGPValue 返回 S_OK。
+持久化 Load `0x6f9c4890` 的 v1 使用 DataElement，
+v0 和 v2 使用紧凑 DETableBase。IDataElement 与 IGPValue
+入口共用同一个版本化读取器，结构化保留对应的基类。
+构造回归比较三个版本在两种槽中的结果，覆盖回引、
+逐字节截断和后继边界。真实编码值域工程及 ArcMap/QGIS
+人工验收仍待验证。
+
+#### IGPValue 槽中的 DbaseTable 和 VPFTable
+
+32 位 Wine 中，同摘要 FileDataElements.dll 10.1.0.3035
+的 DEDbaseTable 和 DEVPFTable 原生类工厂均提供 IPersistStream，
+由该视图查询 IGPValue 均返回 S_OK 及非空接口。
+两类持久化表 `0x6f9d9ae4` 和 `0x6f9dceac` 共用 Load
+`0x6f9badf0`，正文为无符号版本 short 加紧凑 DETableBase。
+IDataElement 与 IGPValue 入口复用文件表正文读取器。回归比较
+两种入口的对象体，覆盖回引、截断和后继字节。
+真实编码值域宿主及 ArcMap/QGIS 人工验收尚待验证。
+
+#### IGPValue 槽中的 DEArcInfoTable
+
+FileDataElements.dll 10.1.0.3035 的原生 DEArcInfoTable
+IPersistStream 实例在 32 位 Wine 中查询 IGPValue 返回 S_OK。
+持久化表 `0x6f9d7d10` 的 Load `0x6f9b2bf0` 在紧凑表体后
+从 `0x6f9b2c4c` 读出有符号项目数，再加载 IGPArcInfoItem。
+共享 IGPValue 槽复用文件表和项目列表读取器，保留原始计数和键。
+构造回归覆盖非空列表、列表内回引、表对象回引、后继字节及截短。
+真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DETableInfo
+
+32 位 Wine 中由同版 FeatureDataElements.dll 原生类工厂创建
+DETableInfo 的 IPersistStream 实例，查询 IGPValue 返回 S_OK 及
+非空指针。持久化表 `0x6f65ee30` 的 Load 跳板 `0x6f64a4ce`
+直接委派紧凑 DETableBase。共享 IGPValue 槽据此读取基类版本，
+无需额外派生版本字段。回归比较 IDataElement 和 IGPValue
+结果，并验证回引、截短和后继字节。
+同批探针也确认 DEFeatureClassInfo 和 DERasterCatalogInfo
+提供 IGPValue，其专有分派仍待接入。真实工程人工验收仍待验证。
+
+#### IGPValue 槽中的要素类和栅格目录信息
+
+同批 32 位 Wine 探针通过 FeatureDataElements.dll 10.1.0.3035
+原生工厂分别创建 DEFeatureClassInfo 和 DERasterCatalogInfo，
+两类从 IPersistStream 查询 IGPValue 均返回 S_OK 及非空指针。
+前者持久化表 `0x6f658b58` 经 `0x6f64a28e` 直接委派基类，
+后者表 `0x6f65d0d8` 经 `0x6f615610` 先读派生版本再委派。
+共享 IGPValue 槽复用 IDataElement 已支持的紧凑要素类体。
+构造回归比较两种入口，验证各自版本、回引、截短和后继边界。
+真实编码值域宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DECoverageFeatureClass
+
+在 32 位 Wine 中由同摘要 FileDataElements.dll 10.1.0.3035
+原生工厂取得 DECoverageFeatureClass 的 IPersistStream，然后查询
+IGPValue，返回 S_OK 和非空接口。持久化表 `0x6f9d9610`
+的 Load `0x6f9b9640` 在紧凑要素类基类之后读取 Coverage
+专有标量和 IGPArcInfoItem 列表。共享 IGPValue 槽复用
+IDataElement 的完整对象体分派。构造回归覆盖非空项目、项目
+回引及其键、要素类回引、截短和后继边界。真实编码值域宿主与
+ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的关系类数据元素
+
+32 位 Wine 中分别从 FeatureDataElements.dll 10.1.0.3035
+类工厂取得 DERelationshipClass 与 DERelationshipClassInfo 的
+IPersistStream，两者查询 IGPValue 均返回 S_OK 及非空接口。
+两类共用 Load `0x6f619e90`，v5–6 的完整表或紧凑表选择
+由具体类决定。共享 IGPValue 槽复用该关系类读取器，保留
+表、元数据及后续字段。构造回归比较 v5–6 两类经 IDataElement
+与 IGPValue 的结果，并核对新 Indexes 键、关系类回引、后继
+字节和截短错误。真实 MXD 宿主及 ArcMap/QGIS 人工验收待验证。
+
+#### IGPValue 槽中的 DEVPFCoverage
+
+32 位 Wine 中，由同摘要 FileDataElements.dll 10.1.0.3035
+原生类工厂取得 DEVPFCoverage 的 IPersistStream，再查询
+IGPValue，返回 S_OK 与非空接口。持久化表 `0x6f9dcae8`
+指向 Load `0x6f9c6e50`，依次进入 DEFeatureDatasetBase
+和 DEGeoDataset 的持久化体。共享 IGPValue 分派复用
+IDataElement 的读取结果，保留派生版本和两层基类版本，
+以及数据集正文。构造回归覆盖两个入口、同键回引、截断和
+后继字节。真实编码值域宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的要素数据集和 Coverage
+
+在 32 位 Wine 中，使用原生类工厂创建 FeatureDataElements.dll
+的 DEFeatureDataset 与 FileDataElements.dll 的 DECoverage
+（均为 10.1.0.3035）。从两类 IPersistStream 查询 IGPValue
+均返回 S_OK 及非空接口。DEFeatureDataset 的
+`0x6f64a462 → 0x6e94b280` 委派基类。DECoverage
+的 Load `0x6f9b8020` 在地理数据集体之后读取 PropertySet。
+
+共享 IGPValue 槽复用 IDataElement 分派，保留 Coverage 的属性集
+及键，并按各自结构保留数据集版本。构造回归核对新对象、
+回引和对象后的字节。真实编码值域工程及 ArcMap/QGIS 人工验收
+仍待验证。
+
+#### IGPValue 槽中的 TIN 和 LAS
+
+同摘要 FileDataElements.dll 10.1.0.3035 的 DETin、DELasDataset
+原生 IPersistStream 实例在 32 位 Wine 中查询 IGPValue，均返回
+S_OK 和非空接口。持久化表分别为 `0x6f9dc720`、`0x6f9dabf8`。
+TIN 的 `0x6f9c5900` 读地理数据集基类、标量和 IFields 槽；
+LAS 的 `0x6f9be580` 只在 v2 读取额外的三个 long 和三个 short。
+共享 IGPValue 槽复用已有 IDataElement 读取器。回归比较两种入口
+的字段和后继边界，核对 TIN 的字段回引、LAS 的版本分支和两个
+数据集的回引。真实编码值域宿主与 ArcMap/QGIS 人工验收尚未验证。

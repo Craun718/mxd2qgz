@@ -1032,7 +1032,22 @@ pub const GP_EXTENT_CLASS_ID: [u8; 16] = [
 pub enum GpCodedValue10_1 {
     MdVariable(Box<MdVariable10_1>),
     FileDataElement(Box<DataElement10_1>),
+    TextFile(Box<DeTextFileBase10_1>),
+    FileTable(Box<DeCompactTable10_1>),
+    ArcInfoTable {
+        table: Box<DeCompactTable10_1>,
+        raw_item_count: i32,
+        items: Vec<RuleSlot10_1<GpCodedValueBody10_1>>,
+    },
+    ProjectionFile {
+        element: Box<DataElement10_1>,
+        spatial_reference: Box<SpatialReferenceEntry10_1>,
+    },
     FeatureClassDataElement(Box<DeChild10_1>),
+    FeatureDatasetDataElement(Box<DeChild10_1>),
+    CoverageDataElement(Box<DeChild10_1>),
+    GeoDatasetDataElement(Box<DeChild10_1>),
+    RelationshipClassDataElement(Box<DeRelationshipClass10_1>),
     CadDrawingDataElement(Box<DeChild10_1>),
     LayerDataElement(Box<DeChild10_1>),
     WorkspaceDataElement(Box<DeWorkspace10_1>),
@@ -3823,8 +3838,29 @@ fn read_gp_coded_value_entry(
                     | DE_WORKSPACE_CLASS_ID
                     | DE_FEATURE_CLASS_CLASS_ID
                     | DE_SHAPE_FILE_CLASS_ID
+                    | DE_VPF_COVERAGE_CLASS_ID
+                    | DE_FEATURE_DATASET_CLASS_ID
+                    | DE_COVERAGE_CLASS_ID
+                    | DE_TIN_CLASS_ID
+                    | DE_LAS_DATASET_CLASS_ID
+                    | DE_COVERAGE_FEATURE_CLASS_ID
+                    | DE_FEATURE_CLASS_INFO_CLASS_ID
+                    | DE_RASTER_CATALOG_INFO_CLASS_ID
                     | DE_FILE_CLASS_ID
                     | DE_FOLDER_CLASS_ID
+                    | DE_MAP_DOCUMENT_CLASS_ID
+                    | DE_DISK_CONNECTION_CLASS_ID
+                    | DE_CATALOG_ROOT_CLASS_ID
+                    | DE_REMOTE_DATABASE_FOLDER_CLASS_ID
+                    | DE_SPATIAL_REFERENCES_FOLDER_CLASS_ID
+                    | DE_PRJ_FILE_CLASS_ID
+                    | DE_TEXT_FILE_CLASS_ID
+                    | DE_DBASE_TABLE_CLASS_ID
+                    | DE_VPF_TABLE_CLASS_ID
+                    | DE_ARC_INFO_TABLE_CLASS_ID
+                    | DE_TABLE_INFO_CLASS_ID
+                    | DE_RELATIONSHIP_CLASS_CLASS_ID
+                    | DE_RELATIONSHIP_CLASS_INFO_CLASS_ID
                     | MD_VARIABLE_CLASS_ID
                     | GP_STRING_CLASS_ID
                     | GP_TABLE_VIEW_CLASS_ID
@@ -3982,7 +4018,12 @@ fn read_gp_coded_value_entry(
             }))
         }
         ObjectEntry10_1::NewObject {
-            class_id: DE_FEATURE_CLASS_CLASS_ID | DE_SHAPE_FILE_CLASS_ID,
+            class_id:
+                DE_FEATURE_CLASS_CLASS_ID
+                | DE_SHAPE_FILE_CLASS_ID
+                | DE_COVERAGE_FEATURE_CLASS_ID
+                | DE_FEATURE_CLASS_INFO_CLASS_ID
+                | DE_RASTER_CATALOG_INFO_CLASS_ID,
             ..
         } => {
             let slot = read_gp_data_element_child_entry(reader, max_bytes, table, depth, entry)?;
@@ -4016,7 +4057,14 @@ fn read_gp_coded_value_entry(
             }))
         }
         ObjectEntry10_1::NewObject {
-            class_id: DE_FILE_CLASS_ID | DE_FOLDER_CLASS_ID,
+            class_id:
+                DE_FILE_CLASS_ID
+                | DE_FOLDER_CLASS_ID
+                | DE_MAP_DOCUMENT_CLASS_ID
+                | DE_DISK_CONNECTION_CLASS_ID
+                | DE_CATALOG_ROOT_CLASS_ID
+                | DE_REMOTE_DATABASE_FOLDER_CLASS_ID
+                | DE_SPATIAL_REFERENCES_FOLDER_CLASS_ID,
             ..
         } => {
             let (version, element) = read_de_file_system_body(reader, max_bytes, table, depth)?;
@@ -4025,6 +4073,142 @@ fn read_gp_coded_value_entry(
                 base_version: element.gp_value_version,
                 base_short: element.gp_value_short,
                 value: GpCodedValue10_1::FileDataElement(Box::new(element)),
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: DE_PRJ_FILE_CLASS_ID,
+            ..
+        } => {
+            let (version, element) = read_de_file_system_body(reader, max_bytes, table, depth)?;
+            let spatial_reference = read_spatial_reference_entry_10_1(reader, max_bytes, table)?;
+            Some(Box::new(GpCodedValueBody10_1 {
+                version,
+                base_version: element.gp_value_version,
+                base_short: element.gp_value_short,
+                value: GpCodedValue10_1::ProjectionFile {
+                    element: Box::new(element),
+                    spatial_reference: Box::new(spatial_reference),
+                },
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: DE_TEXT_FILE_CLASS_ID,
+            ..
+        } => {
+            let (version, base) = read_de_text_file_body(reader, max_bytes, table, depth)?;
+            let element = match &base {
+                DeTextFileBase10_1::Element(element) => element,
+                DeTextFileBase10_1::Table(table) => &table.dataset.element,
+            };
+            Some(Box::new(GpCodedValueBody10_1 {
+                version,
+                base_version: element.gp_value_version,
+                base_short: element.gp_value_short,
+                value: GpCodedValue10_1::TextFile(Box::new(base)),
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id:
+                class_id
+                @ (DE_DBASE_TABLE_CLASS_ID | DE_VPF_TABLE_CLASS_ID | DE_ARC_INFO_TABLE_CLASS_ID),
+            ..
+        } => {
+            let (version, body) = read_de_file_table_body(reader, max_bytes, table, depth)?;
+            let base_version = body.dataset.element.gp_value_version;
+            let base_short = body.dataset.element.gp_value_short;
+            let value = if class_id == DE_ARC_INFO_TABLE_CLASS_ID {
+                let (raw_item_count, items) =
+                    read_gp_arc_info_items(reader, max_bytes, table, depth + 1)?;
+                GpCodedValue10_1::ArcInfoTable {
+                    table: Box::new(body),
+                    raw_item_count,
+                    items,
+                }
+            } else {
+                GpCodedValue10_1::FileTable(Box::new(body))
+            };
+            Some(Box::new(GpCodedValueBody10_1 {
+                version,
+                base_version,
+                base_short,
+                value,
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: DE_TABLE_INFO_CLASS_ID,
+            ..
+        } => {
+            let body = read_de_compact_table(reader, max_bytes, table, depth + 1)?;
+            Some(Box::new(GpCodedValueBody10_1 {
+                version: body.table_version,
+                base_version: body.dataset.element.gp_value_version,
+                base_short: body.dataset.element.gp_value_short,
+                value: GpCodedValue10_1::FileTable(Box::new(body)),
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id:
+                class_id @ (DE_RELATIONSHIP_CLASS_CLASS_ID | DE_RELATIONSHIP_CLASS_INFO_CLASS_ID),
+            ..
+        } => {
+            let body = read_de_relationship_class(reader, class_id, max_bytes, table, depth + 1)?;
+            let dataset = match &body.base {
+                DeRelationshipBase10_1::Dataset(dataset) => dataset,
+                DeRelationshipBase10_1::Table(table) => &table.dataset,
+                DeRelationshipBase10_1::CompactTable(table) => &table.dataset,
+            };
+            Some(Box::new(GpCodedValueBody10_1 {
+                version: body.version,
+                base_version: dataset.element.gp_value_version,
+                base_short: dataset.element.gp_value_short,
+                value: GpCodedValue10_1::RelationshipClassDataElement(Box::new(body)),
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id:
+                class_id @ (DE_VPF_COVERAGE_CLASS_ID
+                | DE_FEATURE_DATASET_CLASS_ID
+                | DE_COVERAGE_CLASS_ID
+                | DE_TIN_CLASS_ID
+                | DE_LAS_DATASET_CLASS_ID),
+            ..
+        } => {
+            let slot = read_gp_data_element_child_entry(reader, max_bytes, table, depth, entry)?;
+            let Some(body) = slot.body else {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "地理数据元素缺少对象体",
+                ));
+            };
+            let (DeChild10_1::FeatureDataset {
+                version, dataset, ..
+            }
+            | DeChild10_1::Coverage {
+                version, dataset, ..
+            }
+            | DeChild10_1::Tin {
+                version, dataset, ..
+            }
+            | DeChild10_1::LasDataset {
+                version, dataset, ..
+            }) = body.as_ref()
+            else {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "地理数据元素对象体不匹配",
+                ));
+            };
+            Some(Box::new(GpCodedValueBody10_1 {
+                version: *version,
+                base_version: dataset.element.gp_value_version,
+                base_short: dataset.element.gp_value_short,
+                value: match class_id {
+                    DE_COVERAGE_CLASS_ID => GpCodedValue10_1::CoverageDataElement(body),
+                    DE_TIN_CLASS_ID | DE_LAS_DATASET_CLASS_ID => {
+                        GpCodedValue10_1::GeoDatasetDataElement(body)
+                    }
+                    _ => GpCodedValue10_1::FeatureDatasetDataElement(body),
+                },
             }))
         }
         ObjectEntry10_1::NewObject {
@@ -6755,6 +6939,39 @@ fn read_de_representation_class(
     })
 }
 
+fn read_de_file_table_body(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    refs: &mut RefTable10_1,
+    depth: usize,
+) -> io::Result<(u16, DeCompactTable10_1)> {
+    let version = read_de_layer_version(reader, 1, "文件表数据元素")?;
+    let table = read_de_compact_table(reader, max_bytes, refs, depth + 1)?;
+    Ok((version, table))
+}
+
+fn read_de_text_file_body(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    refs: &mut RefTable10_1,
+    depth: usize,
+) -> io::Result<(u16, DeTextFileBase10_1)> {
+    let version = reader.read_u16_le()?;
+    let base = match version {
+        1 => DeTextFileBase10_1::Element(read_gp_data_element(reader, max_bytes, refs, depth + 1)?),
+        0 | 2 => {
+            DeTextFileBase10_1::Table(read_de_compact_table(reader, max_bytes, refs, depth + 1)?)
+        }
+        _ => {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "DETextFile 版本超限",
+            ));
+        }
+    };
+    Ok((version, base))
+}
+
 fn read_de_file_system_body(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -6969,8 +7186,7 @@ fn read_gp_data_element_child_entry(
                 class_id,
                 DE_DBASE_TABLE_CLASS_ID | DE_VPF_TABLE_CLASS_ID | DE_ARC_INFO_TABLE_CLASS_ID
             ) {
-                let version = read_de_layer_version(reader, 1, "文件表数据元素")?;
-                let table = read_de_compact_table(reader, max_bytes, refs, depth + 1)?;
+                let (version, table) = read_de_file_table_body(reader, max_bytes, refs, depth)?;
                 if class_id == DE_ARC_INFO_TABLE_CLASS_ID {
                     let (raw_item_count, items) =
                         read_gp_arc_info_items(reader, max_bytes, refs, depth + 1)?;
@@ -6984,27 +7200,7 @@ fn read_gp_data_element_child_entry(
                     DeChild10_1::FileTable { version, table }
                 }
             } else if class_id == DE_TEXT_FILE_CLASS_ID {
-                let version = reader.read_u16_le()?;
-                let base = match version {
-                    1 => DeTextFileBase10_1::Element(read_gp_data_element(
-                        reader,
-                        max_bytes,
-                        refs,
-                        depth + 1,
-                    )?),
-                    0 | 2 => DeTextFileBase10_1::Table(read_de_compact_table(
-                        reader,
-                        max_bytes,
-                        refs,
-                        depth + 1,
-                    )?),
-                    _ => {
-                        return Err(io::Error::new(
-                            ErrorKind::InvalidData,
-                            "DETextFile 版本超限",
-                        ));
-                    }
-                };
+                let (version, base) = read_de_text_file_body(reader, max_bytes, refs, depth)?;
                 DeChild10_1::TextFile { version, base }
             } else if class_id == DE_REPRESENTATION_CLASS_ID {
                 DeChild10_1::RepresentationClass(Box::new(read_de_representation_class(
@@ -13869,6 +14065,29 @@ mod tests {
                 assert_eq!(body.fields, None);
                 assert_eq!(body.v6, (version == 6).then_some(23));
                 assert_eq!(reader.position(), end);
+
+                let mut reader = Reader::new(&bytes);
+                let mut refs = RefTable10_1::new();
+                let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+                let coded = slot.body.unwrap();
+                assert_eq!(coded.version, version);
+                assert!(
+                    matches!(coded.value, GpCodedValue10_1::RelationshipClassDataElement(value) if value.as_ref() == body.as_ref())
+                );
+                assert_eq!(refs.registered_class(42), Some(INDEXES_CLASS_ID));
+                assert_eq!(reader.position(), end);
+
+                let mut reader = Reader::new(&bytes[..20]);
+                let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+                assert!(matches!(slot.entry, ObjectEntry10_1::BackReference { .. }));
+                assert!(slot.body.is_none());
+                assert_eq!(reader.remaining(), 0);
+
+                let mut reader = Reader::new(&bytes[..end - 1]);
+                assert!(
+                    read_gp_coded_value_slot(&mut reader, 1024, &mut RefTable10_1::new(), 0)
+                        .is_err()
+                );
             }
         }
     }
@@ -13909,6 +14128,30 @@ mod tests {
             })
         ));
         assert_eq!(reader.position(), end);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let value = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0)
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!(value.version, 1);
+        assert!(
+            matches!(value.value, GpCodedValue10_1::FeatureDatasetDataElement(body)
+            if Some(body.as_ref()) == slot.body.as_deref())
+        );
+        assert_eq!(reader.position(), end);
+
+        let mut reader = Reader::new(&bytes[..20]);
+        let backref = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+        assert!(matches!(
+            backref.entry,
+            ObjectEntry10_1::BackReference { key: 40, .. }
+        ));
+        assert!(backref.body.is_none());
+        assert_eq!(reader.remaining(), 0);
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        assert!(read_gp_coded_value_slot(&mut reader, 1024, &mut RefTable10_1::new(), 0).is_err());
         bytes[22] = 2;
         assert_eq!(read_gp_data_element_child(
             &mut Reader::new(&bytes),
@@ -13916,6 +14159,26 @@ mod tests {
             &mut RefTable10_1::new(),
             0,
         ).unwrap_err().kind(), ErrorKind::InvalidData);
+
+        bytes[..16].copy_from_slice(&DE_FEATURE_DATASET_CLASS_ID);
+        bytes.drain(22..24); // DEFeatureDataset 没有 VPF 专有基类版本。
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+        let value = slot.body.unwrap();
+        assert_eq!(value.version, 1);
+        assert!(
+            matches!(value.value, GpCodedValue10_1::FeatureDatasetDataElement(body)
+            if matches!(*body, DeChild10_1::FeatureDataset { vpf_base_version: None, geo_dataset_version: 1, .. }))
+        );
+        assert_eq!(reader.position(), end - 2);
+        let mut reader = Reader::new(&bytes[..20]);
+        let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+        assert!(matches!(
+            slot.entry,
+            ObjectEntry10_1::BackReference { key: 40, .. }
+        ));
+        assert_eq!(reader.remaining(), 0);
     }
 
     #[test]
@@ -13970,6 +14233,27 @@ mod tests {
                 })
             );
             assert_eq!(reader.position(), end);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let value = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0)
+                .unwrap()
+                .body
+                .unwrap();
+            assert_eq!(value.version, version);
+            assert!(
+                matches!(value.value, GpCodedValue10_1::GeoDatasetDataElement(body)
+                if Some(body.as_ref()) == slot.body.as_deref())
+            );
+            assert_eq!(reader.position(), end);
+            let mut reader = Reader::new(&bytes[..20]);
+            let backref = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+            assert!(matches!(
+                backref.entry,
+                ObjectEntry10_1::BackReference { .. }
+            ));
+            assert!(backref.body.is_none());
+            assert_eq!(reader.remaining(), 0);
 
             bytes[20] = 3;
             assert_eq!(
@@ -14026,6 +14310,23 @@ mod tests {
         assert!(properties.body.is_some());
         assert_eq!(refs.registered_class(38), Some(PROPERTY_SET_CLASS_ID));
         assert_eq!(reader.position(), end);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+        assert!(
+            matches!(slot.body.unwrap().value, GpCodedValue10_1::CoverageDataElement(body)
+            if Some(body.as_ref()) == object.body.as_deref())
+        );
+        assert_eq!(refs.registered_class(38), Some(PROPERTY_SET_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        let mut reader = Reader::new(&bytes[..20]);
+        let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+        assert!(matches!(
+            slot.entry,
+            ObjectEntry10_1::BackReference { key: 37, .. }
+        ));
+        assert_eq!(reader.remaining(), 0);
     }
 
     #[test]
@@ -14078,6 +14379,29 @@ mod tests {
             ObjectEntry10_1::BackReference { key: 36, .. }
         ));
         assert_eq!(reader.position(), end);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let mut fields = FIELDS_CLASS_ID.to_vec();
+        fields.extend(36_u32.to_le_bytes());
+        read_object_entry_10_1(&mut Reader::new(&fields), &mut refs).unwrap();
+        let value = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0)
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!(value.version, 1);
+        assert!(
+            matches!(value.value, GpCodedValue10_1::GeoDatasetDataElement(body)
+            if Some(body.as_ref()) == object.body.as_deref())
+        );
+        assert_eq!(reader.position(), end);
+        let mut reader = Reader::new(&bytes[..20]);
+        let backref = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+        assert!(matches!(
+            backref.entry,
+            ObjectEntry10_1::BackReference { key: 35, .. }
+        ));
+        assert_eq!(reader.remaining(), 0);
     }
 
     #[test]
@@ -14505,7 +14829,19 @@ mod tests {
                 (class_id == DE_PRJ_FILE_CLASS_ID).then_some(&SpatialReferenceEntry10_1::Null),
             );
             assert_eq!(reader.position(), end);
-            if matches!(class_id, DE_FILE_CLASS_ID | DE_FOLDER_CLASS_ID) {
+            if matches!(
+                class_id,
+                DE_FILE_CLASS_ID
+                    | DE_FOLDER_CLASS_ID
+                    | DE_MAP_DOCUMENT_CLASS_ID
+                    | DE_DISK_CONNECTION_CLASS_ID
+                    | DE_CATALOG_ROOT_CLASS_ID
+                    | DE_REMOTE_DATABASE_FOLDER_CLASS_ID
+                    | DE_SPATIAL_REFERENCES_FOLDER_CLASS_ID
+            ) {
+                let mut reader = Reader::new(&bytes[..end - 1]);
+                let mut refs = RefTable10_1::new();
+                assert!(read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).is_err());
                 let mut reader = Reader::new(&bytes);
                 let mut refs = RefTable10_1::new();
                 let value = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
@@ -14523,6 +14859,70 @@ mod tests {
                 assert_eq!(reader.remaining(), 0);
             }
         }
+    }
+
+    #[test]
+    fn gp_projection_file_preserves_spatial_reference() {
+        use crate::objects::spatial_reference_slots::UNKNOWN_COORDINATE_SYSTEM_CLASS_ID;
+
+        let mut bytes = DE_PRJ_FILE_CLASS_ID.to_vec();
+        bytes.extend(54_u32.to_le_bytes());
+        bytes.extend([1, 0, 0, 0, 1, 0, 7, 0]);
+        bytes.extend([2, 0, 0, 0, 0, 0].repeat(3));
+        bytes.extend([0; 10]);
+        bytes.extend(UNKNOWN_COORDINATE_SYSTEM_CLASS_ID);
+        bytes.extend(55_u32.to_le_bytes());
+        bytes.extend(0_u16.to_le_bytes());
+        bytes.extend([2, 0, 0, 0, 0, 0].repeat(4));
+        let end = bytes.len();
+        bytes.push(0xa5);
+
+        let mut child_reader = Reader::new(&bytes);
+        let child =
+            read_gp_data_element_child(&mut child_reader, 1024, &mut RefTable10_1::new(), 0)
+                .unwrap();
+        let Some(DeChild10_1::FileSystem {
+            element: expected,
+            spatial_reference: Some(expected_reference),
+            ..
+        }) = child.body.as_deref()
+        else {
+            panic!("应读取投影文件空间参考");
+        };
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let body = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0)
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!((body.version, body.base_short), (1, 7));
+        let GpCodedValue10_1::ProjectionFile {
+            element,
+            spatial_reference,
+        } = body.value
+        else {
+            panic!("应读取编码值中的投影文件");
+        };
+        assert_eq!(element.as_ref(), expected);
+        assert_eq!(spatial_reference.as_ref(), expected_reference.as_ref());
+        assert_eq!(reader.position(), end);
+        assert_eq!(child_reader.position(), end);
+        assert_eq!(
+            refs.registered_class(55),
+            Some(UNKNOWN_COORDINATE_SYSTEM_CLASS_ID)
+        );
+
+        let mut reader = Reader::new(&bytes[..20]);
+        let referenced = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+        assert!(matches!(
+            referenced.entry,
+            ObjectEntry10_1::BackReference { key: 54, .. }
+        ));
+        assert!(referenced.body.is_none());
+        assert_eq!(reader.remaining(), 0);
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        assert!(read_gp_coded_value_slot(&mut reader, 1024, &mut RefTable10_1::new(), 0).is_err());
     }
 
     #[test]
@@ -15273,17 +15673,31 @@ mod tests {
                 ));
             }
             assert_eq!(reader.position(), end);
-            if class_id == DE_SHAPE_FILE_CLASS_ID {
+            if matches!(
+                class_id,
+                DE_SHAPE_FILE_CLASS_ID
+                    | DE_COVERAGE_FEATURE_CLASS_ID
+                    | DE_FEATURE_CLASS_INFO_CLASS_ID
+                    | DE_RASTER_CATALOG_INFO_CLASS_ID
+            ) {
+                let mut reader = Reader::new(&bytes[..end - 1]);
+                assert!(
+                    read_gp_coded_value_slot(&mut reader, 1024, &mut RefTable10_1::new(), 0)
+                        .is_err()
+                );
                 let mut reader = Reader::new(&bytes);
                 let mut refs = RefTable10_1::new();
                 let value = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
                 let body = value.body.unwrap();
-                assert_eq!(body.version, 1);
+                assert_eq!(body.version, derived_version.unwrap_or(0));
                 assert!(matches!(
                     body.value,
                     GpCodedValue10_1::FeatureClassDataElement(body)
                         if Some(body.as_ref()) == slot.body.as_deref()
                 ));
+                if class_id == DE_COVERAGE_FEATURE_CLASS_ID {
+                    assert_eq!(refs.registered_class(56), Some(GP_ARC_INFO_ITEM_CLASS_ID));
+                }
                 assert_eq!(reader.position(), end);
                 let mut reader = Reader::new(&bytes[..20]);
                 let value = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
@@ -15363,12 +15777,14 @@ mod tests {
             bytes.extend([2, 0, 0, 0, 0, 0]);
             bytes.extend([0; 32]);
             if class_id == DE_ARC_INFO_TABLE_CLASS_ID {
-                bytes.extend(1_i32.to_le_bytes());
+                bytes.extend(2_i32.to_le_bytes());
                 bytes.extend(GP_ARC_INFO_ITEM_CLASS_ID);
                 bytes.extend(56_u32.to_le_bytes());
                 bytes.extend([0; 6]);
                 bytes.extend([2, 0, 0, 0, 0, 0].repeat(2));
                 bytes.extend([0; 26]);
+                bytes.extend(GP_ARC_INFO_ITEM_CLASS_ID);
+                bytes.extend(56_u32.to_le_bytes());
             }
             for cut in 0..bytes.len() {
                 assert!(
@@ -15393,7 +15809,7 @@ mod tests {
                     raw_item_count,
                     items,
                 }) if class_id == DE_ARC_INFO_TABLE_CLASS_ID => {
-                    assert_eq!(*raw_item_count, 1);
+                    assert_eq!(*raw_item_count, 2);
                     assert!(items[0].body.is_some());
                     assert_eq!(*version, 1);
                     table
@@ -15409,6 +15825,51 @@ mod tests {
             };
             assert_eq!(table.table_short, 9);
             assert_eq!(reader.position(), end);
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+            let body = slot.body.unwrap();
+            assert_eq!(
+                body.version,
+                if class_id == DE_TABLE_INFO_CLASS_ID {
+                    table.table_version
+                } else {
+                    1
+                }
+            );
+            match body.value {
+                GpCodedValue10_1::FileTable(file) => assert_eq!(file.as_ref(), table),
+                GpCodedValue10_1::ArcInfoTable {
+                    table: file,
+                    raw_item_count,
+                    items,
+                } => {
+                    assert_eq!(file.as_ref(), table);
+                    assert_eq!(raw_item_count, 2);
+                    assert!(items[0].body.is_some());
+                    assert!(matches!(
+                        items[1].entry,
+                        ObjectEntry10_1::BackReference { key: 56, .. }
+                    ));
+                    assert_eq!(refs.registered_class(56), Some(GP_ARC_INFO_ITEM_CLASS_ID));
+                }
+                _ => panic!("应读取编码值中的文件表"),
+            }
+            assert_eq!(reader.position(), end);
+
+            let mut reader = Reader::new(&bytes[..20]);
+            let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+            assert!(matches!(
+                slot.entry,
+                ObjectEntry10_1::BackReference { key: 55, .. }
+            ));
+            assert!(slot.body.is_none());
+            assert_eq!(reader.remaining(), 0);
+
+            let mut reader = Reader::new(&bytes[..end - 1]);
+            assert!(
+                read_gp_coded_value_slot(&mut reader, 1024, &mut RefTable10_1::new(), 0).is_err()
+            );
         }
     }
 
@@ -15436,6 +15897,11 @@ mod tests {
                 let mut reader = Reader::new(&bytes[..cut]);
                 let mut refs = RefTable10_1::new();
                 assert!(read_gp_data_element_child(&mut reader, 1024, &mut refs, 0).is_err());
+                let mut reader = Reader::new(&bytes[..cut]);
+                assert!(
+                    read_gp_coded_value_slot(&mut reader, 1024, &mut RefTable10_1::new(), 0)
+                        .is_err()
+                );
             }
             let end = bytes.len();
             bytes.push(0xa5);
@@ -15458,6 +15924,23 @@ mod tests {
                 }
             }
             assert_eq!(reader.position(), end);
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+            let body = slot.body.unwrap();
+            assert_eq!(body.version, version);
+            assert!(
+                matches!(body.value, GpCodedValue10_1::TextFile(value) if value.as_ref() == base)
+            );
+            assert_eq!(reader.position(), end);
+            let mut reader = Reader::new(&bytes[..20]);
+            let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
+            assert!(matches!(
+                slot.entry,
+                ObjectEntry10_1::BackReference { key: 55, .. }
+            ));
+            assert!(slot.body.is_none());
+            assert_eq!(reader.remaining(), 0);
         }
     }
 }
