@@ -304,6 +304,10 @@
     - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPToolboxName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gptoolboxname)
     - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPPythonToolboxName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gppythontoolboxname)
     - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPServerToolboxName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gpservertoolboxname)
+    - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPServerToolName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gpservertoolname)
+    - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPToolName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gptoolname)
+    - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPInMemoryToolboxName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gpinmemorytoolboxname)
+    - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPDragDropObjectName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gpdragdropobjectname)
     - [ ] 验证 CustomOverlayGrid 已接入名称的真实布局宿主。
     - [ ] 取得显式使用 ObjectStream 版本文本 9.0 的旧 DEVMODE 宿主。
     - [ ] 取得 PostScript 打印机的真实布局宿主。

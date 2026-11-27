@@ -468,3 +468,39 @@ GpToolbox.dll 10.1.0.3035 的 QI 在 `0x74fab497` 取 IName IID
 [Load `0x74fabad0` 对应的读取器](mxd-terra-round9-bookmark.md#gpservertoolboxname)。
 构造输入核对 v1 的名称和 v2/v3 的五条连接字符串，以及后继格网
 字段边界和逐字节截断回滚。真实格网宿主及 ArcMap/QGIS 人工验收待验证。
+
+### 叠加格网的 GPServerToolName
+
+GpToolbox.dll 10.1.0.3035 的 QI 在 `0x74fac5a9` 取 IName IID
+地址 `0x74ff52d4`，匹配后在 `0x74fac5c7` 返回对象 +0x10。
+该 IID 与格网 Load `0x7954ead4` 的请求一致。格网复用
+[Load `0x74facd40` 对应的书签读取器](mxd-terra-round9-bookmark.md#gpservertoolname)，
+沿用嵌套名称的深度限制。构造用例核对 v2 内联服务器工具箱、UID、
+后继格网字符串及末尾短读回滚。真实格网宿主及 ArcMap/QGIS 人工验收待验证。
+
+### 叠加格网的 GPToolName
+
+GpToolbox.dll 10.1.0.3035 的 QI 在 `0x74fcdfe7` 取 IName IID
+地址 `0x74ff52d4`，匹配后在 `0x74fce005` 返回对象 +0x10。
+格网 Load `0x7954ead4` 请求同一 IID，复用
+[Load `0x74fcefc0` 对应的书签读取器](mxd-terra-round9-bookmark.md#gptoolname)。
+构造用例覆盖 v1 旧 UID 槽、v3 尾字符串、两版的内联工具箱、
+后继字段边界与短读回滚。真实格网宿主及 ArcMap/QGIS 人工验收待验证。
+
+### 叠加格网的 GPInMemoryToolboxName
+
+GpToolbox.dll 10.1.0.3035 的 QI 在 `0x74f723a7` 取 IName IID
+地址 `0x74ff52d4`，匹配后在 `0x74f723c5` 返回对象 +0x10。
+格网 Load `0x7954ead4` 请求同一 IID，复用
+[Load `0x74f728b0` 对应的书签读取器](mxd-terra-round9-bookmark.md#gpinmemorytoolboxname)。
+构造用例验证 v1 名称、后继字段边界，以及截断和超过版本上限时
+的回滚。真实格网宿主及 ArcMap/QGIS 人工验收待验证。
+
+### 叠加格网的 GPDragDropObjectName
+
+ToolboxExt.dll 10.1.0.3035 的 QI `0x10115e30` 在
+`0x10115e3d` 取 IName IID 地址 `0x101716a4`，匹配时在
+`0x10115e72` 计算对象 +0x10。格网 Load `0x7954ead4`
+请求同一 IID，复用 [Load `0x10116100` 对应的读取器](mxd-terra-round9-bookmark.md#gpdragdropobjectname)。
+构造用例验证内联 UID、后继格网字段边界及截断回滚。
+真实格网宿主、其 IUnknown 子类分布及 ArcMap/QGIS 人工验收待验证。

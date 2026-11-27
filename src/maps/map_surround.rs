@@ -10920,6 +10920,23 @@ fn read_gp_toolbox_workspace_slot_10_1(
     Ok(RuleSlot10_1 { entry, body })
 }
 
+pub(crate) fn read_gp_drag_drop_object_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    name_depth: usize,
+) -> io::Result<(i16, Box<BookmarkNameEntry10_1>)> {
+    if name_depth >= MAX_BOOKMARK_NAME_NESTING {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "GPDragDropObjectName 嵌套层数超限",
+        ));
+    }
+    let version = read_gp_name_version(reader, 1, "GPDragDropObjectName")?;
+    let source = read_bookmark_unknown_slot_10_1(reader, max_bytes, table, name_depth + 1)?;
+    Ok((version, Box::new(source)))
+}
+
 pub(crate) fn read_gp_server_toolbox_name_body_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -10957,6 +10974,15 @@ pub(crate) fn read_gp_python_toolbox_name_body_10_1(
     })
 }
 
+pub(crate) fn read_gp_in_memory_toolbox_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+) -> io::Result<(i16, String)> {
+    let version = read_gp_name_version(reader, 1, "GPInMemoryToolboxName")?;
+    let name = read_bstr_string_10_1(reader, max_bytes)?;
+    Ok((version, name))
+}
+
 pub(crate) fn read_gp_toolbox_name_body_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -10976,19 +11002,19 @@ pub(crate) fn read_gp_toolbox_name_body_10_1(
     })
 }
 
-fn read_gp_server_tool_name_body_10_1(
+pub(crate) fn read_gp_server_tool_name_body_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
     table: &mut RefTable10_1,
     name_depth: usize,
-) -> io::Result<GpServerToolName10_1> {
+) -> io::Result<Box<GpServerToolName10_1>> {
     if name_depth >= MAX_BOOKMARK_NAME_NESTING {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "GPServerToolName 嵌套层数超限",
         ));
     }
-    Ok(GpServerToolName10_1 {
+    Ok(Box::new(GpServerToolName10_1 {
         version: read_gp_name_version(reader, 2, "GPServerToolName")?,
         strings: [
             read_bstr_string_10_1(reader, max_bytes)?,
@@ -11010,15 +11036,15 @@ fn read_gp_server_tool_name_body_10_1(
         ],
         trailing_short: reader.read_u16_le()? as i16,
         trailing_string: read_bstr_string_10_1(reader, max_bytes)?,
-    })
+    }))
 }
 
-fn read_gp_tool_name_body_10_1(
+pub(crate) fn read_gp_tool_name_body_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
     table: &mut RefTable10_1,
     name_depth: usize,
-) -> io::Result<GpToolName10_1> {
+) -> io::Result<Box<GpToolName10_1>> {
     if name_depth >= MAX_BOOKMARK_NAME_NESTING {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
@@ -11047,7 +11073,7 @@ fn read_gp_tool_name_body_10_1(
     let trailing_string = (version >= 3)
         .then(|| read_string_10_1(reader, max_bytes))
         .transpose()?;
-    Ok(GpToolName10_1 {
+    Ok(Box::new(GpToolName10_1 {
         version,
         strings,
         raw_long,
@@ -11056,7 +11082,7 @@ fn read_gp_tool_name_body_10_1(
         legacy_uids,
         trailing_long,
         trailing_string,
-    })
+    }))
 }
 
 fn read_bookmark_name_slot_10_1(
@@ -11456,28 +11482,16 @@ fn read_bookmark_name_slot_10_1(
             class_id: GP_DRAG_DROP_OBJECT_NAME_CLASS_ID,
             ..
         } => {
-            if name_depth >= MAX_BOOKMARK_NAME_NESTING {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidData,
-                    "GPDragDropObjectName 嵌套层数超限",
-                ));
-            }
-            BookmarkNameEntry10_1::GpDragDropObjectName {
-                version: read_gp_name_version(reader, 1, "GPDragDropObjectName")?,
-                source: Box::new(read_bookmark_unknown_slot_10_1(
-                    reader,
-                    max_bytes,
-                    table,
-                    name_depth + 1,
-                )?),
-            }
+            let (version, source) =
+                read_gp_drag_drop_object_name_body_10_1(reader, max_bytes, table, name_depth)?;
+            BookmarkNameEntry10_1::GpDragDropObjectName { version, source }
         }
         ObjectEntry10_1::NewObject {
             class_id: GP_SERVER_TOOL_NAME_CLASS_ID,
             ..
-        } => BookmarkNameEntry10_1::GpServerToolName(Box::new(read_gp_server_tool_name_body_10_1(
+        } => BookmarkNameEntry10_1::GpServerToolName(read_gp_server_tool_name_body_10_1(
             reader, max_bytes, table, name_depth,
-        )?)),
+        )?),
         ObjectEntry10_1::NewObject {
             class_id: GP_SERVER_TOOLBOX_NAME_CLASS_ID,
             ..
@@ -11495,16 +11509,16 @@ fn read_bookmark_name_slot_10_1(
         ObjectEntry10_1::NewObject {
             class_id: GP_TOOL_NAME_CLASS_ID,
             ..
-        } => BookmarkNameEntry10_1::GpToolName(Box::new(read_gp_tool_name_body_10_1(
+        } => BookmarkNameEntry10_1::GpToolName(read_gp_tool_name_body_10_1(
             reader, max_bytes, table, name_depth,
-        )?)),
+        )?),
         ObjectEntry10_1::NewObject {
             class_id: GP_IN_MEMORY_TOOLBOX_NAME_CLASS_ID,
             ..
-        } => BookmarkNameEntry10_1::GpInMemoryToolboxName {
-            version: read_gp_name_version(reader, 1, "GPInMemoryToolboxName")?,
-            name: read_bstr_string_10_1(reader, max_bytes)?,
-        },
+        } => {
+            let (version, name) = read_gp_in_memory_toolbox_name_body_10_1(reader, max_bytes)?;
+            BookmarkNameEntry10_1::GpInMemoryToolboxName { version, name }
+        }
         ObjectEntry10_1::NewObject {
             class_id: GP_SA_GEO_DATA_TYPE_NAME_CLASS_ID,
             ..
