@@ -555,3 +555,163 @@ ArcMap/QGIS 人工验收仍待验证。
 CLI 可使用 `mxd2qgz parse <file.mxd> --max-field-bytes 16777216`
 复现。对 USNationalGrid 实测读到 `/Maps:0x1321697` 的根尾，
 并在 `/PageLayout:0xabec` 完成布局对象体。零值参数按无效输入拒绝。
+
+#### 格网保存的空名称路径
+
+复核同摘要 MapElements.dll 10.1.0.3035 的
+CustomOverlayGrid::Save `0x7954ebb0`。`0x7954ec0f` 将
+名称输出初始化为空。要素类成员为空时，`0x7954ec17`
+跳到 SaveObject；查询不到 IDataset 时，`0x7954ec36`
+也到达同一分支。`0x7954ec58` 调 get_FullName 后直接落入
+`0x7954ec5a`，保存依据输出指针，未检查 getter 的 HRESULT。
+`0x7954ec63` 统一向源流写该名称槽，保存成功后在
+`0x7954ec9f` 写后继字符串。由此可确认空名称是原生可写形态，
+也能解释为何单凭空槽无法判定格网原先是否关联要素类。
+非空名称的实际类分布及 ArcMap/QGIS 验收仍待取证。
+
+#### 格网名称反序列化与 Open 的失败边界
+
+在同摘要 MapElements.dll 10.1.0.3035 中，CustomOverlayGrid
+Load 的 `0x7954eadd` 请求 IName，负 HRESULT 经
+`0x7954eaec–0x7954eb03` 清理并原样返回，未到达后继字符串。
+名称成功装载后，空名称从 `0x7954eb0e` 跳过 Open；
+非空名称的 Open 在 `0x7954eb25` 调用。若 Open 返回负值但
+给出非空输出，`0x7954eb32–0x7954eb3f` 清空并释放该输出。
+空、有输出及已清空三条路径都经过 `0x7954eb61` 的要素类
+安装助手，再由 `0x7954eb6a` 读取字符串。
+
+因此名称对象体无法定界时，解析必须在该对象槽停止。名称已完整
+解码时，外部数据源是否能打开不影响后继字符串的字节位置。
+这与 Rust 在未知名称处保留原始数据、成功时继续读取的行为一致。
+尚未在 ArcMap/QGIS 中验证真实格网的打开及显示。
+
+#### 介质中的自定义叠加格网创建工厂
+
+在 10.1 Desktop 提取目录中筛查 CustomOverlayGrid CLSID。
+除 MapElements 的实现和类型库常量外，原生调用命中
+MapUI.dll 10.1.0.3035（SHA-256
+`a1616a380eaa912c3703dd6092a9f051a36550e2ed089f70aaf06df3f3a3bf1c`）。
+其 `0x1000c40d` 取 CLSID，`0x1000c415` 调创建助手；
+助手在 `0x1000c52b` 请求 IMapGrid。创建后 `0x1000c433`
+调用 IMapGrid 的 `+0x7c` 槽，随后写出返回接口。
+esriCarto 与 esriCartoUI 类型库分别确认 IMapGrid IID
+`03762C8B-F4D0-11D1-ADE8-080009EC732A` 和关联工厂类
+CustomOverlayGridFactory CLSID `FBECFD5F-D7D7-11D2-9F44-00C04F6BC78E`。
+这定位了内置创建入口，参数的上游数据源绑定、实档名称和
+ArcMap/QGIS 人工验收仍待验证。
+
+从同一 10.1 介质的 esriCarto 类型库 MSFT 资源（SHA-256
+`8a70f4094c85b966ce0b0129ad7fa3d9562269c73f87e4f70cbc78c75775b578`）
+读取 TypeInfo 803 的成员记录。IMapGrid 的第 29 个成员为
+SetDefaults，x86 虚表偏移 `0x7c`，前后分别为
+SetSubTickVisibility（`0x78`）和 GenerateGraphics（`0x80`）。
+所以工厂在 `0x1000c433` 调用的是 SetDefaults，传入的是
+工厂方法的原参数；这条调用本身未证明绑定了具体要素类。
+下一步取证需要对位 SetDefaults 在 CustomOverlayGrid 上的
+实现或追踪工厂返回后的数据源设置。
+
+#### 默认初始化与数据源设置
+
+复核同摘要 MapElements.dll 10.1.0.3035 的接口分派。
+CustomOverlayGrid 的 QI 在 `0x7954b48e` 委派给
+`0x79575bb0`，IMapGrid IID 匹配时在 `0x79575be4`
+返回完整对象 `+0x1c`。构造器在此安装表
+`0x7959a5b4`；其 SetDefaults 槽 `+0x7c` 经
+`0x7954f760` 跳到 `0x7954b4a0`，仅检查参数是否为空，
+返回 E_INVALIDARG 或 S_OK，未写对象成员。
+
+同一 QI 在 `0x7954b460` 为 ICustomOverlayGrid 返回
+完整对象 `+0x88`。esriCarto TypeInfo 825 标明 DataSource
+setter 为 `+0x94`；表 `0x7959a65c` 的对应入口
+`0x7954e9a0` 在 `0x7954e9b1` 写接口相对 `+0x4`，
+并对替换前后的要素类执行 Release/AddRef。这是具体的数据源
+绑定入口。仅走工厂默认初始化无法得到非空名称实档，
+仍需找到实际 setter 调用者或原生构造带数据源的布局。
+
+#### MapUI 从目录数据集绑定格网
+
+在同摘要 MapUI.dll 10.1.0.3035 中，`0x100513dc`
+经助手 `0x10052550` 请求 ICustomOverlayGrid。接口和页面对象
+`+0x148` 都非空时，`0x1005148a` 调用该接口的 DataSource
+setter（`+0x94`），实参来自页面对象 `+0x148`。
+
+该成员的一条填充路径在 `0x10051930` 查询 IGxDataset，
+IID 位于 `0x100aa3d4`。同版 esriCatalog TypeInfo 16
+把 IGxDataset `+0x14` 标为 Dataset getter。MapUI 在
+`0x10051a2a` 调用该槽，将结果经 `0x10051a3c →
+0x100524f0 → 0x1000bcf0` 查询 IFeatureClass，IID 位于
+`0x100aa3e4`，再保存到上述页面成员。结合格网 Save
+的 IDataset::get_FullName 链，已定位内置界面从目录数据集
+到持久化名称的路径。具体目录类、保存所得非空名称及
+ArcMap/QGIS 人工验收仍待实档核对。
+
+MxTools.dll 10.1.0.3035（SHA-256
+`d29677c8514e705c6585b1b5a27d4e5cf32f7326891ccfe6ed7beeb70ca51347`）
+也引用 ICustomOverlayGrid IID，常量在 `0x1022d460`。
+`0x100ed1d0` 把当前条目交给查询包装，经
+`0x100edc86 → 0x100ee2c3` 请求该接口。返回后
+`0x100ed1d5–0x100ed1e1` 用指针是否为空更新界面标志，
+`0x100ed1fa` 释放接口，最后在 `0x100ed25a` 将标志交给
+MFC 调用。该直接引用用于识别条目类型，期间未调用 DataSource
+getter 或 setter。介质中已核实的绑定证据仍来自上述 MapUI 路径。
+
+#### FileGDB 数据源的名称创建分支
+
+复核 FileGDB.dll 10.1.0.3035（SHA-256
+`73cef6bac97b0bdba8e4b26e2052cefab0b55a32e3a4141c01701d7cbc5f1230`）。
+PE RTTI 将表 `0x6fafd23c`、`0x6fafe24c` 分别绑定到
+FgdbClass、FgdbObjectClass 的 `+0x28` 接口视图。
+两表的 `+0x10` 均指向 `0x6fa26380`。该入口在
+`0x6fa2643b` 进入名称创建分派；其中一条分支在
+`0x6fa26453 / 0x6fa2645a` 根据对象标志选择 FeatureQueryName
+或 FgdbFeatureClassName 的 CLSID，再交给 `0x6fa1f600` 创建。
+两类均已有格网名称读取器。这条证据定位了具体候选的原生
+创建点；不同标志对应的数据源子类及格网中实际写出的类
+仍待保存实档或原生运行核对。
+
+同一入口在 `[ebx+0x1e0] == 0` 时转入 `0x6fa2649d`，
+`0x6fa264ac / 0x6fa264b3` 分别传入 TableQueryName
+（`0x6fafdd58`，`{81CAA5D8-90C5-11D3-9F7B-00C04F6BC886}`）
+和 FgdbTableName（`0x6fafc6e4`，
+`{846C88C5-6CC5-49C7-A6FE-8FA03D79BD07}`）。
+在上述分派之前，`0x6fa263ae` 调用 `0x6fa2f880`，
+该函数从 `0x6fafc330` 取得 RasterCatalogName 的 CLSID
+`{33FF62FC-D7D6-48E8-82D9-77C0AADBF5D1}`。若取得接口且
+`[ebx+0x3c1]` 或 `[ebx+0x3c0]` 非零，入口先设置该对象的属性，
+再经 `0x6fa26431 → 0x6fa1e600` 查询 IDatasetName
+（IID 位于 `0x6fafc078`），进入 `0x6fa264de` 的共用收尾路径。
+
+这三个 CLSID 均已纳入格网名称读取器的分派。此处复核的是 FileGDB
+共享实现的创建分支，仍需实档或运行取证确认哪些分支会由格网绑定
+的 IFeatureClass 实际触发。
+
+#### Shapefile 要素类的名称创建
+
+核对 ShapefileFDB.dll x86 固定版本资源 10.1.0.3035，映像基址
+`0x7fb10000`，SHA-256
+`e625ac2c4acbb6f88a15cd24da837526680380ffebd643ebc0f26386fd408eeb`。
+FeatureClass 的 RTTI TypeDescriptor 位于 `0x7fb8ac90`。
+`+0x10` 接口的 QI 在 `0x7fb25c5c` 比较 IDataset IID
+`{2D04C042-7766-11D0-B77D-00805F7CED21}`，命中后在
+`0x7fb25c7d` 加 `0x1c`，返回完整对象 `+0x2c` 的视图。
+该表 `0x7fb4f10c` 的 `+0x10`（get_FullName）指向
+`0x7fb26820`。
+
+该入口在 `0x7fb2683e → 0x7fb20840` 以常量 `0x7fb4ee20`
+创建 FeatureClassName（`{198846D0-CA42-11D1-AA7C-00C04FA33A15}`）。
+在 `0x7fb268f4` 取得工作空间名称，在 `0x7fb26914` 调用
+输出对象的 IDatasetName `+0x24`（WorkspaceName putref）。
+因此绑定此类 Shapefile 要素类时，格网的保存路径可走已有
+FeatureClassName 分派。还需在 ArcMap 10.1 中实际绑定并保存布局，
+验证该路径写出的对象及嵌套工作空间名称。
+
+同版模块的 Workspace RTTI TypeDescriptor `0x7fb8b324` 将
+`+0x48` 视图对位到表 `0x7fb7d6d4`。FeatureClass 在
+`0x7fb268de–0x7fb268f4` 通过该表的 `+0x10` 调用
+`0x7fb3f160`。后者在 `0x7fb3f188 → 0x7fb42310` 创建
+WorkspaceName（`0x7fb7d10c`，
+`{5A350011-E371-11D1-AA82-00C04FA33A15}`）。
+返回值经 `0x7fb26902` 转换接口后交给 FeatureClassName 的
+WorkspaceName setter。由此也确认了 Shapefile 分支的内嵌名称
+使用现有 WorkspaceName 读取器所识别的 CLSID。非空格网宿主的
+实际保存字节仍待验证。
