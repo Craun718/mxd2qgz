@@ -803,3 +803,51 @@ esriSystem.olb 将其定名为 IXMLSerialize。命中时
 该导入未访问完整对象 +0x78 至 +0x84 的四个字符串，也未委派
 至 IClone::Assign。因此经此 XML 入口导入数值参数时，字符串
 仍来自对象原有状态。其他编辑入口和 ArcMap 人工验证仍待核对。
+
+### 定义字符串工厂的 Unknown 回退
+
+同摘要 Geometry.dll 10.1.0.3035 中，定义字符串工厂
+`0x719e0290` 在 `0x719e0321` 调用
+`pe_hvcoordsys_from_string`。没有得到空间参考对象时，
+`0x719e0462` 进入回退路径。它在 `0x719e04aa` 对
+`0x71a130c8` 的 UnknownCoordinateSystem CLSID 调用
+StringFromCLSID，并从 `0x719e04b6` 起与输入逐宽字符比较。
+相等时在 `0x719e04ff` 调用默认构造器 `0x719edc60`，
+在 `0x719e054d` 查询返回对象的 ISpatialReferenceInfo。
+该路径以 CLSID 文本触发创建，Name 来自构造器的 Unknown
+初值，Alias、Abbreviation 和 Remarks 均为空。
+
+这是默认构造器四处直接调用点中，除 COM 工厂两条分支和
+范围缓存外的一处。仍需核对其他接口编辑入口及原生运行。
+
+### Define 编辑接口查询
+
+同摘要 Geometry.dll 10.1.0.3035 的 UnknownCoordinateSystem
+主 QI 从 `0x719eabd0` 进入，逐项比较 21 个 IID，
+未命中者经 `0x719eaf0a` 进入共用 QI 助手 `0x719f1450`。
+助手另外比较 3 个 IID，最后在 `0x719f1542`
+返回 `E_NOINTERFACE`。逐项从 PE 解码这 24 个常量，
+其中没有 GCS 的 IGeographicCoordinateSystemEdit
+`{3B219F24-D3FF-11D1-BC9B-0000F875BCCE}`，也没有
+PCS 的 IProjectedCoordinateSystemEdit
+`{228D7220-D335-11D1-BC9B-0000F875BCCE}`。这两个
+IID 分别由同模块 `0x719bc4b7 / 0x719d08f9` 交叉核对。
+
+因此通过本类的 QI 无法获取上述 Define/DefineEx 接口。
+已对位的字符串填充入口为构造、复制、Assign 及持久化 Load。
+其他对象通过间接接口改变该实例的行为仍待核对。
+
+### 字符串查询与填充范围
+
+ISpatialReferenceInfo 的四个 getter 在
+`0x719ec3ec / 0x719ec426 / 0x719ec46c / 0x719ec49c`
+调用 OLEAUT32 序号 2（SysAllocString），再将分配所得
+BSTR 写入调用者的输出参数。因此通过 getter 获得的字符串
+是副本，调用者无法借该输出修改对象成员。Clone 的调用点
+`0x719ebf8d` 则经 `0x719ede70` 逐项复制四个成员。
+
+结合前文，10.1 的创建路径从默认值或复制源取得字符串，
+构造接口通过 Assign 采用缓存对象的值，持久化 Load 从流恢复。
+XML 导入更新数值参数，所核对的 Define 接口在该类上不可查询。
+这一结论限于本版已对位的原生创建和编辑入口。早期写方的
+第二串仍需单独取证，ArcMap/QGIS 人工验收尚未执行。

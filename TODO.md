@@ -1583,7 +1583,8 @@
       - [x] 接入比例尺线两类对象的九种已确认 INumberFormat 实现。[数字格式槽取证](docs/mxd-terra-nextpass-scale.md#比例尺线数字格式槽)
       - [x] 接入 ScaleText 和四类填充比例尺的九种已确认 INumberFormat 实现。[槽位取证](docs/mxd-terra-nextpass-scale.md#比例尺文本和填充比例尺数字格式槽)
       - [x] 定性 PCS/GCS 的第四条域串为 Usage，并确认两类 Define 的四槽赋值路径。[原生字段映射](docs/mxd-terra-integrate-sr.md#pcs-与-gcs-域串的属性映射)
-      - [ ] 定位 PCS/GCS 域串在其他创建路径中的填充来源。
+      - [x] 定位 PCS/GCS 域串在其他创建路径中的填充来源。[构造调用核对](docs/mxd-terra-integrate-sr.md#构造入口与-mxd-加载的域串来源核对)
+      - [x] 核对 PCS/GCS 默认构造及 MXD 加载的域串初始化和流填充路径。
       - [x] 核对 PCS 改变单位时复制原结构四条域串的路径。[原生取证](docs/mxd-terra-integrate-sr.md#pcs-改变单位时保留域串)
       - [x] 核对 PCS 的 IClone Clone 与 Assign 复用源域串辅助结构。[原生取证](docs/mxd-terra-integrate-sr.md#pcs-的-iclone-clone-与-assign)
       - [x] 核对 GCS Assign 复用源域串辅助结构的分支。[原生取证](docs/mxd-terra-integrate-sr.md#gcs-assign-的域串来源)
@@ -1601,7 +1602,8 @@
       - [x] 按有符号版本门读取 GCS 与 UnknownCoordinateSystem 的旧版体。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#gcs-与-unknowncoordinatesystem-的有符号版本门)
       - [x] 按有符号版本门读取 PCS 的旧版体。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#pcs-的有符号版本门)
       - [x] 按有符号版本门读取 PCS 与 GCS 共用的垂向单位段。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#共用垂向单位段的有符号版本门)
-      - [ ] 定位 UnknownCoordinateSystem 字符串在编辑和创建路径中的其他填充来源。
+      - [x] 定位 UnknownCoordinateSystem 字符串在编辑和创建路径中的其他填充来源。[原生取证](docs/arcmap-10.1-pcs-geometry-slots.md#字符串查询与填充范围)
+      - [x] 核对定义字符串工厂回退与四个字符串 getter 的所有权。
       - [x] 定位 UnknownCoordinateSystem 构造接口的缓存对象初始字符串来源。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#icloneassign-的字符串写入路径)
       - [x] 定位 UnknownCoordinateSystem 的 Assign 字符串写入与构造接口委派。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#icloneassign-的字符串写入路径)
       - [x] 对位 UnknownCoordinateSystem 的工厂初值、复制路径和 CentralUSA 实档四串。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#工厂复制与介质对象的字符串)
