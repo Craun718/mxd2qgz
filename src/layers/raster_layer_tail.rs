@@ -922,6 +922,9 @@ pub(super) fn read_raster_layer_tail(
             .transpose()?;
         let objects = read_slots(&mut trial, &mut staged, "关联对象列表", |r, t| {
             let slot = read_relationship_slot(r, max_bytes, t)?;
+            if slot.entry == ObjectEntry10_1::Null {
+                return Err(invalid("RasterLayer 关系名称列表含空对象"));
+            }
             if let ObjectEntry10_1::BackReference { key, .. } = slot.entry
                 && t.registered_class(key).is_some_and(|class| {
                     !matches!(
@@ -974,9 +977,6 @@ pub(super) fn read_raster_layer_tail(
                     ObjectEntry10_1::Null => true,
                 }
             })
-            || related_objects
-                .iter()
-                .any(|slot| slot.entry != ObjectEntry10_1::Null)
             || envelope_f0.as_ref().is_some_and(|slot| {
                 // 旧包络只写入持久化视图 +0xf0。回引按登记对象查询接口，不重读对象体。
                 match slot.entry {

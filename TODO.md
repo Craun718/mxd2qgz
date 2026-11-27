@@ -721,6 +721,10 @@
       - [x] 接入普通关联 ILayer 与 Map 普通图层条目的 RasterLayer v0–11、v13–17，保留后继对象边界。
       - [x] 核对 RasterLayer v12 的 RasterIO 二次打开对已有栅格成员的前置检查。[取证](docs/mxd-10.1-raster-layer-tail.md#二次打开要求图层已有栅格成员)
       - [ ] 补齐普通 RasterLayer v12 在数据集打开结果未知时的对象边界。[原生取证](docs/mxd-10.1-raster-layer-tail.md#v12-尾段的原生读取实验)
+      - [x] 按原生失败分支拒绝 RasterLayer 列表中的空关系名称。[指令与回归](docs/mxd-10.1-raster-layer-tail.md#无界-v12-的已知打开失败组合)
+      - [x] 接入数据集状态已知为空的普通 v12 非空关系名称列表。[原生追加路径](docs/mxd-10.1-raster-layer-tail.md#v12-非空关系名称与数据集状态)
+      - [x] 将 GroupLayer 前缀读取的 ExtraSafe 边界传给 RasterLayer v12 子项。[宿主边界](docs/mxd-10.1-raster-layer-tail.md#grouplayer-前缀读取的-v12-子项边界)
+      - [x] 将 GroupLayer 前缀的 ExtraSafe 同步边界经 WCSLayer 传给内联 RasterLayer v12。[宿主边界](docs/mxd-10.1-raster-layer-tail.md#grouplayer-前缀读取的-v12-子项边界)
       - [x] 接入 RasterBandName 空工作空间的普通 RasterLayer v12 尾段。[原生取证](docs/mxd-10.1-raster-layer-tail.md#波段名称工作空间为空的普通-v12)
       - [x] 接入 RasterBandName 从普通父数据集名称继承空工作空间的 v12 尾段。[原生取证](docs/mxd-10.1-raster-layer-tail.md#波段名称从父数据集取得空工作空间)
       - [x] 接入 RasterBandName 从缓存父数据集名称继承空工作空间的 v12 尾段。[原生取证](docs/mxd-10.1-raster-layer-tail.md#波段名称从缓存数据集取得空工作空间)
