@@ -2852,3 +2852,18 @@ Geometry.dll 10.1.0.3035（SHA-256
 Globe 现在允许已登记 Line 的几何回引，构造 v6 宿主验证
 可续读后继字段。独立新对象体无对应原生读取路径。
 真实回引宿主和 ArcMap/QGIS 人工验收尚未验证。
+
+### IMSConnector 的 CalloutMarkerSymbol 候选
+
+IMSConnector.dll 10.1.0.3035（SHA-256
+`f7db9b61768fdd36943cf5ab45b0f376363e8c70403499fe6f0c618f0b1db510`）
+的 RTTI 将 `0x78088bb8` 绑定到 CalloutMarkerSymbol 完整对象
++4 的非委派接口。该表的 `0x78073bc0` 返回类标识
+`D33FE4FB-E17B-4EA9-A01E-A03F5F394E96`。
+通过 objdump 及 PE IID 字节复核，其查询入口
+`0x78073e40 → 0x78061170 → 0x7807fd70 → 0x78080710`
+包含 IPersistStream 的比较地址 `0x780863ac`，各固定比较
+均未命中 ISymbol。未匹配路径在 `0x78080802` 返回
+E_NOINTERFACE。因而此类的非委派接口不足以支持 FeatureLayer
+的 ISymbol 槽。完整对象 +0 的 `0x78074810` 转交控制未知接口，
+聚合外层及真实 MXD 中的对象分布仍待取证。
