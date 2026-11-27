@@ -3,6 +3,7 @@ use super::map_decor::read_map_decor_slot_10_1;
 use super::map_object::{
     MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSuffixStop, read_map_with_suffix_10_1,
 };
+use super::map_surround_family::{SCALEBAR_CLASS_ID, ScalebarBody10_1, read_scalebar_body};
 use crate::layers::cache_tile_reader::{
     AGS_SERVER_CONNECTION_NAME, AgsServerConnectionName10_1, read_ags_server_connection_name_body,
 };
@@ -173,6 +174,12 @@ pub struct ShareInfo10_1 {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct LayoutScalebarExtension10_1 {
+    pub index: usize,
+    pub body: ScalebarBody10_1<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutShareInfoExtension10_1 {
     pub index: usize,
     pub body: ShareInfo10_1,
@@ -306,6 +313,7 @@ pub struct PageLayoutTail10_1 {
     pub version_6_long: Option<u32>,
     pub version_8_short: Option<u16>,
     pub version_9_shorts: Option<[u16; 2]>,
+    pub scalebar_extensions: Vec<LayoutScalebarExtension10_1>,
     pub share_info_extensions: Vec<LayoutShareInfoExtension10_1>,
     pub optimization_app_extensions: Vec<MapOptimizationAppExtension10_1>,
     pub optimization_extensions: Vec<MapOptimizationExtension10_1>,
@@ -766,6 +774,7 @@ fn read_optimization_app_extension(
 
 #[derive(Default)]
 struct LayoutExtensions10_1 {
+    scalebars: Vec<LayoutScalebarExtension10_1>,
     share_info: Vec<LayoutShareInfoExtension10_1>,
     optimization_apps: Vec<MapOptimizationAppExtension10_1>,
     optimization: Vec<MapOptimizationExtension10_1>,
@@ -801,6 +810,25 @@ fn read_extensions(
         let class_id: [u8; 16] = r.read_bytes(16)?.try_into().unwrap();
         let mut body = r.read_region(size)?;
         match (class_id, size) {
+            (SCALEBAR_CLASS_ID, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                let scalebar = read_scalebar_body(&mut trial_body, max, &mut trial_refs, ())?;
+                if scalebar.stop.is_some() {
+                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    });
+                } else {
+                    body = trial_body;
+                    *refs = trial_refs;
+                    extensions.scalebars.push(LayoutScalebarExtension10_1 {
+                        index,
+                        body: scalebar,
+                    });
+                }
+            }
             (SHARE_INFO, 1..) => extensions.share_info.push(LayoutShareInfoExtension10_1 {
                 index,
                 body: read_share_info(&mut body, max, refs)?,
@@ -1196,6 +1224,7 @@ pub fn read_page_layout_tail_10_1(
         version_6_long,
         version_8_short,
         version_9_shorts,
+        scalebar_extensions: extensions.scalebars,
         share_info_extensions: extensions.share_info,
         optimization_app_extensions: extensions.optimization_apps,
         optimization_extensions: extensions.optimization,

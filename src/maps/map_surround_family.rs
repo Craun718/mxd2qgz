@@ -437,6 +437,15 @@ pub fn read_scalebar_body_10_1(
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<ScalebarBody10_1> {
+    read_scalebar_body(reader, max_bytes, table, key)
+}
+
+pub(super) fn read_scalebar_body<K>(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: K,
+) -> io::Result<ScalebarBody10_1<K>> {
     let start = reader.position();
     let mut trial = reader.clone();
     let mut staged = table.clone();
@@ -479,7 +488,6 @@ pub fn read_scalebar_body_10_1(
         *slot = u32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
     }
 
-    let _ = key;
     // 4. IFont 槽（−0x6c）。
     let (font_a, mut stop) =
         read_scalebar_font_slot(&mut trial, max_bytes, &mut staged, "font_a(IFont)")?;
@@ -559,9 +567,9 @@ pub const SCALEBAR_RAW_TAIL_OFFSETS: [i32; 16] = [
 
 /// Scalebar 对象体（Load `0x794460b0` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
-pub struct ScalebarBody10_1 {
-    /// 对象头键。
-    pub key: u32,
+pub struct ScalebarBody10_1<K = u32> {
+    /// 普通对象头键；布局扩展无键，使用 `()`。
+    pub key: K,
     /// int16 自身版本的原始位模式（有符号 >1 拒绝，Save 恒写 1）。
     pub version: u16,
     /// MapSurround 族共同前缀。
