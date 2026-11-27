@@ -781,3 +781,38 @@ LayerLib.dll 10.1.0.3035 的 LoadExtensions 在 `0x786c240b`
 Point 类标识携带同一个键，验证原始回引头、实际登记类和后继
 布局槽。第二条扩展截断时，首条新增的键也随事务回滚。
 真实布局中的同类跨扩展回引及人工验收待验证。
+
+### ArcMap.exe 的另一条纸张加载路径
+
+复核 ArcMap.exe 10.1.0.3035（SHA-256
+`1fb79eee6b442bd61c44dd3d0864ddfff06b1df882ddc59fb87380bb3ec5af97`）。
+在 `0x405c55` 以 `0x554e8c` 的 CLSID 创建新的 ObjectStream，
+并将 `0x405c7f` 查询得到的接口留在 `[ebp-0x14]`。
+其中一条分支在 `0x40631d` 连接布局底流。它先经
+`0x406346` 读取 PageLayout 对象，再检查打印标记。
+标记非零时，`0x4063a6` 以 `0x555528` 的 CLSID 创建
+Paper，`0x40640a` 将同一局部 ObjectStream 交给
+Paper 的持久化 Load，`0x406451` 再从该流读取 IPrinter。
+
+这个局部流由该例程自行创建，与 ArcMap 文档读取入口
+`0x476a62` 设置版本文本的流具有不同的创建点。
+尚未取得此宿主明确设置文本 9.0 的样本或运行记录。
+本轮只定位接收链，未扩展 DEVMODE 的格式判断。
+
+同一例程 `0x405b70` 的调用点见 `0x473b75` 和
+`0x48444d`。例程先尝试打开 `Mx Document`（字符串地址
+`0x554f68`），在 `0x405dca` 将底流绑定到局部 ObjectStream；
+随后在 `0x405f69` 和 `0x405fc6` 使用对象读取槽
+`+0x44` 分别请求 IPaper 和 IPrinter。前述直接调用 Paper
+持久化 Load 的分支位于尝试打开 `Maps`（字符串地址
+`0x554f74`）之后。两个分支的 Paper 入口不同，定位旧
+DEVMODE 时须分别核实各自的版本文本。
+
+文档读取入口 `0x4764d0` 创建的 ObjectStream 放在
+`[ebp-0x78]`，并从该槽取出同一实例在 `0x476a62` 设置
+版本文本。后续在 `0x476cb0`、`0x476d46` 和
+`0x47985d` 仍从该槽取流，分别供 DocumentInfo、Templates
+和数据窗口对象读取。SystemCore.dll 10.1.0.3035 的
+`SetStream` 反编译（`SystemCore/7ffcf7a0.c`）只替换底流
+接口指针，版本文本由独立的 `0x7ffd0530` 写入。
+这条传递链不能据此延伸到 `0x405b70` 内自行创建的实例。

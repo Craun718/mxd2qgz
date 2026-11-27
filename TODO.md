@@ -227,6 +227,7 @@
     - [ ] 验证版本选择 UI→AfDoc put 的实际派发；“Save A Copy” 的子类型 12 → IApplication +0x48 → 非零版本选择已静态对位，见 [命令链复核](docs/mxd-terra-round8-version.md)。
     - [x] 核对 10.1 原生读取器对本地化版本文本的处理，并对照同版 10.8 简中与英文资源。见 [版本文本与读取分支](docs/arcmap-10.1-native-baseline.md#101-版本文本与读取分支)。
     - [ ] 取得 ArcMap 10.1 非英语语言包，核对其版本文本资源，尤其是索引 3 的 `0x11a`。
+    - [x] 核对 ArcMap 10.1 资源 0x11a 在版本写入及错误处理中的交叉引用。[指令取证](docs/arcmap-10.1-native-baseline.md#资源-0x11a-的两处调用)
     - [x] 排除 `Document Info`、`Metadata`、`Templates` 的静态读写链被误归入 `/Version` 索引；见 [各流归属](docs/mxd-luna-deep-version-info-20261118.md)。
     - [x] 核对另存路径恢复原 AfDoc 保存索引的调用点。[取证](docs/mxd-terra-round9-save.md#另存临时索引与加载状态的区分)
     - [ ] 确认旧文档打开后版本索引是否改写；已验证分类值用于 [Metadata 加载](docs/mxd-terra-round9-save.md)，尚未覆盖间接调用及其他加载路径。
@@ -324,6 +325,7 @@
     - [x] 核对 Tracking Analyst 目录类 CoGxTrackingDatasetName 的 IName 与持久化接口。[原生取证](docs/mxd-page-layout-grid-20261118.md#tracking-analyst-的目录对象接口)
     - [ ] 验证 CustomOverlayGrid 已接入名称的真实布局宿主。
     - [ ] 取得显式使用 ObjectStream 版本文本 9.0 的旧 DEVMODE 宿主。
+    - [x] 对位 ArcMap.exe 纸张加载分支的局部 ObjectStream 及打印机后继读取。[指令取证](docs/mxd-page-layout-tail-20261118.md#arcmapexe-的另一条纸张加载路径)
     - [ ] 取得 PostScript 打印机的真实布局宿主。
     - [ ] 取得 ArcPress 打印机的真实布局宿主。
     - [ ] 验证 IPrinter 回引的真实布局宿主。

@@ -466,3 +466,32 @@ SystemCore.dll 为 `f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3
 - `AfDoc+0x150` 之后与保存无直接关系的字段、`IStateVersion`（`+0x128`）语义未展开。
 - 10.8 侧结论（枚举 6..11、Current=0xB）仅绑定从 10.8 安装包提取的 esriSystem.olb（10.8.0.12790），未复核 10.8 ArcMap.exe/PageLayout 代码；类型库解析经 wine，未在 Windows 原生复核。
 - 全部结论为静态观察，未运行 ArcMap 10.1/10.8，未做人工目视验收。
+
+### 资源 0x11a 的两处调用
+
+在同摘要 ArcMap.exe 10.1.0.3035 的 .text 中复核
+`push 0x11a` 的两处命中。保存分支在
+`0x467576–0x467590` 检查索引 3，传入全局资源句柄
+`0x58a690`，经 IAT `0x541124` 调 AfCore
+String::LoadStringW。另一处在 `0x4937af–0x4937c2`
+检查此前接口调用返回的负 HRESULT。该分支加载同一资源号，
+在 `0x4937de` 将字符串和 `0x30` 传给 MFC 导入跳板
+`0x52a202`，与英文资源中的错误提示用途一致。
+
+本机已提取的简体中文 resArcMap.dll 属于 10.8.0.12790，
+仍缺 10.1 非英语资源的同版本证据。现有解析器保留未知版本文本，
+此处的静态复核不扩大版本识别范围。ArcMap 的真实另存输出仍待验证。
+
+#### 法语 SP1 补丁载荷复核
+
+从 [Esri 的法语 10.1 SP1 发布页](https://support.esri.com/en-us/patches-updates/2016/arcgis-10-1-service-pack-1-for-desktop-engine-server-fr-1948)
+取得 `ArcGISDesktop101SP1-French.exe`。文件共 527090560 字节，
+MD5 `9dbd7322970091a870350a3c6c72a653` 与下载响应的
+Content-MD5 相符，SHA-256 为
+`2393e1ab879c48293ce10dfaf06d156cfddd79fc7261b6f61799aaa85b035b99`。
+用 7-Zip 离线提取主补丁 `ArcGISDesktop101sp1.msp` 和
+`Supplement/Desktop101sp1-French.msp`。在两个补丁的
+MSI 字符串表及 `PCW_CAB_*` 成员名中搜索
+`resArcMap`，均无匹配。该发布物更新既有安装，尚未从其载荷取得
+可核对 `0x11a` 的资源 DLL。目标版本 10.1.0.3035 仍需
+原始非英语 Desktop 介质的语言补充包。
