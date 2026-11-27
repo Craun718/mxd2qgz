@@ -2894,3 +2894,49 @@ Rust 复用字节 BSTR 和 TextSymbol 读取器，在 BSTR 无效时报告错误
 构造回归从 FeatureLayer ㉖ 入口核对嵌入零的字符串、内联对象、
 后继字段和流末尾，并验证无序版本及短体回滚。真实宿主和
 ArcMap/QGIS 人工验收待验证。
+
+### SimplePolygonSymbol 和 GraphicTrackerSymbol 的接口边界
+
+IMSConnector.dll 10.1.0.3035 的 SimplePolygonSymbol 非委派
+虚表为 `0x78089cc8`。GetClassID `0x78079140` 读取
+`0x780877a8` 的 `72341CC3-1A6B-4EE9-9810-BA77FD277A2A`。
+QI `0x78079320` 对比两个固定 IID 后进入与 CalloutMarkerSymbol
+共用的 `0x78061170 → 0x7807fd70 → 0x78080710`。
+两个额外 IID 分别为 `32F03709-F43D-4655-AD8E-BE49BB8C7F79`
+和 `C6C1B35E-90DA-4B32-93DD-71465F502CCE`，
+均与 FeatureLayer 请求的 ISymbol 不同。聚合外层仍待取证。
+
+EngineGraphics.dll 10.1.0.3035（SHA-256
+`e45540780fa0baa3104200346f262435dd20fcd8f858fb64d472a4539fa88b63`）
+的 GraphicTrackerSymbol 非聚合主表 `0x6f1e77b8`
+经 QI `0x6f1dd380` 查 ATL 表 `0x6f1e7520`。
+表内两个直接接口和一个固定 IID 回调项均不匹配 ISymbol
+或 IPersistStream，`0x6f1e7544` 为表终止项。
+此候选的已核实 COM 路径无需加入 FeatureLayer 的符号分派。
+真实 MXD 中的其他符号实现仍待核对。
+
+### ControlToolsGeneric 的 SnappingSymbol
+
+ControlToolsGeneric.dll 10.1.0.3035（SHA-256
+`bde2fef3e1fa25758849069212eabf53858fe7a5f04b6bb70dc2e98a635968f1`）
+的 RTTI 把 `0x6d615210` 绑定到非聚合
+`CComObject<SnappingSymbol>` 主表。QI `0x6d5f7f60` 调
+ATL 查询例程 `0x6d546210`，使用表 `0x6d615230`。
+四项均为直接映射，其中 `0x6d615248` 将 ISymbol 映射
+到对象 +8。表在 `0x6d615260` 终止，缺少普通对象流需要的
+IPersistStream，且没有委派项。这个实例能响应
+FeatureLayer 请求的 ISymbol，但当前原生接口没有可装载的
+普通持久化体。其他模块或外部实现仍须单独核对。
+
+### Garcia 的 ZSnapAgentSymbol
+
+Garcia.dll 10.1.0.3035（SHA-256
+`4515f337021841351bed37f3f5c8a6109492a05cbe1a0cb944cd20ff4358c2f1`）
+的 RTTI 将主表 `0x10043698` 对位到 ZSnapAgentSymbol。
+QI `0x100011b0` 直接比较 `0x10043758` 的 ISymbol IID，
+以及 `0x10043768`、`0x10043748` 的两个接口 IID。
+未匹配时经 `0x10001260` 调 `0x100397b0`，后者比较
+`0x100434ac`、`0x100434cc`、`0x10047fdc`，末尾
+`0x100398a2` 返回 E_NOINTERFACE。上述六项均无
+IPersistStream。该类提供 ISymbol，但普通对象流没有可调用的
+持久化 Load。此结论限于所核对的内置实现。
