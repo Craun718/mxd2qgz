@@ -1220,6 +1220,264 @@ fn layout_reads_native_point_extension_without_object_key() {
 }
 
 #[test]
+fn layout_optimization_app_uses_native_legacy_version_boundaries() {
+    let class_id = [
+        0xbb, 0xd3, 0x13, 0x06, 0xfd, 0x0e, 0xc5, 0x45, 0x85, 0x1c, 0x4b, 0x25, 0xdf, 0xfa, 0x31,
+        0x2e,
+    ];
+    // 10.1 LoadExtensions 探针中，各版本在哨兵前实际消费的体长。
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    for (version, size) in [
+        (-1_i16, 2_u64),
+        (0, 2),
+        (1, 2),
+        (2, 30),
+        (3, 32),
+        (4, 48),
+        (5, 34),
+        (6, 18),
+        (10, 2),
+    ] {
+        let mut bytes = baseline[..offset].to_vec();
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(size.to_le_bytes());
+        bytes.extend(class_id);
+        bytes.extend(version.to_le_bytes());
+        if (2..=5).contains(&version) {
+            bytes.extend([0x55; 16]);
+        }
+        if (2..=4).contains(&version) {
+            bytes.extend([1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 0, 0]);
+        }
+        if (3..=4).contains(&version) {
+            bytes.extend([6, 0]);
+        }
+        if (4..=6).contains(&version) {
+            bytes.extend([0; 16]);
+        }
+        bytes.extend(&baseline[offset + 4..]);
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let result = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false);
+        if version == 10 {
+            assert!(result.is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+            continue;
+        }
+        let tail = result.unwrap_or_else(|err| panic!("版本 {version}: {err}"));
+        let [extension] = tail.optimization_app_extensions.as_slice() else {
+            panic!("版本 {version} 应读取一条地图优化应用扩展");
+        };
+        assert_eq!(extension.version, version as u16);
+        assert_eq!(
+            extension.legacy_guid,
+            (2..=5).contains(&version).then_some([0x55; 16])
+        );
+        assert_eq!(
+            extension.legacy_values,
+            (2..=4).contains(&version).then_some(([1, 2, 3, 4], 5))
+        );
+        assert_eq!(
+            extension.legacy_short,
+            (3..=4).contains(&version).then_some(6)
+        );
+        assert_eq!(
+            extension.properties.as_ref().map(|slot| &slot.entry),
+            (version >= 4).then_some(&ObjectEntry10_1::Null)
+        );
+        assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+        assert_eq!(reader.position(), bytes.len());
+    }
+}
+
+#[test]
+fn layout_reads_native_share_info_and_optimization_list_back_reference() {
+    let share_id = [
+        0x4f, 0x27, 0x02, 0x8f, 0x37, 0x29, 0x8e, 0x4e, 0xab, 0x1d, 0x0f, 0xd0, 0x1b, 0x3a, 0x20,
+        0x8b,
+    ];
+    let app_id = [
+        0xbb, 0xd3, 0x13, 0x06, 0xfd, 0x0e, 0xc5, 0x45, 0x85, 0x1c, 0x4b, 0x25, 0xdf, 0xfa, 0x31,
+        0x2e,
+    ];
+    let mut share = [0_u8; 36];
+    share[0] = 2;
+    share[4] = 2;
+    share[30] = 2;
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(3_u32.to_le_bytes());
+    bytes.extend(36_u64.to_le_bytes());
+    bytes.extend(share_id);
+    bytes.extend(share);
+    let app_header = bytes.len();
+    bytes.extend(98_u64.to_le_bytes());
+    bytes.extend(app_id);
+    bytes.extend(8_u16.to_le_bytes());
+    bytes.extend([0; 16]); // 空属性集。
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend(share_id);
+    bytes.extend(75_u32.to_le_bytes());
+    bytes.extend(share);
+    bytes.extend(share_id);
+    bytes.extend(75_u32.to_le_bytes());
+    bytes.extend(78_u64.to_le_bytes());
+    bytes.extend(app_id);
+    bytes.extend(7_u16.to_le_bytes());
+    bytes.extend([0; 16]); // 空属性集。
+    bytes.extend(share_id);
+    bytes.extend(76_u32.to_le_bytes());
+    bytes.extend(share);
+    bytes.extend(0_u32.to_le_bytes()); // v7 单槽之后仍有列表计数。
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [extension] = tail.share_info_extensions.as_slice() else {
+        panic!("应读取一条无键 ShareInfo 扩展");
+    };
+    assert_eq!(extension.index, 0);
+    assert_eq!(extension.body.version, 2);
+    assert_eq!(extension.body.flag, 0);
+    assert_eq!(extension.body.first_string, "");
+    assert_eq!(extension.body.second_string.as_deref(), Some(""));
+    assert_eq!(
+        extension.body.server_connection.entry,
+        ObjectEntry10_1::Null
+    );
+    let [app, legacy] = tail.optimization_app_extensions.as_slice() else {
+        panic!("应读取 v8 和 v7 地图优化应用扩展");
+    };
+    assert_eq!(app.entry_count, Some(2));
+    let [first, second] = app.share_entries.as_slice() else {
+        panic!("应读取新 ShareInfo 对象及其回引");
+    };
+    assert_eq!(first.body.as_ref(), Some(&extension.body));
+    assert_eq!(
+        second.entry,
+        ObjectEntry10_1::BackReference {
+            class_id: share_id,
+            key: 75
+        }
+    );
+    assert_eq!(legacy.version, 7);
+    assert_eq!(legacy.entry_count, Some(0));
+    assert!(legacy.share_entries.is_empty());
+    assert_eq!(
+        legacy.legacy_share_entry.as_ref().unwrap().body.as_ref(),
+        Some(&extension.body)
+    );
+    assert!(refs.contains(76));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+    assert!(refs.contains(75));
+
+    bytes[app_header] -= 1;
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+}
+
+#[test]
+fn layout_reads_optimization_app_extension_and_preserves_unknown_entries() {
+    use mxd2qgz::objects::property_set::PROPERTY_SET_CLASS_ID;
+
+    let class_id = [
+        0xbb, 0xd3, 0x13, 0x06, 0xfd, 0x0e, 0xc5, 0x45, 0x85, 0x1c, 0x4b, 0x25, 0xdf, 0xfa, 0x31,
+        0x2e,
+    ];
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(3_u32.to_le_bytes());
+
+    // 原生 v9 默认记录。
+    bytes.extend(38_u64.to_le_bytes());
+    bytes.extend(class_id);
+    bytes.extend(9_u16.to_le_bytes());
+    bytes.extend([0; 36]);
+
+    // 构造 v4 的旧字段和已支持的非空 PropertySet。
+    bytes.extend(58_u64.to_le_bytes());
+    bytes.extend(class_id);
+    bytes.extend(4_u16.to_le_bytes());
+    bytes.extend([0x55; 16]);
+    for value in [1_u16, 2, 3, 4] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(5_u32.to_le_bytes());
+    bytes.extend(6_u16.to_le_bytes());
+    bytes.extend(PROPERTY_SET_CLASS_ID);
+    bytes.extend(71_u32.to_le_bytes());
+    bytes.extend([1, 0, 0, 0, 0, 0]);
+
+    // 后续对象未知时，回退整个扩展且撤销已登记的属性集。
+    let mut opaque = 8_u16.to_le_bytes().to_vec();
+    opaque.extend(PROPERTY_SET_CLASS_ID);
+    opaque.extend(73_u32.to_le_bytes());
+    opaque.extend([1, 0, 0, 0, 0, 0]);
+    opaque.extend(1_u32.to_le_bytes());
+    opaque.extend([0x77; 16]);
+    opaque.extend(74_u32.to_le_bytes());
+    bytes.extend((opaque.len() as u64).to_le_bytes());
+    bytes.extend(class_id);
+    bytes.extend(&opaque);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [default, legacy] = tail.optimization_app_extensions.as_slice() else {
+        panic!("应读取两条地图优化应用扩展");
+    };
+    assert_eq!(
+        (default.index, default.version, default.entry_count),
+        (0, 9, Some(0))
+    );
+    assert_eq!(
+        default.properties.as_ref().unwrap().entry,
+        ObjectEntry10_1::Null
+    );
+    assert_eq!(
+        default.server_connection.as_ref().unwrap().entry,
+        ObjectEntry10_1::Null
+    );
+    assert_eq!(
+        (legacy.index, legacy.version, legacy.legacy_guid),
+        (1, 4, Some([0x55; 16]))
+    );
+    assert_eq!(legacy.legacy_values, Some(([1, 2, 3, 4], 5)));
+    assert_eq!(legacy.legacy_short, Some(6));
+    assert!(legacy.properties.as_ref().unwrap().body.is_some());
+    assert!(refs.contains(71));
+    assert!(!refs.contains(73));
+    assert!(!refs.contains(74));
+    let [unread] = tail.opaque_extensions.as_slice() else {
+        panic!("应保留一条含未知对象的扩展");
+    };
+    assert_eq!(
+        (unread.index, unread.class_id, &unread.body),
+        (2, class_id, &opaque)
+    );
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let baseline_refs = refs.len();
+    bytes[offset + 4] = 37;
+    let mut reader = Reader::new(&bytes);
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), baseline_refs);
+}
+
+#[test]
 fn layout_reads_native_geographic_and_projected_coordinate_system_extensions() {
     use mxd2qgz::maps::page_layout_tail::LayoutCoordinateSystemBody10_1;
     use mxd2qgz::objects::{

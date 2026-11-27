@@ -51,6 +51,14 @@ const OPTIMIZATION_EXTENSION: [u8; 16] = [
     0x9f, 0xd8, 0x29, 0x6c, 0xba, 0xb7, 0xb0, 0x4f, 0xa8, 0x8d, 0xfe, 0xa7, 0x7a, 0x03, 0xba, 0x0e,
 ];
 
+const OPTIMIZATION_APP_EXTENSION: [u8; 16] = [
+    0xbb, 0xd3, 0x13, 0x06, 0xfd, 0x0e, 0xc5, 0x45, 0x85, 0x1c, 0x4b, 0x25, 0xdf, 0xfa, 0x31, 0x2e,
+];
+
+const SHARE_INFO: [u8; 16] = [
+    0x4f, 0x27, 0x02, 0x8f, 0x37, 0x29, 0x8e, 0x4e, 0xab, 0x1d, 0x0f, 0xd0, 0x1b, 0x3a, 0x20, 0x8b,
+];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutSlot10_1<T> {
     pub entry: ObjectEntry10_1,
@@ -138,6 +146,36 @@ pub struct MapOptimizationExtension10_1 {
     pub flag_5: Option<u8>,
     pub values_6: Option<[u32; 2]>,
     pub string_6: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapOptimizationAppExtension10_1 {
+    pub index: usize,
+    pub version: u16,
+    pub legacy_guid: Option<[u8; 16]>,
+    pub legacy_values: Option<([u16; 4], u32)>,
+    pub legacy_short: Option<u16>,
+    pub properties: Option<LayoutSlot10_1<PropertySetObjectStream10_1>>,
+    pub legacy_share_entry: Option<LayoutSlot10_1<ShareInfo10_1>>,
+    pub entry_count: Option<i32>,
+    pub share_entries: Vec<LayoutSlot10_1<ShareInfo10_1>>,
+    pub server_connection: Option<LayoutSlot10_1<AgsServerConnectionName10_1>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShareInfo10_1 {
+    pub version: u16,
+    pub flag: u16,
+    pub first_string: String,
+    pub server_connection: LayoutSlot10_1<AgsServerConnectionName10_1>,
+    pub raw_value: u32,
+    pub second_string: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutShareInfoExtension10_1 {
+    pub index: usize,
+    pub body: ShareInfo10_1,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -268,6 +306,8 @@ pub struct PageLayoutTail10_1 {
     pub version_6_long: Option<u32>,
     pub version_8_short: Option<u16>,
     pub version_9_shorts: Option<[u16; 2]>,
+    pub share_info_extensions: Vec<LayoutShareInfoExtension10_1>,
+    pub optimization_app_extensions: Vec<MapOptimizationAppExtension10_1>,
     pub optimization_extensions: Vec<MapOptimizationExtension10_1>,
     pub property_set_extensions: Vec<LayoutPropertySetExtension10_1>,
     pub uid_extensions: Vec<LayoutUidExtension10_1>,
@@ -606,8 +646,128 @@ fn read_extension(
     })
 }
 
+fn read_share_info(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<ShareInfo10_1> {
+    let version = r.read_u16_le()?;
+    if version as i16 > 2 {
+        return Err(invalid("ShareInfo 版本超限"));
+    }
+    let flag = r.read_u16_le()?;
+    let first_string = read_string_10_1(r, max)?;
+    let server_connection = read_slot(
+        r,
+        refs,
+        AGS_SERVER_CONNECTION_NAME,
+        "IAGSServerConnectionName",
+        |r, refs| read_ags_server_connection_name_body(r, max, refs),
+    )?;
+    let raw_value = r.read_u32_le()?;
+    let second_string = (version as i16 > 1)
+        .then(|| read_string_10_1(r, max))
+        .transpose()?;
+    Ok(ShareInfo10_1 {
+        version,
+        flag,
+        first_string,
+        server_connection,
+        raw_value,
+        second_string,
+    })
+}
+
+fn read_optimization_app_extension(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+    index: usize,
+) -> io::Result<MapOptimizationAppExtension10_1> {
+    let version = r.read_u16_le()? as i16;
+    if version > 9 {
+        return Err(invalid("MapOptimizationAppExtension 版本超限"));
+    }
+    let legacy_guid = (2..=5)
+        .contains(&version)
+        .then(|| r.read_bytes(16).map(|bytes| bytes.try_into().unwrap()))
+        .transpose()?;
+    let legacy_values = if (2..=4).contains(&version) {
+        let mut shorts = [0; 4];
+        for item in &mut shorts {
+            *item = r.read_u16_le()?;
+        }
+        Some((shorts, r.read_u32_le()?))
+    } else {
+        None
+    };
+    let legacy_short = (3..=4)
+        .contains(&version)
+        .then(|| r.read_u16_le())
+        .transpose()?;
+    let properties = if version >= 4 {
+        Some(read_slot(
+            r,
+            refs,
+            PROPERTY_SET_CLASS_ID,
+            "IPropertySet",
+            |r, refs| read_property_set_object_stream_10_1(r, max, refs),
+        )?)
+    } else {
+        None
+    };
+    // v7 在列表前多读一个旧 ShareInfo 槽，原生读取后释放该对象。
+    let legacy_share_entry = (version == 7)
+        .then(|| {
+            read_slot(r, refs, SHARE_INFO, "IShareInfo", |r, refs| {
+                read_share_info(r, max, refs)
+            })
+        })
+        .transpose()?;
+    let entry_count = if version >= 7 {
+        let count = r.read_u32_le()? as i32;
+        if count > 0 && count as usize > r.remaining() / 16 {
+            return Err(invalid("地图优化应用扩展的条目计数超过声明范围"));
+        }
+        Some(count)
+    } else {
+        None
+    };
+    let mut share_entries = Vec::new();
+    for _ in 0..entry_count.unwrap_or(0) {
+        share_entries.push(read_slot(r, refs, SHARE_INFO, "IShareInfo", |r, refs| {
+            read_share_info(r, max, refs)
+        })?);
+    }
+    let server_connection = if version >= 9 {
+        Some(read_slot(
+            r,
+            refs,
+            AGS_SERVER_CONNECTION_NAME,
+            "IAGSServerConnectionName",
+            |r, refs| read_ags_server_connection_name_body(r, max, refs),
+        )?)
+    } else {
+        None
+    };
+    Ok(MapOptimizationAppExtension10_1 {
+        index,
+        version: version as u16,
+        legacy_guid,
+        legacy_values,
+        legacy_short,
+        properties,
+        legacy_share_entry,
+        entry_count,
+        share_entries,
+        server_connection,
+    })
+}
+
 #[derive(Default)]
 struct LayoutExtensions10_1 {
+    share_info: Vec<LayoutShareInfoExtension10_1>,
+    optimization_apps: Vec<MapOptimizationAppExtension10_1>,
     optimization: Vec<MapOptimizationExtension10_1>,
     property_sets: Vec<LayoutPropertySetExtension10_1>,
     uids: Vec<LayoutUidExtension10_1>,
@@ -641,6 +801,30 @@ fn read_extensions(
         let class_id: [u8; 16] = r.read_bytes(16)?.try_into().unwrap();
         let mut body = r.read_region(size)?;
         match (class_id, size) {
+            (SHARE_INFO, 1..) => extensions.share_info.push(LayoutShareInfoExtension10_1 {
+                index,
+                body: read_share_info(&mut body, max, refs)?,
+            }),
+            (OPTIMIZATION_APP_EXTENSION, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_optimization_app_extension(&mut trial_body, max, &mut trial_refs, index)
+                {
+                    Ok(extension) => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions.optimization_apps.push(extension);
+                    }
+                    Err(err) if err.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
             (OPTIMIZATION_EXTENSION, 1..) => extensions
                 .optimization
                 .push(read_extension(&mut body, max, refs)?),
@@ -1012,6 +1196,8 @@ pub fn read_page_layout_tail_10_1(
         version_6_long,
         version_8_short,
         version_9_shorts,
+        share_info_extensions: extensions.share_info,
+        optimization_app_extensions: extensions.optimization_apps,
         optimization_extensions: extensions.optimization,
         property_set_extensions: extensions.property_sets,
         uid_extensions: extensions.uids,
