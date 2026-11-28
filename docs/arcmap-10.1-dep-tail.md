@@ -2317,6 +2317,33 @@ ITextSymbol IID 接收第一个 Variant，现有读取器的 TextSymbol
 接收其他实现，实际出现的其他类需要样本或原生运行取证，
 ArcMap/QGIS 人工验收尚未执行。
 
+#### 时态图层尾部实现清单复核
+
+TextSymbol、颜色和动作集合三个 Variant 槽的公开实现清单按
+10.1 Desktop 类型库复核。61 个 `ESRI.ArcGIS.*.dll` 互操作
+程序集中，`Display` 文件（SHA-256
+`e6d037eea1c0872c7695d41a5f0ed3df430ba6af6fa5ad9a151fb29b6a6d9e49`）
+只有一个可持久化的 ITextSymbol 具体 coclass，即
+TextSymbolClass `{B65A3E74-2993-11D1-9A43-0080C7EC5C96}`；
+IFormattedTextSymbol 与 ISimpleTextSymbol 是接口，不是额外
+实现类。
+
+同一文件公开的 IColor 具体 coclass 只有 RgbColor、GrayColor、
+HlsColor、HsvColor 与 CmykColor 五类。这五类已由
+`read_color_body_for_class_10_1` 按精确 CLSID 覆盖。
+`esriTrackingAnalyst.olb`（SHA-256
+`cd21f8b0c5b767092929b4e100cf3a64fea06f8c4f951e0a8b5b23828fa9632a`）
+和 TrackingActions.dll（SHA-256
+`b12b5e3ac5bf92a24e8bd6d9f7847c33ac2b659351f2533abcff97837c7f0e74`）
+的 ActionCollection 路径对应前文已接入的
+`{4C48C64E-9199-11D5-B7FE-00010265ADC5}` 及集合内动作类。
+
+因此 10.1 Desktop 公开类型库中，时态图层尾部三个 Variant 槽
+没有尚未接入的具体 coclass；第三方插件仍可在运行时注册类型库
+之外的 ITextSymbol、IColor 或 IActionCollection 实现，现有读取器
+对这些未知类保留明确停止错误。该清单不证明第三方类、真实时态
+工程中的类分布或 ArcMap/QGIS 人工验收。
+
 #### ActionCollection 的集合体
 
 Desktop 的 TrackingActions.dll 为 PE32、10.1.0.3035，
@@ -2680,6 +2707,41 @@ TemporalRecordSet 的路径。省略记录时另覆盖后继字段首个 short
 
 此测试贯穿普通 ILayer 分派与内联记录读取。真实时态图层的
 写出条件及 ArcMap/QGIS 人工验收仍待完成。
+
+### FeatureLayer 后继段 ISymbol 实现清单闭合
+
+按类型库声明审计 `temp/fl-envelope/desktop/` 中的 61 个
+`ESRI.ArcGIS.*.dll` 互操作程序集，筛选直接实现 ISymbol、
+IMarkerSymbol、ILineSymbol、IFillSymbol 或 ITextSymbol 且同时
+声明 IPersistStream 的具体 coclass。涉及文件身份：
+
+| 程序集 | SHA-256 |
+| --- | --- |
+| ESRI.ArcGIS.Display.dll | `e6d037eea1c0872c7695d41a5f0ed3df430ba6af6fa5ad9a151fb29b6a6d9e49` |
+| ESRI.ArcGIS.Carto.dll | `e638bbe014f6c39d3ec4792c3f410b3bc909d77ae6fe1178e8376c75f69745b4` |
+| ESRI.ArcGIS.3DAnalyst.dll | `510530ad4cb890641294b680d200f96c14ce5c6ea6d069bdb6ca8e235063318d` |
+
+Display 程序集公开 22 类：ArrowMarker、BarChart、
+CartographicLine、CharacterMarker、DotDensityFill、GradientFill、
+HashLine、LineFill、MarkerFill、MarkerLine、MultiLayerFill、
+MultiLayerLine、MultiLayerMarker、PictureFill、PictureLine、
+PictureMarker、PieChart、SimpleFill、SimpleLine、SimpleMarker、
+StackedChart 和 TextSymbol。Carto 程序集公开 ColorSymbol、
+ColorRampSymbol 与 RasterRGBSymbol 三类；3DAnalyst 程序集公开
+SimpleLine3D、TextureLine、TextureFill、SimpleMarker3D、
+CharacterMarker3D 与 Marker3D 六类。
+
+`read_symbol_slot_full_10_1` 已按精确 CLSID 分派上述 31 个
+Desktop 公有 coclass，统计图三类共用完整图表体。另有跨模块
+URLPictureMarkerSymbol、SymbolMimic 和 CoTextMarkerSymbol
+也已接入。类型库中的其余名称是接口而非可创建类，或未声明
+IPersistStream；第三方插件可在运行时注册本机 Desktop 类型库之外
+的 ISymbol，类体不属于 10.1 安装介质可枚举范围，遇到时仍按
+槽位起点返回明确停止点。
+
+该清单闭合的是 FeatureLayer 后继段 ㉖ 在 10.1 Desktop 公开
+类型库中的 ISymbol 实现覆盖；它不证明插件类、真实工程中的每个
+类分布或 ArcMap/QGIS 人工显示结果。
 
 ### WMSLayer 的普通关联对象体
 

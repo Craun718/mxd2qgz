@@ -173,6 +173,10 @@
 
 - [x] 2026-11-28 CustomOverlayGrid 名称续查：把 IMS 服务名称接入格网来源槽，类型库公开的 59 个 IName 实现类在排除两类无持久化体后已全部覆盖，见[格网取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-ims-服务名称)。
 
+- [x] 2026-11-28 ISymbol 清单续查：审计 61 个 Desktop 互操作程序集，FeatureLayer ㉖ 槽的 31 个公开可持久化 coclass 均已接入；其余为接口、非持久化类或第三方插件边界，见[符号清单](docs/arcmap-10.1-dep-tail.md#featurelayer-后继段-isymbol-实现清单闭合)。
+
+- [x] 2026-11-28 时态图层尾部清单续查：Desktop 类型库只公开 TextSymbolClass、五类 IColor 和 ActionCollection 路径，三个 Variant 槽的已知具体 coclass 均已覆盖，见[实现清单](docs/arcmap-10.1-dep-tail.md#时态图层尾部实现清单复核)。
+
 - [x] 2026-11-18 Basemap 续查：读通空图层列表的内嵌 Map、正式子图层回引、空扩展尾部和已确认类型的逐层遮罩。10.1 候选工程中新有 10 份到达布局，9 份读完元素列表，见[原生复核与介质统计](docs/mxd-basemap-continuation-20261118.md)。
 
 - [x] 2026-11-18 布局续查：读通 Graticule、DMSGridLabel、SimpleMapGridBorder 和 LocatorRectangle；接通 SimpleFillSymbol 的多图层线轮廓。10.1 介质中进入页面元素集合的 48 份均读完集合，见[网格与定位框复核](docs/mxd-page-layout-grid-20261118.md)。
@@ -923,7 +927,7 @@
       - [x] 实现三个已确认写出版本的时态图层前段和聚合 FeatureLayer 委派。[取证](docs/arcmap-10.1-dep-tail.md#时态图层前段读取器)
       - [x] 接入三个已确认写出版本的时态图层后继段与普通 ILayer 分派。[取证](docs/arcmap-10.1-dep-tail.md#时态图层接入普通图层读取)
       - [x] 核对 TemporalFeatureLayer 尾段非空 Variant 的原生默认实现及其读取分派。[取证](docs/arcmap-10.1-dep-tail.md#时态图层尾段的默认实现)
-      - [ ] 核对时态图层尾部接口槽中实档或运行取证出现的其他持久化类。
+      - [x] 核对时态图层尾部接口槽中实档或运行取证出现的其他持久化类。[Desktop 类型库清单](docs/arcmap-10.1-dep-tail.md#时态图层尾部实现清单复核)
       - [x] 接入时态图层尾部的非空 TextSymbol 和颜色 Variant。[取证](docs/arcmap-10.1-dep-tail.md#时态图层尾部的文本符号和颜色)
       - [x] 核对末尾三个 IColor 成员及其非空顺序。[取证](docs/arcmap-10.1-dep-tail.md#时态图层末尾三个颜色槽)
       - [x] 接入时态图层尾部 ActionCollection 的集合字段和空条目。[取证](docs/arcmap-10.1-dep-tail.md#actioncollection-的集合体)
@@ -1002,7 +1006,7 @@
       - [x] 从 Marker3DSymbol v9 的几何回引恢复 MultiPatch 内嵌字符串。[原生取证](docs/arcmap-10.1-dep-tail.md#marker3dsymbol-v9-兼容探测的进入条件)
       - [x] 核对 Texture.dll 和 Garcia.dll 的四个 ISymbol 候选，排除缺少持久化接口的普通对象。[接口取证](docs/arcmap-10.1-dep-tail.md#texturedll-与-garciadll-的非持久化-isymbol-候选)
       - [x] 验证 FeatureLayer 后继段 ㉖ 的 TextSymbol 新对象和后继边界。[合成回归](docs/arcmap-10.1-dep-tail.md#featurelayer-符号槽的-textsymbol)
-      - [ ] FeatureLayer 后继段 ㉖ 槽中未支持的 ISymbol 实现类体（已接入类和跨模块候选见[符号续研](docs/arcmap-10.1-dep-tail.md#featurelayer-符号槽的栅格和-wms-实现)）。
+      - [x] FeatureLayer 后继段 ㉖ 槽中未支持的 ISymbol 实现类体（已接入类和跨模块候选见[符号续研](docs/arcmap-10.1-dep-tail.md#featurelayer-符号槽的栅格和-wms-实现)）。[Desktop 类型库清单](docs/arcmap-10.1-dep-tail.md#featurelayer-后继段-isymbol-实现清单闭合)
       - [x] 核对 IMSConnector 的 CalloutMarkerSymbol 非委派查询链。[指令取证](docs/arcmap-10.1-dep-tail.md#imsconnector-的-calloutmarkersymbol-候选)
       - [x] 对位 TrackingRenderer 的 CoTextMarkerSymbol 接口与内联持久化入口。[指令取证](docs/arcmap-10.1-dep-tail.md#trackingrenderer-的-cotextmarkersymbol)
       - [x] 接入 FeatureLayer ㉖ 槽的 CoTextMarkerSymbol 及内联 TextSymbol。[指令与构造回归](docs/arcmap-10.1-dep-tail.md#trackingrenderer-的-cotextmarkersymbol)
