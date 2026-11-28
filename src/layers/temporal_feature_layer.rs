@@ -168,7 +168,7 @@ mod tests {
             }
         }
 
-        for has_record in [false, true] {
+        for (has_record, trailing_short) in [(false, 0_u16), (false, 1_u16), (true, 0_u16)] {
             let mut bytes = 2_i32.to_le_bytes().to_vec();
             bytes.extend(1_u16.to_le_bytes());
             bytes.extend(TEMPORAL_FEATURE_LAYER_CLASS_ID);
@@ -195,7 +195,8 @@ mod tests {
                 bytes.extend(1_u16.to_le_bytes());
                 bytes.extend([0; 18]);
             }
-            bytes.extend([0; 16]);
+            bytes.extend(trailing_short.to_le_bytes());
+            bytes.extend([0; 14]); // 首值为 1 时，试读在子记录版本处失败。
             for _ in 0..2 {
                 bytes.extend([0; 6]); // VT_EMPTY 加空的 ATL BSTR。
             }

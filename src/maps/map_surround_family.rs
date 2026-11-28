@@ -437,6 +437,15 @@ pub fn read_scalebar_body_10_1(
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<ScalebarBody10_1> {
+    read_scalebar_body(reader, max_bytes, table, key)
+}
+
+pub(super) fn read_scalebar_body<K>(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: K,
+) -> io::Result<ScalebarBody10_1<K>> {
     let start = reader.position();
     let mut trial = reader.clone();
     let mut staged = table.clone();
@@ -479,7 +488,6 @@ pub fn read_scalebar_body_10_1(
         *slot = u32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap());
     }
 
-    let _ = key;
     // 4. IFont 槽（−0x6c）。
     let (font_a, mut stop) =
         read_scalebar_font_slot(&mut trial, max_bytes, &mut staged, "font_a(IFont)")?;
@@ -559,9 +567,9 @@ pub const SCALEBAR_RAW_TAIL_OFFSETS: [i32; 16] = [
 
 /// Scalebar 对象体（Load `0x794460b0` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
-pub struct ScalebarBody10_1 {
-    /// 对象头键。
-    pub key: u32,
+pub struct ScalebarBody10_1<K = u32> {
+    /// 普通对象头键；布局扩展无键，使用 `()`。
+    pub key: K,
     /// int16 自身版本的原始位模式（有符号 >1 拒绝，Save 恒写 1）。
     pub version: u16,
     /// MapSurround 族共同前缀。
@@ -789,8 +797,18 @@ pub fn read_marker_north_arrow_body_10_1(
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<MarkerNorthArrowBody10_1> {
+    read_marker_north_arrow_body(reader, max_bytes, table, key)
+}
+
+pub(super) fn read_marker_north_arrow_body<K>(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: K,
+) -> io::Result<MarkerNorthArrowBody10_1<K>> {
     let start = reader.position();
     let mut trial = reader.clone();
+    let mut staged = table.clone();
     let invalid = |reason: String| {
         io::Error::new(
             ErrorKind::InvalidData,
@@ -803,7 +821,7 @@ pub fn read_marker_north_arrow_body_10_1(
     if base_version > MAX_BASE_NORTH_ARROW_VERSION {
         return Err(invalid(format!("不支持的指北针基类版本 {base_version}")));
     }
-    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, table)?;
+    let common = read_map_surround_common_prefix_10_1(&mut trial, max_bytes, &mut staged)?;
     let base_double_a = trial.read_f64_le()?;
     let base_double_b = trial.read_f64_le()?;
     let mut base_double_c = None;
@@ -816,7 +834,7 @@ pub fn read_marker_north_arrow_body_10_1(
         let (slot, reason) = read_typed_slot_10_1(
             &mut trial,
             max_bytes,
-            table,
+            &mut staged,
             "base_point(IPoint)",
             &POINT_CLASS_ID,
             |reader, table, _key| read_point_body_10_1(reader, max_bytes, table),
@@ -841,14 +859,14 @@ pub fn read_marker_north_arrow_body_10_1(
             legacy_marker = match read_header_10_1(&mut trial.clone())? {
                 ObjectHeader::Object { class_id, key }
                     if !MARKER_SYMBOL_CLASSES
-                        .contains(&table.registered_class(key).unwrap_or(class_id)) =>
+                        .contains(&staged.registered_class(key).unwrap_or(class_id)) =>
                 {
                     SymbolSlotFull10_1::Unsupported { class_id, key }
                 }
                 _ => read_symbol_slot_full_10_1(
                     &mut trial,
                     max_bytes,
-                    table,
+                    &mut staged,
                     MAX_SYMBOL_NESTING_DEPTH,
                 )?,
             };
@@ -858,7 +876,7 @@ pub fn read_marker_north_arrow_body_10_1(
             let (slot, reason) = read_typed_slot_10_1(
                 &mut trial,
                 max_bytes,
-                table,
+                &mut staged,
                 "marker_element(IMarkerElement)",
                 &MARKER_ELEMENT_CLASS_ID,
                 |reader, table, _key| read_marker_element_body_10_1(reader, max_bytes, table),
@@ -873,9 +891,9 @@ pub fn read_marker_north_arrow_body_10_1(
         }
     }
 
-    let _ = key;
     let remaining = trial.remaining();
     *reader = trial;
+    *table = staged;
     Ok(MarkerNorthArrowBody10_1 {
         key,
         version: version as u16,
@@ -896,9 +914,9 @@ pub fn read_marker_north_arrow_body_10_1(
 
 /// MarkerNorthArrow 对象体（Load `0x79444b80` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
-pub struct MarkerNorthArrowBody10_1 {
+pub struct MarkerNorthArrowBody10_1<K = u32> {
     /// 对象头键。
-    pub key: u32,
+    pub key: K,
     /// 自身版本位模式，按有符号值选择标记槽。
     pub version: u16,
     /// 基类版本位模式，有符号上限为 4。
@@ -1487,6 +1505,11 @@ impl ScalebarSubclassBody10_1 {
         self.mid_double
     }
 
+    /// 基类 v5 起保存的自定义锚点偏移开关。
+    pub fn uses_custom_anchor_offset(&self) -> Option<bool> {
+        self.tail_short_a.map(|value| value != 0)
+    }
+
     /// 基类 v6 写出的 IScaleBar2.UseFractionCharacters。
     pub fn use_fraction_characters(&self) -> Option<bool> {
         self.tail_short_b.map(|value| value != 0)
@@ -1522,6 +1545,11 @@ impl ScaleLineBody10_1 {
             f64::from_le_bytes(self.raw_field("base_double_a")?),
             self.raw_field("base_tail_double").map(f64::from_le_bytes),
         )
+    }
+
+    /// 基类 v5 起保存的自定义锚点偏移开关。
+    pub fn uses_custom_anchor_offset(&self) -> Option<bool> {
+        Some(u16::from_le_bytes(self.raw_field("base_tail_short_a")?) != 0)
     }
 
     /// 基类 v6 写出的 IScaleBar2.UseFractionCharacters。
@@ -2178,6 +2206,26 @@ mod tests {
     }
 
     #[test]
+    fn reads_scalebar_v1_with_legacy_common_prefix_v2() {
+        let mut data = scalebar_full_bytes();
+        let prefix_start = 20 + 2;
+        let envelope_end = prefix_start + common_prefix_bytes().len();
+        // 旧文档保存仅降低共同前缀版本，省略缓存包络。
+        data[prefix_start..prefix_start + 2].copy_from_slice(&2_u16.to_le_bytes());
+        data.drain(envelope_end - 32..envelope_end);
+        data.push(0x55);
+
+        let body = read_body(&data, read_scalebar_body_10_1).expect("旧文档 Scalebar 体");
+        assert_eq!(body.version, 1);
+        assert_eq!(body.common.version, 2);
+        assert_eq!(body.common.raw_envelope, None);
+        assert_eq!(body.head_ints, [7; 3]);
+        assert_eq!(body.last_uint, Some(0x44444444));
+        assert_eq!(body.stop, None);
+        assert_eq!(body.remaining_bytes, 1);
+    }
+
+    #[test]
     fn scalebar_uses_native_signed_version_gate() {
         for version in [i16::MIN, -1, 0, 1] {
             let mut data = scalebar_full_bytes();
@@ -2375,6 +2423,34 @@ mod tests {
         assert_eq!(body.remaining_bytes, 0);
     }
 
+    #[test]
+    fn reads_marker_north_arrow_v2_with_base_v3() {
+        for prefix_version in [2_u16, 3] {
+            let mut data = mna_v2_bytes();
+            let prefix_start = 24;
+            let prefix_end = prefix_start + common_prefix_bytes().len();
+            let base_long_start = prefix_end + 3 * 8 + 16;
+            data[22..24].copy_from_slice(&3_u16.to_le_bytes());
+            data.drain(base_long_start..base_long_start + 4);
+            data[prefix_start..prefix_start + 2].copy_from_slice(&prefix_version.to_le_bytes());
+            if prefix_version == 2 {
+                data.drain(prefix_end - 32..prefix_end);
+            }
+            data.push(0x55);
+
+            let body = read_body(&data, read_marker_north_arrow_body_10_1).unwrap();
+            assert_eq!(body.version, 2);
+            assert_eq!(body.base_version, 3);
+            assert_eq!(body.common.version, prefix_version);
+            assert_eq!(body.base_double_c, Some(3.0));
+            assert_eq!(body.base_int32, None);
+            assert_eq!(body.legacy_marker_long, None);
+            assert!(matches!(body.marker_element, SlotEntry10_1::Null));
+            assert_eq!(body.stop, None);
+            assert_eq!(body.remaining_bytes, 1);
+        }
+    }
+
     /// 元素共同前缀版本 6；VT_EMPTY、空名称与类型字符串。
     fn marker_element_prefix() -> Vec<u8> {
         let mut bytes = 3u16.to_le_bytes().to_vec();
@@ -2526,6 +2602,39 @@ mod tests {
             assert_eq!(reader.position(), stop_offset);
             assert_eq!(refs.contains(50), is_back_reference);
         }
+    }
+
+    #[test]
+    fn marker_north_arrow_rolls_back_point_key_when_legacy_long_is_truncated() {
+        let mut data = mna_v2_bytes();
+        data[20..22].copy_from_slice(&1_u16.to_le_bytes());
+        let point_start = 24 + common_prefix_bytes().len() + 3 * 8;
+        let mut point = POINT_CLASS_ID.to_vec();
+        point.extend(71_u32.to_le_bytes());
+        point.extend(2_u16.to_le_bytes());
+        point.extend(20_u32.to_le_bytes());
+        point.extend(1_u32.to_le_bytes());
+        point.extend(2.0_f64.to_le_bytes());
+        point.extend(3.0_f64.to_le_bytes());
+        point.extend([0; 16]); // 空空间参考。
+        data.splice(point_start..point_start + 16, point);
+        let symbol_start = data.len() - 16;
+        data.splice(symbol_start..symbol_start, 42_i32.to_le_bytes());
+
+        let mut refs = RefTable10_1::new();
+        refs.register(30);
+        let mut reader = Reader::new(&data[20..symbol_start + 3]);
+        assert!(read_marker_north_arrow_body_10_1(&mut reader, 4096, &mut refs, 9).is_err());
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs.len(), 1);
+        assert!(refs.contains(30));
+
+        let mut reader = Reader::new(&data[20..]);
+        let arrow = read_marker_north_arrow_body_10_1(&mut reader, 4096, &mut refs, 9).unwrap();
+        assert!(matches!(arrow.base_point, SlotEntry10_1::Body(_)));
+        assert_eq!(arrow.legacy_marker_long, Some(42));
+        assert_eq!(reader.remaining(), 0);
+        assert_eq!(refs.registered_class(71), Some(POINT_CLASS_ID));
     }
 
     #[test]
@@ -2809,6 +2918,7 @@ mod tests {
         assert_eq!(body.stop, None);
         assert_eq!(body.base_version, 5);
         assert_eq!(body.tail_short_a, Some(11));
+        assert_eq!(body.uses_custom_anchor_offset(), Some(true));
         assert_eq!(body.use_fraction_characters(), None);
         assert_eq!(body.bar_height(), Some(13.0));
         assert_eq!(body.tail_version, Some(2));
@@ -3139,6 +3249,10 @@ mod tests {
                     assert_eq!(
                         body.raw_field("base_tail_short_a").map(u16::from_le_bytes),
                         (base >= 5).then_some(0x8123)
+                    );
+                    assert_eq!(
+                        body.uses_custom_anchor_offset(),
+                        (base >= 5).then_some(true)
                     );
                     assert_eq!(body.use_fraction_characters(), (base == 6).then_some(false));
                     assert_eq!(

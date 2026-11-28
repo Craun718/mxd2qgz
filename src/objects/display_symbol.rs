@@ -277,7 +277,7 @@ use crate::objects::property_set::{
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
-use crate::stream::native_string::read_string_10_1;
+use crate::stream::native_string::{read_atl_bstr_10_1, read_string_10_1};
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
 
@@ -560,6 +560,11 @@ fn read_signed_symbol_version(
 fn read_i32_le(trial: &mut Reader<'_>) -> io::Result<i32> {
     Ok(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()))
 }
+
+/// TrackingRenderer.dll 10.1 的 CoTextMarkerSymbol 类。
+pub const CO_TEXT_MARKER_SYMBOL_CLASS_ID: [u8; 16] = [
+    0x5d, 0x12, 0x74, 0x2b, 0x1b, 0x5c, 0xbd, 0x4d, 0x96, 0x7a, 0x74, 0x12, 0xdf, 0xff, 0x1f, 0x09,
+];
 
 /// DisplayRepresentation.dll 的 SymbolMimic。
 pub const SYMBOL_MIMIC_CLASS_ID: [u8; 16] = [
@@ -1412,6 +1417,7 @@ pub(crate) fn is_supported_symbol_class(class_id: [u8; 16]) -> bool {
         || matches!(
             class_id,
             TEXT_SYMBOL_CLASS_ID
+                | CO_TEXT_MARKER_SYMBOL_CLASS_ID
                 | SYMBOL_MIMIC_CLASS_ID
                 | BAR_CHART_SYMBOL_CLASS_ID
                 | PIE_CHART_SYMBOL_CLASS_ID
@@ -1569,11 +1575,18 @@ pub struct SimpleMarkerSymbolPrefix10_1 {
     pub double_ratio: Option<f64>,
     /// 第二个 IColor 槽（轮廓色）。`None` = 在其之前已停止。
     pub outline_color: Option<ColorSlot10_1>,
-    /// 版本 >1 的 short → obj-0xb4（样本 0xFFFF）。`None` = 版本 ≤1 或前置
-    /// 停止未读取。
+    /// 版本 >1 的 RotateWithTransform 持久化值（样本 0xFFFF）。
+    /// 原生加载完成后会根据用户配置覆盖内存值。
     pub rotate_short: Option<i16>,
     /// 停止原因；`None` = 体已完整消费。
     pub stop: Option<SimpleMarkerSymbolStop10_1>,
+}
+
+impl SimpleMarkerSymbolPrefix10_1 {
+    /// 返回磁盘上的 RotateWithTransform 开关。
+    pub fn stored_rotate_with_transform(&self) -> Option<bool> {
+        self.rotate_short.map(|value| value != 0)
+    }
 }
 
 /// 从对象头之后的位置读取 10.1 SimpleMarkerSymbol 对象体，失败时不推进游
@@ -2460,6 +2473,12 @@ pub enum SymbolSlotFull10_1 {
     RasterRgbSymbol(Box<ColorSymbolBody10_1>),
     /// 统计图符号及其完整嵌套对象。
     ChartSymbol(Box<ChartSymbolBody10_1>),
+    /// 时态标记的字节文本和无键内联 TextSymbol。
+    CoTextMarkerSymbol {
+        key: u32,
+        text: Option<Vec<u8>>,
+        body: Box<TextSymbolBody10_1>,
+    },
     /// 新 TextSymbol 对象（A 轮接线补齐：LELP ⑯ 槽分派已含 TextSymbol，
     /// 本入口与该清单对齐；证据 docs/arcmap-10.1-dep-tail.md 第五节——
     /// ㉖ 槽出现 TextSymbol 新对象时不再按未知类停止回退）。TextSymbol 体
@@ -2646,6 +2665,14 @@ pub fn slot_full_stop_10_1(
         | SymbolSlotFull10_1::SimpleMarker3dSymbol(_)
         | SymbolSlotFull10_1::CharacterMarker3dSymbol(_)
         | SymbolSlotFull10_1::Marker3dSymbol(_) => None,
+        SymbolSlotFull10_1::CoTextMarkerSymbol { body, key, .. } => {
+            body.stop
+                .as_ref()
+                .map(|_| SymbolStop10_1::NestedIncomplete {
+                    class_id: CO_TEXT_MARKER_SYMBOL_CLASS_ID,
+                    key: *key,
+                })
+        }
         SymbolSlotFull10_1::TextSymbol { body, key } => {
             body.stop.clone().map(|_| SymbolStop10_1::NestedIncomplete {
                 class_id: TEXT_SYMBOL_CLASS_ID,
@@ -3086,6 +3113,21 @@ fn read_symbol_slot(
                         return Ok(SymbolSlotFull10_1::Unsupported { class_id, key });
                     }
                     Err(error) => return Err(error),
+                }
+            } else if class_id == CO_TEXT_MARKER_SYMBOL_CLASS_ID {
+                let version = trial.read_f64_le()?;
+                if version != 9.0 {
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidData,
+                        format!("CoTextMarkerSymbol 版本 {version} 不等于 9.0"),
+                    ));
+                }
+                let text = read_atl_bstr_10_1(&mut trial, max_bytes)?;
+                let body = read_text_symbol_body_10_1(&mut trial, max_bytes, &mut staged)?;
+                SymbolSlotFull10_1::CoTextMarkerSymbol {
+                    key,
+                    text,
+                    body: Box::new(body),
                 }
             } else if class_id == TEXT_SYMBOL_CLASS_ID {
                 // A 轮接线补齐：TextSymbol 体闭合（element_body 模块，LELP ⑯

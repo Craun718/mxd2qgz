@@ -368,7 +368,9 @@ fn read_group_layer_10_1(
                         let bounded_body = is_tiled_layer(class_id)
                             || matches!(
                                 class_id,
-                                crate::layers::cad_layer::CAD_LAYER_CLASS_ID
+                                RASTER_LAYER_CLASS_ID
+                                    | WCS_LAYER_CLASS_ID
+                                    | crate::layers::cad_layer::CAD_LAYER_CLASS_ID
                                     | crate::layers::cad_layer::CAD_FEATURE_LAYER_CLASS_ID
                                     | crate::layers::cad_layer::CAD_ANNOTATION_LAYER_CLASS_ID
                                     | crate::layers::coverage_annotation_layer::COVERAGE_ANNOTATION_LAYER_CLASS_ID
@@ -458,29 +460,30 @@ fn read_group_layer_10_1(
                             let mut source = trial.clone();
                             let mut region = source.read_region(full_body_length)?;
                             let mut refs = trial_table.clone();
-                            if let Ok(body) = read_complete_layer_body_10_1(
-                                &mut region,
-                                class_id,
-                                max_bytes,
-                                &mut refs,
-                            ) && region.remaining() == 0
+                            let body = if class_id == RASTER_LAYER_CLASS_ID {
+                                read_complete_bounded_raster_body_10_1(
+                                    &mut region,
+                                    max_bytes,
+                                    &mut refs,
+                                )
+                                .map(LayerBodyPrefix10_1::RasterLayer)
+                            } else if class_id == WCS_LAYER_CLASS_ID {
+                                read_wcs_layer_body_10_1(&mut region, max_bytes, &mut refs, true)
+                                    .map(|body| LayerBodyPrefix10_1::WcsLayer(Box::new(body)))
+                            } else {
+                                read_complete_layer_body_10_1(
+                                    &mut region,
+                                    class_id,
+                                    max_bytes,
+                                    &mut refs,
+                                )
+                            };
+                            if let Ok(body) = body
+                                && region.remaining() == 0
                             {
                                 trial = source;
                                 trial_table = refs;
                                 parsed = Some(Box::new(body));
-                            }
-                        } else if class_id == WCS_LAYER_CLASS_ID {
-                            let mut source = trial.clone();
-                            let mut region = source.read_region(full_body_length)?;
-                            if let Ok(body) = read_wcs_layer_body_10_1(
-                                &mut region,
-                                max_bytes,
-                                &mut trial_table,
-                                true,
-                            ) {
-                                trial = source;
-                                parsed =
-                                    Some(Box::new(LayerBodyPrefix10_1::WcsLayer(Box::new(body))));
                             }
                         } else if !skip_opaque && depth < MAX_RECURSION_DEPTH {
                             match crate::layers::layer_list::parse_body_prefix(

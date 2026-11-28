@@ -86,18 +86,30 @@ use crate::layers::wcs_name::{
     WMTS_CONNECTION_NAME_CLASS_ID,
 };
 use crate::maps::map_surround::{
-    BookmarkNameEntry10_1, FILE_NAME_CLASS_ID, GP_DATA_TYPE_NAME_CLASS_ID,
-    GP_FUNCTION_NAME_CLASS_ID, GP_MULTI_VALUE_TYPE_NAME_CLASS_ID,
-    GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID, GP_VALUE_TABLE_TYPE_NAME_CLASS_ID, GpDataTypeName10_1,
-    GpFunctionName10_1, GpSaTopoFeaturesTypeName10_1, LAS_DATASET_NAME_CLASS_ID,
+    BookmarkNameEntry10_1, FILE_NAME_CLASS_ID, GP_COMPOSITE_DATA_TYPE_NAME_CLASS_ID,
+    GP_DATA_TYPE_NAME_CLASS_ID, GP_DRAG_DROP_OBJECT_NAME_CLASS_ID, GP_FUNCTION_NAME_CLASS_ID,
+    GP_GRAPH_DATA_TABLE_TYPE_NAME_CLASS_ID, GP_IN_MEMORY_TOOLBOX_NAME_CLASS_ID,
+    GP_MULTI_VALUE_TYPE_NAME_CLASS_ID, GP_PYTHON_TOOLBOX_NAME_CLASS_ID,
+    GP_SA_GEO_DATA_TYPE_NAME_CLASS_ID, GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID,
+    GP_SERVER_TOOL_NAME_CLASS_ID, GP_SERVER_TOOLBOX_NAME_CLASS_ID, GP_TOOL_NAME_CLASS_ID,
+    GP_TOOLBOX_NAME_CLASS_ID, GP_VALUE_TABLE_TYPE_NAME_CLASS_ID, GpDataTypeName10_1,
+    GpFunctionName10_1, GpSaTopoFeaturesTypeName10_1, GpServerToolName10_1, GpToolName10_1,
+    GpToolboxName10_1, IMS_METADATA_SERVICE_NAME_CLASS_ID, IMS_SERVICE_NAME_CLASS_ID,
+    ImsMetadataServiceName10_1, ImsServiceName10_1, LAS_DATASET_NAME_CLASS_ID,
     LOCATOR_NAME_CLASS_ID, LOCATOR_WORKSPACE_NAME_CLASS_ID, LasDatasetName10_1,
     REPRESENTATION_CLASS_NAME_CLASS_ID, RepresentationClassName10_1,
     SCHEMATIC_WORKSPACE_NAME_CLASS_ID, SHORTCUT_NAME_CLASS_ID, read_file_name_body_10_1,
-    read_gp_data_type_name_body_10_1, read_gp_function_name_body_10_1,
-    read_gp_multi_value_type_name_body_10_1, read_gp_sa_topo_features_type_name_body_10_1,
-    read_gp_value_table_type_name_body_10_1, read_las_dataset_name_body_10_1,
-    read_locator_name_body_10_1, read_locator_workspace_name_body_10_1,
-    read_representation_class_name_body_10_1, read_shortcut_name_body_10_1,
+    read_gp_composite_data_type_name_body_10_1, read_gp_data_type_name_body_10_1,
+    read_gp_drag_drop_object_name_body_10_1, read_gp_function_name_body_10_1,
+    read_gp_graph_data_table_type_name_body_10_1, read_gp_in_memory_toolbox_name_body_10_1,
+    read_gp_multi_value_type_name_body_10_1, read_gp_python_toolbox_name_body_10_1,
+    read_gp_sa_geo_data_type_name_body_10_1, read_gp_sa_topo_features_type_name_body_10_1,
+    read_gp_server_tool_name_body_10_1, read_gp_server_toolbox_name_body_10_1,
+    read_gp_tool_name_body_10_1, read_gp_toolbox_name_body_10_1,
+    read_gp_value_table_type_name_body_10_1, read_ims_metadata_service_name_body_10_1,
+    read_ims_service_name_body_10_1, read_las_dataset_name_body_10_1, read_locator_name_body_10_1,
+    read_locator_workspace_name_body_10_1, read_representation_class_name_body_10_1,
+    read_shortcut_name_body_10_1,
 };
 use crate::maps::standalone_table::{
     FGDB_TABLE_NAME_CLASS_ID, OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID, TableNameBody10_1,
@@ -400,6 +412,22 @@ pub enum DatasetNameMoreBody10_1 {
     GpSaTopoFeaturesTypeName(Box<GpSaTopoFeaturesTypeName10_1>),
     GpMultiValueTypeName(Box<BookmarkNameEntry10_1>),
     GpValueTableTypeName(Box<BookmarkNameEntry10_1>),
+    GpCompositeDataTypeName(Box<BookmarkNameEntry10_1>),
+    GpSaGeoDataTypeName(Box<BookmarkNameEntry10_1>),
+    GpGraphDataTableTypeName(Box<BookmarkNameEntry10_1>),
+    GpToolboxName(Box<GpToolboxName10_1>),
+    GpPythonToolboxName(Box<BookmarkNameEntry10_1>),
+    GpServerToolboxName(Box<BookmarkNameEntry10_1>),
+    GpServerToolName(Box<GpServerToolName10_1>),
+    GpToolName(Box<GpToolName10_1>),
+    GpDragDropObjectName {
+        version: i16,
+        source: Box<BookmarkNameEntry10_1>,
+    },
+    GpInMemoryToolboxName {
+        version: i16,
+        name: String,
+    },
     LocatorWorkspace(Box<BookmarkNameEntry10_1>),
     RepresentationClass(Box<RepresentationClassName10_1>),
     LasDataset(Box<LasDatasetName10_1>),
@@ -427,6 +455,8 @@ pub enum DatasetNameMoreBody10_1 {
     XyEventSource(Box<XyEventSourceNameBody10_1>),
     RouteEventSource(Box<RouteEventSourceNameBody10_1>),
     RouteMeasureLocator(Box<RouteMeasureLocatorName10_1>),
+    ImsServiceName(Box<ImsServiceName10_1>),
+    ImsMetadataServiceName(Box<ImsMetadataServiceName10_1>),
     AmsDatasetName(Box<AmsDatasetName10_1>),
     /// FeatureDatasetName（第六轮读取器）。
     FeatureDataset(Box<FeatureDatasetNameBody10_1>),
@@ -1305,34 +1335,8 @@ fn read_dataset_name_object_body_10_1(
             )?)),
             None,
         )),
-        GP_VALUE_TABLE_TYPE_NAME_CLASS_ID => Ok((
-            DatasetNameMoreBody10_1::GpValueTableTypeName(Box::new(
-                read_gp_value_table_type_name_body_10_1(reader, max_bytes, table, 0)?,
-            )),
-            None,
-        )),
-        GP_MULTI_VALUE_TYPE_NAME_CLASS_ID => Ok((
-            DatasetNameMoreBody10_1::GpMultiValueTypeName(Box::new(
-                read_gp_multi_value_type_name_body_10_1(reader, max_bytes, table, 0)?,
-            )),
-            None,
-        )),
-        GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID => Ok((
-            DatasetNameMoreBody10_1::GpSaTopoFeaturesTypeName(Box::new(
-                read_gp_sa_topo_features_type_name_body_10_1(reader, max_bytes, table, 0)?,
-            )),
-            None,
-        )),
-        GP_DATA_TYPE_NAME_CLASS_ID => Ok((
-            DatasetNameMoreBody10_1::GpDataTypeName(Box::new(read_gp_data_type_name_body_10_1(
-                reader, max_bytes, table,
-            )?)),
-            None,
-        )),
-        GP_FUNCTION_NAME_CLASS_ID => Ok((
-            DatasetNameMoreBody10_1::GpFunctionName(Box::new(read_gp_function_name_body_10_1(
-                reader, max_bytes, table,
-            )?)),
+        class_id if is_overlay_gp_name(class_id) => Ok((
+            read_overlay_gp_name_body_10_1(reader, max_bytes, table, class_id)?,
             None,
         )),
         LOCATOR_NAME_CLASS_ID => Ok((
@@ -1416,6 +1420,22 @@ fn read_dataset_name_object_body_10_1(
                 DatasetNameMoreBody10_1::RouteMeasureLocator(Box::new(body)),
                 stop,
             ))
+        }
+        IMS_SERVICE_NAME_CLASS_ID => {
+            let BookmarkNameEntry10_1::ImsServiceName(body) =
+                read_ims_service_name_body_10_1(reader, max_bytes, table)?
+            else {
+                unreachable!("IMSServiceName 分派返回了其他名称体");
+            };
+            Ok((DatasetNameMoreBody10_1::ImsServiceName(body), None))
+        }
+        IMS_METADATA_SERVICE_NAME_CLASS_ID => {
+            let BookmarkNameEntry10_1::ImsMetadataServiceName(body) =
+                read_ims_metadata_service_name_body_10_1(reader, max_bytes, table)?
+            else {
+                unreachable!("IMSMetadataServiceName 分派返回了其他名称体");
+            };
+            Ok((DatasetNameMoreBody10_1::ImsMetadataServiceName(body), None))
         }
         XY_EVENT_SOURCE_NAME_CLASS_ID => {
             let mut body = read_xy_event_source_name_body_10_1(reader, max_bytes, table, key)?;
@@ -1690,6 +1710,102 @@ fn is_tabular_name(class_id: [u8; 16]) -> bool {
     )
 }
 
+fn is_overlay_gp_name(class_id: [u8; 16]) -> bool {
+    matches!(
+        class_id,
+        GP_IN_MEMORY_TOOLBOX_NAME_CLASS_ID
+            | GP_DRAG_DROP_OBJECT_NAME_CLASS_ID
+            | GP_TOOL_NAME_CLASS_ID
+            | GP_SERVER_TOOL_NAME_CLASS_ID
+            | GP_SERVER_TOOLBOX_NAME_CLASS_ID
+            | GP_PYTHON_TOOLBOX_NAME_CLASS_ID
+            | GP_TOOLBOX_NAME_CLASS_ID
+            | GP_GRAPH_DATA_TABLE_TYPE_NAME_CLASS_ID
+            | GP_COMPOSITE_DATA_TYPE_NAME_CLASS_ID
+            | GP_VALUE_TABLE_TYPE_NAME_CLASS_ID
+            | GP_MULTI_VALUE_TYPE_NAME_CLASS_ID
+            | GP_SA_GEO_DATA_TYPE_NAME_CLASS_ID
+            | GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID
+            | GP_DATA_TYPE_NAME_CLASS_ID
+            | GP_FUNCTION_NAME_CLASS_ID
+    )
+}
+
+// 将地理处理名称分派独立为一个栈帧，避免数据集名称递归累积这些临时值。
+#[inline(never)]
+fn read_overlay_gp_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    class_id: [u8; 16],
+) -> io::Result<DatasetNameMoreBody10_1> {
+    match class_id {
+        GP_DRAG_DROP_OBJECT_NAME_CLASS_ID => {
+            let (version, source) =
+                read_gp_drag_drop_object_name_body_10_1(reader, max_bytes, table, 0)?;
+            Ok(DatasetNameMoreBody10_1::GpDragDropObjectName { version, source })
+        }
+        GP_IN_MEMORY_TOOLBOX_NAME_CLASS_ID => {
+            let (version, name) = read_gp_in_memory_toolbox_name_body_10_1(reader, max_bytes)?;
+            Ok(DatasetNameMoreBody10_1::GpInMemoryToolboxName { version, name })
+        }
+        GP_TOOL_NAME_CLASS_ID => Ok(DatasetNameMoreBody10_1::GpToolName(
+            read_gp_tool_name_body_10_1(reader, max_bytes, table, 0)?,
+        )),
+        GP_SERVER_TOOL_NAME_CLASS_ID => Ok(DatasetNameMoreBody10_1::GpServerToolName(
+            read_gp_server_tool_name_body_10_1(reader, max_bytes, table, 0)?,
+        )),
+        GP_SERVER_TOOLBOX_NAME_CLASS_ID => Ok(DatasetNameMoreBody10_1::GpServerToolboxName(
+            Box::new(read_gp_server_toolbox_name_body_10_1(reader, max_bytes)?),
+        )),
+        GP_PYTHON_TOOLBOX_NAME_CLASS_ID => {
+            Ok(DatasetNameMoreBody10_1::GpPythonToolboxName(Box::new(
+                read_gp_python_toolbox_name_body_10_1(reader, max_bytes, table)?,
+            )))
+        }
+        GP_TOOLBOX_NAME_CLASS_ID => Ok(DatasetNameMoreBody10_1::GpToolboxName(Box::new(
+            read_gp_toolbox_name_body_10_1(reader, max_bytes, table)?,
+        ))),
+        GP_GRAPH_DATA_TABLE_TYPE_NAME_CLASS_ID => {
+            Ok(DatasetNameMoreBody10_1::GpGraphDataTableTypeName(Box::new(
+                read_gp_graph_data_table_type_name_body_10_1(reader, max_bytes, table)?,
+            )))
+        }
+        GP_COMPOSITE_DATA_TYPE_NAME_CLASS_ID => {
+            Ok(DatasetNameMoreBody10_1::GpCompositeDataTypeName(Box::new(
+                read_gp_composite_data_type_name_body_10_1(reader, max_bytes, table, 0)?,
+            )))
+        }
+        GP_VALUE_TABLE_TYPE_NAME_CLASS_ID => {
+            Ok(DatasetNameMoreBody10_1::GpValueTableTypeName(Box::new(
+                read_gp_value_table_type_name_body_10_1(reader, max_bytes, table, 0)?,
+            )))
+        }
+        GP_MULTI_VALUE_TYPE_NAME_CLASS_ID => {
+            Ok(DatasetNameMoreBody10_1::GpMultiValueTypeName(Box::new(
+                read_gp_multi_value_type_name_body_10_1(reader, max_bytes, table, 0)?,
+            )))
+        }
+        GP_SA_GEO_DATA_TYPE_NAME_CLASS_ID => {
+            Ok(DatasetNameMoreBody10_1::GpSaGeoDataTypeName(Box::new(
+                read_gp_sa_geo_data_type_name_body_10_1(reader, max_bytes, table, 0)?,
+            )))
+        }
+        GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID => {
+            Ok(DatasetNameMoreBody10_1::GpSaTopoFeaturesTypeName(Box::new(
+                read_gp_sa_topo_features_type_name_body_10_1(reader, max_bytes, table, 0)?,
+            )))
+        }
+        GP_DATA_TYPE_NAME_CLASS_ID => Ok(DatasetNameMoreBody10_1::GpDataTypeName(Box::new(
+            read_gp_data_type_name_body_10_1(reader, max_bytes, table)?,
+        ))),
+        GP_FUNCTION_NAME_CLASS_ID => Ok(DatasetNameMoreBody10_1::GpFunctionName(Box::new(
+            read_gp_function_name_body_10_1(reader, max_bytes, table)?,
+        ))),
+        _ => unreachable!("调用方已筛选地理处理名称"),
+    }
+}
+
 /// 读取叠加格网中已核对持久化体的 IName。
 pub(crate) fn read_overlay_name_slot_10_1(
     reader: &mut Reader<'_>,
@@ -1699,6 +1815,7 @@ pub(crate) fn read_overlay_name_slot_10_1(
 ) -> io::Result<DatasetNameMoreSlot10_1> {
     read_name_slot_with_depth_10_1(reader, max_bytes, table, stop_out, 0, |class_id| {
         is_tabular_name(class_id)
+            || is_overlay_gp_name(class_id)
             || matches!(
                 class_id,
                 RASTER_DATASET_NAME_CLASS_ID
@@ -1721,11 +1838,6 @@ pub(crate) fn read_overlay_name_slot_10_1(
                     | WMS_CONNECTION_NAME_CLASS_ID
                     | WMTS_CONNECTION_NAME_CLASS_ID
                     | WORKSPACE_NAME_CLASS_ID
-                    | GP_DATA_TYPE_NAME_CLASS_ID
-                    | GP_VALUE_TABLE_TYPE_NAME_CLASS_ID
-                    | GP_MULTI_VALUE_TYPE_NAME_CLASS_ID
-                    | GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID
-                    | GP_FUNCTION_NAME_CLASS_ID
                     | LOCATOR_NAME_CLASS_ID
                     | LOCATOR_WORKSPACE_NAME_CLASS_ID
                     | SHORTCUT_NAME_CLASS_ID
@@ -1749,6 +1861,8 @@ pub(crate) fn read_overlay_name_slot_10_1(
                     | SCHEMATIC_DIAGRAM_NAME_CLASS_ID
                     | SCHEMATIC_FOLDER_NAME_CLASS_ID
                     | SCHEMATIC_WORKSPACE_NAME_CLASS_ID
+                    | IMS_SERVICE_NAME_CLASS_ID
+                    | IMS_METADATA_SERVICE_NAME_CLASS_ID
             )
     })
 }
@@ -2615,6 +2729,395 @@ mod tests {
             );
             assert_eq!(reader.position(), 0);
             assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
+    fn overlay_reads_drag_drop_name_and_nested_uid() {
+        use crate::layers::feature_layer_tail::UID_CLASS_ID;
+
+        let mut bytes = entry(&GP_DRAG_DROP_OBJECT_NAME_CLASS_ID, 90);
+        bytes.extend(1_i16.to_le_bytes());
+        bytes.extend(entry(&UID_CLASS_ID, 91));
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend([0; 21]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        assert!(matches!(
+            slot,
+            DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpDragDropObjectName { version: 1, source })
+                if matches!(*source, BookmarkNameEntry10_1::LocatorWorkspaceUid(_))
+        ));
+        assert_eq!(
+            refs.registered_class(90),
+            Some(GP_DRAG_DROP_OBJECT_NAME_CLASS_ID)
+        );
+        assert_eq!(refs.registered_class(91), Some(UID_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_reads_in_memory_toolbox_name() {
+        let mut bytes = entry(&GP_IN_MEMORY_TOOLBOX_NAME_CLASS_ID, 90);
+        let version_offset = bytes.len();
+        bytes.extend([1, 0, 1, 0, 0, 0, b'M', 0, 0, 0]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        assert!(matches!(
+            slot,
+            DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpInMemoryToolboxName { version: 1, name })
+                if name == "M"
+        ));
+        assert_eq!(
+            refs.registered_class(90),
+            Some(GP_IN_MEMORY_TOOLBOX_NAME_CLASS_ID)
+        );
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+
+        let mut invalid_version = bytes.clone();
+        invalid_version[version_offset] = 2;
+        for invalid in [&bytes[..end - 1], &invalid_version] {
+            let mut reader = Reader::new(invalid);
+            let mut refs = RefTable10_1::new();
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
+    fn overlay_reads_tool_name_versioned_tails() {
+        for version in [1_i16, 3] {
+            let mut bytes = entry(&GP_TOOL_NAME_CLASS_ID, 90);
+            bytes.extend(version.to_le_bytes());
+            bytes.extend([0; 20]); // 四个空 BSTR 和首个 LONG。
+            bytes.extend(entry(&GP_TOOLBOX_NAME_CLASS_ID, 91));
+            bytes.extend(3_i16.to_le_bytes());
+            bytes.extend([0; 24]); // 空 BSTR、LONG 和空 IWorkspaceName。
+            bytes.extend([0; 16]); // IUID。
+            if version < 2 {
+                bytes.extend([0; 32]);
+            }
+            bytes.extend(7_i32.to_le_bytes());
+            if version >= 3 {
+                bytes.extend(str_bytes("工具尾段"));
+            }
+            let end = bytes.len();
+            bytes.extend(str_bytes("格网编号"));
+
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes[..end - 1]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+
+            let mut reader = Reader::new(&bytes);
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+            let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpToolName(body)) = slot
+            else {
+                panic!("应读取 GPToolName");
+            };
+            assert!(matches!(
+                body.source,
+                BookmarkNameEntry10_1::GpToolboxName(_)
+            ));
+            assert_eq!(body.legacy_uids.is_some(), version < 2);
+            assert_eq!(body.trailing_long, 7);
+            assert_eq!(
+                body.trailing_string.as_deref(),
+                (version >= 3).then_some("工具尾段")
+            );
+            assert_eq!(refs.registered_class(90), Some(GP_TOOL_NAME_CLASS_ID));
+            assert_eq!(refs.registered_class(91), Some(GP_TOOLBOX_NAME_CLASS_ID));
+            assert_eq!(reader.position(), end);
+            assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+        }
+    }
+
+    #[test]
+    fn overlay_reads_server_tool_with_nested_name_and_uid() {
+        use crate::layers::feature_layer_tail::UID_CLASS_ID;
+
+        let mut bytes = entry(&GP_SERVER_TOOL_NAME_CLASS_ID, 90);
+        bytes.extend(2_i16.to_le_bytes());
+        bytes.extend([0; 20]); // 四个空 BSTR 和首个 LONG。
+        bytes.extend(entry(&GP_SERVER_TOOLBOX_NAME_CLASS_ID, 91));
+        bytes.extend([1, 0, 1, 0, 0, 0, b'S', 0, 0, 0]);
+        bytes.extend(entry(&UID_CLASS_ID, 92));
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend([0; 21]);
+        bytes.extend([0; 26]); // 尾部 LONG、五个空 BSTR、short。
+        bytes.extend([1, 0, 0, 0, b'T', 0, 0, 0]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpServerToolName(body)) = slot
+        else {
+            panic!("应读取 GPServerToolName");
+        };
+        assert!(matches!(
+            body.source,
+            BookmarkNameEntry10_1::GpServerToolboxName { name, .. } if name == "S"
+        ));
+        assert!(body.uid.body.is_some());
+        assert_eq!(body.trailing_string, "T");
+        assert_eq!(
+            refs.registered_class(90),
+            Some(GP_SERVER_TOOL_NAME_CLASS_ID)
+        );
+        assert_eq!(
+            refs.registered_class(91),
+            Some(GP_SERVER_TOOLBOX_NAME_CLASS_ID)
+        );
+        assert_eq!(refs.registered_class(92), Some(UID_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_reads_server_toolbox_across_versions() {
+        for version in [1_i16, 2, 3] {
+            let mut bytes = entry(&GP_SERVER_TOOLBOX_NAME_CLASS_ID, 90);
+            bytes.extend(version.to_le_bytes());
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend([b'S', 0, 0, 0]);
+            if version >= 2 {
+                for value in ["一", "二", "三", "四", "五"] {
+                    bytes.extend(str_bytes(value));
+                }
+            }
+            let end = bytes.len();
+            bytes.extend(str_bytes("格网编号"));
+
+            let mut refs = RefTable10_1::new();
+            for cut in 0..end {
+                let mut reader = Reader::new(&bytes[..cut]);
+                assert!(
+                    read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err()
+                );
+                assert_eq!(reader.position(), 0);
+                assert!(refs.is_empty());
+            }
+
+            let mut reader = Reader::new(&bytes);
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+            let DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpServerToolboxName(body)) =
+                slot
+            else {
+                panic!("应读取 GPServerToolboxName");
+            };
+            assert_eq!(
+                *body,
+                BookmarkNameEntry10_1::GpServerToolboxName {
+                    version,
+                    name: "S".to_owned(),
+                    connection_strings: (version >= 2)
+                        .then(|| ["一", "二", "三", "四", "五"].map(str::to_owned)),
+                }
+            );
+            assert_eq!(
+                refs.registered_class(90),
+                Some(GP_SERVER_TOOLBOX_NAME_CLASS_ID)
+            );
+            assert_eq!(reader.position(), end);
+            assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+        }
+    }
+
+    #[test]
+    fn overlay_reads_python_toolbox_and_rejects_wrong_workspace_class() {
+        let mut bytes = entry(&GP_PYTHON_TOOLBOX_NAME_CLASS_ID, 90);
+        bytes.extend(1_i16.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([b'P', 0, 0, 0]);
+        let workspace_offset = bytes.len();
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).unwrap();
+        assert!(matches!(
+            slot,
+            DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpPythonToolboxName(body))
+                if matches!(body.as_ref(), BookmarkNameEntry10_1::GpPythonToolboxName { version: 1, name, .. } if name == "P")
+        ));
+        assert_eq!(
+            refs.registered_class(90),
+            Some(GP_PYTHON_TOOLBOX_NAME_CLASS_ID)
+        );
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+
+        bytes.truncate(workspace_offset);
+        bytes.extend(entry(&FILE_NAME_CLASS_ID, 91));
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn overlay_reads_toolbox_name_and_preserves_following_string() {
+        let mut bytes = entry(&GP_TOOLBOX_NAME_CLASS_ID, 90);
+        bytes.extend(3_i16.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([b'T', 0, 0, 0]);
+        bytes.extend(7_i32.to_le_bytes());
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+
+        let mut refs = RefTable10_1::new();
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+
+        let mut reader = Reader::new(&bytes);
+        let mut stop = None;
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+        assert!(matches!(
+            slot,
+            DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpToolboxName(body))
+                if body.name == "T" && body.raw_kind == Some(7) && body.legacy_path.is_none()
+        ));
+        assert!(stop.is_none());
+        assert_eq!(refs.registered_class(90), Some(GP_TOOLBOX_NAME_CLASS_ID));
+        assert_eq!(reader.position(), end);
+        assert_eq!(read_string_10_1(&mut reader, 256).unwrap(), "格网编号");
+    }
+
+    #[test]
+    fn overlay_reads_graph_type_name_and_uid() {
+        use crate::layers::feature_layer_tail::UID_CLASS_ID;
+
+        let mut bytes = entry(&GP_GRAPH_DATA_TABLE_TYPE_NAME_CLASS_ID, 90);
+        bytes.extend(1_i16.to_le_bytes());
+        for text in ["图表", "图层", "", ""] {
+            bytes.extend(str_bytes(text));
+        }
+        bytes.extend(entry(&UID_CLASS_ID, 91));
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend([0; 21]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let mut stop = None;
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+        assert!(matches!(
+            slot,
+            DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpGraphDataTableTypeName(body))
+                if matches!(body.as_ref(), BookmarkNameEntry10_1::GpGraphDataTableTypeName { version: 1, strings, .. } if strings[0] == "图表")
+        ));
+        assert!(stop.is_none());
+        assert!(refs.contains(90) && refs.contains(91));
+        assert_eq!(reader.position(), end);
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
+    fn overlay_reads_spatial_analyst_type_name_versions() {
+        for version in [1_i16, 2] {
+            let mut bytes = entry(&GP_SA_GEO_DATA_TYPE_NAME_CLASS_ID, 90);
+            bytes.extend(version.to_le_bytes());
+            if version == 1 {
+                bytes.extend(1_i32.to_le_bytes());
+                bytes.extend(entry(&GP_DATA_TYPE_NAME_CLASS_ID, 91));
+                bytes.extend(2_i16.to_le_bytes());
+                bytes.extend(2_i16.to_le_bytes());
+                bytes.extend([0; 16]);
+            } else {
+                bytes.extend([0; 16]);
+            }
+            let end = bytes.len();
+            bytes.extend(str_bytes("格网编号"));
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes);
+            let mut stop = None;
+            let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+            assert!(matches!(
+                slot,
+                DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpSaGeoDataTypeName(_))
+            ));
+            assert!(stop.is_none());
+            assert!(refs.contains(90));
+            assert_eq!(refs.contains(91), version == 1);
+            assert_eq!(reader.position(), end);
+
+            let mut reader = Reader::new(&bytes[..end - 1]);
+            let mut refs = RefTable10_1::new();
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
+    fn overlay_reads_composite_type_with_nested_member_key() {
+        let mut bytes = entry(&GP_COMPOSITE_DATA_TYPE_NAME_CLASS_ID, 90);
+        bytes.extend(1_i16.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(entry(&GP_DATA_TYPE_NAME_CLASS_ID, 91));
+        bytes.extend(2_i16.to_le_bytes());
+        bytes.extend(2_i16.to_le_bytes());
+        bytes.extend([0; 16]);
+        let end = bytes.len();
+        bytes.extend(str_bytes("格网编号"));
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let mut stop = None;
+        let slot = read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut stop).unwrap();
+        assert!(matches!(
+            slot,
+            DatasetNameMoreSlot10_1::Body(DatasetNameMoreBody10_1::GpCompositeDataTypeName(body))
+                if matches!(*body, BookmarkNameEntry10_1::GpCompositeDataTypeName { raw_member_count: 1, .. })
+        ));
+        assert!(stop.is_none());
+        assert!(refs.contains(90) && refs.contains(91));
+        assert_eq!(reader.position(), end);
+
+        for cut in 0..end {
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes[..cut]);
+            assert!(read_overlay_name_slot_10_1(&mut reader, 256, &mut refs, &mut None).is_err());
+            assert!(refs.is_empty());
+            assert_eq!(reader.position(), 0);
         }
     }
 

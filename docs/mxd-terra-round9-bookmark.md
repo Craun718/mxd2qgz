@@ -751,6 +751,24 @@ PropertySet。v2 保留登记类并读完书签，v1 退回书签起点并保留
 构造 v2 书签验证 UID 字段、后继书签文本及 UID 截断时的回滚。
 v1 的 IName 槽拒绝已登记的 UID 回引。尚无该组合的实档或人工验证。
 
+### LocatorWorkspaceName 的保存成员
+
+同摘要 Geocoding.dll 的持久化表 `0x714fa8a0` 指向 Save
+`0x71367db0`。在 `0x71367dda` 以 `0x714f6244` 的
+short 表 `[1, 2]` 选择写出版本。两条 String 之后，
+`0x71367e1b` 先取持久化接口 `+0x10` 的名称成员。
+该成员非空，或文档版本为 0 时，走 `0x71367e4f`
+的普通 SaveObject。其他可写版本在该成员为空时，取
+`+0x14` 的连接名称成员，并在 `0x71367e35` 写出。
+Load 在 `0x71367c5d` 查询 IName 回填前者，在
+`0x71367c73` 查询 IAGSServerConnectionName 回填后者。
+静态取证将常规写侧候选约束到这两个成员；其他注册类
+仍可通过 IUnknown 读取入口出现，需实档或运行证据确定实例。
+
+在同一批 246 份文件、3,447 条流中搜索完整 CLSID，
+未命中 LocatorWorkspaceName。该结果只覆盖本地明文标识。
+ArcMap/QGIS 人工验收尚未执行。
+
 ## LocatorName
 
 同版 Geocoding.dll 的 PE RTTI `0x71550d68` 对应持久化虚表
@@ -934,6 +952,25 @@ Variant 直接转交给 Save。
 其他来源的对象值仍需实际流或写方证据。
 未在 ArcMap 中验证。
 
+#### 端点保存的接收者
+
+复核上述 GpObjects.dll 10.1.0.3035 的构造入口 `0x746f6820`。
+`0x746f68bc` 在完整对象 +0x1c 安装 IPersistStream 表
+`0x747b3e20`，`0x746f6898` 把完整对象 +0x38 的地址送入 EDI。
+`0x746f68ca` 清空该槽，随后 `0x746f68d0` 调用
+`0x746f7820`。后者于 `0x746f7878` 将该槽作为
+IRangeDomain 接口查询的输出地址。Save 在
+`0x746f7290` 与 `0x746f72ce` 读取持久化接口相对 +0x1c，
+换算成完整对象偏移均为 +0x38。构造和默认保存由此落在同一个
+RangeDomain 成员上。
+
+源域复制入口 `0x746f7560` 取源端点值，再调用当前成员的
+setter。该路径复制端点值，当前成员保留构造器取得的接口。
+因此不能用外部来源的 IRangeDomain getter 能返回对象，
+来证明默认 GPRangeDomain 的 Save 能写出对象端点。
+待核对的对象类仍需来自具体宿主记录或能产生该记录的写入路径。
+本节为静态反汇编取证，尚未进行 ArcMap/QGIS 人工验收。
+
 #### 复制路径与介质筛查
 
 GPRangeDomain 的 +0x18 接口表 `0x747b3e00` 中，
@@ -949,6 +986,43 @@ IRangeDomain 取两个端点，再在 `0x746f760d`、`0x746f762f`
 GPRangeDomain 和底层 RangeDomain 的完整 CLSID，两组均
 无命中。该筛查只覆盖这些流中的明文标识，无法据此排除
 其他宿主的对象型端点。真实宿主和 ArcMap 人工验证仍开放。
+
+#### 工具箱流中的旧 GPRangeDomain 端点
+
+用 CLI inspect/extract 搜索参考样本及本地 10.1/10.8 提取
+资料中的 MXD、MXT、LYR、SXD、3DD 和 TBX。按整文件
+SHA-256 去重后有 246 份文件，读出 3,447 条至少 16 字节的流。
+搜到 25 处旧 GPRangeDomain CLSID，全部来自 Desktop 10.8
+工具箱。Data Management Tools（摘要前缀 `abb371cd2070`）
+的 /Tool324 有一处，Spatial Statistics Tools（`8ece4121efe9`）
+有 24 处。GdbCore RangeDomain CLSID 无匹配。
+
+按 10.1 Load 布局逐处对位。22 处在 CLSID 后紧接 short 1
+及 LONG 3，/Tool27、/Tool28、/Tool30 各有一处在两者之间
+多一个四字节值，符合带键前缀。所有候选的两个端点标签都是
+VT_R8，每项随八字节数值。这是局部字节对位，尚未逐个走通
+工具箱父记录的分派。结果为 10.8 介质交叉证据，其他对象端点
+与 ArcMap 10.1 人工验收待验证。
+
+#### 参数记录中的工具箱范围域
+
+以 Desktop 10.1 的 MSFT 类型库 GUID 表和名称表匹配
+上节 10.8 Spatial Statistics Tools 的两个范围域宿主。
+GeoprocessingLib.dll 10.1.0.3035 的 GPParameterBase::Load
+在 `0x71d749ac` 读依赖计数，在 `0x71d74a23` 读域对象。
+两份记录在 UID 之后都有两个定宽 LONG，第二个为零，
+与该顺序一致。
+
+| 流 | 参数入口 | 范围对象 | 端点与后继 |
+| --- | --- | --- | --- |
+| /Tool8 | `0x658` 为 GPParameter CLSID，紧随 short 7 | `0x773` 为 GPRangeDomain CLSID，`0x783` 为体 | VT_R8 的 1 与 100，`0x79d` 为后继 short，`0x79f` 为 GPLong CLSID |
+| /Tool27 | `0x3990` 为 MdParameter CLSID，键 143，随后 short 1、short 8 | `0x3ae1` 为 GPRangeDomain CLSID，键 146，`0x3af5` 为体 | VT_R8 的 0 与 999999999999999，`0x3b0f` 为后继 short，`0x3b11` 为 MdVariable CLSID，键 147 |
+
+这两个局部对位连接了参数域槽、范围体和后继值槽。
+/Tool27 的 48 字节片段（对象头、对象体和后继 short）已用于共享
+域槽的 Rust 回归，验证键 146、两个端点的原始值及 46 字节边界。
+/Tool27 的基类版本 8 超过 10.1 入口上限 7，完整参数体仍需
+额外的版本证据。工具箱顶层分派和 ArcMap 10.1 人工验收尚待核对。
 
 #### GPRangeDomain2 的持久化流要求
 
@@ -1363,6 +1437,31 @@ GUID，逐项与 Rust 新对象分派对比。两边各有 33 个 CLSID，集合
 且新对象与回引均支持这些类。此范围闭合了旧记录的公开域类型分派。
 编码值域中的其余 IGPValue 实现及范围域中其余未确认的 Variant 对象类
 仍是各自的子槽缺口。
+
+#### 实档首个编码值的类分布
+
+在本篇范围域全流筛查的同一批 246 份文件、3,447 条流中，
+找到 575 处 GPCodedValueDomain CLSID。逐处按原生 v1
+布局检查标签数、每个字符串的字节长度与终止零、值计数。
+515 处可从 CLSID 末尾对位该前缀，60 处需再越过四字节。
+局部复核中标签数和值数相等。21 处值列表为空，其余首项
+为 GPString 423 处、GPBoolean 129 处、GPLong 2 处，
+三类均已支持。GPLong 的 CLSID 为
+`30ED7F47-12D9-4C9B-BE8B-7A0AE386E574`。
+
+这轮只核对首项类标识，后续值成员和各自的完整宿主边界
+仍待逐项读取。ArcMap 10.1 与 QGIS 人工验收尚未执行。
+
+#### 实档编码值列表的逐项读取
+
+按上述前缀定位 575 处值列表后，逐项读取值对象 CLSID、
+可选键、派生与基类版本以及 GPString、GPBoolean、GPLong 的
+对象体。该局部读取在全部 575 处走完声明的值数量。
+共读取 GPString 35,010 项、GPBoolean 258 项、GPLong 12 项。
+例如参考 MXD 的 /Esri ArcToolbox 中，`0x2fcb` 的域
+有两个值，读到 `0x3059`。这批记录没有出现其他值类。
+完整工具箱父记录及其他实档中的 IGPValue 实现仍待核对，
+ArcMap 10.1 与 QGIS 人工验收尚未执行。
 
 #### GPDouble、GPBoolean、GPDate
 
@@ -1839,6 +1938,76 @@ PE RTTI 将三个工厂的 IGPDataTypeFactory 表定位到对象 +0x10。
 现有 GPMultiValue 读取器覆盖这 11 条记录的名称类。
 该结论来自静态反汇编，尚无真实 MXD 或 ArcMap 人工验证。
 
+##### 地统计数据类型名称工厂
+
+GPGACore.dll 的 PE 版本资源为 10.1.0.3035，SHA-256 为
+`40611a8224229dfb77529ba0954508932e8f90c142e729a33e63ebf6d15a31e1`。
+主 QI `0x74241bf0` 匹配 `0x7425e7a0` 的 IGPDataTypeFactory IID，
+返回对象 +0x10。构造指令 `0x74241b8a` 在该视图安装虚表
+`0x7425e6d0`，其 +0x14 名称槽为 `0x74241d90`。
+
+查找例程 `0x74241940` 遍历 `0x742663dc..0x74266418` 的
+三条 20 字节记录。选中后名称槽在 `0x74241df1` 调用
+`0x742419f0`，后者经 `0x74242d60` 创建名称对象。
+创建点 `0x74242d8b` 固定传入 `0x7425e780` 的
+GPDataTypeName CLSID `960CB02A-8CAF-442B-ACF7-6B6256FC19F9`。
+因此这三条记录均由现有 GPMultiValue 类型槽读取器覆盖。
+证据来自该 PE 的数据表和 objdump 指令。真实 MXD 宿主、
+其他 FullName 实现及 ArcMap/QGIS 人工验收仍待核实。
+
+##### AIS 模块的工厂 IID 来源
+
+在同批 10.1 Desktop 提取目录的 1,115 个 DLL 中查找
+IGPDataTypeFactory IID `1AFF0D88-E9B8-4571-8DF1-217DCAF48A50`
+的 COM 字节序，24 个 DLL 命中。与栅格相关的三个 AIS 模块
+各自仅命中英语 MSFT 类型库资源 TYPELIB/1/1033 内偏移
+`0x1cd34`。三个文件的 PE 版本资源均为 10.1.0.3035。
+
+| 模块 | IID 地址 | SHA-256 |
+| --- | --- | --- |
+| AISClient | `0x6a9c2e74` | `6bd2f54015f34e9e22700527d6a37eccc533a0b9f8913a916cbce2e5d7265147` |
+| AISGlobalLib | `0x6aae2e74` | `67509c9669ba8e80957e72e6630cd0d7e34b1c561f3c9ff1dd7a0cf9730eafb4` |
+| AISServerManager | `0x6abdfe74` | `23dc614aee0d4fdc13f32226f95cd0991d780d35b10fc82d5baaa10f70425d05` |
+
+三个模块的代码未发现对对应 IID 地址的直接引用。地统计模块的
+第二处 IID `0x742602c8` 则有代码引用，`0x74255dd8` 对
+`0x74255dab` 创建的实例调用 QueryInterface。它是接口请求处，
+已知名称生产者仍由上节的工厂虚表定位。上述结果排除了把 AIS
+类型库中的常量当作新增持久化类的依据。间接注册、外部实现、
+真实 MXD 宿主及 ArcMap/QGIS 人工验收仍待核对。
+
+##### Desktop 工厂类注册与运行时枚举入口
+
+解析同介质 `esri.clsid.ecfg` 解包后的 XML（SHA-256
+`71179ed661d9baa9366d603eb561141711ab0520b10c3c3a506a3f9003803e01`），
+按 Class 节点的 progID 筛出 18 个名称包含 DataTypeFactory 的类。
+它们分布在 CadastralFabric、FeatureDataElements、FileDataElements、
+GPGACore、GPSACore、GdbNetwork、Geocoding、GpCoreFunctionFactories、
+GpNaFunctionFactories、GpObjects、GpTinFunctionFactories、NetworkAnalyst、
+RasterDB 和 SchematicGPFactories，均已在上文核对名称创建路径。
+其中 GPGADataTypeFactory 的注册 CLSID
+`32DDD54C-156B-4117-9E3B-73CB2112D9A6` 与 GPGACore 代码传入
+`0x74255dab` 的 `0x7425e850` 常量一致。
+
+GeoProcessor.dll 10.1.0.3035（SHA-256
+`ec315d4eeddb93d18c9238af39eca758a9a1c8f7a19e7bdff40751ade9e5f24d`）
+在 `0x71f1adce` 构造 CategoryMgr，使用 `0x71f79830` 的类别
+`CDA62C78-1221-4246-A622-61C354091657`。随后在
+`0x71f1ae04` 调 CreateNext，传入 `0x71f7b648` 的
+IGPDataTypeFactory IID。在另一路径也于 `0x71f287fc` 调用同一
+CreateNext 导入。类注册 XML 的名称筛选覆盖这批已知类。
+从同版 Desktop `Setup1.cab` 提取 `esri.catid.ecfg`（SHA-256
+`f208eee75f988f36228dc679b790727d23e67d2a79c4013350815600adfed370`），
+解包得到 `esri.catid.xml`（SHA-256
+`7b0d40146c6cb290a7c02434b3516bc5f01a3517689310a2edf219c68b505d0b`）。
+按 CATID 精确定位单个 Category 节点，再按 CLSID 与上面的
+类表比较。该类别有 19 个成员，完整包含名称筛出的 18 个工厂，
+唯一额外成员是 `038ADFFD-264F-46B9-A051-FC31E29FB1FB`，
+对应已核对的 FMEDatasetTypeFactory 转发入口。其可选载荷中的
+该工厂方法在同介质构建中不填充名称输出，详见本节前文。
+这闭合了 Desktop 基线介质声明的类别成员清单。实际安装的动态注册、
+其他 FullName 实现、真实 MXD 和 ArcMap/QGIS 人工验收仍待核对。
+
 #### GPValueTable
 
 GpObjects.dll 10.1.0.3035 的 RTTI `0x74801cd4` 对应持久化虚表
@@ -1998,10 +2167,10 @@ Load `0x74774d50` 检查无符号 short 版本上限 1，调用 GPValue
 #### 其余 IGPValue 候选与 GPLine、GPPolygon 的对象边界
 
 从本地 ArcMap 10.1 Desktop 互操作程序集的 .NET 元数据枚举 COM 类，
-筛选直接列出 IGPValue 接口的类型并以 CLSID 去重。得到 138 个候选，
-其中 25 个已在编码值槽实现，113 个待进一步核对。后者包括 47 个类名
-以 DE 开头的候选。接口清单只用于定位实现。判断能否进入编码值域还需
-核对同版原生类的 QueryInterface、持久化入口以及宿主写侧。
+筛选直接列出 IGPValue 接口的类型并以 CLSID 去重。首轮得到 138 个候选，
+其中当时 25 个已在编码值槽实现，113 个待进一步核对。后续各轮按接口、
+持久化入口和宿主写出条件逐项处理；最终状态见
+[IGPValue 候选清单闭合](#igpvalue-候选清单闭合)。接口清单只用于定位实现。
 
 同版 GpObjects.dll 的两个优先候选如下。虚表和读写顺序由 PE RTTI
 与 objdump 核对。
@@ -2516,6 +2685,52 @@ IPersistStream 表 `0x70ad5d28`，其 GetClassID
 复用已有字段读取器与对象引用表。构造测试覆盖 v0/v1/v2、
 字段标志、后继位置、回引及逐字节截断。尚无真实 MXD
 将 Field 用作编码值的例子，未进行 ArcMap 人工验证。
+
+#### Index 作为 IGPValue
+
+同版 GdbCore.dll 的 Index 主 QI `0x709ef8a0` 在
+`0x709ef96d..0x709ef998` 比对 IGPValue IID
+`92EE08B6-C757-4178-803C-67CD665AC801`（常量
+`0x70ac9fb0`），命中后返回对象 +0x10；IPersistStream 仍由
+对象 +0x1c 提供。持久化表的 GetClassID `0x709efc90` 返回
+`826E2701-4DA6-11D1-8824-0000F877762D`，Load `0x709f04d0`
+和 Save `0x709f05a0` 与 IIndexes 中的 Index 元素相同。
+
+Rust 在共享编码值分派中接收 Index 新对象，并以登记类校验
+同键回引。读取器复用 Index 的外层版本、GPValue 基类、
+名称、三个标志字节和 IFields 槽，构造书签对 v0/v1 比较
+两种入口，核对嵌套 Fields、回引、后继字段、非法版本及
+逐字节截断回滚。真实编码值域宿主及 ArcMap/QGIS 人工验收
+仍待验证。
+
+#### IGPValue 候选清单闭合
+
+重新用 10.1 Desktop 互操作程序集元数据枚举直接实现 IGPValue 的
+类，并按 CLSID 去重，仍得到 138 个候选。将候选 CLSID 与 Rust
+全部 16 字节类标识常量及 `read_gp_coded_value_entry` 的共享分派
+逐项对照，结果如下。
+
+- 134 个候选的 CLSID 在共享编码值分派中有对应读取入口。此计数
+  包含本轮补接的 GPLayer 与 GPCompositeLayer；两类分别保留
+  GPLayerBase 和 GPCompositeLayerBase 的版本位置、类身份及同键回引。
+- FMEDataset 的公开候选 CLSID 为
+  `B0AF2727-118C-4F9F-ABD1-C44CF8E548BB`，编码值写出使用内部持久化
+  CLSID `D63AD8B8-AB46-4903-B158-26C3240DE0D9`。共享分派已按后者
+  读取其无版本头 BSTR，因此该候选也已覆盖。
+- GPHistoricalMarker 的 Load 和 Save 要求普通 ObjectStream 未提供的
+  私有流接口；普通键控编码值槽不能完成其对象体往返，因此不增加伪读取器。
+- GPRangeDomain2 和 GPCodedValueDomain2 在读取对象体前比较持久化流的
+  IPersist 类标识，并继续查询专用接口。普通 ObjectStream 缺少这些接口，
+  Save 走 S_FALSE 且不写对象体；这种残缺对象头不能成为可回读的
+  GPCodedValueDomain 成员，因此保留为不支持边界，不把其后字节猜测为空体。
+
+`gp_base_layer_reads_as_a_coded_value_and_back_reference` 对
+GPLayer v0–v2 的全部截断位置、外层字段和同键回引做回归；
+`gp_composite_derivatives_read_as_coded_values_and_layer_references`
+覆盖 GPCompositeLayer 的版本、成员列表、回引和对象终点。两类证据来自
+前述 GpObjects.dll 与 GeoprocessingLib.dll 的 Load/Save 对位。此次清单
+闭合是静态分派与构造字节审计，不代表真实编码值域中存在全部候选，也未进行
+ArcMap/QGIS 人工验收。
 
 #### XMLIndexTag
 
@@ -3045,7 +3260,31 @@ IID `{1714D59B-FB22-11D1-94A2-080009EEBECB}` 对象
 `0x7137926b`、`0x7137b684` 都取 `0x714fba3c` 的 IDETable IID。
 两槽复用 DEMosaicDataset 的 IDETable 类分派。构造书签在行末覆盖
 标准 DETable，在 v4 配置尾槽覆盖 DETextFile。其他 IFields 或
-IDETable 实现和真实 MXD 宿主仍待核对。
+IDETable 实现的最终核对见下节；真实 MXD 宿主仍待核对。
+
+#### GPAddressLocatorStyle 接口实现清单闭合
+
+对安装介质中的 60 个 10.1 Desktop 互操作程序集使用
+`System.Reflection.Metadata` 枚举全部 COM 类及其 GUID，并分别筛选
+直接实现 `IFields` 和 `IDETable` 的类。接口定义与接口别名不计入
+COM 类清单。
+
+- `IFields` 只有 FieldsClass
+  `F94F7535-9FDF-11D0-BEC7-00805F7C4268`。该 CLSID
+  正是共享 `FIELDS_CLASS_ID` 读取器覆盖的对象。
+- `IDETable` 有 DEShapeFile、DEDbaseTable、DEArcInfoTable、
+  DEVPFTable、DETextFile、DETable、DEFeatureClass、
+  DERelationshipClass、DERasterCatalog、DERasterBand 和
+  DECoverageFeatureClass 共 11 个类，均已在
+  `read_de_table_interface_slot` 的允许类中。
+- 该分派还列入原生 QI 已证明实现 IDETable、但互操作类型声明未直接
+  列出的 DETableInfo、DEFeatureClassInfo、DERasterCatalogInfo 和
+  DERelationshipClassInfo。四类使用各自的紧凑表读取器。
+
+因此 GPAddressLocatorStyle 的三个 IFields 槽、参考数据行 IFields
+槽、配置尾槽和行末 IDETable 槽已覆盖 10.1 Desktop 基线声明的接口
+实现。该结论来自元数据枚举和已有原生 QI/Load 证据；真实
+GPAddressLocatorStyle MXD 宿主及 ArcMap/QGIS 人工验收仍未完成。
 
 ### DETable
 
@@ -3145,6 +3384,17 @@ FeatureDataElements.dll 10.1.0.3035 的持久化表 `0x6f658858`
 三个 short、IEnvelope 与 ISpatialReference 槽。标准构造函数
 在 `0x6f5f31a2` 启用扩展标志，因此尾部还读两个 String。
 构造书签覆盖子对象的新对象、同键回引和截断回滚，实际 MXD 宿主仍待验证。
+
+#### IGPValue 槽中的 DEFeatureClass
+
+同摘要 FeatureDataElements.dll 的 DEFeatureClass 主表
+`0x6f6587cc` 指向 QI `0x6f5f32e0`，在 `0x6f5f34a9`
+比较 IGPValue IID，并在 `0x6f5f34c7` 返回对象 `+0x10`。
+构造器 `0x6f5f3100` 安装上述同一持久化表。
+共享 IGPValue 槽复用原有 DEFeatureClass 对象体及引用表，
+保留 DataElement 内已有的 GPValue 版本和 short。
+合成回归验证了完整对象体、后继同键回引及边界。
+真实 MdVariable 宿主及 ArcMap/QGIS 人工验收仍待验证。
 
 #### DEFeatureDataset
 
@@ -3307,6 +3557,18 @@ v1 另读一个四字节值，v4 起读三个 long，v5 再读 String。
 解析器保留工厂标识字符串，沿用现有属性集与域读取器。
 构造测试覆盖全部版本、非正域计数和截断。实际 MXD 宿主仍待验证。
 
+#### IGPValue 槽中的 DEWorkspace
+
+同摘要 FeatureDataElements.dll 的 DEWorkspace 主表
+`0x6f65f6ec` 指向 QI `0x6f620830`。在 `0x6f62091f`
+比较 IGPValue IID，匹配后在 `0x6f62093d` 返回对象
+`+0x10`。构造器 `0x6f6205c5` 安装该对象的
+IPersistStream 表 `0x6f65f778`，因此 IGPValue 槽复用
+原有 DEWorkspace 体与引用表。合成回归对照 v0–v5
+从 IDataElement 和 IGPValue 两条分派读出的结果及终点，
+并覆盖同键回引。实际 MdVariable 宿主与 ArcMap/QGIS 人工验收
+仍待验证。
+
 #### DERasterCatalog
 
 FeatureDataElements.dll 10.1.0.3035 的构造函数在 `0x6f61492a`
@@ -3404,6 +3666,29 @@ RTTI 与 esriDataSourcesFile 类型库对位如下。
 随后经 `0x6f9d7454` 调 DataElement::Load，基类之后无新增流字段。
 构造测试覆盖四类对象、结束位置及逐字节截断。实际 MXD 宿主仍待验证。
 
+#### IGPValue 槽中的 DEFile
+
+同摘要 FileDataElements.dll 的 DEFile 主表 `0x6f9da210`
+以 `0x6f9bc040` 为 QueryInterface。该函数在 `0x6f9bc0dd`
+比较 IGPValue IID，匹配后在 `0x6f9bc0fb` 返回完整对象
+`+0x10`。构造器在 `0x6f9bbed7` 安装同一对象的
+IPersistStream 表 `0x6f9da29c`，所以可复用上节
+版本 short 加 DataElement 的对象体，无额外的 GPValue 前缀。
+共享 IGPValue 分派已接入新对象和回引。合成回归比较两种入口
+得到的数据元素和后继边界。实档 MdVariable 候选的完整宿主和
+ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DEFolder
+
+同摘要 FileDataElements.dll 的 DEFolder 主表 `0x6f9da570`
+指向 QI `0x6f9bcb60`。在 `0x6f9bcc2f` 匹配 IGPValue，
+在 `0x6f9bcc4d` 返回对象 `+0x10`。构造器
+`0x6f9bc9f1` 安装持久化表 `0x6f9da5fc`，Load 与
+DEFile 共用 `0x6f9c3b90`。共享 IGPValue 槽据此复用
+文件系统对象体。合成回归核对 IDataElement 与 IGPValue 入口
+的对象内容、同键回引和后继边界。真实 MdVariable 宿主及
+ArcMap/QGIS 人工验收尚待验证。
+
 #### DEPrjFile
 
 FileDataElements.dll 10.1.0.3035 的 DEPrjFile 持久化表
@@ -3445,6 +3730,17 @@ IDataElement。版本 0、1 还读取并释放 ILayer。三个接口 IID
 构造测试覆盖 GPLayerBase 三个版本、逐字节截断、超限版本和
 结束位置。真实 MXD 宿主和旧版非空 ILayer 仍待验证。
 
+
+#### IGPValue 槽中的 DELayer
+
+同摘要 FileDataElements.dll 的 DELayer 主表 `0x6f9daf20`
+指向 QI `0x6f9bf450`。该函数在 `0x6f9bf553`
+匹配 IGPValue，在 `0x6f9bf571` 返回对象 `+0x10`；
+构造器 `0x6f9bf297` 安装同一对象的持久化表
+`0x6f9dafac`。共享 IGPValue 槽复用已确认的 DELayer
+对象体，合成回归对比两种入口的 GPValue 基类和内嵌 GPLayer，
+覆盖 GPLayer v0–v2 的后继边界和 DELayer 同键回引。
+真实 MdVariable 宿主与 ArcMap/QGIS 人工验收仍待验证。
 
 #### GPCompositeLayer
 
@@ -3877,6 +4173,17 @@ Load `0x6f9b6540` 接受无符号版本 0、1，经导入槽
 +0x94、+0x96。构造测试覆盖四个字段、截断与结束位置。
 字段语义和真实 MXD 宿主仍待核对。
 
+#### IGPValue 槽中的 DECadDrawingDataset
+
+同摘要 FileDataElements.dll 的主表 `0x6f9d8b00` 指向
+QI `0x6f9b6060`，在 `0x6f9b6199` 匹配 IGPValue，
+在 `0x6f9b61b7` 返回对象 `+0x10`。构造器在
+`0x6f9b5e97` 安装同一对象的持久化表 `0x6f9d8b8c`。
+因此共享 IGPValue 槽可按上述 IDataElement 布局读取，
+保留末尾四个 short 和基类 GPValue 字段。合成回归对照两条
+入口的对象内容、后继边界与同键回引。真实 MdVariable 宿主
+及 ArcMap/QGIS 人工验收仍待验证。
+
 #### DETin
 
 FileDataElements.dll 10.1.0.3035 的持久化表 `0x6f9dc720`
@@ -3934,6 +4241,17 @@ DEFeatureClassBase::Load `0x6e949720` 后结束。
 `0x6e94e5d6` 跳过表扩展，同时使 `0x6e949857` 跳过
 要素类尾部的两个 String。构造测试覆盖简短表体、要素类字段、
 逐字节截断和结束位置。真实 MXD 宿主仍待验证。
+
+#### IGPValue 槽中的 DEShapeFile
+
+同摘要 FileDataElements.dll 的主表 `0x6f9dba90` 指向
+QI `0x6f9c2e60`。在 `0x6f9c3035` 比较 IGPValue IID，
+在 `0x6f9c3053` 返回完整对象 `+0x10`。构造器
+`0x6f9c2c54` 安装同一对象的持久化表 `0x6f9dbb1c`。
+共享 IGPValue 槽沿用紧凑表布局，保留派生类、要素类基类和
+GPValue 的版本。合成回归让派生版本为 1、要素类基类版本为 0，
+核对两个入口、同键回引和后继边界。真实 MdVariable 宿主
+及 ArcMap/QGIS 人工验收仍待验证。
 
 #### DECoverageFeatureClass
 
@@ -4036,7 +4354,7 @@ DEBrowseOptions 主虚表 `0x6f658190` 的 QI `0x6f5f13d0`
 九个 IID 均不同于 IDataElement
 `E2C87DF0-33D9-4A47-9B67-FA54B2FD7966`。
 该类的 IPersist/IPersistStream 接口不足以使其进入 IDataElement 列表。
-其他候选类仍需逐一核对。
+其他候选类见下节的清单核对。
 
 #### 其余数据元素候选类的接口核对
 
@@ -4054,7 +4372,31 @@ FileDataElements.dll 的共用路径依次比对
 `0x6f9d775c`、`0x6f9d777c`、`0x6f9ddab8` 的 IID。
 这三项与 FeatureDataElements.dll 的共用路径相同，均不同于
 IDataElement IID。未命中时分别在 `0x6f9d03b2` 和
-`0x6f648122` 返回 E_NOINTERFACE。跨模块实现仍需核对。
+`0x6f648122` 返回 E_NOINTERFACE。跨模块实现的最终核对见下节。
+
+#### IDataElement 实现清单闭合
+
+对安装介质中的 60 个 10.1 Desktop 互操作程序集使用
+`System.Reflection.Metadata` 枚举全部 COM 类及其 GUID，筛选直接实现
+IDataElement `E2C87DF0-33D9-4A47-9B67-FA54B2FD7966` 的类型。
+排除接口定义和接口别名后，共得到 47 个唯一 CLSID。
+
+将 47 个 CLSID 与 Rust 的 16 字节类标识常量及
+`read_gp_data_element_child_entry` 的共享分派逐项比对，47 个均有
+对应入口。覆盖文件数据元素、工作空间与文件夹、要素类、TIN/LAS、
+拓扑、几何网络和网络数据集、栅格目录与波段、镶嵌数据集、制图表达、
+地址定位器、工具与工具箱、逻辑示意图，以及 8 种服务对象等已分批
+接入的类。
+
+清单之外还有两类补充证据。DEGdbUtilities、DEMapper、DEQualifier
+和 DEArcInfoUtilities 的原生 QI 明确拒绝 IDataElement，不从接口
+声明反推为可列表化对象。DETableInfo、DEFeatureClassInfo、
+DERasterCatalogInfo 和 DERelationshipClassInfo 的互操作元数据未直接
+列出 IDataElement，但原生 QI 已确认该接口，因此保留在共享分派中。
+
+至此 10.1 Desktop 基线声明的 IDataElement COM 类没有未接入项。
+该结论是元数据清单、原生 QI 和现有构造字节测试的合并结果；各类真实
+MXD 宿主分布及 ArcMap/QGIS 人工验收仍分别记录在各对象体条目。
 
 #### DESchematicDataset 与 DESchematicFolder
 
@@ -4808,3 +5150,1552 @@ NetworkConstantEvaluator 和 NetworkFunctionEvaluator 的完整
 范围为 `/Maps` 和 `/PageLayout`，三组输入可能重叠。
 该结果只用于排除这些流作为明文类标识的取证来源，
 不覆盖其他流、间接表示或包裹数据，也没有进行 ArcMap 人工检查。
+
+##### 标量 GPValue 回引的 IName 校验
+
+同版 GpObjects.dll 的 GPLong、GPBoolean、GPString 和 GPDouble
+主 QI 分别位于 `0x74708a90`、`0x74702720`、`0x747034d0`
+和 `0x74705370`。按 RTTI 主表与各入口比较的 IID 核对，
+均无 IName，未命中时交给基类分派 `0x74786fe0`。共享名称
+槽按已登记原对象拒绝这四类。构造回归通过伪装成 GPDataTypeName
+的回引头引用字符串和整数对象，验证多值类型槽与宿主引用表
+回滚。其他 IName 实现及实档人工验收仍待核对。
+
+同摘要 GpObjects.dll 的 GPDate、GPLinearUnit、GPVariant、
+GPEncryptedString、GPRandomNumberGenerator 和 GPValueTable
+主 QI 依次为 `0x74704370`、`0x746ea010`、`0x74758040`、
+`0x746bf160`、`0x746f4bf0`、`0x74755490`。六个入口
+均未比较 IName IID，最终落到相同 GPValue 基类分派。
+共享 IName 槽因此按登记类拒绝这些回引。构造用例覆盖书签
+名称槽和 GPMultiValue 类型槽，核对失败后的游标及引用表。
+未核对的 IName 实现及实档人工验收仍待补充。
+
+10.1.0.3035 的 GPArealUnit 主表 `0x747a9c20` 指向
+GpObjects.dll 的 QI `0x74694bc0`，未匹配时交给
+`0x74786fe0`。GPSATopoFeatures 主表 `0x74931670` 指向
+GPSACore.dll 的 QI `0x748f7db0`，未匹配时进入 `0x7491fa40`，
+该分派未匹配时在 `0x7491fb32` 返回 E_NOINTERFACE。
+以 objdump 核对两条路径的 IID 比较，均无 GPMultiValue 请求的
+IName `4BA33331-D55F-11D1-8882-0000F877762D`。共享名称槽
+按登记类拒绝这两类回引，构造测试核对游标和引用表回滚。
+ArcMap/QGIS 人工验收仍待验证。
+
+#### GPCompositeDataTypeName
+
+同摘要的 GpObjects.dll 10.1.0.3035 中，RTTI 定位的主表
+`0x747ab000` 指向 QI `0x7469fed0`，依次识别 IName、IGPName
+及 IGPDataTypeName。+0x24 持久化表 `0x747ab0cc` 的 GetClassID
+`0x746a03e0` 从 `0x747aaee8` 返回
+`409F1684-A968-43ED-9C7A-747B6E66CADD`。对象创建点
+`0x7469fb4b` 复用同一 CLSID。
+
+Load `0x746a04a0` 读取 16 位版本但未比较该值，随后读取
+有符号 32 位计数，非正数跳过循环。每个成员在 `0x746a051c`
+按 IGPDataTypeName `DF228952-8E0A-408E-9873-CE8341EF7D57`
+读取对象。Save `0x746a0560` 对称写出版本 1、计数和成员。
+Rust 在共享名称槽中保留版本、原始计数、成员类型及回引。
+构造书签经 GPMultiValue 实际类型槽覆盖内嵌成员、回引、
+后继记录和截断回滚。真实 MXD 宿主与 ArcMap/QGIS 人工验收待查。
+
+#### GPMultiValue 实档中的类型名称
+
+在同一批 246 份文件的 3,447 条流中，以 GPMultiValue
+CLSID 检出 60 个候选。各处均能在 CLSID 后或再过四字节的位置
+对位两个版本 short 1 和 GPValue 的第三个 short。按 10.1 Load
+顺序检查紧邻的类型名称 CLSID，59 处为 GPDataTypeName，
+1 处为 GPCompositeDataTypeName，两类均已接入。
+
+后者在 10.8 Spatial Analyst Tools.tbx（摘要前缀
+`3ce5bd0fb962`）的 /Tool165。多值对象头位于 `0x436`，
+类型名称位于 `0x44c`，其体版本为 1、成员计数为 2，
+首个成员为 GPDataTypeName。这里是无键前缀的局部对位，
+还需完整工具箱宿主确认边界。其他名称实现与
+ArcMap/QGIS 人工验收仍待核对。
+
+以当前 Rust 共享值读取器从 15 处带键前缀分别起读。
+8 处使用空引用表即可完整消费，其中 5 处无成员、3 处各一项。
+其余 7 处均已读过 GPDataTypeName，随后在 MdVariable 成员期间
+出现异常版本字。将这七个起点与上文确认的外层 MdVariable
+回引案例对位，分别位于这些外层变量的多值槽。外层探针在补读对应前置定义后均读过该列表。
+样本里的这批带键候选未发现额外类型名称类。
+无键工具箱父记录及 ArcMap/QGIS 人工验收仍待核对。
+
+#### GPGraphDataTableTypeName
+
+同摘要的 GpObjects.dll 10.1.0.3035 中，RTTI 主表
+`0x747b065c` 的 QI `0x746e32d0` 接受 IName、IGPName
+及 IGPDataTypeName。持久化表 `0x747b0714` 经导入跳板
+转到同版 GeoprocessingLib.dll 的 GPDataTableTypeNameBase。
+GetClassID 从 `0x71d1b330` 经内部接口转到主表 +0x14
+的 `0x746e2f70`，返回 `0x747b0c30` 的
+`6B4F4815-00B3-4B5F-BA22-E763952273E5`。传到基类构造器
+的 `0x747ad008` GUID 属于工厂字段。
+
+基类 Load `0x71d1b3b0` 检查有符号 short 版本上限 1，
+再通过 AfCore String::Read 连读四个字符串，最后在
+`0x71d1b442` 按 IUID 读对象。Save `0x71d1b4a0` 写出
+相同的字段顺序。构造用例覆盖多值类型槽内嵌对象、非空
+IUID、后续记录、回引和截断回滚。真实 MXD 宿主和
+ArcMap/QGIS 人工验收待查。
+
+#### GPSAGeoDataTypeName
+
+同摘要的 GpRasterFunctions.dll 10.1.0.3035 中，RTTI 主表
+`0x748aa22c` 的 QI `0x748974c0` 分别返回 IName、IGPName
+与 IGPDataTypeName。持久化表 `0x748aa2ec` 的 GetClassID
+`0x748972f0` 返回 `49AF74E6-6A05-4974-BC0B-D44FE8C35FDF`，
+`0x7488fb7b` 使用同一 CLSID 创建实例。
+
+Load `0x74897860` 检查有符号 short 上限 2。v2 在
+`0x748978da` 请求 `C20FA807-C504-446C-8279-39A9170C8FFE`，
+10.1 esriGeoprocessing 类型库将其定名为 IGPSAGeoDataDomain。
+旧版读取有符号 LONG 计数，非正数跳过循环，在 `0x74897924`
+逐项请求 IGPDataTypeName，原生读取后不保留旧成员数组。
+Save `0x74897940` 写 v2 和域对象。读取器保留旧成员原始计数
+和对象回引，v2 复用 GPSAGeoDataDomain 的读取器。
+构造书签覆盖 v0–v2、回引、错误域类及截断回滚。
+真实宿主和 ArcMap/QGIS 人工验收待查。
+
+#### GPInMemoryToolboxName
+
+GpToolbox.dll 10.1.0.3035 的 SHA-256 为
+`5b4d72153eb8757a910c1aae3428389ad5c26c036fd0fb1d672fef76b5010225`。
+RTTI 主表 `0x74ff5720` 的 QI `0x74f723a0` 接受 IName，
+在 `0x74f724fe` 返回 +0x20 的 IPersistStream 视图。
+其虚表 `0x74ff57cc` 中 GetClassID `0x74f72870`
+返回 `DA1E6FE3-78FA-4960-A8F4-E3120DFF9DFB`。
+Load `0x74f728b0` 检查有符号 short 上限 1，再经
+`0x74f728fa` 调用 AfCore ReadString 读取一个 BSTR。
+Save `0x74f72920` 对称写出版本和名称。构造书签验证
+GPMultiValue 的共享 IName 槽、回引及截断回滚。
+该类在真实 MXD 中的出现位置与 ArcMap/QGIS 人工验收待查。
+
+另在 GpCoreFunctions.dll 10.1.0.3035（SHA-256
+`7048e718213b98fceae3f57267fcaa52d000287bcd94de42a5d32c27a0dee381`）
+核对 GPBuildCoverageFeatureClassName。RTTI 主表 `0x73fc7b14`
+的 QI `0x73506750` 仅匹配 `0x73fc7bfc` 与 `0x73fc7c0c`
+的类专用 IID，未匹配交给 `0x7390f310`。基类也无 IName
+与 IPersistStream，未匹配时返回 E_NOINTERFACE。
+
+#### GPToolName
+
+同摘要的 GpToolbox.dll 10.1.0.3035 中，RTTI 主表
+`0x74ffa6c4` 的 QI `0x74fcdfe0` 返回 IName 与 IPersistStream
+视图。持久化表 `0x74ffa7bc` 的 GetClassID `0x74fcdab0`
+返回 `17E32382-8D63-4438-BBAF-D3C3A66918B0`。
+
+Load `0x74fcefc0` 检查有符号 short 上限 3，随后读取四个
+AfCore BSTR、LONG、IName 和 IUID。版本小于 2 时在
+`0x74fcf137 / 0x74fcf1a0` 另读两个 IUID，原生装载后释放。
+之后读取 LONG，v3 在 `0x74fcf21d` 读取 AfCore String。
+Rust 保留旧 IUID 槽、标量与名称。构造书签覆盖 v0–v3、
+嵌套工具箱、IUID 回引和截断回滚。标量业务语义及真实 MXD
+宿主与 ArcMap/QGIS 人工验收待查。
+
+#### GPToolboxName
+
+同摘要的 GpToolbox.dll 10.1.0.3035 中，RTTI 主表
+`0x74ff9e90` 的 QI `0x74fc8350` 接受 IName，IPersistStream
+视图在 +0x24。表 `0x74ff9f58` 的 GetClassID `0x74fc8160`
+返回 `FDF8DEB2-EB91-479D-A410-854BA8EF6349`。
+Load `0x74fc8b40` 检查有符号 short 上限 3，然后读取 BSTR，
+v2 起在 `0x74fc8bc1` 读 LONG，v3 之前在 `0x74fc8bec`
+另读 BSTR，最后在 `0x74fc8c14` 请求 IWorkspaceName。
+其后是路径解析和工作空间恢复逻辑。Save `0x74fc9160`
+写出 v3 的 BSTR、LONG 和工作空间对象。
+
+构造书签覆盖 v0–v3、非空 WorkspaceName、错误接口类和
+逐字节截断回滚。其余 IWorkspaceName 类的宿主、真实 MXD
+及 ArcMap/QGIS 人工验收待查。
+
+#### GPPythonToolboxName
+
+同摘要的 GpToolbox.dll 10.1.0.3035 中，RTTI 主表
+`0x74ff6a48` 的 QI `0x74f866f0` 接受 IName，IPersistStream
+视图在 +0x24。持久化表 `0x74ff6b0c` 的 GetClassID
+`0x74f86dd0` 返回 `FD545954-8CE2-4BE0-875B-12E84B80B252`。
+Load `0x74f86e30` 检查有符号 short 上限 1，在
+`0x74f86e7e` 读取 BSTR，随后于 `0x74f86e9c`
+以 `FADD975C-E36F-11D1-AA81-00C04FA33A15` 请求
+IWorkspaceName。后续虚调用使用读取后的名称对象。
+Save `0x74f86ed0` 按相同顺序写出版本、BSTR 和对象。
+
+读取器复用工具箱的 IWorkspaceName 槽。构造书签验证已登记
+工作空间回引、错误接口回引及截断回滚。真实 MXD 宿主及
+ArcMap/QGIS 人工验收待查。
+
+#### GPServerToolboxName
+
+同摘要的 GpToolbox.dll 10.1.0.3035 中，RTTI 主表
+`0x74ff8394` 的 QI `0x74fab490` 接受 IName，IPersistStream
+视图在 +0x24。表 `0x74ff8478` 中 GetClassID `0x74fab110`
+返回 `8FEE5E91-D687-41BF-8599-6C9B363E934F`。
+Load `0x74fabad0` 检查有符号 short 上限 3，随后读取 BSTR。
+v2 起从 `0x74fabb7d` 到 `0x74fabbbe` 连读四个 AfCore String，
+在 `0x74fabc6b` 读第五个。v3 在第四个字符串之后调用
+Encrypt::FromString 和 DecryptString 处理内存中的文本，
+这些调用不消费 IStream。Save `0x74fabcb0` 对应这两处版本门。
+Rust 保留原始字符串，不处理连接凭据。构造书签验证 v0–v3、
+后继字段及截断回滚。真实 MXD 宿主与 ArcMap/QGIS 人工验收待查。
+
+#### GPServerToolName
+
+同摘要的 GpToolbox.dll 10.1.0.3035 中，RTTI 主表
+`0x74ff85bc` 的 QI `0x74fac570` 接受 IName 与 IPersistStream。
++0x1c 持久化表 `0x74ff8658` 的 GetClassID `0x74facd00`
+返回 `4FE00B96-9FEF-41AF-9ED6-9CCD470085D3`。
+Load `0x74facd40` 检查有符号 short 上限 2。流内顺序为
+四个 AfCore BSTR、LONG、IName（`0x74face6d`）、
+IUID（`0x74face97`）、LONG、五个 BSTR、short、末尾 BSTR。
+`0x74fad047` 的 v2 分支处理第四个连接 BSTR 的内存值，
+不再读取流。末尾两次读调用位于 `0x74fad0f8` 和
+`0x74fad15f`。构造书签覆盖 v0–v2、非空服务器工具箱名称、
+后继字段边界及截断回滚。真实 MXD 宿主与 ArcMap/QGIS 人工验收待查。
+
+#### GPDragDropObjectName
+
+ToolboxExt.dll 10.1.0.3035 的 SHA-256 为
+`c9ea023ba870ad570a60007ee1e7e6b7be8d79bdfd4082d1d07f001ce1cdaaa9`。
+RTTI 主表 `0x1016f02c` 的 QI `0x10115e30` 接受 IName，
+并将 IPersistStream 查询映射至 +0x18。持久化表 `0x1016efc8`
+的 GetClassID `0x101160b0` 返回
+`D79A613B-87F6-4326-A4CF-6463CCEC34CA`。构造初始化在
+`0x10115dcb` 设置版本上限 1。Load `0x10116100` 读有符号
+short 并比较该上限，随后在 `0x10116193` 以 IUnknown IID
+读取对象。Save `0x101161c0` 对称写出版本和对象。
+
+读取器复用 LocatorWorkspaceName 已支持的持久化 IUnknown 子集。
+构造书签覆盖 UID 子对象、后继字段及截断回滚。真实拖放生成的
+子类分布、MXD 宿主和 ArcMap/QGIS 人工验收待查。
+
+##### 拖放名称的模型进程来源
+
+同版 ToolboxExt.dll 的一条创建路径在 `0x100e6943` 调用
+`0x100f2710` 取得对象，随后在 `0x100e695b` 创建
+GPDragDropObjectName，并于 `0x100e699e` 通过 +0x10 的
+接口槽传入取得的对象。该槽对应 `0x10116050`，替换对象
++0x20 的成员。Save `0x1011620c` 写出该成员。
+取对象的辅助函数在 `0x100f27be` 传入
+`890D0DD1-0F70-4235-9D01-09DE87EC949C` 执行 QI，
+10.1 esriGeoprocessing 类型库将其定名为 IMdProcess。
+这是模型进程分支的静态证据，函数还有回退路径。
+
+MdObjects.dll 10.1.0.3035 的 SHA-256 为
+`4184aa3908adf816e82c33b76d5835516c84c0393c01a8e06b1cfe3b9dce3099`。
+MdProcess 的 QI `0x7a139ac0` 首先比较该 IID。其持久化表
+`0x7a15ca20` 的 GetClassID `0x7a1396a0` 返回
+`3ADA678C-034D-497C-B893-7ED9E40CA9D0`。Load
+`0x7a13bf90` 检查有符号 short 上限 4，先调用
+`0x7a1285f0`，随后于 `0x7a13c023` 读取 IName。
+拖放名称的流内子对象没有外层体长，需要继续追踪 MdProcess
+基类和后继字段，才能确定下一个对象边界。现有有界进程载荷
+的保留逻辑见 [GPGroupLayer 取证](mxd-luna-deep-layer-masking-20261118.md)。
+真实拖放载荷、回退分支对应的具体类和 ArcMap 人工检查待验证。
+
+MdProcess 的内联流布局续查如下。地址仍为同摘要 MdObjects.dll。
+其中接口名称由 10.1 类型库及前文 IGPValue 取证核对。
+
+| 顺序 | 原生读取边界 |
+| --- | --- |
+| 外层版本 | `0x7a13bfe1` 读有符号 short，上限 4。 |
+| 基类 | `0x7a1285f0` 读取独立的有符号版本 short，上限 3，然后读取 LONG、AfCore BSTR、三个 short。基类 v2 起于 `0x7a1286b4` 请求 IID `0696AA9D-C26B-4A3E-89B7-3763EA11F16C`，v3 起于 `0x7a1286d7` 另读 short。 |
+| 工具名称 | `0x7a13c023` 请求 IName。之后至参数计数前的虚调用涉及名称对象和路径解析，未见额外 IStream 参数。 |
+| 参数 | `0x7a13c22e` 读有符号 int32 计数，`0x7a13c26a` 每项请求 IMdParameter `9411CD59-50B7-4852-8DFF-A0C33F622216`。 |
+| 环境 | 外层 v2 起于 `0x7a13c303` 请求 IGPEnvironmentManager `91C2EDF4-6E2C-43F5-B526-E1A94F6615AA`。 |
+| 值 | 外层 v3 于 `0x7a13c358` 读取单个 IGPValue。v4 于 `0x7a13c49a` 读取有符号 LONG 计数，非正数跳过循环，正数逐项在 `0x7a13c4f6` 请求 IGPValue。 |
+
+还须核实基类 v2 子槽、参数和环境管理器的具体持久化类与边界，
+以及值数组后的辅助调用是否继续读取原流。以上布局尚未接入
+读取器，未用 ArcMap 验证。
+
+复核 `0x7a13c56e` 至成功返回的调用参数，两处主体辅助调用
+`0x7a13f080 / 0x7a1405f0` 接收进程成员及对象视图，
+后续为引用释放。Rust 已接入空基类子槽、非正参数计数、空环境槽
+的对象，并复用 IName、IGPValue 读取。构造书签覆盖外层 v0–v4、
+基类 v3、整数值、后继字段和截断回滚。非空基类、参数及环境对象
+仍待接入。在同版 PE 中已定位 MdParameter 的持久化读取候选
+`0x7a137cc0`，以及 GeoProcessor.dll 的 GPEnvironmentManager
+主表 `0x71f7d0f0`。真实 MXD 与 ArcMap/QGIS 验收待查。
+
+##### 模型进程的消息列表
+
+FeatureDataElements.dll 10.1.0.3035 的 SHA-256 为
+`7cd1153712d8af23f6c2263b6444c1a77e16b818fb5fb946d0c3d9106be5f429`。
+GPMessages 主 QI `0x6f62d760` 在 `0x6f62d799` 比较
+MdProcess 基类请求的 IID，返回 +0x28。其 GetClassID
+`0x6f62cb00` 返回 `6D59957C-EAD2-491B-963C-2C41FEB79C2F`。
+Load `0x6f62eaa0` 检查有符号 short 上限 3，v0–v2 及负版本
+先读旧 LONG，然后读取有符号计数，正数逐项请求 IGPMessage
+`93D8ACCB-3A6E-4FA2-B283-197EE5D0E334`（`0x6f62eb54`）。
+
+GPMessage GetClassID `0x6f62ca70` 返回
+`FD0BB2D3-6C4E-43AF-B084-A806A6C8E66E`。Load
+`0x6f62d2f0` 依次读取有符号版本 short（上限 3）、两个
+LONG 和一个 AfCore BSTR。原生仅在 v1 将类型值 51 映射为
+200，读取器保留流中值。构造拖放书签覆盖非空列表、版本化旧
+字段、消息回引与截断回滚。非空模型参数、环境管理器及真实
+MXD 和 ArcMap/QGIS 验收仍待验证。
+
+##### MdParameter 的内联读取入口
+
+同摘要 MdObjects.dll 中，MdParameter 主表 `0x7a15c284` 的
+QI `0x7a1379e0` 为 IMdParameter 返回 +0x88。在
+`0x7a137b94` 构造 +0x1c 的 IPersistStream 视图，其表
+`0x7a15c388` 的 GetClassID `0x7a137770` 返回
+`9ABF7449-72EF-4F12-A547-5EDA6161B52D`。
+该表的 Load 是 `0x7a138bb0`，前文候选 `0x7a137cc0`
+属于跨对象赋值路径。Load 读取有符号 short（上限 1），于
+`0x7a138c09` 调 GeoprocessingLib.dll 的 GPParameterBase::Load，
+再于 `0x7a138c1b` 读一个 byte，之后的调用操作已读成员。
+
+同摘要 GeoprocessingLib.dll 的 GPParameterBase::Load
+`0x71d74890` 接受有符号版本 short（上限 7）。
+下表为按指令顺序核实的流字段，LONG 和计数均占四字节。
+
+| 版本 | 字段及读取位置 |
+| --- | --- |
+| 所有版本 | 两个 AfCore BSTR、LONG、IName、LONG，分别结束于 `0x71d748e9`、`0x71d74901`、`0x71d74917`、`0x71d74940`、`0x71d74992`。 |
+| 所有版本 | `0x71d749ac` 读有符号计数，正数逐项在 `0x71d749e2` 读 AfCore BSTR。 |
+| 所有版本 | IID `0948F56F-9A99-4672-959E-3519F5676ADD` 对象（`0x71d74a23`）、short、IGPValue（`0x71d74a5f`）、16 字节 GUID、BSTR（`0x71d74b11`）。 |
+| v2 起 | LONG（`0x71d74b2e`）。 |
+| v3 起 | short（`0x71d74b65`）。 |
+| v4 起 | short（`0x71d74b8d`）。 |
+| v5 起 | BSTR、IID `1A4B7A52-E1D9-4AB8-A741-70467CBF9F5F` 对象（`0x71d74bd1`）。 |
+| v6 起 | short（`0x71d74bee`）。 |
+| v7 | IGPSchema（`0x71d74c1b`，以 10.1 类型库核对 IID）。 |
+
+IGPEnvironmentManager 请求的 IID 在 GeoProcessor.dll
+`0x71f7b6c8`。GPEnvironmentManager 的 QI `0x71f52180`
+对该 IID 返回 +0x28，IPersistStream 则在 `0x71f52422`
+返回 +0x14。需要以 +0x14 表继续追踪持久化调用。
+GeoProcessor.dll 10.1.0.3035 的 SHA-256 为
+`ec315d4eeddb93d18c9238af39eca758a9a1c8f7a19e7bdff40751ade9e5f24d`。
+
+MdParameter 的接口对象仍需逐个定名和核对持久化边界。
+本节仅完成静态取证，尚未接入解析器，也未进行 ArcMap 人工验证。
+
+##### MdVariable 的持久化入口
+
+Desktop MdObjects.dll 10.1.0.3035（SHA-256
+`4184aa3908adf816e82c33b76d5835516c84c0393c01a8e06b1cfe3b9dce3099`）
+在 `0x7a14c96f` 安装对象 `+0x18` 的 IPersistStream 表
+`0x7a15d208`。GetClassID `0x7a14eda0` 从
+`0x7a15a814` 返回 MdVariable
+`3A65F387-1E32-452E-9201-A3D104868D06`，与 10.1
+esriGeoprocessing 类型库和前述 /Tool27 值槽一致。
+Load / Save 为 `0x7a14ee50` / `0x7a14f270`。
+Load 用有符号 short 检查上限 10，在 `0x7a14ee9d`
+先调用内联读取器 `0x7a1285f0`，该入口检查有符号 short
+上限 3。外层随后于 `0x7a14eeb3` 读 short，并于
+`0x7a14eed1` 按 `0x7a15b854` 指向的 IGPValue IID
+调用普通 LoadObject。v8 起另有 `0x7a14f188` 的
+ExtraSafeReadObject 槽，v10 在 `0x7a14f238` 追加
+AfCore String。完整内联记录与版本分支仍需对位后接入。
+尚未进行 ArcMap/QGIS 人工验收。
+
+##### MdVariable 的定宽字段及版本门
+
+同摘要 MdObjects.dll 的内联读取器 `0x7a1285f0` 先读版本
+short，再在 `0x7a12863d` 读 LONG、在 `0x7a128659`
+通过 AfCore ReadString 读 BSTR，并在
+`0x7a12866f/0x7a128681/0x7a128693` 读三个 short。
+内联 v2 起在 `0x7a1286b4` 读 IGPMessages
+（IID `0696AA9D-C26B-4A3E-89B7-3763EA11F16C`），
+内联 v3 起在 `0x7a1286d7` 再读 short。
+
+外层 Load 在内联体后读 short、IGPValue、普通对象槽。
+普通对象槽的请求 IID 位于 `0x7a15bd64`，
+LoadObject 调用位于 `0x7a14eefa`。之后的版本门如下，
+按实际读序列出，版本比较沿用指令的有符号门。
+
+| 外层版本 | 新增读取 |
+| --- | --- |
+| v2 起 | short，`0x7a14efbe` |
+| v3 起 | short，`0x7a14efdf` |
+| v4–v6 | 兼容 short，`0x7a14f005` |
+| v7 起 | 取代兼容 short 的 LONG，`0x7a14f034` |
+| v4 起 | LONG、计数 LONG，正计数逐项加载 IGPValue，`0x7a14f09f/0x7a14f0b5/0x7a14f0e8` |
+| v5 起 | IGPVariable，`0x7a14f13a` |
+| v6 起 | LONG，`0x7a14f15e` |
+| v8 起 | ExtraSafe ILayer，`0x7a14f188` |
+| v9 起 | short、ILongArray，`0x7a14f1c9/0x7a14f1ea` |
+| v10 | AfCore String，`0x7a14f238` |
+
+对象槽名称按 10.1 类型库 IID 表复核。
+普通对象槽 IID 为 `4BA33331-D55F-11D1-8882-0000F877762D`，
+即 IName。Load 在 `0x7a14ef36` 调用已读 IName 的
+`+0x14` 槽，在 `0x7a14ef45` 起按打开结果处理成员；
+该调用未收到原输入流。兼容标量非零时，`0x7a14f055`
+调 `0x7a126590`，后者在 `0x7a1265bb` 创建 Array
+（`8F2B6061-AB00-11D2-87F4-0000F8751720`），经
+`0x7a1265ce` 调 OleRun，再在 `0x7a1265e8` 查询
+IArray（`AAFB54D9-AAF8-11D2-87F3-0000F8751720`）。
+该辅助例程只接收对象输出地址，没有原输入流或内联数组体。
+原生读取随后按版本进入普通 IGPValue 列表。IName 对象的
+各具体实现和 Save 的选择次序仍需核查，真实 10.1 MXD 与
+ArcMap/QGIS 人工验收尚未验证。
+
+##### MdVariable 的保存版本与名称来源
+
+同摘要 MdObjects.dll 的 Save 在 `0x7a14f292` 取文档版本，
+`0x7a14f2a4` 调 AfStreamGetSaveVersion，传入数量 4 和
+`0x7a15a8e4` 的 short 表 `[3, 3, 9, 10]`。结果在
+`0x7a14f2bb` 写入，内联体经 `0x7a128710` 写出，
+随后在 `0x7a14f2e3` 写 short。
+
+版本 ≤3 且保存接收者 `+0x68` 标量非零时，
+`0x7a14f324` 从另一个成员取得首槽对象，`0x7a14f330`
+调用同一个 AfCore SaveObject。其余路径由
+`0x7a14f35d` 写出首槽。第二槽的来源依赖运行态对象接口，
+但汇合到 `0x7a14f566` 的 SaveObject，Load 仍固定请求
+IName。分支间的 Variant 临时值用于取得候选对象，
+未直接传给流写助手。之后 `0x7a14f586/0x7a14f59c`
+写两个 short，与 Save 表最早选择 v3 一致；
+`0x7a14f5d6` 的 v4–v6 兼容 short 和
+`0x7a14f5fa` 的 v7 起 LONG 与 Load 的门对应。
+还需验证实际 IName 实现和非空子体。真实 10.1 MXD
+与 ArcMap/QGIS 人工验收尚未执行。
+
+##### MdVariable 读取器
+
+共享 IGPValue 分派现识别 MdVariable 新对象和回引，
+因此 MdParameter 的值槽也经过该读取器。内联消息、IName、
+IGPValue 列表与 ILongArray 共用既有分派，IGPVariable
+允许同类递归并沿用深度限制。ExtraSafe 图层尊重对象区间，
+已支持的类须读到边界才继续。合成回归覆盖写出版本 3、9、10，
+兼容 short 的 v6、非空布尔值、列表键回引和截断。
+其他子槽实现及真实 ArcMap 10.1/QGIS 人工验收仍待补充。
+
+##### 工具箱实档中的 MdVariable v10
+
+以上节 Spatial Statistics Tools.tbx 的 /Tool27 为输入，
+从 `0x3b11` 直接调用共享 IGPValue 读取器。实际 Rust 探针
+读出键 147 的 MdVariable v10 和内联 v3，停在
+`0x3c56`，共消费 325 字节。首值槽为 `0x3b4b` 的 GPDouble
+（键 148），IName 槽为 GPDataTypeName v2，其内 UID 位于
+`0x3bd7`（键 150）。内联消息、变量、图层和索引数组均为空，
+值列表计数为零。该局部读取实证覆盖了非空 IName 和嵌套值，
+工具箱顶层及外层 GPParameterBase v8 仍待验证。
+样本来自 Desktop 10.8，ArcMap 10.1 与 QGIS 人工验收未执行。
+
+##### MdVariable v10 实档分派筛查
+
+在范围域筛查的同一批 246 份本地文档、3,447 条流中，
+找到 669 处 MdVariable CLSID。以 CLSID 后四字节键及
+`0a 00 03 00` 版本前缀选出 374 处候选。对每项从局部对象头
+调用 Rust 读取器。212 处读完，其中 IName 为 GPDataTypeName
+的有 207 处，为 GPMultiValueTypeName 的有 5 处。
+其余 138 处返回 Unsupported、24 处返回 InvalidData。
+
+对不支持的 IGPValue 停点附近的类标识查 10.1 类型库，
+最常见的是 DEFile（67 处）、DEFeatureClass（23 处）、DEWorkspace
+（9 处）。这些探针从单个 CLSID 开始，引用表没有先前的宿主对象，
+因此停点可能包含无法还原的回引或错位候选。接线前仍需用原生
+QI、持久化体及宿主边界核实。ArcMap/QGIS 人工验收尚未执行。
+
+##### 新增数据元素分派后的实档复核
+
+在接入七类 IDataElement 值后，以同样的 374 处前缀候选
+和空引用表重跑 Rust 读取器，完整消费的候选由 212 处增至
+297 处，77 处仍报错。其中 37 处在 IStringArray 槽遇到
+`E141C7AF-1C30-4B67-99A1-2DDD2FF2C04D`。Desktop 10.1
+esriGeoDatabase 类型库将该类定名为 Names，并明确列出
+IStringArray（`206216C9-7253-4A4D-92DD-60329FD9D792`）。
+该类的原生 Load 布局是下一处可核实的分派缺口。
+其余停止点包括 Field v3、值版本及无上下文回引候选。
+这里的完成计数只指 Rust 局部读取；完整宿主分派和
+ArcMap/QGIS 人工验收尚未验证。
+
+##### IStringArray 槽中的 Names
+
+同摘要 FeatureDataElements.dll 10.1.0.3035 的主 QI
+`0x6f6464e0` 比较 `0x6f65af00` 的 IStringArray IID。
+RTTI 将 Names 的持久化表定位到 `0x6f6652b4`。
+GetClassID `0x6f646320` 返回 `E141C7AF-1C30-4B67-99A1-2DDD2FF2C04D`。
+Load `0x6f646a40` 在 `0x6f646a73` 以无符号比较限制
+short 版本 ≤1，随后于 `0x6f646aa2` 读有符号 LONG 计数，
+正计数逐项经 `0x6f646adc` 调 AfCore String::Read。
+Save `0x6f646b10` 以 `0x6f658014` 的版本 1 写出同序字段。
+
+共享 IStringArray 读取器现支持 Names 与 StrArray 的新对象和
+按登记类判断的回引，并分别使用原生版本比较方式。合成回归覆盖
+非空字符串、后继边界、回引、截断及超限版本。
+完整工具箱宿主与 ArcMap/QGIS 人工验收尚待验证。
+
+##### Names 接入后的实档复核
+
+用同一批 374 处 MdVariable v10 候选与空引用表重跑。
+完成局部读取的候选由 297 增至 332。此前在 Names 停止的
+37 处均越过该槽，其中 35 处读完整体。其余两处分别停在
+Field v3 和坐标系对象体，后者报 AfCore 字符串长度超限。
+共余 42 处候选报错，最常见的是 GPValue 版本超限（16 处）
+及 Field v3（13 处）。探针从候选对象头起读，未恢复先前的
+宿主引用，版本报错需区分真实较晚版本和回引错位。
+完整工具箱入口与 ArcMap/QGIS 人工验收尚待验证。
+
+##### GPValue 版本报错中的宿主回引
+
+上述 16 处 GPValue 版本超限停点都在一个 20 字节对象头之后
+误读了 `2a b0 0c 96`。这四字节是后继 GPDataTypeName
+CLSID 的开头。逐项在同一条工具流向前查找相同类和键，
+每处均找到一条可由 Rust 完整读取的新定义。
+其中 7 处引用 GPFieldInfo，9 处引用 GPString。
+例如摘要前缀 `6997efcaeb5f` 的一条工具流在
+`0xf8b1` 定义 GPString 键 693，再由三条 MdVariable 分别引用。
+
+先用共享值读取器读取对应的新定义，再持同一引用表从
+MdVariable 入口重读，16 处均越过原停点并读完整体。
+这证明这批版本报错来自局部探针缺少宿主键表。
+探针只恢复了已定位的一项前驱定义，完整工具箱入口和
+ArcMap/QGIS 人工验收仍待验证。
+
+##### MdVariable 和 DEFile 的前置对象键
+
+另有九处版本报错停在 MdVariable 或 DEFile 头之后。
+同一工具流内均可找到更早的同类同键对象。用 Rust 读取
+更早的新定义后重读候选，两处 DEFile 回引均可越过并读完
+宿主。七处 MdVariable 回引候选中有六处读完整体，其中
+两处还需先读取第二个 MdVariable 定义。剩下一处也越过
+了前两个回引，但在下一条 MdVariable 记录处仍缺引用上下文。
+因此累计有 356 处候选可以由空表或以确认的新定义补足后
+完整读取。工具箱入口、剩余候选和 ArcMap/QGIS 人工验收待验证。
+
+##### 模型变量、坐标系和范围的剩余回引
+
+上节未读完的一处从 `0x120fd` 开始，后继列表连续回引
+MdVariable 键 29、44、39、85。按原顺序补读
+`0x930/0xc5c/0xdf7/0x196d/0x1a8e` 的前置定义
+（其中 `0x196d` 为 DEFile 键 82），共享值读取器即读至
+`0x12349`。另外，坐标系字符串长度超限一处和 Envelope
+版本超限两处也由缺少引用导致。在各自的工具流补读
+`0x658` 的坐标系键 10 或 `0x1110` 的 Envelope 键 46 后，
+三个变量分别读至 `0x1c88`、`0x2b13`、`0x2e92`。
+
+累计 360/374 处候选通过局部读取。其余包括十三处 10.8 的
+Field v3 以及一处 IName 停点。完整工具箱入口与
+ArcMap/QGIS 人工验收仍待验证。
+
+##### IName 停点前的模型变量回引
+
+最后一处非 Field v3 停点位于工具流 `0xa3cd` 的
+MdVariable（键 436）。其列表在 `0xa4e2` 回引 MdVariable
+键 115。局部空表把回引后的零字段误作新对象体，并在
+`0xa52a` 错位进入名称槽。先读取 `0x1110` 的 Envelope
+和 `0x284e` 的 MdVariable 定义，再以同一引用表重读键 436，
+Rust 读完对象并停在 `0xa55a`。
+
+同一轮的 374 处候选中，361 处已完成局部读取（部分需按上文补读
+前置定义），其余 13 处均为 10.8 工具箱的 Field v3，
+超出 10.1 原生上限。该结论覆盖本轮样本，完整工具箱入口、
+其他名称实现和 ArcMap/QGIS 人工验收仍待核对。
+
+##### GPEnvironmentManager
+
+同摘要 GeoProcessor.dll 中，+0x14 表 `0x71f7d13c` 的
+GetClassID `0x71f55d40` 返回
+`2AAF2B97-8381-469B-A2A7-FBD19AE43688`。Load
+`0x71f55da0` 检查无符号 short 上限 9。v2 起读取四个
+short，v3 起再读一个。随后读有符号 LONG 计数及 IUnknown
+对象列表（`0x71f55e95 / 0x71f55ec6`）。v4 起再读一组
+同结构列表（`0x71f55f46 / 0x71f55f77`）。
+
+v5 起读无符号 LONG，v6 起读两个 AfCore BSTR。
+v7 起读两个 short，仅 v7 另读一个 short，接着 v7 及
+后续版本都读 LONG（`0x71f560e4`）。v9 在
+`0x71f56105` 再读 short。构造拖放书签覆盖 v0–v9 的
+边界和截断回滚。列表使用已支持的 IUnknown 子集，
+尚未接入 GPEnvironment 专用类体，也未做真实 MXD 或
+ArcMap/QGIS 人工验收。
+
+##### GPEnvironment
+
+同摘要 GpObjects.dll 的 GPEnvironment 主表为 `0x747ad8c4`。
+IPersistStream 表 `0x747ad9ac` 的 GetClassID `0x746bfb60`
+返回 `A422768B-9961-47C5-B42B-D6CC69A805C9`。
+Load `0x746c1920` 读取无符号 short（上限 8）、两个 BSTR、
+IGPValue、IGPDomain。v0–v2 另读旧 BSTR，v2 起读另一个
+BSTR，v4 起于 `0x746c1a8a` 请求 IName。v5 起读 LONG，
+v6 起读 GUID 和有符号计数的 BSTR 列表，v7 起读 BSTR，
+v8 起读 short。环境管理器的 IUnknown 列表现可读取该对象。
+构造书签覆盖 v0–v8、回引、后继字段和截断回滚。
+真实 MXD 及 ArcMap/QGIS 人工验收待查。
+
+参数列表的已知 MdParameter 类体已接入。GPParameterBase 的
+`0948F56F-9A99-4672-959E-3519F5676ADD` 与 GPEnvironment
+请求的 IGPDomain IID 一致，复用已有分派。构造书签覆盖基类
+v0–v7、依赖列表、回引、后继字段和截断回滚。v5 附加接口
+及 v7 IGPSchema 当前支持空槽，非空类体仍待核对。
+真实 MXD 和 ArcMap/QGIS 人工验收待查。
+
+##### 参数选择列表
+
+同摘要 GpObjects.dll 中，GPArcInfoItemChoiceList 和
+GPFieldChoiceList 的主表 `0x747a93f8 / 0x747aee68` 共用
+QI `0x74691b90`。它对参数 v5 子槽请求的
+`1A4B7A52-E1D9-4AB8-A741-70467CBF9F5F` 返回 +0x1c，
+对 IPersistStream 返回 +0x18。对应 GetClassID
+`0x74692300 / 0x746cff10` 分别返回
+`90024360-658F-4604-8A7C-1F98B80D94EE` 与
+`3E103003-9A7A-4CEF-9E86-2F76FC3E58FA`。
+两类共用 Load `0x746d0410`，读取一个有符号 short，
+上限 1，无后续字段。构造模型参数覆盖两类非空对象、
+后继字段与截断回滚。其他实现类和真实宿主待查。
+
+对同版本介质中附加接口的另两条 QI 命中做了复核。
+FileDataElements.dll 的 GPArcInfoItemType 主表 `0x6f9dd224`
+在 `0x6f9c8569` 返回 +0xa4，GdbCore.dll 的 FieldType 主表
+`0x70ad5ec4` 在 `0x709e24e9` 也返回 +0xa4。
+这两个类的 GetClassID 分别可返回
+`5356DADD-53E4-4E70-99C9-996CDD224E25` 和
+`B44EF553-FA9F-4987-804C-FCAA537024ED`，但其 QI
+`0x6f9c84c0 / 0x709e2440` 及各自的回退
+`0x6f9d02c0 / 0x70a60800` 均未接受 IPersistStream。
++0x14 表里相似的三个跳板实际导入 DECoreLib 的
+GPDataType Clone、Assign 和 IsEqual。当前依据只支持这两类
+提供选择列表接口，未找到可写进该槽的独立持久化体。
+
+FileDataElements.dll 和 GdbCore.dll 的介质 SHA-256 分别为
+`5c4703596f243daf7025cc1d0e435cf6522dbcb4a02b77529d0694aef4ef5f3c`
+和 `ba5d8f5d2a729a414bc11735a90454aca04cfda980538c96d9d69301c39ca1c4`。
+尚未观察原生 Save 对这两类实例的处理结果。
+
+##### GPTableSchema
+
+同摘要 GpObjects.dll 的 GPTableSchema 主表 `0x747b6a48`
+与持久化表 `0x747b6ab8` 对应 GetClassID `0x74710000)，
+类标识为 `43B03A71-40C2-48D5-8DCD-817DED2BAAEB`。
+Load `0x74710040` 读有符号 short（上限 1），经
+`0x7478b0fc` 调 GeoprocessingLib.dll 的 GPSchemaBase::Load
+`0x71db2250`。基类读取有符号版本 short（上限 1）和两个
+short。派生类随后在 `0x74710094` 读取 LONG，在
+`0x747100b2` 按 IFields IID 读取对象，复用现有 Fields
+解析。构造参数测试覆盖非空表模式、后继字段和截断回滚。
+其他模式类、真实 MXD 及 ArcMap/QGIS 人工验收待查。
+
+##### GPFeatureSchema
+
+同摘要 GpObjects.dll 的主表 `0x747aec7c` 和持久化表
+`0x747aecec` 对应 GetClassID `0x746ce030`，类标识
+`81EA3E6E-11AB-477E-8DE6-44698EDF5DAC`。Load
+`0x746ce070` 读有符号版本 short（上限 1），复用
+GPSchemaBase，再读五个 LONG、IFields、一个 LONG 和
+IEnvelope。对象调用分别在 `0x746ce140 / 0x746ce174`，
+IEnvelope 请求 IID 为 `1B077914-38C5-11D0-92D2-00805F7C28B0`。
+构造参数验证模式体、后继字段及截断回滚。真实 MXD
+与 ArcMap/QGIS 人工验收待查。
+
+##### GPRasterSchema
+
+同摘要 GpObjects.dll 的 GPRasterSchema 主表 `0x747b4bfc`
+与持久化表 `0x747b4c6c` 对应 GetClassID `0x746fec00`，
+返回 `BFFBE9EB-497B-4A2D-A174-86F04AEAD774`。Load
+`0x746fec40` 检查有符号 short 上限 1，调用 GPSchemaBase::Load，
+然后按 4、8、4、4、4 字节读取标量，于 `0x746fed08`
+请求 IEnvelope。读取器保留 8 字节字段的原始位模式。
+构造模型参数覆盖字段顺序、后继边界及截断回滚。
+标量业务含义、真实 MXD 和 ArcMap/QGIS 人工验收待查。
+
+##### GPContainerSchema
+
+同摘要 GpObjects.dll 的主表 `0x747abb64` 和持久化表
+`0x747abbd4` 对应 GetClassID `0x746a3600`，返回
+`313EE06A-E26B-4F72-AD95-9EC065A7C905`。
+Load `0x746a3640` 读有符号版本 short（上限 1），调用
+GPSchemaBase::Load，再于 `0x746a36a2` 读有符号 LONG
+计数。正数逐项在 `0x746a36e5` 请求 IPersistStream，
+再把对象加入 AdditionalChildren 数组。读取器接入空对象和
+现有 DataElement 类及回引。其他持久化实现仍需真实宿主
+或原生写侧证据。构造参数验证列表、后继字段和截断回滚。
+ArcMap/QGIS 人工验收待查。
+
+构造模型参数进一步覆盖 AdditionalChildren 中空项、非空
+DEFeatureDataset 及同键回引，逐字节截断检查保持启用。
+
+###### 容器模式保存边界
+
+同摘要 GpObjects.dll 的 GPContainerSchema Save
+`0x746a3750` 在 `0x746a37d3` 读取 AdditionalChildren 数组
+计数并写出，通过数组虚表 +0x10 逐项取对象
+（`0x746a3815`），直接传给 AfCore SaveObject
+（`0x746a3820`）。该循环不查询 IDataElement 或按 CLSID
+过滤。setter `0x746a3120` 替换数组引用，也不枚举其中的对象。
+
+对 10.1 介质的 IGPContainerSchema IID
+`20E9E803-8FB6-426C-B5A9-798897AD3D06` 检索只在
+GpObjects.dll 找到直接常量及引用。已确认的读取器处理空项、
+DataElement 和登记回引。静态保存循环不能给出实际调用者传入的
+子类分布，且未发现足以确定其他子类格式的直接写侧证据。
+MdProcess 主体、消息、环境、参数及四种模式已接入。
+其他持久化类覆盖和真实宿主验证单列于 TODO。
+
+###### 容器模式的全流筛查
+
+在同一批 246 份文件、3,447 条重组流中搜索
+GPContainerSchema 的完整 CLSID，未找到匹配。筛查覆盖
+参考 MXD、两版介质、SDK 和本地工具箱的明文流。现有实档
+不能提供 AdditionalChildren 的非 IDataElement 类候选。
+10.1 保存循环允许任意可持久化对象进入，因此仍保留其他类
+的读取待办，待有具体宿主或受控写出记录再核对。
+ArcMap 和 QGIS 人工验收尚未执行。
+
+###### 容器模式写入 UID 子项的原生探针
+
+用 32 位 Wine 直接调用同版 GpObjects.dll 和 SystemCore.dll
+的 DllGetClassObject。通过 IGPContainerSchema 虚表 `+0x10`
+的 `0x746a3120` 设置 AdditionalChildren。数组包含同一个
+原生 UID 实例两次，随后从原生 ObjectStream 保存模式。
+setter 和保存均返回 S_OK。写出的 95 字节记录中，
+外层模式为键 0、版本 1，子项计数为 2。首项以键 1 写 UID
+对象体，第二项只写入同类同键的普通对象头。
+
+Rust 通过容器模式实际子槽分派读取 UID 新对象和回引，
+并复用原有 IDataElement 读取路径。回归使用探针写出的
+字节验证对象边界。此证据来自 DLL 运行，真实 MXD 宿主、
+其余 IPersistStream 类和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式回读 UID 回引
+
+用同版 32 位 GpObjects.dll、SystemCore.dll 在 Wine 中回读上述
+95 字节。进程内登记 GPContainerSchema、Array 和 UID 的类工厂，
+将内存流移回起点，以独立的 ObjectStream 实例读取。
+SystemCore 的 LoadObject 实现 `0x7ffcff70` 返回 S_OK，
+容器 getter 返回含两项的数组，两项取得同一个非空接口指针，
+流位置为 `0x5f`。这是原生 DLL 对该记录的加载与回引证据。
+真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式的 StrArray 子项
+
+沿用 UID 原生探针，通过 10.1 SystemCore.dll 的类工厂创建
+StrArray（`A7F92065-36CE-47B6-A463-4763DA947CC2`），
+将同一实例两次加入 AdditionalChildren。原生 setter 和 Save
+均返回 S_OK。写出的 78 字节中，键 1 的新对象体为版本 1、
+计数 0，第二项为同键普通对象头。Rust 复用 StrArray 对象体
+读取器，登记可供后继字符串数组槽使用的键与内容，回归覆盖
+原生对象边界、回引和截断。真实 MXD 宿主仍待验证。
+
+###### 容器模式写入 PropertySet 子项
+
+沿用 UID 的 10.1 DLL 探针，改由 SystemCore 类工厂创建
+空 PropertySet。将同一实例加入 AdditionalChildren 两次。
+setter 和原生 ObjectStream 保存均返回 S_OK。78 字节记录中，
+首项为键 1 的 PropertySet v1，计数 0，第二项为同键回引。
+共享容器子槽复用 PropertySet 对象流读取器和键表，
+回归覆盖原生字节、后继边界和截断。真实 MXD 已知宿主、
+其他子类与 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式的嵌套子项
+
+沿用同版 DLL 探针，通过 GpObjects 类工厂创建一个独立的
+空 GPContainerSchema，将它两次加入外层的 AdditionalChildren。
+原生 setter 和 ObjectStream 保存均返回 S_OK，写出 84 字节。
+外层键 0、计数 2，首项为键 1 的完整容器体且子计数为零，
+随后只写入该对象的同键回引。
+
+Rust 在子槽复用参数模式读取器，并应用深度限制。
+回归以原生字节验证嵌套对象、同键回引、后继边界和超深拒绝。
+其他非空子类及真实 MXD 的 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式的表、要素和栅格子项
+
+以同一套 ArcMap 10.1 DLL 和 IGPContainerSchema setter，
+分别把 GPTableSchema、GPFeatureSchema、GPRasterSchema
+的默认实例两次放入 AdditionalChildren。原生 ObjectStream
+均返回 S_OK，写出 100、136、120 字节。各记录首项为
+完整模式体，第二项以相同类和键 1 回引。
+
+Rust 共用已有参数模式读取器，回归以三份原生输出验证实例
+类型、同键回引及后继边界。真实 MXD 宿主和 ArcMap/QGIS
+人工验收尚未验证。
+
+## FeatureBookmark 保存时的名称来源
+
+复算 Map.dll 10.1.0.3035 的摘要与开篇一致。已有
+`Map/793b5d70.c` 将 SaveObject 的实参还原成常量空值，
+并标为不可达的清理分支。对照 x86 汇编，`0x793b5dd4`
+实际把书签完整对象 +0x1c 的要素类传给
+`0x79466510 → 0x79466ad0`。后者在 `0x79466b09`
+以 `0x79481fd0` 中的 IID 查询 IDataset。
+
+`0x793b5dfb` 通过 IDataset +0x10 调用 get_FullName，
+输出地址为 `[ebp+0xc]`。随后 `0x793b5e06` 从同一位置
+取结果，`0x793b5e0c` 将它传给 SaveObject。要素类为空、
+QI 失败或未得到名称时，初始化的空输出走同一保存调用。
+因此筛选标准书签保存时可用的名称类，可以沿要素类的
+IDataset::get_FullName 跟踪。已查的 Shapefile 与 FileGDB
+分支见 [数据源名称取证](mxd-page-layout-grid-20261118.md#filegdb-数据源的名称创建分支)。
+其他要素类实现及真实非空书签的 ArcMap/QGIS 验收仍待核对。
+
+### CAD 要素类的名称创建
+
+复算 CadFDB.dll 10.1.0.3035（SHA-256
+`bce09ad55072092626021a77c6fee857112f9ab3b850eb2aa675de30471f52a4`）。
+CadFeatureClass 的 RTTI 将 +0x10 接口视图定位到
+`0x6cada2fc`，其 +0x10 指向 `0x6cac0950`。
+`0x6cac0985–0x6cac0990` 以 `0x6cada60c` 的
+CLSID 创建 FeatureClassName，原字节解码为
+`{198846D0-CA42-11D1-AA7C-00C04FA33A15}`。
+
+同一入口在 `0x6cac0a52–0x6cac0a5b` 通过
+`0x6cad918c` 查询关联对象的 IDataset，在
+`0x6cac0a8f` 调该接口 +0x10 取得其完整名称，
+并经 `0x6cac0aa1 → 0x6cac3a20 → 0x6cac3c30`
+用 `0x6cad927c` 查询 IDatasetName。外层 FeatureClassName
+已有书签读取器覆盖。关联对象的具体运行类型以及真实 CAD
+书签中写出的嵌套名称，仍待原生保存验证。
+
+#### CAD 要素类的嵌套数据集名称
+
+同版 CadFDB.dll 的 `0x6cac4380` 在 `0x6cac4421`
+给完整对象安装 CadFeatureDataset 主表 `0x6cada8b4`。
+两个构造调用点 `0x6cac4506 / 0x6cac464d` 将该对象作为
+第二个参数传给 CadFeatureClass 构造器 `0x6cabfe00`；
+`0x6cabff80–0x6cabff83` 将参数存入完整要素类 +0x60。
+这与 `0x6cac0a35` 从 IDataset 视图 +0x50 读取的位置一致。
+
+CadFeatureDataset 的主 QI `0x6cac6000` 在
+`0x6cac6021` 为 IDataset 返回完整对象 +0x1c，其表
+`0x6cada944` 的 get_FullName 为 `0x6cac4970`。
+`0x6cac498d–0x6cac499c` 以 `0x6cada9f8` 的
+CLSID 创建 FeatureDatasetName
+（`{198846CF-CA42-11D1-AA7C-00C04FA33A15}`）。
+上述构造路径下，书签的 FeatureClassName 因此使用这一
+已支持的嵌套名称类。仍缺 ArcMap 10.1 实际保存的非空 CAD
+书签，尚未执行 ArcMap/QGIS 人工验收。
+
+#### CAD 数据集的工作空间名称分派
+
+在同版 CadFDB.dll 中，CadFeatureDataset 构造器
+`0x6cac4380` 用 `0x6cab6530` 从传入对象查询
+`0x6cad924c` 所指接口，将结果存入完整对象 +0x38。
+`0x6cac4970` 的关联名称路径在 `0x6cac4a4f` 取的
+正是这一成员（IDataset 视图 +0x1c）。它于
+`0x6cac4a67` 查询关联对象的 IDataset，在
+`0x6cac4a92` 调用 get_FullName。接着
+`0x6cac4a9d → 0x6cab6500 → 0x6cab65a0` 使用
+`0x6cad925c` 中的 IWorkspaceName IID
+`{FADD975C-E36F-11D1-AA81-00C04FA33A15}` 查询结果，
+`0x6cac4ae6` 将成功取得的接口传给
+FeatureDatasetName 的 WorkspaceName setter。
+
+调用链确认了工作空间槽所请求的接口。具体持久化子类取决于
+构造器接收的关联对象。真实 CAD 书签及 ArcMap/QGIS 人工验收
+仍待验证。
+
+#### CAD 工作空间打开路径所用的名称类
+
+同版 CadFDB.dll 的 CadWorkspace RTTI 将 `+0x30`
+视图对位到 `0x6cadb5f0`，表中 `+0x1c` 指向
+`0x6caca130`。该入口在 `0x6caca203–0x6caca20b`
+减去该视图偏移，把完整 CadWorkspace 作为第二个参数传给
+CadFeatureDataset 构造器。构造器查询的 IID 与
+CadWorkspace 主 QI `0x6cacc2f7` 所用常量逐字节一致，
+命中返回对象 +0x28。
+
+随后 CadFeatureDataset 查询关联对象 IDataset 时，
+CadWorkspace 在 `0x6cacc40f` 返回 +0x40 视图。
+其表 `0x6cadb6bc` 的 get_FullName 是 `0x6caca6a0`。
+该入口经 `0x6caca6c8 → 0x6caccd30` 创建标准
+WorkspaceName（`0x6cadb8ac`，
+`{5A350011-E371-11D1-AA82-00C04FA33A15}`）。
+这条工作空间打开路径的三层名称都已有读取器覆盖。
+真实 CAD 书签的对象字节及 ArcMap/QGIS 人工验收仍待验证。
+
+构造回归 `feature_bookmark_reads_cad_dataset_and_workspace_chain`
+从书签宿主入口读取三层新对象，检查各对象键、FeatureClassName 的
+第二选择子、书签名称和宿主后继字节。逐字节截断用例验证游标及引用
+登记均回滚。该回归使用按原生结构构造的字节。
+
+### ArcSDE 要素类的名称创建
+
+核对 SdeFDB.dll x86 固定版本资源 10.1.0.3035，映像基址
+`0x7e770000`，SHA-256
+`6b56d69e3e32736f08716c11f402bb90e9f67c74ed4e7cc017de1f9f3e6aeed0`。
+SdeClass RTTI 绑定 +0x28 视图至 `0x7e888414`；IDataset
+查询 `0x7e781317–0x7e781337` 从 +0x10 视图计算该地址。
+表的 +0x10 指向 get_FullName `0x7e7852d0`。
+
+该入口在普通要素分支依 `+0x1e8` 选择 FeatureQueryName 或
+FeatureClassName（`0x7e8893b0 / 0x7e889390`），表分支选择
+TableQueryName 或 TableName（`0x7e8893a0 / 0x7e889380`）。
+当对象 `+0x3c1 / +0x3c0` 标志任一非零时，
+`0x7e785419 → 0x7e7b3cb0` 使用 `0x7e8893c0` 创建
+RasterCatalogName。五类均已有书签名称读取器。仍需实档或
+运行证据确定书签绑定的 SdeClass 实例实际触发的分支。
+
+### OleFDB 要素类的名称创建
+
+核对 OleFDB.dll x86 文件版本 10.1.0.3035，映像基址
+`0x7b490000`，SHA-256
+`1123c3547b5bcd3b7385d87a9d30568a695d89b27ff6a820fabffd9a125453c2`。
+OleDBClass RTTI 将 +0x28 视图绑定到 `0x7b4f25cc`。
+IDataset 查询 `0x7b4960c7–0x7b4960e7` 从 +0x10
+视图计算该地址。表的 +0x10 指向 `0x7b499f50`。
+
+普通要素分支在 `0x7b499fad / 0x7b499fb4` 传入
+`0x7b4f30b4 / 0x7b4f3094`，分别创建 FeatureQueryName
+和 FeatureClassName。表分支在 `0x7b49a06c / 0x7b49a073`
+传入 `0x7b4f30a4 / 0x7b4f1218`，分别创建
+TableQueryName 和 TableName。栅格目录分支
+`0x7b49a0a6 → 0x7b4a1380` 从 `0x7b4f30c4`
+取 RasterCatalogName CLSID。这五种名称都已有书签读取器。
+真实个人地理数据库书签及 ArcMap/QGIS 人工验收仍待验证。
+
+### SQL 查询要素类的名称创建
+
+复算 SqlFDB.dll x86 文件版本 10.1.0.3035，SHA-256
+`fb440a01e9435947892f0ad9cbb76aaf1cd7ca40c09e5cea0cdba11c23294b8b`。
+SqlClass 主 QI `0x7fee16a0` 在 `0x7fee17fb` 比较
+IDataset IID，并在 `0x7fee1819` 返回完整对象 +0x18。
+该 RTTI 视图的表 `0x7ff2eff4` 的 get_FullName 为
+`0x7fedd890`。另一个 +0x28 视图的同偏移槽指向
+错误辅助入口 `0x7fee02d0`，不能用来判断 SqlClass 的名称类。
+
+get_FullName 在 `0x7fedd8b5` 判断接口相对 +0x76 字节，
+非零使用 `0x7ff2df60` 的 DBTableName CLSID，零使用
+`0x7ff2f5dc` 的 QueryTableName CLSID。两条路径均在
+`0x7fedd8cd` 创建对象，两类都已接入书签读取器。
+实际 SQL 要素书签的保存字节和 ArcMap/QGIS 人工验收仍待核对。
+
+### Coverage 要素类的名称创建
+
+核对 CoverageFDB.dll x86 固定文件版本 10.1.0.3035，SHA-256
+`d467ccf6733ab083b3cd5fdd783965c25968290285e23f98dc264508527a7270`。
+FeatureClass 的 +0x10 视图在 `0x6e0d6138` 比较
+`0x6e180e84` 的 IDataset IID，并于 `0x6e0d6152` 返回
+完整对象 +0x28。RTTI 对位显示 FeatureClass、ArcFeatureClass、
+AnnotationFeatureClass、FileFeatureClass 的 +0x28 表分别为
+`0x6e1825ac / 0x6e17e6ec / 0x6e150ea4 / 0x6e18387c`。
+它们的 get_FullName 槽均指向 `0x6e0d6e60`。
+
+该入口在 `0x6e0d6e80–0x6e0d6e8d` 用 `0x6e1820bc`
+的 CLSID `{72F77DE8-122A-11D3-9F31-00C04F79927C}`
+创建 CoverageFeatureClassName，已有书签读取器覆盖。
+真实 Coverage 书签的保存字节及 ArcMap/QGIS 人工验收仍待验证。
+
+### PC Coverage 要素类的名称创建
+
+核对 PCCoverageFDB.dll x86 固定文件版本 10.1.0.3035，SHA-256
+`bdf1209e6d49166eaedf7f08ea348d8dadaceda70b7ccec657a4ebe38381ede6`。
+`0x7b77bf97` 比较 IDataset IID，命中后在 `0x7b77bfb5`
+返回完整对象 +0x10。PE RTTI 对位 FeatureClass、
+ArcFeatureClass、AnnotationFeatureClass、PointFeatureClass、
+PolygonFeatureClass、TicFeatureClass 的该接口视图；六表的
++0x10 都指向 `0x7b77e9d0`。
+
+该入口在 `0x7b77e9ed–0x7b77e9fa` 使用 `0x7b78db4c`
+的 CLSID `{198846D0-CA42-11D1-AA7C-00C04FA33A15}`
+创建通用 FeatureClassName，已有书签读取器覆盖。
+普通 Coverage 模块的外层名称类见上一节。PC Coverage 的
+实际书签字节及 ArcMap/QGIS 人工验收仍待验证。
+
+### VPF 要素类的名称创建
+
+核对 VpfFDB.dll x86 固定文件版本 10.1.0.3035，SHA-256
+`ea437aef9f0ab9e5610715025e79bbefa19c8ea7b41eae6f5922e2746b081324`。
+VpfFeatureClass 主 QI 在 `0x80c1f917` 比较 IDataset IID，
+命中后由 `0x80c1f931` 返回完整对象 +0x10。RTTI 对位该视图
+的表为 `0x80c3def4`，get_FullName 槽指向 `0x80c1e5e0`。
+
+该入口在 `0x80c1e615–0x80c1e620` 使用
+`0x80c3c9e8` 的 CLSID `{198846D0-CA42-11D1-AA7C-00C04FA33A15}`
+创建标准 FeatureClassName，已有书签读取器覆盖。随后
+`0x80c1e6eb` 查询关联对象的 IDataset，`0x80c1e71f`
+取得其完整名称。仍需核对关联对象的嵌套名称类型及真实
+VPF 书签的保存结果。
+
+#### VPF 书签的嵌套数据集名称
+
+同版 VpfFDB.dll 中，VpfCoverage 构造器 `0x80c165d0`
+在 `0x80c16688` 安装 +0x10 虚表 `0x80c3d898`，
+随后在 `0x80c168d8 / 0x80c169fb` 将完整 VpfCoverage
+作为第二个参数传给 VpfFeatureClass 构造器 `0x80c1e070`。
+后者在 `0x80c1e1a6` 把该指针存到完整对象 +0x4c，
+与前述书签名称路径读取的接口相对 +0x3c 相符。
+
+VpfCoverage 的主 QI 在 `0x80c18317` 比较 IDataset IID，
+并于 `0x80c18331` 返回完整对象 +0x18。其表
+`0x80c3d8cc` 的 get_FullName 为 `0x80c16d10`，
+在 `0x80c16d2e–0x80c16d39` 使用 `0x80c3c830`
+的 CLSID `{198846CF-CA42-11D1-AA7C-00C04FA33A15}`
+创建 FeatureDatasetName。书签读取器已覆盖这一嵌套类型。
+真实 VPF 书签的保存字节及 ArcMap/QGIS 人工验收仍待验证。
+
+#### VPF 数据集的工作空间名称槽
+
+同版 VpfFDB.dll 的 VpfWorkspace 打开路径在
+`0x80c32352–0x80c32359` 将接口指针减去 0x18，
+把完整工作空间传给 VpfCoverage 构造器。该构造器经
+`0x80c166e0–0x80c166f3 → 0x80c15630` 查询传入对象，
+将接口保存在 VpfCoverage 完整对象 +0x3c。
+FeatureDatasetName 生成路径 `0x80c16ddd` 从
+IDataset 视图 +0x24 取该成员，于 `0x80c16df1`
+查询 IDataset，再在 `0x80c16e18` 调用 get_FullName。
+
+`0x80c16e23 → 0x80c15600 → 0x80c11a50` 用
+`0x80c3c8a0` 查询所得名称的 IWorkspaceName 接口。
+成功后 `0x80c16e70` 调用 FeatureDatasetName 的
+WorkspaceName setter。
+
+进一步核对 VpfWorkspace 主 QI `0x80c33c30`，IDataset
+匹配点 `0x80c33cff` 在 `0x80c33d1d` 返回完整对象
++0x20。该视图的 RTTI 虚表 `0x80c3ecac` 在 +0x10
+指向 `0x80c326d0`。此入口经 `0x80c326f8 → 0x80c34650`
+用 `0x80c3cda8` 的 CLSID
+`{5A350011-E371-11D1-AA82-00C04FA33A15}` 创建标准
+WorkspaceName。先前引用的 `0x80c31890` 属于 +0x10
+视图，读取缓存的行为不适用于这里的 IDataset 派发。
+因此这条 VPF 路径使用的三层名称均已有读取器覆盖。
+真实 VPF 书签的保存字节及 ArcMap/QGIS 人工验收仍待验证。
+
+#### PC Coverage 的嵌套数据集名称
+
+同版 PCCoverageFDB.dll 在 `0x7b77e505` 将
+要素类构造器的第二参数存入完整对象 +0x44。
+`0x7b77ea9c` 从 IDataset 视图 +0x34 读取该成员，
+在 `0x7b77eac2` 查询关联对象的 IDataset，然后于
+`0x7b77eaef` 调用其 +0x10 槽。
+
+当关联对象为 Coverage 时，主 QI `0x7b773db0`
+在 `0x7b773dd1` 返回 +0x14 的 IDataset 视图。
+该视图表 `0x7b78cdac` 的 get_FullName 为
+`0x7b772b70`，在 `0x7b772b8e–0x7b772ba3`
+用 `0x7b78cf00` 的 CLSID
+`{198846CF-CA42-11D1-AA7C-00C04FA33A15}`
+创建标准 FeatureDatasetName。书签读取器已覆盖这一嵌套类型。
+其他构造参数来源、工作空间子槽与实际书签仍待核对。
+
+#### PC Coverage 工作空间打开路径
+
+同版 PCCoverageFDB.dll 的打开路径在
+`0x7b7853af–0x7b7853b4` 将工作空间接口减去 0x18，
+把完整 Workspace 对象传给 Coverage 构造器 `0x7b7727c0`。
+构造器将其存到 +0x44（`0x7b7728a1`）。Coverage 的
+get_FullName 从 IDataset 视图 +0x30 取该指针，经
+`0x7b772c66 → 0x7b775440` 查询 IDataset，在
+`0x7b772c8e` 调用其 get_FullName。
+
+Workspace 对 IDataset 的 QI 在 `0x7b78458d`
+返回 +0x20 视图。表 `0x7b7bbb4c` 的 get_FullName
+`0x7b785a90` 经 `0x7b787520` 以 `0x7b78e72c` 的
+CLSID 创建标准 WorkspaceName。Coverage 于
+`0x7b772c99` 查询 IWorkspaceName，在 `0x7b772ce2`
+写入 FeatureDatasetName。该打开路径的三层名称均已有读取器
+覆盖。真实书签的保存字节及 ArcMap/QGIS 人工验收仍待验证。
+
+### 本地 MXD/MXT 书签实档筛查
+
+从仓库样本及本地已提取文件按 SHA-256 去重，使用
+cfb 0.7.3 打开 155 份 CFB 格式 MXD/MXT 候选。
+扫描全部 5664 条逻辑流，未检出 FeatureBookmark 的
+CLSID `{EC65B35B-4342-11D2-AE22-080009EC732A}`。
+另有 263 份同扩展名或带扩展名后缀的文件无 CFB 签名。
+哈希清单用 NUL 分隔，覆盖文件名含转义字符的样本。
+筛查范围为可打开的本地 CFB 及其未解码的流字节，
+仍缺真实非空 FeatureBookmark 宿主。
+
+### 默认书签的原生 DLL 保存探针
+
+在独立 Wine 前缀用 x86 PE 探针装载同摘要 Map.dll
+10.1.0.3035。通过 DllGetClassObject 创建默认
+FeatureBookmark 的 IPersistStream 视图，再调用 +0x18 的
+Save，将结果写入 CreateStreamOnHGlobal 的内存流。
+探针退出码为 0，输出 28 字节。前 2 字节为版本 1，
+接着是 4 字节零 FeatureId、16 字节空对象标记和
+6 字节空字符串编码（长度 2，随后 UTF-16 零字符）。
+
+该结果确认默认书签的空名称写侧行为，并验证同版 Map.dll
+可在隔离前缀用于后续非空名称探针。尚未绑定要素类，
+也未执行 ArcMap 工程保存或 QGIS 验收。
+
+### 非空书签的原生保存探针
+
+沿用隔离 Wine 前缀和同版 Map.dll、GdbCore.dll、SystemCore.dll。
+受控要素类接口仅实现这条保存链所需的 IDataset 查询和
+get_FullName，返回由 GdbCore 类工厂创建的真实 FeatureClassName。
+通过 IFeatureBookmark 设置要素类与 FeatureId 42 后，原生 Save
+恰调用一次 get_FullName。使用 SystemCore ObjectStream 时
+写出 86 字节，名称对象键为 0，名称体为 v2。直接用普通 IStream
+时写出 82 字节，省略对象键，因此只把带键版本用于 MXD 读取回归。
+
+新增测试直接使用带键探针输出，核对书签入口读取到名称对象及
+后继字节边界。要素类接口是探针替身，真实数据源打开及 ArcMap
+工程保存仍待验证。
+
+将同一探针的返回对象换成 GdbCore 10.1.0.3035 类工厂
+创建的默认 FeatureQueryName。Save 仍只调用一次
+get_FullName，带键对象流写出 108 字节，外层 FeatureId
+为 42，名称对象为键 0 的 v2 体。Rust 回归直接读该输出，
+验证名称类型、引用登记和后继字节边界。
+
+FileGDB.dll 专用 FgdbFeatureClassName 探针在 Wine 中
+发生空地址读取并超时，未取得该类的原生字节。上述结果只
+覆盖默认 FeatureQueryName 的书签保存路径，仍缺真实数据源
+及 ArcMap 工程保存验证。
+
+重试 FileGDB 探针时，通过 GdbCore 的 DllGetClassObject
+取得通用 FeatureClassName 工厂，并以 CoRegisterClassObject
+在探针进程内登记。这样 FileGDB 构造器可创建其委派实例。
+同一书签替身绑定路径随后由 Map.dll 及 SystemCore ObjectStream
+成功保存 90 字节。名称键为 0，FileGDB 外层 v1，内联通用
+名称体 v2。Rust 回归直接读取该输出，验证外层版本、对象键和
+后继边界。该证据覆盖两个名称体的原生委派，实际 FileGDB
+要素类打开和 ArcMap 工程保存仍待核对。
+
+同一原生探针另测 GdbCore 类工厂创建的默认 QueryTableName。
+书签调用一次 get_FullName 后 Save 返回成功，但带键对象流
+仅写出 28 字节，FeatureId 为 42，名称槽为 16 字节空标记。
+因此这个默认实例不能提供非空 SQL 查询名称的回归字节。
+带工作空间及查询描述的已配置实例仍待运行验证。
+
+CoverageFeatureClassName 探针在隔离 Wine 前缀中两次超时。
+第二次的阶段标记已到 CoverageFDB LoadLibraryA 返回点，
+尚未到类工厂取得成功后的标记。未取得该类的保存输出。
+
+### 默认 QueryTableName 为何写出空槽
+
+同版 GdbCore.dll 探针确认，默认 QueryTableName 可以查询
+IPersistStream，直接向 SystemCore ObjectStream 保存时输出
+52 字节的 v2 对象体。它也实现 IDocumentVersionSupportGEN，
+QI 在 `0x709331d1` 匹配该 IID，返回完整对象 +0x24。
+RTTI 表 `0x70ac5110` 的 +0x0c 为 `0x70932690`。
+版本索引 0–3 的查询成功并报告不支持，4–5 返回 E_FAIL。
+对后两者，汇编 `0x709326bc–0x709326c2` 在接口相对
++0x20 的指针为空时直接返回 E_FAIL。
+
+这解释了直接 Save 与完整书签保存的差别。默认实例可以产生
+对象体，但在带文档版本的书签对象流中未通过版本支持查询，
+最终只出现空槽。已配置实例的支持判断及真实 SQL 书签仍待验证。
+
+版本检查中的 +0x20 指针按 IDocumentVersionSupportGEN
+视图换算为完整对象 +0x44，与 QueryTableName 的
+WorkspaceName 成员一致。`0x709326e4` 调
+IWorkspaceName +0x2c。10.1 Geodatabase 互操作元数据
+的成员序将该槽定名为 get_ConnectionProperties。
+`0x7093270e` 随后向属性集查询 `0x70ac4fe8` 的
+UTF-16 字符串 DBCLIENT。该查询成功时标记支持，
+失败时版本索引至少为 5 的分支仍标记支持。
+这说明空工作空间指针与缺少 DBCLIENT 属性属于两个不同分支。
+
+用原生 WorkspaceName 和空 PropertySet 配置探针时，
+Wine 发生空地址读取，未得到完整书签字节。上述条件已静态
+对位，尚缺已配置对象的成功运行和真实 SQL 书签验收。
+
+重试时在探针进程内注册 SystemCore PropertySet 工厂。
+通过 ConnectionProperties setter 的路径在 setter 返回前
+触发空地址读取。改用 WorkspaceName 的 IPersistStream::Load
+装入带空 PropertySet 的构造体后，Load 返回成功，但随后
+调用 get_ConnectionProperties 时仍触发空地址读取，尚未进入
+书签 Save。阶段标记将这两次失败定位到工作空间属性配置和
+读取，不能据此判断已配置 SQL 书签的持久化行为。
+
+静态核对 IWorkspaceName 的 QI `0x70a26e69` 与
++0x20 表 `0x70ada8cc`，ConnectionProperties 的 setter
+和 getter 分别为 `0x70a275f0`、`0x70a276b0`。
+setter 在 `0x70a2762b` 调用取得的克隆接口；getter 在
+`0x70a27748–0x70a27761` 也取克隆接口并调用。
+两条路径都涉及克隆，故类工厂登记成功不足以确认
+工作空间属性已正确初始化。
+
+受控 IWorkspaceName 接口将 ConnectionProperties getter 指向原生空
+PropertySet，其余 QI 转交给原生 WorkspaceName。探针由此通过配置并进入
+FeatureBookmark Save。Wine 中的空地址读取映射至同版 GdbCore
+WorkspaceName Save 的 `0x70a27f02`。指令在 `0x70a27efb` 请求
+持久化视图 +0x30 所指对象的接口，紧接着解引用空接口指针。
+在构造输入中补入 ShapefileWorkspaceFactory CLSID 并在进程内注册
+该工厂后，WorkspaceName Load 阶段抛出 C++ 异常 `0xe06d7363`，
+未再次到达 Save。仍缺有效工作空间配置和非空原生书签字节，
+该结果未验证 ArcMap 工程中的 SQL 书签。
+
+#### IGPValue 槽中的 DEMapDocument 和 DEDiskConnection
+
+在 32 位 Wine 中，使用上文同摘要的 FileDataElements.dll
+10.1.0.3035。分别由原生类工厂取得 DEMapDocument
+`{C0BED5D9-13E2-469B-A7D8-22704B0C8630}` 与
+DEDiskConnection `{8E5E855A-7D60-4CE1-AFD0-45929C9F492C}`
+的 IPersistStream，再查询 IGPValue
+`{92EE08B6-C757-4178-803C-67CD665AC801}`。两类均返回
+S_OK 和非空指针。复核其持久化表 `0x6f9db2b8`、
+`0x6f9d9f80`，Load 槽均是 `0x6f9c3b90`，
+复用文件数据元素的版本字段和内联 DataElement。
+
+共享 IGPValue 分派现读取这两类的新对象和回引。
+构造回归比较 IDataElement 与 IGPValue 的读出结果，
+检查后继字节、有效回引和截断错误。真实编码值域宿主及
+ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的目录数据元素
+
+沿用同摘要 FileDataElements.dll 10.1.0.3035 的 32 位 Wine
+类工厂探针。DECatalogRoot、DERemoteDatabaseFolder 和
+DESpatialReferencesFolder 的 IPersistStream 实例均对 IGPValue
+`{92EE08B6-C757-4178-803C-67CD665AC801}` 返回 S_OK 和非空指针。
+它们的持久化表 `0x6f9d8f34`、`0x6f9db84c`、`0x6f9dbf8c`
+共用 Load `0x6f9c3b90`，因此共享 IGPValue 槽复用现有
+文件数据元素读取器。回归覆盖新对象、同键回引、截短和后继字节。
+
+同批探针确认 DEPrjFile 和 DETextFile 也返回 IGPValue，
+两类有不同持久化路径，其专有字段分派仍待接入。
+真实编码值域宿主与 ArcMap/QGIS 人工验收尚待验证。
+
+#### IGPValue 槽中的 DEPrjFile
+
+同批原生接口探针对 FileDataElements.dll 10.1.0.3035
+的 DEPrjFile 返回 IGPValue S_OK。持久化表 `0x6f9db56c`
+的 Load `0x6f9c17c0` 在文件数据元素基类后通过
+`0x6f9c181d` 读 ISpatialReference。共享 IGPValue 槽复用
+文件体和空间参考读取器，并在投影文件值中保留空间参考对象。
+构造回归比较 IDataElement 与 IGPValue 的非空空间参考、
+对象键、回引、后继字节及截短错误。真实编码值域宿主及
+ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DETextFile
+
+同批 FileDataElements.dll 10.1.0.3035 探针由原生类工厂取得
+DETextFile 的 IPersistStream，再查询 IGPValue 返回 S_OK。
+持久化 Load `0x6f9c4890` 的 v1 使用 DataElement，
+v0 和 v2 使用紧凑 DETableBase。IDataElement 与 IGPValue
+入口共用同一个版本化读取器，结构化保留对应的基类。
+构造回归比较三个版本在两种槽中的结果，覆盖回引、
+逐字节截断和后继边界。真实编码值域工程及 ArcMap/QGIS
+人工验收仍待验证。
+
+#### IGPValue 槽中的 DbaseTable 和 VPFTable
+
+32 位 Wine 中，同摘要 FileDataElements.dll 10.1.0.3035
+的 DEDbaseTable 和 DEVPFTable 原生类工厂均提供 IPersistStream，
+由该视图查询 IGPValue 均返回 S_OK 及非空接口。
+两类持久化表 `0x6f9d9ae4` 和 `0x6f9dceac` 共用 Load
+`0x6f9badf0`，正文为无符号版本 short 加紧凑 DETableBase。
+IDataElement 与 IGPValue 入口复用文件表正文读取器。回归比较
+两种入口的对象体，覆盖回引、截断和后继字节。
+真实编码值域宿主及 ArcMap/QGIS 人工验收尚待验证。
+
+#### IGPValue 槽中的 DEArcInfoTable
+
+FileDataElements.dll 10.1.0.3035 的原生 DEArcInfoTable
+IPersistStream 实例在 32 位 Wine 中查询 IGPValue 返回 S_OK。
+持久化表 `0x6f9d7d10` 的 Load `0x6f9b2bf0` 在紧凑表体后
+从 `0x6f9b2c4c` 读出有符号项目数，再加载 IGPArcInfoItem。
+共享 IGPValue 槽复用文件表和项目列表读取器，保留原始计数和键。
+构造回归覆盖非空列表、列表内回引、表对象回引、后继字节及截短。
+真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DETableInfo
+
+32 位 Wine 中由同版 FeatureDataElements.dll 原生类工厂创建
+DETableInfo 的 IPersistStream 实例，查询 IGPValue 返回 S_OK 及
+非空指针。持久化表 `0x6f65ee30` 的 Load 跳板 `0x6f64a4ce`
+直接委派紧凑 DETableBase。共享 IGPValue 槽据此读取基类版本，
+无需额外派生版本字段。回归比较 IDataElement 和 IGPValue
+结果，并验证回引、截短和后继字节。
+同批探针也确认 DEFeatureClassInfo 和 DERasterCatalogInfo
+提供 IGPValue，其专有分派仍待接入。真实工程人工验收仍待验证。
+
+#### IGPValue 槽中的要素类和栅格目录信息
+
+同批 32 位 Wine 探针通过 FeatureDataElements.dll 10.1.0.3035
+原生工厂分别创建 DEFeatureClassInfo 和 DERasterCatalogInfo，
+两类从 IPersistStream 查询 IGPValue 均返回 S_OK 及非空指针。
+前者持久化表 `0x6f658b58` 经 `0x6f64a28e` 直接委派基类，
+后者表 `0x6f65d0d8` 经 `0x6f615610` 先读派生版本再委派。
+共享 IGPValue 槽复用 IDataElement 已支持的紧凑要素类体。
+构造回归比较两种入口，验证各自版本、回引、截短和后继边界。
+真实编码值域宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DECoverageFeatureClass
+
+在 32 位 Wine 中由同摘要 FileDataElements.dll 10.1.0.3035
+原生工厂取得 DECoverageFeatureClass 的 IPersistStream，然后查询
+IGPValue，返回 S_OK 和非空接口。持久化表 `0x6f9d9610`
+的 Load `0x6f9b9640` 在紧凑要素类基类之后读取 Coverage
+专有标量和 IGPArcInfoItem 列表。共享 IGPValue 槽复用
+IDataElement 的完整对象体分派。构造回归覆盖非空项目、项目
+回引及其键、要素类回引、截短和后继边界。真实编码值域宿主与
+ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的关系类数据元素
+
+32 位 Wine 中分别从 FeatureDataElements.dll 10.1.0.3035
+类工厂取得 DERelationshipClass 与 DERelationshipClassInfo 的
+IPersistStream，两者查询 IGPValue 均返回 S_OK 及非空接口。
+两类共用 Load `0x6f619e90`，v5–6 的完整表或紧凑表选择
+由具体类决定。共享 IGPValue 槽复用该关系类读取器，保留
+表、元数据及后续字段。构造回归比较 v5–6 两类经 IDataElement
+与 IGPValue 的结果，并核对新 Indexes 键、关系类回引、后继
+字节和截短错误。真实 MXD 宿主及 ArcMap/QGIS 人工验收待验证。
+
+#### IGPValue 槽中的 DEVPFCoverage
+
+32 位 Wine 中，由同摘要 FileDataElements.dll 10.1.0.3035
+原生类工厂取得 DEVPFCoverage 的 IPersistStream，再查询
+IGPValue，返回 S_OK 与非空接口。持久化表 `0x6f9dcae8`
+指向 Load `0x6f9c6e50`，依次进入 DEFeatureDatasetBase
+和 DEGeoDataset 的持久化体。共享 IGPValue 分派复用
+IDataElement 的读取结果，保留派生版本和两层基类版本，
+以及数据集正文。构造回归覆盖两个入口、同键回引、截断和
+后继字节。真实编码值域宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的要素数据集和 Coverage
+
+在 32 位 Wine 中，使用原生类工厂创建 FeatureDataElements.dll
+的 DEFeatureDataset 与 FileDataElements.dll 的 DECoverage
+（均为 10.1.0.3035）。从两类 IPersistStream 查询 IGPValue
+均返回 S_OK 及非空接口。DEFeatureDataset 的
+`0x6f64a462 → 0x6e94b280` 委派基类。DECoverage
+的 Load `0x6f9b8020` 在地理数据集体之后读取 PropertySet。
+
+共享 IGPValue 槽复用 IDataElement 分派，保留 Coverage 的属性集
+及键，并按各自结构保留数据集版本。构造回归核对新对象、
+回引和对象后的字节。真实编码值域工程及 ArcMap/QGIS 人工验收
+仍待验证。
+
+#### IGPValue 槽中的 TIN 和 LAS
+
+同摘要 FileDataElements.dll 10.1.0.3035 的 DETin、DELasDataset
+原生 IPersistStream 实例在 32 位 Wine 中查询 IGPValue，均返回
+S_OK 和非空接口。持久化表分别为 `0x6f9dc720`、`0x6f9dabf8`。
+TIN 的 `0x6f9c5900` 读地理数据集基类、标量和 IFields 槽；
+LAS 的 `0x6f9be580` 只在 v2 读取额外的三个 long 和三个 short。
+共享 IGPValue 槽复用已有 IDataElement 读取器。回归比较两种入口
+的字段和后继边界，核对 TIN 的字段回引、LAS 的版本分支和两个
+数据集的回引。真实编码值域宿主与 ArcMap/QGIS 人工验收尚未验证。
+
+#### IGPValue 槽中的服务数据元素
+
+在 32 位 Wine 中，从 FeatureDataElements.dll、RasterDB.dll
+10.1.0.3035 的原生类工厂分别取得 DEServerConnection、
+DEGeoDataServer、DEMapServer、DEGlobeServer、DEGPServer、
+DEImageServer、DEWCSCoverage、DEWMSMap 的 IPersistStream。
+八类查询 IGPValue `{92EE08B6-C757-4178-803C-67CD665AC801}`
+均返回 S_OK 和非空接口。
+
+这些类的正文遵循 DEServerObjectBase::Load `0x6e94c430` 的字段
+布局。共享 IDataElement 与 IGPValue 读取器解析无符号版本、
+DataElement 基类和两个 AfCore String。构造回归覆盖八类各自
+的新对象、同键回引、两个非空字符串、后继字节和截断。
+真实编码值域宿主及 ArcMap/QGIS 人工验收尚待验证。
+
+#### IGPValue 槽中的拓扑和栅格数据集
+
+FeatureDataElements.dll 10.1.0.3035 的 DETopology 和
+DERasterDataset 原生工厂在 32 位 Wine 中提供 IPersistStream，
+从该视图查询 IGPValue 均返回 S_OK 与非空指针。
+其 Load 入口 `0x6f61f6f0`、`0x6f616870` 分别读取
+拓扑规则和栅格存储槽的版本化尾段。共享 IGPValue 槽复用
+IDataElement 分派，保留两类各自的尾段。构造回归核对拓扑 v2
+规则列表、栅格 v0–2 的存储槽版本门、回引及后继字节。
+真实编码值域工程和 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DERasterCatalog
+
+从 FeatureDataElements.dll 10.1.0.3035 的原生类工厂取得
+DERasterCatalog 的 IPersistStream，32 位 Wine 中查询 IGPValue
+返回 S_OK 与非空接口。持久化表 `0x6f65ccc0` 的 Load
+`0x6f615610` 先读目录版本再委派基类。该类构造路径在
+`0x6f6149e0` 启用扩展字段，读取完整表和附加尾串。
+共享 IGPValue 槽复用 IDataElement 的按类分派。回归覆盖目录
+v0–1、对象回引和截断。真实编码值域宿主及 ArcMap/QGIS 人工
+验收仍待验证。
+
+#### IGPValue 槽中的 DERasterBand
+
+32 位 Wine 中，由 FeatureDataElements.dll 10.1.0.3035 的
+原生类工厂创建 DERasterBand 的 IPersistStream，查询 IGPValue
+返回 S_OK 与非空接口。持久化表 `0x6f65c898` 的 Load
+`0x6f613350` 读取紧凑表、版本化 NoData、范围和空间参考。
+共享 IGPValue 分派复用该正文读取器。回归覆盖 v0–3、
+两种入口的完整结果、同键回引、后继字节及截断。
+真实编码值域宿主与 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DEGeometricNetwork
+
+在 32 位 Wine 中，从 FeatureDataElements.dll 10.1.0.3035 的
+原生类工厂取得 DEGeometricNetwork 的 IPersistStream，查询
+IGPValue 返回 S_OK 和非空接口。持久化表 `0x6f65acb8`
+指向 Load `0x6f5f9c10`，沿用完整地理数据集和网络尾段。
+共享 IGPValue 槽复用 IDataElement 分派，保留三组对象列表
+和 v4–6 尾字段。构造回归覆盖 v6、非空权重、权重键、
+数据集回引、后继字节及截断。真实编码值域宿主与 ArcMap/QGIS
+人工验收仍待验证。
+
+#### IGPValue 槽中的目录数据集和逻辑示意图
+
+32 位 Wine 中，分别用 FeatureDataElements.dll 和 SchematicDB.dll
+10.1.0.3035 的原生类工厂取得 DECatalogDataset
+`{74549FCD-9FEA-480F-A974-AE003684564D}` 与 DESchematicDiagram
+`{0158AF3F-7610-4226-9F88-B34B62A2E97B}` 的 IPersistStream。
+两类查询 IGPValue 均返回 S_OK 和非空接口。
+
+共享 IGPValue 分派复用已核实的 IDataElement 正文。目录数据集
+保留有符号版本位模式及两个尾部 LONG，逻辑示意图保留 v1
+地理数据集之后的文本。回归比较两种入口，验证同键回引、截断
+和对象末端。真实编码值域工程和 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的示意数据集和文件夹
+
+在 32 位 Wine 中，由同版 SchematicDB.dll 10.1.0.3035
+原生工厂取得 DESchematicDataset 和 DESchematicFolder 的
+IPersistStream。两类查询 IGPValue 返回 S_OK 和非空接口。
+按前述原生读写证据，两类在版本 1 后委派 DEDataset，正文
+到此结束。共享 IGPValue 和 IDataElement 入口复用版本门和
+数据集读取器。构造回归覆盖两类的新对象、回引、截短和
+后继字节。真实编码值域工程与 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DEMosaicDataset
+
+32 位 Wine 中，由同摘要 RasterDB.dll 10.1.0.3035 原生工厂
+取得 DEMosaicDataset 的 IPersistStream，查询 IGPValue 返回
+S_OK 和非空接口。持久化表 `0x7c126118` 的 Load
+`0x7bfc87f0` 是两种宿主共有的正文入口。编码值分派复用原有
+读取器，保留 Variant、名称、目录以及 v4 表槽。
+构造回归比较负版本及 v0–4 在 IDataElement 与 IGPValue
+中的结果，验证新目录键、表槽回引、数据集回引、截短和后继字节。
+实际编码值域工程与 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的工具和工具箱
+
+32 位 Wine 中，GpToolbox.dll 10.1.0.3035 的 DETool 和
+DEToolbox 原生工厂均提供 IPersistStream，从该视图查询
+IGPValue 返回 S_OK 和非空指针。Load 入口分别为
+`0x74f61ba0`、`0x74f63330`。共享 IGPValue 槽复用 IDataElement
+的对象读取器，保留工具箱旧基类回退以及新体的 BSTR 尾段。
+旧体没有派生版本时，编码值的版本字段取实际读取的 DEDataset
+版本。构造回归覆盖两个入口、旧体与三个工具箱派生版本、
+回引和后继边界。真实 MXD 宿主及 ArcMap/QGIS 人工验收待验证。
+
+#### IGPValue 槽中的 DECadastralFabric
+
+在 32 位 Wine 中，从同摘要 CadastralFabric.dll 10.1.0.3035
+原生工厂取得 DECadastralFabric 的 IPersistStream，查询
+IGPValue 返回 S_OK 与非空指针。持久化表 `0x6c2a0174`
+的 Load `0x6c251690` 同时适用于两个宿主，编码值分派复用
+已核实的完整地籍对象体。构造回归比较 IDataElement 与
+IGPValue 读出的字段编辑、编辑键回引、版本化尾段和属性集槽，
+并核对地籍对象回引、截断以及后继边界。
+真实编码值域宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DENetworkDataset
+
+32 位 Wine 中，由同摘要 GdbNetwork.dll 10.1.0.3035 原生
+工厂取得 DENetworkDataset 的 IPersistStream，查询 IGPValue
+返回 S_OK 和非空接口。持久化表 `0x7118f740` 的 Load
+`0x70fbc000` 读 v1–4 的网络数据集正文。共享编码值分派复用
+现有读取器。构造回归对照 IDataElement 与 IGPValue，覆盖
+方向、源、属性、求值器行、属性回引、数据集回引、后继边界与截断。
+真实编码值域宿主和 ArcMap/QGIS 人工验收尚待验证。
+
+#### IGPValue 槽中的 DETerrain
+
+在 32 位 Wine 中，Terrain.dll 10.1.0.3035 的原生类工厂
+创建 DETerrain `{546543B6-327A-4D3C-AC15-8122C8B6680A}`
+的 IPersistStream，查询 IGPValue 返回 S_OK 与非空接口。
+共享编码值槽复用已有的 32 位版本分派及正文读取器，结构化
+保留 v1–4 旧体和 v5–13 地理数据集体。旧体没有 GPValue
+基类字段，编码值的通用基类字段填零，原始版本及旧体字段
+保存在对象体中。构造回归比较两种宿主的结果，核对源和层级
+列表、版本化尾段、回引和后继字节。
+真实编码值域工程及 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DEAddressLocator
+
+32 位 Wine 中，从同摘要 Geocoding.dll 10.1.0.3035 的原生
+类工厂取得 DEAddressLocator 的 IPersistStream，查询 IGPValue
+返回 S_OK 与非空指针。持久化表 `0x714fb8f4` 的 Load
+`0x71375ae0` 读取 v0–2 的版本化配置。共享编码值槽复用既有
+读取器，保留旧键值列表、v2 属性集、字段和末尾表槽。构造回归
+比较两个入口，检查回引、截断和对象末端。真实编码值域宿主及
+ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DERepresentationClass
+
+同版本 RepresentationDB.dll（SHA-256
+`e9595cf4febf06df301eb0c1e3eeedf28f694e2d0b16526f61779d0932fe32af`）
+的主 QI `0x7cb141f0` 在 `0x7cb142bf..0x7cb142e8`
+比对 IGPValue IID `92EE08B6-C757-4178-803C-67CD665AC801`
+（常量 `0x7cb413ec`），命中后返回对象 `+0x14` 并 AddRef。
+该类的 IPersistStream 仍位于对象 `+0x20`，Load 入口
+`0x7cb14930` 与 IDataElement 入口相同，因此共享 IGPValue
+槽可直接复用已闭合的 v0–5 对象体读取器。
+
+Rust 在共享编码值分派中接收 DERepresentationClass 新对象，
+并按登记类接受同键回引。回归测试对 v0–5 同时比较 IDataElement
+和 IGPValue 两种入口，核对规则/属性子对象、对象末端及回引。
+真实编码值域宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+#### IGPValue 槽中的 DETable
+
+FeatureDataElements.dll 10.1.0.3035（SHA-256
+`7cd1153712d8af23f6c2263b6444c1a77e16b818fb5fb946d0c3d9106be5f429`）
+的 DETable 主 QI `0x6f61def0` 在 `0x6f61e041..0x6f61e06a`
+比对 IGPValue IID `92EE08B6-C757-4178-803C-67CD665AC801`
+（常量 `0x6f658604`），命中后返回对象 `+0x10` 并 AddRef。
+DETable 的 IPersistStream 仍位于对象 `+0x1c`，Load 经
+`0x6f64a4ce` 转发到 DECoreLib `0x6e94e540`，与 IDataElement
+入口读取同一 v0–4 正文和嵌套子槽。
+
+Rust 在共享编码值分派中接收 DETable 新对象，并以登记类校验
+同键回引。回归测试从关系类的内联 DETable 正文构造独立对象，
+分别经 IDataElement 和 IGPValue 读取，核对版本、`DETableBase`
+尾部、Indexes 子槽及回引。真实编码值域宿主及 ArcMap/QGIS
+人工验收仍待验证。
+
+## FeatureBookmark 的 IMS 服务名称
+
+前轮 IName 类型库审计去重得到 59 个实现类。55 类已由现有
+名称体分派覆盖；`UnknownDatasetName` 与 `SdeRasterTableName`
+已有原生证据证明没有可用 IPersistStream；剩余可直接回读的
+两类是 `IMSServiceNameClass`
+`{630F3DE8-E213-4A5E-AC01-2BD5BCD646B6}` 与
+`IMSMetadataServiceNameClass`
+`{D2B6FCE3-3F56-478B-8125-177B3373A634}`。本轮据此闭合
+FeatureBookmark 的 IName 实现清单，同时保留前两类明确停止边界。
+
+核对 `ImsWorkspaceFactory.dll` 固定文件版本 10.1.0.3035，
+SHA-256
+`61853a7f308299a4e13d5dd65a8b6ca47bd569805f4afa6c2975d5494f76581b`。
+`IMSServiceName` 的主 QI 为 `0x78145f10`，IName 返回完整
+对象 `+0x24`，IPersistStream 返回 `+0x2c`；持久化虚表
+`0x78151244`，GetClassID `0x78147f10`，Load `0x78148170`，
+Save `0x78147f50`。`IMSMetadataServiceName` 的主 QI 为
+`0x781429f0`，IName 返回 `+0x14`，IPersistStream 返回
+`+0x18`；持久化虚表 `0x78150be0`，GetClassID
+`0x78142380`，Load `0x78143400`，Save `0x78142db0`。
+
+两个 Load 均先读有符号 short 版本，原生按大于上限拒绝；
+本读取器同时拒绝负版本位模式，较原生更严。所有字符串调用
+AfCore 自由函数 `ReadString 0x68a7b7a0`，布局是
+`[UTF-16 码元数:4]`；非零时随后写该数量的 UTF-16 码元和
+一个终止零。这与 `String::Read` 的“包含终止零的字节数”
+布局不同。带对象值的槽调用 `Variant::Read(false)`；AfCore
+`0x68a7c6fd` 明确在 VARTYPE 后跳过 14 字节保留区，故 Rust
+接入已有的带保留区 ObjectStream Variant 读取器。
+
+`IMSServiceName` Load 的版本段为：
+
+1. 版本 short，上限 7；
+2. 两个 `ReadString`；
+3. int32；
+4. 版本 ≥2：`ReadString`；
+5. 版本 ≥2：`Variant::Read(false)`；
+6. 版本 ≥3：int32；
+7. 版本 ≥4：short；
+8. 版本 ≥5：short；
+9. 版本 ≥6：int32。
+
+`IMSMetadataServiceName` 的版本 short 上限 15。两个版本共用前
+三段，版本 ≥2 至 ≥5 与上类相同；之后依次为版本 ≥6 的三个
+`ReadString`、版本 ≥7 的三个只读废弃字符串、版本 ≥8 的三个
+字符串、版本 ≥9 的六个字符串和 `short ×2 + int32`。版本 ≥10
+通过 `LoadObject` 请求 IEnvelope（GUID 常量 `0x78150d88`
+解码为 `{1B077914-C538-11D0-92D2-00805F7C28B0}`），读取器只
+接受空标记、Envelope 回引或已闭合的 Envelope 新对象。版本 ≥11
+读 1 字节，版本 ≥12 读 int32，版本 ≥13 读字符串，版本 ≥14 读
+int32；版本 15 没有额外字段。
+
+Rust 在 `BookmarkNameEntry10_1` 中增加两类名称体，复用
+ObjectStream 引用表、带保留区 Variant 和 Envelope 读取器。回归
+覆盖 `IMSServiceName` v0–7、`IMSMetadataServiceName` v0–15、
+空字符串、v10 Envelope 新对象和同键回引、未知 Envelope 类停止、
+后继字节以及每个版本的逐字节截断回滚。测试字节按本轮原生
+读写布局构造，不等同真实 MXD 宿主验证；本地历史候选仍未检出
+FeatureBookmark，ArcMap 10.1 与 QGIS 人工验收尚未执行。

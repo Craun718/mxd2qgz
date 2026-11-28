@@ -2,6 +2,7 @@
 //! MapSurround 读取器也归入本层。
 
 pub mod group_element;
+pub mod ink_graphic;
 pub mod layer_masking;
 pub mod map_decor;
 pub mod map_frame;

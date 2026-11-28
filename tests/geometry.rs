@@ -1056,9 +1056,10 @@ fn geometry_bag_reads_cached_geometry_nested_members_and_shared_keys() {
     bytes.extend([0; 32]); // 缓存包络。
     bytes.extend(GEOMETRY_BAG_CLASS_ID);
     bytes.extend(91_u32.to_le_bytes());
-    bytes.extend([0; 2 + 4 + 16 + 16 + 1]); // 空 v0 子集合。
-    bytes.extend(ENVELOPE_CLASS_ID);
-    bytes.extend(90_u32.to_le_bytes()); // 子项回引缓存槽。
+    bytes.extend(0xffff_u16.to_le_bytes()); // 负版本的空子集合。
+    bytes.extend([0; 4 + 16 + 16 + 1]);
+    bytes.extend(POINT_CLASS_ID);
+    bytes.extend(90_u32.to_le_bytes()); // 回引头的类与首次登记不同。
     bytes.extend([0; 16]); // 空坐标系。
     bytes.push(3);
     let end = bytes.len();
@@ -1087,12 +1088,20 @@ fn geometry_bag_reads_cached_geometry_nested_members_and_shared_keys() {
         Some(GeometryBody10_1::Envelope(_))
     ));
     assert!(
-        matches!(body.members[0].body.as_deref(), Some(GeometryBody10_1::GeometryBag(bag)) if bag.members.is_empty())
+        matches!(body.members[0].body.as_deref(), Some(GeometryBody10_1::GeometryBag(bag)) if bag.version == 0xffff && bag.members.is_empty())
     );
     assert!(matches!(
         body.members[1].entry,
-        ObjectEntry10_1::BackReference { key: 90, .. }
+        ObjectEntry10_1::BackReference {
+            key: 90,
+            class_id: POINT_CLASS_ID
+        }
     ));
+    assert_eq!(body.members[1].registered_class, Some(ENVELOPE_CLASS_ID));
+    assert_eq!(
+        body.cached_geometry.registered_class,
+        Some(ENVELOPE_CLASS_ID)
+    );
     assert_eq!(body.spatial_reference, SpatialReferenceEntry10_1::Null);
     assert_eq!(body.flags_byte, 3);
     assert_eq!(reader.position(), end);
@@ -1101,11 +1110,42 @@ fn geometry_bag_reads_cached_geometry_nested_members_and_shared_keys() {
 }
 
 #[test]
+fn geometry_bag_negative_count_skips_members_and_reads_the_tail() {
+    use mxd2qgz::objects::geometry::GEOMETRY_BAG_CLASS_ID;
+
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend((-1_i32).to_le_bytes());
+    bytes.extend([0; 32]); // 空缓存几何及空空间参考。
+    bytes.extend([3, 0xab]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let GeometryBody10_1::GeometryBag(body) =
+        read_geometry_body_10_1(&GEOMETRY_BAG_CLASS_ID, &mut reader, 4096, &mut refs).unwrap()
+    else {
+        panic!("应读取 GeometryBag");
+    };
+    assert_eq!(body.declared_member_count, -1);
+    assert!(body.members.is_empty());
+    assert_eq!(body.spatial_reference, SpatialReferenceEntry10_1::Null);
+    assert_eq!(body.flags_byte, 3);
+    assert_eq!(reader.read_bytes(1).unwrap(), &[0xab]);
+    assert!(refs.is_empty());
+}
+
+#[test]
 fn geometry_bag_rejects_invalid_count_unknown_member_and_overdeep_bags() {
     use mxd2qgz::objects::geometry::GEOMETRY_BAG_CLASS_ID;
 
+    let mut invalid_version = 2_u16.to_le_bytes().to_vec();
+    invalid_version.extend([0; 37]);
+    let mut reader = Reader::new(&invalid_version);
+    let mut refs = RefTable10_1::new();
+    assert!(read_geometry_body_10_1(&GEOMETRY_BAG_CLASS_ID, &mut reader, 4096, &mut refs).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+
     let mut invalid_count = vec![0, 0];
-    invalid_count.extend((-1_i32).to_le_bytes());
+    invalid_count.extend(i32::MAX.to_le_bytes());
     let mut unknown_member = vec![0, 0, 1, 0, 0, 0];
     unknown_member.extend([0; 16]);
     unknown_member.extend([0x55; 16]);

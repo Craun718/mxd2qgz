@@ -1293,9 +1293,17 @@ BandByName 参数及已确认的父数据集来源。父对象的新定义和回
 
 ### 波段名称的直接工作空间分支
 
-同版 RasterDB.dll 的 RasterBandName::Load 在 `0x7c053abf` 把零选择子
-的 IWorkspaceName 槽读入持久化接口 `+0x34`，与 IName 视图的
-`+0x3c` 对应。Open 在 `0x7c05374e` 读取该成员，经
+同版 RasterDB.dll 的 RasterBandName::Load 在 `0x7c053abd` 按
+选择子分支。零选择子跳至 `0x7c053b10`，请求 IWorkspaceName
+（IID 常量 `0x7c131138`），结果写入持久化接口 `+0x0c`，
+对应 IName 视图的 `+0x3c`。该调用的非负返回值在
+`0x7c053b27..0x7c053b2b` 归一为 S_OK，包含空工作空间槽。
+非零选择子在 `0x7c053abf` 请求 IDatasetName，先存到
+持久化接口 `+0x34`，要求非空，再经 `0x7c053af2..0x7c053b03`
+调用父名称的虚表 `+0x20` 将 IWorkspaceName 写入同一 `+0x0c`
+成员。Open 首先检查这个工作空间，再经其 IName 打开。
+因此父 IDatasetName 自身的 Open 输出不能用于推断此处的打开结果。
+Open 在 `0x7c05374e` 读取工作空间成员，经
 `0x7bfec340` 查询 IName 并于 `0x7c05378c` 打开。
 `0x7c0537c3` 尝试取得栅格接口，成功后进入同一 BandByName 路径。
 只有工作空间名时，将路径原文和波段查找名称分别保留，数据集名字段
@@ -1303,6 +1311,74 @@ BandByName 参数及已确认的父数据集来源。父对象的新定义和回
 
 构造测试覆盖直接工作空间的非空路径与存盘波段名称。实际工作空间
 是否能打开为所需接口、波段索引和 ArcMap/QGIS 人工验收仍待验证。
+
+### 波段名称工作空间为空的普通 v12
+
+复核同摘要 RasterDB.dll 10.1.0.3035 的 objdump 指令。
+RasterBandName::Open 在 `0x7c053743` 清零输出，在
+`0x7c053745..0x7c053748` 检查 IName 相对 `+0x3c`
+的工作空间成员。直接工作空间分支读到空对象时，该成员为空，
+跳至 `0x7c053912` 返回 S_FALSE。普通 v12 以此确认首个
+有效名称的空打开结果。构造测试核对无变换段时的后继偏移，
+并验证截断回滚。真实 v12 宿主及 ArcMap/QGIS 人工验收尚待验证。
+
+### 波段名称从父数据集取得空工作空间
+
+同摘要 RasterDB.dll 10.1.0.3035 在 `0x7c0b9b3b..0x7c0b9b58`
+把普通 RasterDatasetName 的 IDatasetName 查询返回到对象 `+0x14`。
+该接口虚表 `0x7c1335d8` 的 `+0x20` 经 `0x7c10da2a`、
+IAT `0x7c121b88` 调用同版 RasterCoreLib.dll 的
+BasicRasterName::get_WorkspaceName `0x7bed12c0`。
+该函数直接返回成员，可输出空值。父名称 Load 在
+`0x7c0ba683` 读工作空间，`0x7c0ba6ca` 的赋值助手在
+`0x7c0d975b..0x7c0d9772` 清理空输入对应的成员。
+读取器随父名称登记空工作空间，供波段的非零选择子分支使用。
+构造回归覆盖父对象新定义和回引，核对读到的 v12 尾段终点。
+其他父名称实现、真实 MXD 及 ArcMap/QGIS 人工验收仍待核对。
+
+### 波段名称从缓存数据集取得空工作空间
+
+同摘要 MapServerLayer.dll 10.1.0.3035 以 `0x79ebc380`
+的 IDatasetName IID 在 `0x79e21f17` 返回对象 `+0x14`。
+虚表 `0x79ebc1d8` 的 `+0x20` 经 `0x79eacbb0`、
+IAT `0x79ebb660` 进入同一个 BasicRasterName 工作空间 getter，
+读取完整对象 `+0x24`。CacheRasterDatasetName::Load 在
+`0x79e22aa1..0x79e22aaa` 将工作空间加载到持久化接口
+`+0x0c`，对应同一成员。读取器因此也能从缓存父名称的新对象和
+回引继承空工作空间，合成用例验证了两种情况下的 v12 边界。
+
+缓存名称自身的 IName::Open `0x79e220a0` 在
+`0x79e220c5..0x79e220cb` 直接取工作空间接口虚表，
+没有先判空。此处取证只支持波段名称的继承路径。
+真实 v12 宿主及 ArcMap/QGIS 人工验收尚待验证。
+
+### 波段名称从 NetCDF 和影像服务数据集取得空工作空间
+
+同版 NetCDFDB.dll 的 IDatasetName 虚表 `0x7ae615b4` 和
+ImageServerLayer.dll 的 IDatasetName 虚表 `0x78031d00`，
+均经 `+0x20` 查询工作空间。NetCDF 的实现 `0x7ae29150`
+在工作空间成员为空时返回空输出，影像服务数据集经
+`0x780260f0` 调用 BasicRasterName 的 getter，并读取 Load
+写入的工作空间成员。两个槽的原始加载位置见各自的 RasterIO 取证。
+RasterBandName 的非零选择子经同一槽取得空工作空间，再以
+S_FALSE 返回空打开结果。构造测试覆盖两类父名称的新对象、回引
+和后继字节。非空工作空间的运行时结果及 ArcMap/QGIS 人工验收待查。
+
+### 普通栅格数据集名称的空工作空间
+
+同摘要 RasterDB.dll 10.1.0.3035 中，RasterDatasetName 的
+IName 虚表 `0x7c1335b8` 在 `+0x14` 指向 Open
+`0x7c0b9e50`。该函数在 `0x7c0b9e78` 清零 ESI，
+工作空间成员为空时由 `0x7c0b9e7f` 直接跳到
+`0x7c0b9e9c`，未运行取得工作空间 IName 的调用。
+后续 `0x7c0b9ea2` 通过 ESI 取虚表，之前没有空值检查。
+只有工作空间 Open 已经返回且输出为空时，才会在
+`0x7c0b9eba` 返回 `0x8004100b`。
+
+因此普通 RasterDatasetName 的空工作空间标记只用于
+已确认会检查该成员的 RasterBandName 分支。普通 v12 直接使用
+该名称时，仍需外层边界或原生运行证据来选择变换段。
+这条路径尚未做 ArcMap 运行取证或 QGIS 人工验收。
 
 ### 波段集合的索引选择
 
@@ -1318,6 +1394,18 @@ BandByName 参数及已确认的父数据集来源。父对象的新定义和回
 模型保留保存顺序和索引原值，包括仅有一个 RasterBandCollectionName
 的图层。构造模型回归覆盖重排及重复索引，并验证已读父数据集名称和
 工作空间路径同时保留。数组对象回引及 ArcMap/QGIS 人工验收仍待验证。
+
+### 波段集合父名称为空的普通 v12
+
+同摘要 RasterDB.dll 10.1.0.3035 的 objdump 指令显示，
+RasterBandCollectionName::Open 在 `0x7c0528b1` 清零输出，
+在 `0x7c0528b7` 检查父名称。当父名称为空，或者
+`0x7c0528d1` 打开的父名称输出为空（`0x7c0528d8`），
+均到 `0x7c052906` 返回 E_FAIL，早于索引数组处理。
+普通 v12 据此复用对象表中父名称的已知空输出状态。
+合成栅格对象覆盖空父名称、已知空输出的瓦片父名称以及
+结果未知的父名称，核对后继边界和失败时的键表回滚。
+真实 v12 和 ArcMap/QGIS 人工验收尚未执行。
 
 ### 波段索引数组的回引
 
@@ -1657,12 +1745,14 @@ RasterIO 未命中时，Load 从 `0x7c73c668` 到
 空结果证据判断。构造测试覆盖两次读取共用引用表、第二次不带名称体
 及尾段边界。真实无界回引宿主和原生运行仍待核对。
 
-无界 v12 的已知空数据集路径也允许扩展集合和关联对象列表中只有
-空条目。RasterLayer.dll 的扩展加载在 `0x7c73df90..0x7c73df96`
-跳过空对象，关联列表在 `0x7c73c2f5..0x7c73c2f7` 对空输出
-跳过查询和安装。构造测试同时覆盖零长度 ExtraSafe、带空对象头的
-ExtraSafe 和普通空关联槽，验证记录保留及图层边界。真实宿主和
-ArcMap/QGIS 人工验收仍待验证。
+无界 v12 的已知空数据集路径允许扩展集合中的空条目。
+RasterLayer.dll 的扩展加载在 `0x7c73df90..0x7c73df96`
+跳过空对象。关系名称列表使用不同分支。同摘要 10.1.0.3035
+的 objdump 指令显示，关系名称对象为空时，
+`0x7c73c2f7 → 0x7c73c4e3 → 0x7c73c1fe` 进入清理，
+并在 `0x7c73c211` 返回 E_FAIL。Rust 在共享尾段拒绝空关系
+名称。构造回归同时验证空 ExtraSafe 扩展仍可读取，以及关系名称
+为空时游标和对象键回滚。真实宿主和 ArcMap/QGIS 人工验收待验证。
 
 RasterLayer.dll 10.1.0.3035 的 Load 在 `0x7c73c3c1` 起准备
 旧 IEnvelope 输出位置，`0x7c73c3cd` 调用 LoadObject，将输出存入
@@ -1944,6 +2034,53 @@ CLSID 验证按实际登记类分派，并核对后继字节边界。其余类�
 
 补充合成回归后，六类栅格名称都从普通 v12 的关联槽
 分别走过新对象与同键回引，验证登记类、可选末槽及后继字节边界。
+
+#### 关联槽和 RasterIO 中的波段名称
+
+沿用同版 RasterLayer.dll 的通用 IName 关联加载路径
+`0x7c73c1a9 → 0x7c73c24f`。RasterBandName 空工作空间和
+RasterBandCollectionName 空父名称均已确认会返回空输出。
+这两个类在关联槽共用同一空结果安装路径，读取器按实际登记类
+处理回引。对于 RasterIO，tag 31 为空字符串时，
+`0x7c73c51f..0x7c73c523` 跳过路径展开，tag 30 的同类名称
+仍从 `0x7c73c574` 调用 Open。构造回归覆盖两个类的关联新对象、
+回引、空路径 RasterIO 及后继对象边界。非空路径与真实宿主
+尚待核对，ArcMap/QGIS 人工验收尚未执行。
+
+#### 非空 RasterIO 路径中的波段名称
+
+复核同摘要 RasterDB.dll、RasterCoreLib.dll 和 LayerLib.dll
+10.1.0.3035。RasterBandName 的 IDatasetName 虚表
+`0x7c131058` 槽 `+0x20` 经 `0x7c10da2a` 转到
+BasicRasterName::get_WorkspaceName `0x7bed12c0`，读取完整对象
+`+0x24`。构造在 `0x7c0533d9..0x7c0533e5` 以对象 `+0x10`
+调用 BasicRasterName 构造，`0x7bed0fa3` 将该成员置空。
+RasterBandName::Load 写入的工作空间位于另一处 `+0x4c`，
+由 RasterBandName::Open 读取。LayerLib 路径助手在
+`0x786adde0` 见 getter 空输出，跳过路径改写。
+普通 v12 因此可在非空路径下沿用波段名称的已证空 Open 条件。
+构造回归核对非空路径和后继对象边界。
+
+RasterBandCollectionName 的同槽指向 `0x7c052c70`，尝试向
+父名称转发工作空间 getter。父名称为空时仍到 `0x7c052ca3`
+取接口虚表，缺少空值保护。该形态继续要求空路径才使用
+静态边界判断。父名称为已确认空打开的 RasterBandName 时，
+`0x7bfc9750` 以 `0x7c126588` 的 IDatasetName IID 查询它，
+`0x7c052caa` 调用同一个返回空工作空间的 getter。路径助手随后
+跳过写入，集合的 Open 在父波段的输出为空时也返回空输出。
+读取器按父名称对象键的登记类识别该链，构造回归覆盖非空
+tag 31 和后继对象边界。真实宿主和 ArcMap/QGIS 人工验收尚待验证。
+
+#### 波段集合转发 NetCDF 和影像服务工作空间查询
+
+同版 RasterDB.dll 的 `0x7c052caa` 可将波段集合的工作空间
+查询转发给 NetCDFRasterDatasetName 或 ISRasterDatasetName。
+两类父名称都支持 IDatasetName，且已确认存盘空工作空间时
+其 getter 返回空，LayerLib 在 `0x786adde0` 跳过路径改写。
+此后集合自身的空打开条件仍按父名称的 Open 判定。
+对于 ISRasterDatasetName，这还要求内嵌名称为空。
+合成回归以两类父名称构造非空 tag 31 路径，验证后继对象边界。
+真实 v12 宿主和 ArcMap/QGIS 人工验收仍待验证。
 
 #### SimpleRasterRenderer 共用体 v1 的普通栅格边界
 
@@ -2587,3 +2724,76 @@ E_FAIL，早于权重计算和任何子色带调用。拉伸加载器按相同�
 版本判断，再检查会影响数据集状态的槽位。构造回归以最大
 int32 分别覆盖这三种布局，核对其条件字段及后继图层位置。
 超出已知 Save 版本表的实际工程与原生人工验收仍待验证。
+
+### v12 非空关系名称与数据集状态
+
+复核同摘要 RasterLayer.dll 10.1.0.3035 的关系列表循环。
+`0x7c73c344` 调对象自己的 IName::Open，`0x7c73c34c`
+转换打开结果。空结果从 `0x7c73c357` 进入 E_FAIL 清理链。
+非空结果在 `0x7c73c362` 计算持久化视图的 `+0x174`，
+经 `0x7c73c36c` 传给数组追加助手 `0x7c75e670`。
+既有反编译显示该助手只更新数组成员和缓冲区；这里没有把
+关系类安装到决定 v12 尾部的 `+0xb0` 数据集成员。
+
+当数据集状态已能从图层其他字段确定为空时，Rust 可读取支持的
+非空关系名称并定位普通 v12 尾部。解析过程中保留关系名称，
+其外部工作空间打开结果由实际 ArcMap 运行环境决定。构造测试
+覆盖带工作空间的非空关系名称、键及图层边界。数据集本身的
+打开结果未知时仍需独立边界证明。ArcMap/QGIS 人工验收待验证。
+
+### GroupLayer 前缀读取的 v12 子项边界
+
+FeatureLayer.dll 10.1.0.3035 的 GroupLayer Load
+`0x6f711270` 自 v11 起采用 ExtraSafe 子项。同步距离 B
+非零时从包装头之后寻址，B 为零时使用写侧记录的 A 作为
+对象范围。详见 [GroupLayer 原生取证](arcmap-10.1-dep-tail.md)。
+
+GroupLayer 完整体和前缀读取器现在均可把这一区间交给 v12
+栅格读取器。前缀读取时，仅在栅格体恰好耗尽区间后提交内部键；
+否则按该区间保留原始未知体。构造测试比较两种入口，覆盖
+仅 A、A 与 B 不同、v12 可选变换与包络的有无，以及后继字节。
+实档及 ArcMap/QGIS 人工验收待验证。
+
+GroupLayer 前缀中的 WCSLayer 也使用此边界。RasterLayer.dll
+10.1.0.3035 的 WCSLayer Load `0x7c75b9b0` 以底层图层槽结束，
+因此 WCS 声明区间的末端也是内联 RasterLayer 的末端。回归
+覆盖 A/B 不同时的双槽尾段和仅 A 时的省略尾段，并检查两层
+对象键。真实 WCS 宿主及 ArcMap/QGIS 人工验收待验证。
+
+#### v12 宿主候选语料复查
+
+从仓库参考样本、临时提取文件和本地安装介质研究目录筛选
+MXD/MXT（含 MSI 文件名后缀），按 CFB 文件头与 SHA-256 去重，
+得到 142 份工程。使用本仓库 CLI 导出可用的 `/Maps`、
+`/PageLayout` 和 `/Mx Document`，共得到 280 条流。
+用 RasterLayer CLSID 后的四字节键长度及 int32 值 12 筛选候选，
+仅命中上述两份 SDK 工程。CLSID 在各自 `/Maps:0xbeed` 和
+`/Maps:0xd38b`，其前八字节均为 ExtraSafe A=11408、B=0。
+
+在当前代码上重新运行
+`cargo test --test terra_round8_old sdk_conservation_raster_v12_has_a_bounded_tail -- --ignored`
+通过，确认这两处确实是由 Map 入口读取的完整栅格子体。扫描依赖
+键式对象头，只用于筛选候选。普通无界宿主、其他流包装及 ArcMap/QGIS
+人工验收仍待验证。
+
+#### Globe 高程图层的 v12 边界回归
+
+GlobeLayers.dll 10.1.0.3035 的 GlobeHeightProperties Load
+`0x72f3b140` 在 `0x72f3b233` 读取 ExtraSafe ILayer，
+之后继续读取高程标量。构造版本 5、模式 2 的高程属性，令
+A 与 B 不同，分别验证底层 RasterLayer v12 有无变换与包络
+时均在区间末端停止，后续高程 double 值保持准确。截短对象体时，
+外层撤销高程属性和图层新增的键。真实高程宿主及 ArcMap/QGIS
+人工验收待验证。
+
+#### RasterBasemapLayer 中的 v12 子体边界
+
+BasemapLayer.dll 10.1.0.3035 的 RasterBasemapLayer Load
+`0x6b68af00` 在 `0x6b68b0b4` 读取第一个 ExtraSafe 槽，请求
+IRasterLayer。之后 v4 起读取底图名称，v5 再读取 IMosaicLayer。
+构造 v5 底图，让第一个槽的 A 与 B 不同，分别放入带或省略
+可选变换及包络的 RasterLayer v12。回归验证 B 界定的子体、
+新对象键、后继底图名称与镶嵌槽，以及裁掉末槽一字节后的
+游标和引用表回滚。该宿主验证的是有界子体。普通无界 v12
+在打开结果未知时的边界、真实工程和 ArcMap/QGIS 人工验收
+仍待验证。

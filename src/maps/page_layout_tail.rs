@@ -3,16 +3,37 @@ use super::map_decor::read_map_decor_slot_10_1;
 use super::map_object::{
     MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSuffixStop, read_map_with_suffix_10_1,
 };
+use super::map_surround_family::{
+    MARKER_NORTH_ARROW_CLASS_ID, MarkerNorthArrowBody10_1, SCALEBAR_CLASS_ID, ScalebarBody10_1,
+    read_marker_north_arrow_body, read_scalebar_body,
+};
 use crate::layers::cache_tile_reader::{
     AGS_SERVER_CONNECTION_NAME, AgsServerConnectionName10_1, read_ags_server_connection_name_body,
 };
 use crate::layers::feature_layer::FEATURE_LAYER_CLASS_ID;
+use crate::layers::feature_layer_tail::{
+    UID_CLASS_ID, UnkeyedUidBody10_1, read_unkeyed_uid_body_10_1,
+};
 use crate::layers::layer_list::read_complete_layer_body_10_1;
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::element_decor::{DecorKind10_1, DecorSlot10_1};
 use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
+use crate::objects::geometry::{
+    GEOMETRY_BAG_CLASS_ID, GeometryBody10_1, MULTIPATCH_CLASS_ID, MULTIPOINT_CLASS_ID,
+    POINT_CLASS_ID, POLYGON_CLASS_ID, POLYLINE_CLASS_ID, PointBody10_1, read_geometry_body_10_1,
+    read_point_body_10_1,
+};
 use crate::objects::property_set::{
     PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, read_property_set_object_stream_10_1,
+};
+use crate::objects::spatial_reference::{
+    PROJECTED_COORDINATE_SYSTEM_CLASS_ID, ProjectedCoordinateSystem10_1,
+    read_projected_coordinate_system_10_1,
+};
+use crate::objects::spatial_reference_slots::{
+    GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, GeographicCoordinateSystem10_1,
+    UNKNOWN_COORDINATE_SYSTEM_CLASS_ID, UnknownCoordinateSystem10_1,
+    read_geographic_coordinate_system_10_1, read_unknown_coordinate_system_10_1,
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::{native_string::read_string_10_1, reader::Reader};
@@ -32,6 +53,14 @@ const GUIDES: [u8; 16] = [
 ];
 const OPTIMIZATION_EXTENSION: [u8; 16] = [
     0x9f, 0xd8, 0x29, 0x6c, 0xba, 0xb7, 0xb0, 0x4f, 0xa8, 0x8d, 0xfe, 0xa7, 0x7a, 0x03, 0xba, 0x0e,
+];
+
+const OPTIMIZATION_APP_EXTENSION: [u8; 16] = [
+    0xbb, 0xd3, 0x13, 0x06, 0xfd, 0x0e, 0xc5, 0x45, 0x85, 0x1c, 0x4b, 0x25, 0xdf, 0xfa, 0x31, 0x2e,
+];
+
+const SHARE_INFO: [u8; 16] = [
+    0x4f, 0x27, 0x02, 0x8f, 0x37, 0x29, 0x8e, 0x4e, 0xab, 0x1d, 0x0f, 0xd0, 0x1b, 0x3a, 0x20, 0x8b,
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +152,103 @@ pub struct MapOptimizationExtension10_1 {
     pub string_6: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapOptimizationAppExtension10_1 {
+    pub index: usize,
+    pub version: u16,
+    pub legacy_guid: Option<[u8; 16]>,
+    pub legacy_values: Option<([u16; 4], u32)>,
+    pub legacy_short: Option<u16>,
+    pub properties: Option<LayoutSlot10_1<PropertySetObjectStream10_1>>,
+    pub legacy_share_entry: Option<LayoutSlot10_1<ShareInfo10_1>>,
+    pub entry_count: Option<i32>,
+    pub share_entries: Vec<LayoutSlot10_1<ShareInfo10_1>>,
+    pub server_connection: Option<LayoutSlot10_1<AgsServerConnectionName10_1>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShareInfo10_1 {
+    pub version: u16,
+    pub flag: u16,
+    pub first_string: String,
+    pub server_connection: LayoutSlot10_1<AgsServerConnectionName10_1>,
+    pub raw_value: u32,
+    pub second_string: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutMarkerNorthArrowExtension10_1 {
+    pub index: usize,
+    pub body: MarkerNorthArrowBody10_1<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutScalebarExtension10_1 {
+    pub index: usize,
+    pub body: ScalebarBody10_1<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutShareInfoExtension10_1 {
+    pub index: usize,
+    pub body: ShareInfo10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutPropertySetExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: PropertySetObjectStream10_1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutUidExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: UnkeyedUidBody10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutEnvelopeExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: Envelope10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutPointExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: PointBody10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutGeometryExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: GeometryBody10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayoutCoordinateSystemBody10_1 {
+    Geographic(GeographicCoordinateSystem10_1),
+    Projected(ProjectedCoordinateSystem10_1),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutCoordinateSystemExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: LayoutCoordinateSystemBody10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutUnknownCoordinateSystemExtension10_1 {
+    /// 在原扩展序列中的零基索引。
+    pub index: usize,
+    pub body: UnknownCoordinateSystem10_1,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpaqueLayoutExtension10_1 {
     /// 在原扩展序列中的零基索引。
@@ -196,7 +322,18 @@ pub struct PageLayoutTail10_1 {
     pub version_6_long: Option<u32>,
     pub version_8_short: Option<u16>,
     pub version_9_shorts: Option<[u16; 2]>,
+    pub marker_north_arrow_extensions: Vec<LayoutMarkerNorthArrowExtension10_1>,
+    pub scalebar_extensions: Vec<LayoutScalebarExtension10_1>,
+    pub share_info_extensions: Vec<LayoutShareInfoExtension10_1>,
+    pub optimization_app_extensions: Vec<MapOptimizationAppExtension10_1>,
     pub optimization_extensions: Vec<MapOptimizationExtension10_1>,
+    pub property_set_extensions: Vec<LayoutPropertySetExtension10_1>,
+    pub uid_extensions: Vec<LayoutUidExtension10_1>,
+    pub envelope_extensions: Vec<LayoutEnvelopeExtension10_1>,
+    pub point_extensions: Vec<LayoutPointExtension10_1>,
+    pub geometry_extensions: Vec<LayoutGeometryExtension10_1>,
+    pub coordinate_system_extensions: Vec<LayoutCoordinateSystemExtension10_1>,
+    pub unknown_coordinate_system_extensions: Vec<LayoutUnknownCoordinateSystemExtension10_1>,
     pub opaque_extensions: Vec<OpaqueLayoutExtension10_1>,
     pub version_11_slot: Option<ObjectEntry10_1>,
     pub page_index: Option<Box<PageIndex10_1>>,
@@ -527,22 +664,153 @@ fn read_extension(
     })
 }
 
+fn read_share_info(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<ShareInfo10_1> {
+    let version = r.read_u16_le()?;
+    if version as i16 > 2 {
+        return Err(invalid("ShareInfo 版本超限"));
+    }
+    let flag = r.read_u16_le()?;
+    let first_string = read_string_10_1(r, max)?;
+    let server_connection = read_slot(
+        r,
+        refs,
+        AGS_SERVER_CONNECTION_NAME,
+        "IAGSServerConnectionName",
+        |r, refs| read_ags_server_connection_name_body(r, max, refs),
+    )?;
+    let raw_value = r.read_u32_le()?;
+    let second_string = (version as i16 > 1)
+        .then(|| read_string_10_1(r, max))
+        .transpose()?;
+    Ok(ShareInfo10_1 {
+        version,
+        flag,
+        first_string,
+        server_connection,
+        raw_value,
+        second_string,
+    })
+}
+
+fn read_optimization_app_extension(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+    index: usize,
+) -> io::Result<MapOptimizationAppExtension10_1> {
+    let version = r.read_u16_le()? as i16;
+    if version > 9 {
+        return Err(invalid("MapOptimizationAppExtension 版本超限"));
+    }
+    let legacy_guid = (2..=5)
+        .contains(&version)
+        .then(|| r.read_bytes(16).map(|bytes| bytes.try_into().unwrap()))
+        .transpose()?;
+    let legacy_values = if (2..=4).contains(&version) {
+        let mut shorts = [0; 4];
+        for item in &mut shorts {
+            *item = r.read_u16_le()?;
+        }
+        Some((shorts, r.read_u32_le()?))
+    } else {
+        None
+    };
+    let legacy_short = (3..=4)
+        .contains(&version)
+        .then(|| r.read_u16_le())
+        .transpose()?;
+    let properties = if version >= 4 {
+        Some(read_slot(
+            r,
+            refs,
+            PROPERTY_SET_CLASS_ID,
+            "IPropertySet",
+            |r, refs| read_property_set_object_stream_10_1(r, max, refs),
+        )?)
+    } else {
+        None
+    };
+    // v7 在列表前多读一个旧 ShareInfo 槽，原生读取后释放该对象。
+    let legacy_share_entry = (version == 7)
+        .then(|| {
+            read_slot(r, refs, SHARE_INFO, "IShareInfo", |r, refs| {
+                read_share_info(r, max, refs)
+            })
+        })
+        .transpose()?;
+    let entry_count = if version >= 7 {
+        let count = r.read_u32_le()? as i32;
+        if count > 0 && count as usize > r.remaining() / 16 {
+            return Err(invalid("地图优化应用扩展的条目计数超过声明范围"));
+        }
+        Some(count)
+    } else {
+        None
+    };
+    let mut share_entries = Vec::new();
+    for _ in 0..entry_count.unwrap_or(0) {
+        share_entries.push(read_slot(r, refs, SHARE_INFO, "IShareInfo", |r, refs| {
+            read_share_info(r, max, refs)
+        })?);
+    }
+    let server_connection = if version >= 9 {
+        Some(read_slot(
+            r,
+            refs,
+            AGS_SERVER_CONNECTION_NAME,
+            "IAGSServerConnectionName",
+            |r, refs| read_ags_server_connection_name_body(r, max, refs),
+        )?)
+    } else {
+        None
+    };
+    Ok(MapOptimizationAppExtension10_1 {
+        index,
+        version: version as u16,
+        legacy_guid,
+        legacy_values,
+        legacy_short,
+        properties,
+        legacy_share_entry,
+        entry_count,
+        share_entries,
+        server_connection,
+    })
+}
+
+#[derive(Default)]
+struct LayoutExtensions10_1 {
+    marker_north_arrows: Vec<LayoutMarkerNorthArrowExtension10_1>,
+    scalebars: Vec<LayoutScalebarExtension10_1>,
+    share_info: Vec<LayoutShareInfoExtension10_1>,
+    optimization_apps: Vec<MapOptimizationAppExtension10_1>,
+    optimization: Vec<MapOptimizationExtension10_1>,
+    property_sets: Vec<LayoutPropertySetExtension10_1>,
+    uids: Vec<LayoutUidExtension10_1>,
+    envelopes: Vec<LayoutEnvelopeExtension10_1>,
+    points: Vec<LayoutPointExtension10_1>,
+    geometries: Vec<LayoutGeometryExtension10_1>,
+    coordinate_systems: Vec<LayoutCoordinateSystemExtension10_1>,
+    unknown_coordinate_systems: Vec<LayoutUnknownCoordinateSystemExtension10_1>,
+    opaque: Vec<OpaqueLayoutExtension10_1>,
+}
+
 fn read_extensions(
     r: &mut Reader<'_>,
     max: usize,
     refs: &mut RefTable10_1,
-) -> io::Result<(
-    Vec<MapOptimizationExtension10_1>,
-    Vec<OpaqueLayoutExtension10_1>,
-)> {
+) -> io::Result<LayoutExtensions10_1> {
     const HEADER_SIZE: usize = 24;
     let n = (r.read_u32_le()? as i32).max(0) as usize;
     if n > max.min(r.remaining()) / HEADER_SIZE {
         return Err(invalid("布局扩展计数超过剩余字节或资源限额"));
     }
     let mut budget = max - n * HEADER_SIZE;
-    let mut optimization = Vec::new();
-    let mut opaque = Vec::new();
+    let mut extensions = LayoutExtensions10_1::default();
     for index in 0..n {
         let size = u64::from_le_bytes(r.read_bytes(8)?.try_into().unwrap());
         let size = usize::try_from(size)
@@ -552,21 +820,147 @@ fn read_extensions(
         budget -= size;
         let class_id: [u8; 16] = r.read_bytes(16)?.try_into().unwrap();
         let mut body = r.read_region(size)?;
-        if class_id != OPTIMIZATION_EXTENSION || size == 0 {
-            // LayerLib 在类不可实例化时按长度跳过，零长度也不调用 Load。
-            opaque.push(OpaqueLayoutExtension10_1 {
+        match (class_id, size) {
+            (MARKER_NORTH_ARROW_CLASS_ID, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                let arrow =
+                    read_marker_north_arrow_body(&mut trial_body, max, &mut trial_refs, ())?;
+                if arrow.stop.is_some() {
+                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    });
+                } else {
+                    body = trial_body;
+                    *refs = trial_refs;
+                    extensions
+                        .marker_north_arrows
+                        .push(LayoutMarkerNorthArrowExtension10_1 { index, body: arrow });
+                }
+            }
+            (SCALEBAR_CLASS_ID, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                let scalebar = read_scalebar_body(&mut trial_body, max, &mut trial_refs, ())?;
+                if scalebar.stop.is_some() {
+                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    });
+                } else {
+                    body = trial_body;
+                    *refs = trial_refs;
+                    extensions.scalebars.push(LayoutScalebarExtension10_1 {
+                        index,
+                        body: scalebar,
+                    });
+                }
+            }
+            (SHARE_INFO, 1..) => extensions.share_info.push(LayoutShareInfoExtension10_1 {
                 index,
-                class_id,
-                body: body.read_bytes(size)?.to_vec(),
-            });
-            continue;
+                body: read_share_info(&mut body, max, refs)?,
+            }),
+            (OPTIMIZATION_APP_EXTENSION, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_optimization_app_extension(&mut trial_body, max, &mut trial_refs, index)
+                {
+                    Ok(extension) => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions.optimization_apps.push(extension);
+                    }
+                    Err(err) if err.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            (OPTIMIZATION_EXTENSION, 1..) => extensions
+                .optimization
+                .push(read_extension(&mut body, max, refs)?),
+            (PROPERTY_SET_CLASS_ID, 1..) => {
+                extensions
+                    .property_sets
+                    .push(LayoutPropertySetExtension10_1 {
+                        index,
+                        body: read_property_set_object_stream_10_1(&mut body, max, refs)?,
+                    })
+            }
+            (
+                GEOMETRY_BAG_CLASS_ID
+                | MULTIPATCH_CLASS_ID
+                | MULTIPOINT_CLASS_ID
+                | POLYGON_CLASS_ID
+                | POLYLINE_CLASS_ID,
+                1..,
+            ) => {
+                extensions.geometries.push(LayoutGeometryExtension10_1 {
+                    index,
+                    body: read_geometry_body_10_1(&class_id, &mut body, max, refs)?,
+                });
+            }
+            (POINT_CLASS_ID, 1..) => extensions.points.push(LayoutPointExtension10_1 {
+                index,
+                body: read_point_body_10_1(&mut body, max, refs)?,
+            }),
+            (ENVELOPE_CLASS_ID, 1..) => extensions.envelopes.push(LayoutEnvelopeExtension10_1 {
+                index,
+                body: read_envelope_10_1(&mut body, max, refs)?,
+            }),
+            (GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, 1..) => {
+                extensions
+                    .coordinate_systems
+                    .push(LayoutCoordinateSystemExtension10_1 {
+                        index,
+                        body: LayoutCoordinateSystemBody10_1::Geographic(
+                            read_geographic_coordinate_system_10_1(&mut body, max)?,
+                        ),
+                    });
+            }
+            (PROJECTED_COORDINATE_SYSTEM_CLASS_ID, 1..) => {
+                extensions
+                    .coordinate_systems
+                    .push(LayoutCoordinateSystemExtension10_1 {
+                        index,
+                        body: LayoutCoordinateSystemBody10_1::Projected(
+                            read_projected_coordinate_system_10_1(&mut body, max)?,
+                        ),
+                    });
+            }
+            (UNKNOWN_COORDINATE_SYSTEM_CLASS_ID, 1..) => {
+                extensions.unknown_coordinate_systems.push(
+                    LayoutUnknownCoordinateSystemExtension10_1 {
+                        index,
+                        body: read_unknown_coordinate_system_10_1(&mut body, max)?,
+                    },
+                );
+            }
+            (UID_CLASS_ID, 1..) => extensions.uids.push(LayoutUidExtension10_1 {
+                index,
+                body: read_unkeyed_uid_body_10_1(&mut body)?,
+            }),
+            _ => {
+                // LayerLib 在类不可实例化时按长度跳过，零长度也不调用 Load。
+                extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                    index,
+                    class_id,
+                    body: body.read_bytes(size)?.to_vec(),
+                });
+            }
         }
-        optimization.push(read_extension(&mut body, max, refs)?);
         if body.remaining() != 0 {
             return Err(invalid("PageLayout 扩展体未完整消费声明范围"));
         }
     }
-    Ok((optimization, opaque))
+    Ok(extensions)
 }
 
 fn read_page_index(
@@ -797,10 +1191,10 @@ pub fn read_page_layout_tail_10_1(
     } else {
         None
     };
-    let (optimization_extensions, opaque_extensions) = if version >= 10 {
+    let extensions = if version >= 10 {
         read_extensions(&mut r, max, &mut t)?
     } else {
-        (Vec::new(), Vec::new())
+        LayoutExtensions10_1::default()
     };
     let (version_11_slot, page_index_reference_suffix) = if version >= 11 {
         let (slot, suffix) = read_version_11_slot(&mut r, &mut t, max, &is_root_map)?;
@@ -860,8 +1254,19 @@ pub fn read_page_layout_tail_10_1(
         version_6_long,
         version_8_short,
         version_9_shorts,
-        optimization_extensions,
-        opaque_extensions,
+        marker_north_arrow_extensions: extensions.marker_north_arrows,
+        scalebar_extensions: extensions.scalebars,
+        share_info_extensions: extensions.share_info,
+        optimization_app_extensions: extensions.optimization_apps,
+        optimization_extensions: extensions.optimization,
+        property_set_extensions: extensions.property_sets,
+        uid_extensions: extensions.uids,
+        envelope_extensions: extensions.envelopes,
+        point_extensions: extensions.points,
+        geometry_extensions: extensions.geometries,
+        coordinate_system_extensions: extensions.coordinate_systems,
+        unknown_coordinate_system_extensions: extensions.unknown_coordinate_systems,
+        opaque_extensions: extensions.opaque,
         version_11_slot: version_11_slot.as_ref().map(|slot| slot.entry),
         page_index: version_11_slot.and_then(|slot| slot.body).map(Box::new),
         page_index_reference_suffix,

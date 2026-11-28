@@ -193,21 +193,35 @@ fn old_map_v19_reads_calibrate_across_maps_and_page_layout() {
         .unwrap()
         .read_to_end(&mut page)
         .unwrap();
-    let report = mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1(&bytes, Some(&page)).unwrap();
-    assert_eq!(report.confirmed_tail, Some((0x4db, 0)));
-    assert_eq!(report.layer_list.unwrap().legacy_counts, Some((0, Some(0))));
-    let layout = report.page_layout.unwrap();
-    assert_eq!(layout.consumed_elements, 13);
-    assert_eq!(layout.consumed_end_offset(), page.len());
-    assert_eq!(layout.map_frames[0].prefix.frame_key, 2047);
-    assert_eq!(
-        layout.map_frames[0].prefix.map,
-        ObjectEntry10_1::BackReference {
-            class_id: MAP_CLASS_ID,
-            key: 31
-        }
-    );
-    assert!(report.map.unknown_fields.is_empty());
+    let mut header = Vec::new();
+    file.open_stream("/Version")
+        .unwrap()
+        .read_to_end(&mut header)
+        .unwrap();
+    let version = mxd2qgz::version::mxd_version::identify_version(&header).unwrap();
+    assert_eq!(version.text, "8.1");
+    for version in [None, Some(&version)] {
+        let report = mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1_with_version(
+            &bytes,
+            Some(&page),
+            version,
+        )
+        .unwrap();
+        assert_eq!(report.confirmed_tail, Some((0x4db, 0)));
+        assert_eq!(report.layer_list.unwrap().legacy_counts, Some((0, Some(0))));
+        let layout = report.page_layout.unwrap();
+        assert_eq!(layout.consumed_elements, 13);
+        assert_eq!(layout.consumed_end_offset(), page.len());
+        assert_eq!(layout.map_frames[0].prefix.frame_key, 2047);
+        assert_eq!(
+            layout.map_frames[0].prefix.map,
+            ObjectEntry10_1::BackReference {
+                class_id: MAP_CLASS_ID,
+                key: 31
+            }
+        );
+        assert!(report.map.unknown_fields.is_empty());
+    }
 }
 
 #[test]

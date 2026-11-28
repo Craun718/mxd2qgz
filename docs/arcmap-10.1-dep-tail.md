@@ -545,6 +545,14 @@ SystemCore 10.1.0.3035 在 `0x7ffd0063` 按键取登记实例并查询接口。
 上述 SDK 实档验证为本地 Rust 解析，尚无 FeatureLayer ㉖ 的对应实档，也未在 ArcMap
 或 QGIS 中人工验收。其他 DLL 中的持久化 ISymbol 实现仍待追查。
 
+### FeatureLayer 符号槽的 TextSymbol
+
+前文的 TextSymbol 分派缺口属于早期接线状态。当前后继段 ㉖
+经共享符号读取器分派 TextSymbol，LELP ⑯ 也复用同一对象体读取器。
+合成回归将完整 FeatureLayer 后继段中的 SimpleMarkerSymbol 替换为
+TextSymbol v4，从实际后继段入口核对类型、对象键、后继字段和流终点。
+真实 ㉖ 宿主和 ArcMap/QGIS 人工验收仍待补充。
+
 ### SymbolMimic 的持久化入口
 
 `DisplayRepresentation.dll` 首选基址 `0x6ee10000`，SHA-256
@@ -1045,6 +1053,23 @@ GeometryMaterial，CLSID `0E6F4B27-2BD0-11D6-A4CC-444553547777`。
 额外 coclass。现有读取器覆盖介质中有明示证据的实现。经外部 CLSID
 加载的实现或真实 MXD 中的未知材质仍需宿主证据。
 
+#### 材质创建助手的两个直接调用点
+
+复核上述同摘要 `_3DSymbolsUI.dll`。接受 CLSID 参数的
+创建助手入口为 `0x1001d9a0`。objdump 全段筛出的两个
+直接调用点是 `0x1001c2bf` 和 `0x1001f106`，两处均
+以标志 `0x17`、空 outer 和 `0x10029148` 处的常量调用。
+该常量解码为 GeometryMaterial CLSID
+`0E6F4B27-2BD0-11D6-A4CC-444553547777`。因此这两条
+内置 UI 创建路径的类已由读取器覆盖。另一个 UI 路径
+`0x1001de23` 对调用方传入的实例执行接口查询，未在
+该入口根据外部 CLSID 实例化材质。
+
+TextureFillSymbol 的 Load 则在 `0x68050753` 传入材质 IID，
+于 `0x6805075f` 调普通 LoadObject。它从流中的对象头取得
+实例类，仍可能接收具备该接口的外部类。当前没有这类对象的
+宿主字节，尚未执行 ArcMap/QGIS 人工验收。
+
 ### 3D 标记符号的持久化入口
 
 同摘要 _3DSymbols.dll 中，三个已定位的类工厂产品均从各自 QI
@@ -1370,7 +1395,8 @@ Load 读有符号 short 版本，`0x6b68af5a` 检查上限 5。
 （`0x6b68afea`）、请求 `{00A527CF-28DA-4043-9CF7-E9911172F05F}`
 的普通槽（`0x6b68b01e`）。版本恰为 2 时，
 `0x6b68b038` 跳过 `0x6b68b045/0x6b68b068` 两次 short
-读取。之后 `0x6b68b0b4` 调 ExtraSafeReadObject，请求
+读取。v0、v1 和负版本通过 `0x6b68b056–0x6b68b05a` 的有符号
+比较跳过第二个 short，只读第一个。v3–v5 读取两个。之后 `0x6b68b0b4` 调 ExtraSafeReadObject，请求
 `{D02371C7-35F7-11D2-B1F2-00C04F8EDEFF}`，结束时 v4 起
 读取字符串，v5 再在 `0x6b68b1c8` 调 ExtraSafeReadObject，
 请求 `{EF80DA8F-686B-4D8E-87ED-C2213273632F}`。
@@ -1920,7 +1946,8 @@ Save `0x80706c70` 在 `0x80706ca8` 获取文档版本索引。
 #### 时态图层的聚合体后继读取
 
 同版 TrackingLayer.dll 的 Load 在聚合 FeatureLayer 返回后，
-先释放成员 `+0x24a4/+0x24a8` 的原有引用，再依据流接口选择
+先释放 IPersistStream 视图相对 `+0x24a4/+0x24a8` 的原有引用
+（完整对象 `+0x24b4/+0x24b8`），再依据流接口选择
 读取方式。判定依据和写侧对应关系见下节。
 
 在上述成员之后，`0x8086f168/0x8086f198/0x8086f1b3`
@@ -2112,6 +2139,60 @@ Load 先在 `0x80a8baa1` 读两字节版本，仅版本 1 继续读取
 至少 4 时写出该前缀，并于 `0x80a8bb7a` 调用 `0x80aac360`。
 内联子记录仍待闭合，尚无原生样本和人工验收。
 
+#### 时态图层内联记录的保存门与后继字段
+
+在上述 TrackingLayer.dll 10.1.0.3035 中，Save
+`0x8086fde5` 与只读 double 10.0（`0x808b07b8`）比较。
+版本达到阈值时，`0x8086fdf9` 调 `0x8087b130`。该助手
+先清空输出，再检查 `+0x24a4` 成员是否非空，非空才经
+`0x8087b153 → 0x8087b6a0` 查询 IPersistStream。
+Save `0x8086fe04` 对空结果跳过内联写出；非空结果在
+`0x8086fe14` 直接调持久化虚表 +0x18。两条路径汇合后，
+在 `0x8086fe37` 写出同一个两字节后继字段。内联 Save
+返回失败时在 `0x8086fe22` 提前退出。
+
+写侧这段路径由自身版本和成员接口决定。读侧另在
+`0x8086f246` 检查 ITemporalFeatureClass 查询结果是否为空。
+若试读已调用内联 Load 且返回失败，`0x8086f2af` 到
+`0x8086f2c1` 将流 Seek 回原绝对位置；若未取得
+IPersistStream，则跳过内联 Load。这些静态证据定位了
+保存端相邻字段及读取端试读边界。真实 MXD 中的存在条件
+与 ArcMap/QGIS 人工验收仍待验证。
+
+#### 时态记录集与相同位移的字符串
+
+复核同一 TrackingLayer.dll 10.1.0.3035 的 PE 指令及导入表。
+`0x8086e37b` 也读取 `[ebx+0x2494]`，但是这个路径随后在
+`0x8086e382` 经导入项 `0x8089d320` 调用 SysFreeString，
+并将槽置零。另一分支在 `0x8086e55e` 委派到 `0x8087c630`，
+后者调用 SysFreeString、SysStringByteLen 和 SysAllocStringByteLen，
+并在 `0x8087c654` 保存复制出的 BSTR。它们的相对位移与内联
+记录集相同，但访问的是字符串存储。记录集的 Load 路径
+在 `0x8086f28d` 查询 IPersistStream，在 `0x8086f2a4`
+通过该接口加载，两者可据此区分。真实工程打开期间
+记录集成员的实际更新路径仍待运行取证。
+
+#### 时态记录集向图层传递要素类
+
+同一 TrackingLayer.dll 10.1.0.3035 的 Load
+`0x8086f1fa` 将已有要素类写入栈上的临时接口槽
+`[esp+0x0c]`；`0x8086f230` 查询该对象的
+ITemporalFeatureClass，结果决定是否进入内联试读。
+在试读未失败且记录集成员非空的路径中，
+`0x8086f2e1` 调其 ITxFeatureClass 视图的 +0x10 槽，
+随后释放原临时接口。`0x8086f310` 从记录集查询
+`0x8089f0d0` 保存的 IFeatureClass IID
+`D4803EE6-79F4-11D0-97FC-0080C7F79481`，
+查询结果写回同一临时接口槽。
+
+`0x8086f331` 将该槽传给完整对象 +0x34 的接口 +0x58。
+由 RTTI 完整对象定位符复核，此接口虚表 `0x808a140c` 的
++0x54/+0x58 分别指向 `0x8086dfd0/0x8086dff0`。
+前者转发到聚合 FeatureLayer 的 +0x54 getter，后者先检查
+传入的要素类并在 `0x8086e023` 查询 ITemporalFeatureClass。
+由此定位了 Load 从内联记录集取得要素类并交给图层的路径。
+真实工程是否命中该分支及人工验收仍待验证。
+
 #### 时态图层 10.0 的前置时间对象
 
 Save `0x8086f86d` 取得文档版本索引，跳表 `0x808701b8`
@@ -2213,6 +2294,55 @@ TrackingLayer.dll 10.1.0.3035 在 `0x8086f4c2` 和
 把此类 Variant 转成并写出字节 BSTR。构造测试核对无键
 RGB 颜色、空 Variant 的边界及颜色截断。ActionCollection
 对象体与其他实现类仍待研究，未进行 ArcMap/QGIS 人工验收。
+
+#### 时态图层尾段的默认实现
+
+对 Desktop TrackingLayer.dll 10.1.0.3035（SHA-256
+`06b59b5930c643be5244b20a8cc5f7576a16b9d6e5421ee327839e8230a169ab`）
+用 objdump 复核创建、Load 和 Save。初始化在 `0x80869fe1`
+取完整对象 `+0x24fc` 的地址，在 `0x8086a096` 调用工厂，
+并传入 `0x8089f150` 的 TextSymbol CLSID
+`{B65A3E74-2993-11D1-9A43-0080C7EC5C96}`。Save 在
+`0x8086feb0` 从 IPersistStream 接收者 `+0x24ec` 取得同一
+成员，以 VT_UNKNOWN 写出。Load 在 `0x8086f4c2` 用
+ITextSymbol IID 接收第一个 Variant，现有读取器的 TextSymbol
+分派与默认创建类一致。
+
+第二个 Variant 由 Save 经 `0x8086ff0e` 取得集合并写出，
+其默认 ActionCollection 的创建见上节。三个 IColor 成员的
+保存次序见后文。初始化在 `0x8086a140/0x8086a157` 创建
+两个 RgbColor，分别给完整对象 `+0x2564/+0x2560`，
+并在 `0x8086a159` 起清理 `+0x2568` 的既有颜色。现有读取器
+已覆盖默认颜色和空对象。此处只核对原生默认实现。接口槽仍可
+接收其他实现，实际出现的其他类需要样本或原生运行取证，
+ArcMap/QGIS 人工验收尚未执行。
+
+#### 时态图层尾部实现清单复核
+
+TextSymbol、颜色和动作集合三个 Variant 槽的公开实现清单按
+10.1 Desktop 类型库复核。61 个 `ESRI.ArcGIS.*.dll` 互操作
+程序集中，`Display` 文件（SHA-256
+`e6d037eea1c0872c7695d41a5f0ed3df430ba6af6fa5ad9a151fb29b6a6d9e49`）
+只有一个可持久化的 ITextSymbol 具体 coclass，即
+TextSymbolClass `{B65A3E74-2993-11D1-9A43-0080C7EC5C96}`；
+IFormattedTextSymbol 与 ISimpleTextSymbol 是接口，不是额外
+实现类。
+
+同一文件公开的 IColor 具体 coclass 只有 RgbColor、GrayColor、
+HlsColor、HsvColor 与 CmykColor 五类。这五类已由
+`read_color_body_for_class_10_1` 按精确 CLSID 覆盖。
+`esriTrackingAnalyst.olb`（SHA-256
+`cd21f8b0c5b767092929b4e100cf3a64fea06f8c4f951e0a8b5b23828fa9632a`）
+和 TrackingActions.dll（SHA-256
+`b12b5e3ac5bf92a24e8bd6d9f7847c33ac2b659351f2533abcff97837c7f0e74`）
+的 ActionCollection 路径对应前文已接入的
+`{4C48C64E-9199-11D5-B7FE-00010265ADC5}` 及集合内动作类。
+
+因此 10.1 Desktop 公开类型库中，时态图层尾部三个 Variant 槽
+没有尚未接入的具体 coclass；第三方插件仍可在运行时注册类型库
+之外的 ITextSymbol、IColor 或 IActionCollection 实现，现有读取器
+对这些未知类保留明确停止错误。该清单不证明第三方类、真实时态
+工程中的类分布或 ArcMap/QGIS 人工验收。
 
 #### ActionCollection 的集合体
 
@@ -2570,8 +2700,343 @@ TemporalRecordSet 的存在条件或解析边界。仍需 ArcMap
 构造 Map 普通图层列表（条目标志 1），首条时态图层对象版本
 10.0 包含完整的聚合 FeatureLayer、空图例组与时间参考槽、
 短 TemporalOperator 以及全部尾段。分别构造存在和省略
-TemporalRecordSet 的两条路径。均验证首条图层名、后继图层
+TemporalRecordSet 的路径。省略记录时另覆盖后继字段首个 short
+恰为 1 的输入。试读通过外层版本并消费首个 LONG，到内联子记录
+版本 0 才失败，此时从试读起点重新读取尾部。各路径均验证首条图层名、后继图层
 回引起点及列表末尾的活动索引，再读取后续哨兵值。
 
 此测试贯穿普通 ILayer 分派与内联记录读取。真实时态图层的
 写出条件及 ArcMap/QGIS 人工验收仍待完成。
+
+### FeatureLayer 后继段 ISymbol 实现清单闭合
+
+按类型库声明审计 `temp/fl-envelope/desktop/` 中的 61 个
+`ESRI.ArcGIS.*.dll` 互操作程序集，筛选直接实现 ISymbol、
+IMarkerSymbol、ILineSymbol、IFillSymbol 或 ITextSymbol 且同时
+声明 IPersistStream 的具体 coclass。涉及文件身份：
+
+| 程序集 | SHA-256 |
+| --- | --- |
+| ESRI.ArcGIS.Display.dll | `e6d037eea1c0872c7695d41a5f0ed3df430ba6af6fa5ad9a151fb29b6a6d9e49` |
+| ESRI.ArcGIS.Carto.dll | `e638bbe014f6c39d3ec4792c3f410b3bc909d77ae6fe1178e8376c75f69745b4` |
+| ESRI.ArcGIS.3DAnalyst.dll | `510530ad4cb890641294b680d200f96c14ce5c6ea6d069bdb6ca8e235063318d` |
+
+Display 程序集公开 22 类：ArrowMarker、BarChart、
+CartographicLine、CharacterMarker、DotDensityFill、GradientFill、
+HashLine、LineFill、MarkerFill、MarkerLine、MultiLayerFill、
+MultiLayerLine、MultiLayerMarker、PictureFill、PictureLine、
+PictureMarker、PieChart、SimpleFill、SimpleLine、SimpleMarker、
+StackedChart 和 TextSymbol。Carto 程序集公开 ColorSymbol、
+ColorRampSymbol 与 RasterRGBSymbol 三类；3DAnalyst 程序集公开
+SimpleLine3D、TextureLine、TextureFill、SimpleMarker3D、
+CharacterMarker3D 与 Marker3D 六类。
+
+`read_symbol_slot_full_10_1` 已按精确 CLSID 分派上述 31 个
+Desktop 公有 coclass，统计图三类共用完整图表体。另有跨模块
+URLPictureMarkerSymbol、SymbolMimic 和 CoTextMarkerSymbol
+也已接入。类型库中的其余名称是接口而非可创建类，或未声明
+IPersistStream；第三方插件可在运行时注册本机 Desktop 类型库之外
+的 ISymbol，类体不属于 10.1 安装介质可枚举范围，遇到时仍按
+槽位起点返回明确停止点。
+
+该清单闭合的是 FeatureLayer 后继段 ㉖ 在 10.1 Desktop 公开
+类型库中的 ISymbol 实现覆盖；它不证明插件类、真实工程中的每个
+类分布或 ArcMap/QGIS 人工显示结果。
+
+### WMSLayer 的普通关联对象体
+
+WMSLayer.dll 10.1.0.3035（SHA-256
+`d204a1efc758e6b721c356976f3be4384a8f23ce1ef085f3cccc4c4f53630da6`）
+在 `0x80d6e16f` 匹配 IPersistStream IID，返回对象 +0x48
+的接口。虚表 `0x80d8d280` 的 GetClassID `0x80d6d8a0`
+复制 `0x80d8ba3c` 的 WMSLayer CLSID
+`5B0DA8F6-5E43-40AE-9871-56BA33936F30`。Load/Save
+分别位于 `0x80d6f8c0` 和 `0x80d6fa30`。
+
+Load 读取有符号 short，拒绝大于 5。随后是 AfCore String
+两条及三个 short，v2 起加 String，v3 起加 short，v4 起加
+String，v5 加 short、double 和 int32。最后在 `0x80d6fa13`
+设置运行时标志，未再从流读取数据。普通图层分派据此确定边界。
+Scene 和 Globe 的构造回归覆盖 v1–v5、对象键、后继字段和短读回滚。
+
+同版 WMSGroupLayer 的 +0x44 持久化表为 `0x80d8cb34`，
+Load/Save 为 `0x80d681b0 / 0x80d683e0`。WMSMapLayer 的
++0x4c 表为 `0x80d8dc64`，Load/Save 为
+`0x80d7cde0 / 0x80d7c980`。两者体边界仍待核对。
+WMSLayer 的真实关联宿主及 ArcMap/QGIS 人工验收尚未验证。
+
+### WMSGroupLayer 的普通关联对象体
+
+同摘要 WMSLayer.dll 的 Load `0x80d681b0` 接受有符号版本
+不大于 1。名称后读取三个 short、两个 double 和有符号
+子层数。在 `0x80d682d8` 以 `0x80d8bea0` 的 ILayer IID
+调用普通 LoadObject，正计数逐项消耗类标识、键及新对象体。
+`0x80d68309` 直接调用返回实例的 AddRef，正常子层应为非空。
+
+循环后依次读取 short、IEnvelope（`0x80d6834c`，IID
+`0x80d8bd20`）、double、AfCore String、两个 double。
+最后一个八字节读在 `0x80d683c5`。这条路径可用普通
+图层读取器递归处理已确认的子类，未知子类停止并回滚。
+构造 Scene 和 Globe 验证 WMSLayer 新子项、同键回引、后继字段
+和截断回滚。真实 WMSGroupLayer 宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+### WMSMapLayer 的读侧字段和接口槽
+
+同摘要 WMSLayer.dll 的 `0x80d7cde0` 是普通 IPersistStream
+Load。它读取有符号 short 版本，拒绝大于 6，然后按下表处理。
+各地址均来自 10.1.0.3035 原件的 objdump 输出。
+
+| 调用位置 | 读入内容 |
+| --- | --- |
+| `0x80d7ce59` | 普通对象，请求 IID `07C8FD52-5D97-4B1F-A6BF-4973C9BB4117` |
+| `0x80d7ce71..0x80d7ced9` | AfCore String、四个 short |
+| `0x80d7cef7` | 普通 IColor 槽，IID `20CD40B0-8F3D-11D0-8590-0800091A2A72` |
+| `0x80d7cf14..0x80d7cfa3` | double、四个 short、子层计数 LONG |
+| `0x80d7d010` | 正计数循环中的普通 ILayer 对象，接口常量 `0x80d8bea0` |
+| `0x80d7d1ff..0x80d7d282` | short、AfCore String、四个 double |
+| `0x80d7d29e` | v2 起调用 LayerLib ExtensionHelper::LoadExtensions |
+| `0x80d7d2e3` | v3 起普通对象，请求 IID `3397EAED-AA6F-4E64-AA43-B83175ADB59E` |
+| `0x80d7d30a` | v4 起四字节整数 |
+| `0x80d7d333..0x80d7d362` | v5 起 short、double、四字节整数 |
+| `0x80d7d387..0x80d7d39d` | v6 起 double、四字节整数 |
+
+在读取子层计数后，`0x80d7cfd4` 用首槽对象调用辅助函数
+`0x80d7c220`。返回 `0x80040301` 时设置状态标志，两条分支
+均汇合到同一正计数循环判断。因此读子层本身不以该状态为门。
+仍需核对两个接口槽的实例类，以及循环内的间接分派是否额外
+消费流，才能接入普通关联入口。真实宿主及 ArcMap/QGIS
+人工验收尚未验证。
+
+#### WMSMapLayer 的连接名称与私有尾槽
+
+沿 10.1 Desktop 的 72 份 MSFT 类型库查找
+`07C8FD52-5D97-4B1F-A6BF-4973C9BB4117`，esriGISClient.olb
+（SHA-256 `8695beba425c46d252e43bd8469d52e2a88847acdb4cdeadc48ed838302cb067`）
+将其命名为 IWMSConnectionName。唯一声明实现者为
+WMSConnectionName `98B0E997-F21D-4195-8E06-F9CD2AD97165`。
+首槽可复用 [OGC 连接名称读取器](mxd-10.1-raster-layer-tail.md#wcs-名称与-gdal-数据集全名)。
+
+v3 尾槽的 IID `3397EAED-AA6F-4E64-AA43-B83175ADB59E`
+在这批类型库中没有公开声明。在 MapServerLayer.dll 10.1.0.3035
+（SHA-256 `59957732405d0ada878e85d002cc465f271b1b25fe56fdcef97faced0f8a6d03`）
+的 RTTI 中，InternetTiledLayer 主表 `0x79ebe41c` 指向
+QI `0x79e30790`。它在 `0x79e3079e` 比较该 IID，命中后在
+`0x79e307b5` 返回完整对象 +0x84 的接口。因此这是一个能为
+尾槽提供该接口的已解析类。尚需实档或写侧对位，确定 WMSMapLayer
+自身保存时实际写入哪些类。ArcMap/QGIS 人工验收未执行。
+
+Rust 已将这组字段接入普通 ILayer 读取路径。首槽使用已核实的
+WMSConnectionName，颜色、子层列表和扩展使用现有读取器。
+v3 私有槽支持空值、InternetTiledLayer 新对象及其回引。
+未识别的类或不完整对象保持事务性停止。构造 Scene 和 Globe
+覆盖 v6 连续读取、非空连接名登记、后继字段和截断回滚。
+真实工程中的非空私有尾槽、服务连接后的运行时行为及
+ArcMap/QGIS 人工验收仍待验证。
+
+#### WMSMapLayer 私有槽的保存对位
+
+同版 WMSLayer.dll 的 Save 在 `0x80d7ccd8` 取持久化视图
++0x1b0，`0x80d7cce1` 将指针交给 SaveObject。Load 在
+`0x80d7d2bc` 取同一成员地址，并按私有 IID 读入。
+两端对位确认这里使用普通对象键和类头。构造 Scene 与 Globe
+在该槽分别放入 InternetTiledLayer v1 新对象和同键回引，
+验证键登记及后继 v4–v6 字段。保存调用没有把该成员限定为
+InternetTiledLayer，真实宿主中的类分布和人工验收仍待验证。
+
+### GraphicsSubLayer 的三维关联槽
+
+同摘要 FeatureLayer.dll 10.1.0.3035 的主 QI `0x6f70e6a0`
+在 `0x6f70e6ae` 比较 `0x6f7aa4ec` 处的 ILayer IID
+`34C20002-4D3C-11D0-92D8-00805F7C28B0`。命中后
+`0x6f70e6c1` 返回完整对象 +0x28。前述持久化接口检查确认
+这个类没有普通新对象体读取入口。两类三维容器的回归现验证
+已登记类回引可以继续读取容器，但首次定义时事务性退回。
+这里的类是 FeatureLayer.dll 的 GraphicsSubLayer。AnnoLayer.dll
+的 FDOGraphicsSubLayer 使用另一 CLSID，其父体内联布局另见
+[旧 FDO 加载器](arcmap-10.1-fdo-open-points.md)。
+真实关联宿主和 ArcMap/QGIS 人工验收尚未验证。
+
+### FDOGraphicsSubLayer 的独立激活边界
+
+32 位 Wine 探针直接调用 AnnoLayer.dll 10.1.0.3035（SHA-256
+`b487f3e0dc0e70dbc4b75f72eb6dcd8d5521eb422dbea6e3b2e201489a2d33a5`）
+的 DllGetClassObject（`0x6b1a2790`），请求 IClassFactory。
+父类 FDOGraphicsLayer 返回 S_OK 和非空工厂；子类
+`4ABA3851-BC3A-43C2-8FBE-93A65AD91E83` 返回
+`0x80040111`（CLASS_E_CLASSNOTAVAILABLE）和空指针。
+因此子类虽有持久化虚表，原版 AnnoLayer 不提供独立类工厂。
+现有 FDO 父体内联读取路径由父对象构造子层。
+
+Desktop 的 CLSID/CATID 配置中均未找到该子类。对提取 DLL 搜索
+完整 CLSID，除 AnnoLayer 外命中 CartoAnalyzer.dll 10.1.0.3035
+（SHA-256 `3801c0d87e243539f7ab2e772fd46739264557bc37bfd74c33d21e0d5138e9af`）。
+其 `0x6cc0dfc6` 和 `0x6cc126dd` 使用 `0x6cc2f35c` 的常量
+比较输入类标识。该代码没有以该常量创建对象的直接调用。
+证据覆盖这套原版介质，真实 FDO 子层宿主和 ArcMap/QGIS
+人工验收尚未验证。
+
+合成 Scene 和 Globe 回归覆盖该类已登记回引与普通新对象。回引按
+登记类校验并续读父体，首次定义返回不支持且保留入口游标和引用表。
+
+### 三维容器的 IElement 回引
+
+Scene 与 Globe 的普通元素循环请求 IElement。SystemCore 10.1
+的 `0x7ffd0063` 先按键找到已登记对象，再对该对象查询请求接口。
+Rust 因此以登记类核对回引，并保留已支持的元素类和布局框类。
+构造回归使用相同的标记元素磁盘头，分别指向已登记的
+MarkerElement 和 Map。前者继续读取容器尾，后者退回入口并保留
+引用表。其他 IElement 实现与 ArcMap/QGIS 人工验收仍待核对。
+
+部分嵌套 Map 入口在登记表中保存已确认的 Map 身份及键，未同时
+保存类标识。例如 MapFrame 首次定义的内嵌 Map 会调用
+`register` 和 `mark_map`。三维 IElement 槽也检查这个已知身份，
+避免仅有 Map 标记的回引通过元素类校验。构造测试覆盖该变体，
+仍使用同一磁盘元素头和既有键。
+
+### Globe 元素附加槽中的 Envelope
+
+GlobeGraphicsLayer v7 的两个附加槽都请求 IGeometry。
+Geometry.dll 10.1.0.3035 的 Envelope 对应 Geometry 接口子表，
+其持久化类和字段见[空间参考记录](arcmap-10.1-spatial-reference.md)。
+现有通用几何分派已覆盖该类。构造 v7 宿主在第一个附加槽放入
+Envelope v3，在第二个槽回引该键，核对四个坐标、后继容器尾和
+截断回滚。真实场景中的 Envelope 附加槽及 ArcMap/QGIS 人工
+验收仍待验证。
+
+### Globe 附加几何槽中的 Line 回引
+
+Geometry.dll 10.1.0.3035（SHA-256
+`c57d154f207ee249adc69136574cf274771370ff93a15eb0be5682ce828f0d47`）
+的 Line 主 QI 在 `0x718d503c` 比较 IGeometry，命中后经
+`0x718d5322` 返回完整对象 +0x10。GetClassID
+`0x718d4df0` 写出 `6F4E63E0-5AB4-11D0-A8F6-00608C85EDE5`。
+主表与共享 QI 均无普通对象流的两个持久化接口，见
+[几何类清点](mxd-round4-map-spatial-20261117.md#101-的-igeometry-类体清点)。
+Globe 现在允许已登记 Line 的几何回引，构造 v6 宿主验证
+可续读后继字段。独立新对象体无对应原生读取路径。
+真实回引宿主和 ArcMap/QGIS 人工验收尚未验证。
+
+### IMSConnector 的 CalloutMarkerSymbol 候选
+
+IMSConnector.dll 10.1.0.3035（SHA-256
+`f7db9b61768fdd36943cf5ab45b0f376363e8c70403499fe6f0c618f0b1db510`）
+的 RTTI 将 `0x78088bb8` 绑定到 CalloutMarkerSymbol 完整对象
++4 的非委派接口。该表的 `0x78073bc0` 返回类标识
+`D33FE4FB-E17B-4EA9-A01E-A03F5F394E96`。
+通过 objdump 及 PE IID 字节复核，其查询入口
+`0x78073e40 → 0x78061170 → 0x7807fd70 → 0x78080710`
+包含 IPersistStream 的比较地址 `0x780863ac`，各固定比较
+均未命中 ISymbol。未匹配路径在 `0x78080802` 返回
+E_NOINTERFACE。因而此类的非委派接口不足以支持 FeatureLayer
+的 ISymbol 槽。完整对象 +0 的 `0x78074810` 转交控制未知接口，
+聚合外层及真实 MXD 中的对象分布仍待取证。
+
+### TrackingRenderer 的 CoTextMarkerSymbol
+
+TrackingRenderer.dll 10.1.0.3035（SHA-256
+`4126f9a4fc669d4e2c287eacb20227c446db3d699c11e6ba42f426055ce0cda1`）
+的非聚合主虚表 `0x8093b7b4` 通过 QI `0x8091ae90`
+进入 ATL 映射 `0x8093a2d8`。首项将 ISymbol 映射至
+对象 +4，`0x8093a314` 将 IPersistStream 映射至 +0x14。
+持久化虚表 `0x8093b868` 的 GetClassID `0x80902630`
+返回 `2B74125D-5C1B-4DBD-967A-7412DFFF1F09`，
+Load/Save 分别为 `0x80902670/0x80902780`。
+
+Load 读取八字节版本，并与 `0x8094a478` 中的 double 9.0
+比较。随后在 `0x80902707` 调 `0x808f3440` 读字节
+BSTR，并在 `0x8090271b` 调内联 IPersistStream::Load。
+保存端通过 `0x808f37b0` 写对应字符串，再在
+`0x809027e8` 写内联体。内联接收者来自完整对象 +0x24；
+`0x809022b6` 的初始化调用将 TextSymbol CLSID
+`B65A3E74-2993-11D1-9A43-0080C7EC5C96` 与同一成员关联。
+`0x809026aa–0x809026b8` 的 UCOMISD、LAHF、TEST AH,0x44
+和 JNP 组合只接受有序且等于 9.0 的输入。字符读取助手在
+`0x808f34c0–0x808f34e0` 接受零长度或 2 到 0x100000 字节，
+非零长度包含两个尾字节。内联 Load 使用同一流，无独立对象头。
+Rust 复用字节 BSTR 和 TextSymbol 读取器，在 BSTR 无效时报告错误。
+构造回归从 FeatureLayer ㉖ 入口核对嵌入零的字符串、内联对象、
+后继字段和流末尾，并验证无序版本及短体回滚。真实宿主和
+ArcMap/QGIS 人工验收待验证。
+
+### SimplePolygonSymbol 和 GraphicTrackerSymbol 的接口边界
+
+IMSConnector.dll 10.1.0.3035 的 SimplePolygonSymbol 非委派
+虚表为 `0x78089cc8`。GetClassID `0x78079140` 读取
+`0x780877a8` 的 `72341CC3-1A6B-4EE9-9810-BA77FD277A2A`。
+QI `0x78079320` 对比两个固定 IID 后进入与 CalloutMarkerSymbol
+共用的 `0x78061170 → 0x7807fd70 → 0x78080710`。
+两个额外 IID 分别为 `32F03709-F43D-4655-AD8E-BE49BB8C7F79`
+和 `C6C1B35E-90DA-4B32-93DD-71465F502CCE`，
+均与 FeatureLayer 请求的 ISymbol 不同。聚合外层仍待取证。
+
+EngineGraphics.dll 10.1.0.3035（SHA-256
+`e45540780fa0baa3104200346f262435dd20fcd8f858fb64d472a4539fa88b63`）
+的 GraphicTrackerSymbol 非聚合主表 `0x6f1e77b8`
+经 QI `0x6f1dd380` 查 ATL 表 `0x6f1e7520`。
+表内两个直接接口和一个固定 IID 回调项均不匹配 ISymbol
+或 IPersistStream，`0x6f1e7544` 为表终止项。
+此候选的已核实 COM 路径无需加入 FeatureLayer 的符号分派。
+真实 MXD 中的其他符号实现仍待核对。
+
+### ControlToolsGeneric 的 SnappingSymbol
+
+ControlToolsGeneric.dll 10.1.0.3035（SHA-256
+`bde2fef3e1fa25758849069212eabf53858fe7a5f04b6bb70dc2e98a635968f1`）
+的 RTTI 把 `0x6d615210` 绑定到非聚合
+`CComObject<SnappingSymbol>` 主表。QI `0x6d5f7f60` 调
+ATL 查询例程 `0x6d546210`，使用表 `0x6d615230`。
+四项均为直接映射，其中 `0x6d615248` 将 ISymbol 映射
+到对象 +8。表在 `0x6d615260` 终止，缺少普通对象流需要的
+IPersistStream，且没有委派项。这个实例能响应
+FeatureLayer 请求的 ISymbol，但当前原生接口没有可装载的
+普通持久化体。其他模块或外部实现仍须单独核对。
+
+### Garcia 的 ZSnapAgentSymbol
+
+Garcia.dll 10.1.0.3035（SHA-256
+`4515f337021841351bed37f3f5c8a6109492a05cbe1a0cb944cd20ff4358c2f1`）
+的 RTTI 将主表 `0x10043698` 对位到 ZSnapAgentSymbol。
+QI `0x100011b0` 直接比较 `0x10043758` 的 ISymbol IID，
+以及 `0x10043768`、`0x10043748` 的两个接口 IID。
+未匹配时经 `0x10001260` 调 `0x100397b0`，后者比较
+`0x100434ac`、`0x100434cc`、`0x10047fdc`，末尾
+`0x100398a2` 返回 E_NOINTERFACE。上述六项均无
+IPersistStream。该类提供 ISymbol，但普通对象流没有可调用的
+持久化 Load。此结论限于所核对的内置实现。
+
+### 三维容器的 IElement 实现清单与 InkGraphic
+
+对 10.1 Desktop 互操作程序集重新审计 `IElement`/`IGraphicsContainer`
+的直接实现清单。`GraphicsLayer3D`、`GlobeGraphicsLayer`、`Map`、
+`PageLayout` 与 `CompositeGraphicsLayer` 是宿主或图层容器，不是元素条目；
+`GraphicsSubLayer` 没有持久化入口。公开可持久化元素 coclass 中，普通
+Text/ParagraphText/Marker/Line/Polygon、Rectangle/Circle/Ellipse、
+Group/MapFrame/MapSurroundFrame、FrameElement、MultiPatchElement、
+Text3DElement、PMFTitleTextElement 与九种图片元素此前已接入；最后一个没有
+专用读取体的是 `GraphicElements.dll` 的 InkGraphic。
+
+10.1 `GraphicElements.dll`（PE x86，SHA-256
+`f24451c8bf25cce7c1906ea67e5fa3ce351b8f9918c6ddcd2a40083151f77ae9`）的
+RTTI `.?AVInkGraphic@@`、主 QI `0x7503b100` 和持久化虚表 `0x75070184`
+互证：主 QI 把 IPersistStream IID `{00000109-0000-0000-C000-000000000046}`
+映到完整对象 `+0x20`，GetClassID `0x7503aef0` 写出 CLSID
+`F42249E8-6280-4CE2-A779-45691B68274A`。Load `0x7503b930` 的有符号版本
+上限为 4；Save `0x7503bdc0` 与写入调用逐字段对齐。对象体依次为版本、
+内联 Point 体、按 Polyline 类创建的内联 IGeometry 体、8 字节标量、
+两组字符串、SafeArray 上界与载荷、两个 LONG（Color/Width）、两个字节、
+版本 3 的 int32 和版本 4 的 int32/String。版本 1 的两组字符串走
+`ReadString` 的码元计数布局（零码元仍带终止零）；其余版本走 AfCore
+`String::Read`。SafeArray 上界为 -1 时无载荷，非负时载荷长度为上界加一。
+
+构造测试覆盖 v0–v4、空/非空数组、两组版本化字符串、两个几何内联体、
+同键回引、全部版本边界与逐字节截断回滚。对 84 份本地 MXD/MXT/SXD/3DD
+的 `/Maps`、`/PageLayout`、`/3D Analyst` 扫描没有发现该 CLSID，尚无
+真实宿主；ArcMap/QGIS 人工目视未做。第三方注册元素仍不在内置清单范围。
+
+空间对象和扩展实现也按公开清单复核：10.1 `Geometry.dll` 中直接公开且带
+IPersistStream 的 IGeometry 类仍是 Polyline/Polygon/Point/Multipoint/
+Envelope/GeometryBag/MultiPatch，Path/Ring/Line/BezierCurve/EllipticArc
+没有可装载的普通对象体；Globe 的 IGeometry 回引已按登记类接受以上集合。
+LayerLib ExtensionHelper 的内置可持久化项及独立 PropertySet 已按声明长度
+与各自真实字段接入，无法创建实例的第三方类由容器按体长保留；运行期注册
+的第三方实现无法由类型库清单证明，仍不属于已闭合范围。

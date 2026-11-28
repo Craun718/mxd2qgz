@@ -607,3 +607,82 @@ NetCDFDB.dll 同版本的表名 Load 在 `0x7ae2ff7f` 调该槽，随后的
 输出赋予确定值。合成旧 Map 测试确认空索引对象体和非空名称均原样
 保留，并可继续读取下一条表名回引。
 ArcMap 10.1 与 QGIS 人工验收未进行。
+
+## 全流复核旧版 Envelope、Hyperlink、PropertySet 候选
+
+用现有 CLI 的 inspect 和 extract 扫描参考样本、可读本地
+10.1/10.8 介质及 SDK 工程。按整文件 SHA-256 去重后共 106
+份文档，成功读取 2,004 条至少 22 字节的流。扫描以已知
+CLSID 定位，暂以 `+20` 的 short 作带键对象版本候选。
+Envelope 有 1,396 处 CLSID 匹配，本轮无 `+20` 为零的候选。
+Hyperlink 未命中。PropertySet 有 640 处匹配，其中 601
+处 `+20` 为零，全部在 ArcToolbox 流，且 `+16..+20`
+均为 `01 00 01 00`。
+
+在仓库参考样本的 `/Esri ArcToolbox` 偏移 `0x1da`，
+从 `+16` 读为 short 1 和 LONG 1，随后能对位一个
+终止符计入长度的属性名与 VT_BSTR 类型标签。这里的
+`+20` 零落在 LONG 计数的高位，符合去掉四字节键后
+的 v1 局部布局。其余候选只核对了相同前缀，未逐一建立
+宿主对象边界。这批命中不能用作 PropertySet v0 的实档佐证。
+三个 v0 实档待办保留，未进行 ArcMap 或 QGIS 人工验证。
+
+## 本地工程补充筛查
+
+在仓库样本目录之外收集 11 个 MXD 路径，按 SHA-256 去重后为
+10 份工程，其中 9 份与当前 `temp/` 和 `samples/` 下的 OLE
+MXD/MXT 内容不同。10 份均能提取 `/Maps` 和 `/PageLayout`。
+在两条流中按完整 CLSID 筛选，再检查普通对象头之后的版本候选。
+未见 PageIndex 或 Hyperlink CLSID。FieldInfo 命中后的版本候选
+均为 4，Envelope 均为 3，PropertySet 未见版本 0 候选。
+这些是字节筛查结果，尚需由宿主解析确认任何候选的边界。
+
+用当前 CLI 解析上述 10 份工程。两份读完布局对象并验证 MapFrame
+回引根 Map，两份返回错误，另六份都停在 Map 的 IBorder 后版本块
+阶段 1。六处停点均以 FeatureLayer CLSID
+`E663A651-8AAD-11D0-BEC7-00805F7C4268` 开始，其 20 字节头在
+各自停点之前无完全匹配。现有阶段 1 只接收空槽或已登记的
+FeatureLayer 回引。该一致停点为核对 Map +0x30c 槽的新对象体提供了
+实档线索，但仍需确定原生请求接口并从宿主顺序验证完整对象边界。
+
+另外复跑 `cargo test --test page_layout_tail -- --ignored`，两项
+SDK 实档测试通过。上述历史版本取证待办仍开放，ArcMap/QGIS
+人工验收尚未执行。
+
+### Map 边框后的内嵌 FeatureLayer
+
+同版 Map.dll 10.1.0.3035（SHA-256
+`1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8`）
+的 Load 在 `0x79400041` 读取 +0x308 的 short，随后于
+`0x79400065` 取得 +0x30c 的槽地址。`0x79400071` 调用普通
+LoadObject，传入 `0x79485a18` 的 ILayer IID
+`34C20002-4D3C-11D0-92D8-00805F7C28B0`。Save
+`0x79401850` 的反编译中，同一字段依次由 AfStreamWrite
+和 SaveObject 写出。
+
+Rust 从该槽复用完整 FeatureLayer 读取器。构造宿主验证新键登记、
+后继 +0x310 字段对齐，以及截断时退回对象头并丢弃该键。
+六份实档均进入此槽的 FeatureLayer 分派，但该对象的读取在更深处
+遇到字符串长度校验失败，仍无法从对象头处继续。需定位内层长度
+字段的真实来源。ArcMap/QGIS 人工验收尚未执行。
+
+#### Maplex 堆叠分隔符的字符串长度
+
+实档停点向下追踪至 FeatureLayer 的标注属性集合，
+经 Maplex 放置属性进入 MaplexLabelStackingProperties v3。
+一份工程的 `/Maps:0x51a8` 起包含版本 3、对齐值 0、
+分隔符数量 2。首条分隔符在 `0x51b2` 的长度前缀为 1，
+随后是空格的 UTF-16LE 码元及终止零。第二条同样以 1 开头，
+有效码元为逗号。每条字符串后跟三个 short。
+
+LabelPlacement.dll 10.1.0.3035（SHA-256
+`8415f63c1889e269ba6ae585538f601130c20cef02e4556e875a52217d35ea3d`）
+在 Load `0x78562930` 的 `0x785629e2` 调用 AfCore 自由函数
+ReadString（IAT `0x785791cc`）。写侧在 `0x78562bc4` 调用
+配对的 WriteString（IAT `0x785791d4`）。长度单位为有效
+UTF-16 码元，非空值另含终止零。Rust 改为复用对应读取器，
+并用单码元分隔符回归覆盖该前缀和后继字段。
+
+修复后复跑十份去重工程，此前停在 +0x30c 的六份都读完 Map
+和 PageLayout 对象，并验证 MapFrame 回引根 Map。总计八份达到
+上述位置，另外两份仍返回错误。ArcMap/QGIS 人工验收尚未执行。

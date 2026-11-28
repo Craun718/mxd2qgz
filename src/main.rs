@@ -153,7 +153,30 @@ fn run() -> io::Result<()> {
         ));
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("parse")) {
-        if let (Some(path), None) = (path, args.next()) {
+        if let Some(path) = path {
+            let max_field_bytes = match args.next().as_deref() {
+                None => mxd_maps::MAX_FIELD_BYTES,
+                Some(option) if option == "--max-field-bytes" => {
+                    let limit = args
+                        .next()
+                        .and_then(|value| value.to_str()?.parse::<usize>().ok());
+                    match (limit, args.next()) {
+                        (Some(limit), None) if limit > 0 => limit,
+                        _ => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                "--max-field-bytes 需要一个大于零的字节数",
+                            ));
+                        }
+                    }
+                }
+                Some(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "usage: mxd2qgz parse <file.mxd> [--max-field-bytes <bytes>]",
+                    ));
+                }
+            };
             let mut document = cfb::open(&path)?;
             let maps = input::read_stream(&mut document, "/Maps").map_err(|error| {
                 io::Error::new(
@@ -171,10 +194,12 @@ fn run() -> io::Result<()> {
                     Err(error) => (None, Some(error)),
                 };
             let (version, version_lines) = read_version_candidate(&mut document, &path);
-            let mut report = mxd_maps::parse_mxd_streams_10_1_with_version(
+            let mut report = mxd_maps::parse_mxd_streams_10_1_with_limits(
                 &maps,
                 page_layout.as_deref(),
                 version.as_ref(),
+                mxd_maps::MAX_MAP_COUNT,
+                max_field_bytes,
             )?;
             if let Some(error) = page_layout_error {
                 report
@@ -294,7 +319,7 @@ fn run() -> io::Result<()> {
         }
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: mxd2qgz parse <file.mxd>",
+            "usage: mxd2qgz parse <file.mxd> [--max-field-bytes <bytes>]",
         ));
     }
     if !matches!(
@@ -305,7 +330,7 @@ fn run() -> io::Result<()> {
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: mxd2qgz <inspect|strings> <file.mxd> | version <file.mxd> | parse <file.mxd> | compare <first.mxd> <second.mxd> <stream> | extract <file.mxd> <stream> <output> | hex <file.mxd> <stream> <offset> <length>",
+            "usage: mxd2qgz <inspect|strings> <file.mxd> | version <file.mxd> | parse <file.mxd> [--max-field-bytes <bytes>] | compare <first.mxd> <second.mxd> <stream> | extract <file.mxd> <stream> <output> | hex <file.mxd> <stream> <offset> <length>",
         ));
     }
     let path = Path::new(path.as_ref().unwrap());

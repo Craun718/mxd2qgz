@@ -617,6 +617,15 @@ fn map_frame_reads_mgrs_and_custom_overlay_grid_bodies() {
         bytes.extend(chars.into_iter().flat_map(u16::to_le_bytes));
     }
 
+    fn bstr_string(bytes: &mut Vec<u8>, value: &str) {
+        let units = value.encode_utf16().count() as u32;
+        bytes.extend(units.to_le_bytes());
+        if units != 0 {
+            bytes.extend(value.encode_utf16().flat_map(u16::to_le_bytes));
+            bytes.extend(0_u16.to_le_bytes());
+        }
+    }
+
     fn base(bytes: &mut Vec<u8>) {
         bytes.extend(1_u16.to_le_bytes());
         string(bytes, "网格");
@@ -940,6 +949,57 @@ fn map_frame_reads_mgrs_and_custom_overlay_grid_bodies() {
         overlay.other_source_name.as_deref(),
         Some(DatasetNameMoreBody10_1::Locator(name))
             if matches!(name.as_ref(), BookmarkNameEntry10_1::LocatorName { strings, .. } if strings[0] == "地址定位器")
+    ));
+    assert_eq!(overlay.string_44, "格网编号");
+    assert!(refs.contains(72));
+    assert_eq!(reader.remaining(), 0);
+
+    use mxd2qgz::maps::map_surround::{
+        IMS_METADATA_SERVICE_NAME_CLASS_ID, IMS_SERVICE_NAME_CLASS_ID,
+    };
+    let mut ims_service = IMS_SERVICE_NAME_CLASS_ID.to_vec();
+    ims_service.extend(72_u32.to_le_bytes());
+    ims_service.extend(2_i16.to_le_bytes());
+    bstr_string(&mut ims_service, "IMS");
+    bstr_string(&mut ims_service, "服务名称");
+    ims_service.extend(71_i32.to_le_bytes());
+    bstr_string(&mut ims_service, "用户");
+    ims_service.extend(3_u16.to_le_bytes());
+    ims_service.extend([0; 14]);
+    ims_service.extend(12_i32.to_le_bytes());
+    let mut ims_service_body = body.clone();
+    ims_service_body.splice(start + source_offset..start + source_end, ims_service);
+    let bytes = wrap(&ims_service_body);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = original.clone();
+    let frame = read_page_layout_map_frame_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let overlay = frame.grids[3].custom_overlay_grid.as_ref().unwrap();
+    assert!(matches!(
+        overlay.other_source_name.as_deref(),
+        Some(DatasetNameMoreBody10_1::ImsServiceName(name))
+            if name.version == 2 && name.strings[0] == "IMS"
+    ));
+    assert_eq!(overlay.string_44, "格网编号");
+    assert!(refs.contains(72));
+    assert_eq!(reader.remaining(), 0);
+
+    let mut ims_metadata = IMS_METADATA_SERVICE_NAME_CLASS_ID.to_vec();
+    ims_metadata.extend(72_u32.to_le_bytes());
+    ims_metadata.extend(0_i16.to_le_bytes());
+    bstr_string(&mut ims_metadata, "IMS 元数据");
+    bstr_string(&mut ims_metadata, "");
+    ims_metadata.extend(13_i32.to_le_bytes());
+    let mut ims_metadata_body = body.clone();
+    ims_metadata_body.splice(start + source_offset..start + source_end, ims_metadata);
+    let bytes = wrap(&ims_metadata_body);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = original.clone();
+    let frame = read_page_layout_map_frame_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let overlay = frame.grids[3].custom_overlay_grid.as_ref().unwrap();
+    assert!(matches!(
+        overlay.other_source_name.as_deref(),
+        Some(DatasetNameMoreBody10_1::ImsMetadataServiceName(name))
+            if name.strings == ["IMS 元数据", ""]
     ));
     assert_eq!(overlay.string_44, "格网编号");
     assert!(refs.contains(72));

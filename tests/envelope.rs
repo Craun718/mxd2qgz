@@ -206,11 +206,33 @@ fn reads_version_one_and_two_without_attribute_or_reference_segments() {
 }
 
 #[test]
-fn rejects_versions_outside_native_and_evidenced_branches() {
-    // 版本 >3：原生经 FUN_719f1570 记 0x80004005，本读取器拒绝；0x8000..
-    // 位模式按无符号解释同样大于 3（符号性未闭合，若原生为有符号比较则
-    // 此处更严）。
-    for version in [4_u16, 5, 100, 0x1234, 0x8000, 0xffff] {
+fn negative_version_bits_use_the_nonspatial_reference_layout() {
+    for version in [0x8000_u16, 0xffff] {
+        let mut bytes = envelope_prefix(version, &COORDS);
+        push_attribute_flags(&mut bytes, 0);
+        let end = bytes.len();
+        bytes.extend(b"tail");
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let body = read_envelope_10_1(&mut reader, 1024, &mut refs).unwrap();
+        assert_eq!(body.version, version);
+        assert_eq!(body.coords, COORDS);
+        assert_eq!(body.attribute_flags, Some(0));
+        assert!(body.spatial_reference.is_none());
+        assert_eq!(reader.position(), end);
+        assert_eq!(reader.read_bytes(4).unwrap(), b"tail");
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        assert!(read_envelope_10_1(&mut reader, 1024, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
+fn rejects_versions_above_signed_native_limit() {
+    for version in [4_u16, 5, 100, 0x1234, 0x7fff] {
         let mut bytes = envelope_prefix(version, &COORDS);
         push_attribute_flags(&mut bytes, 0);
         bytes.extend([0_u8; 16]);

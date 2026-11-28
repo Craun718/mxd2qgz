@@ -13,8 +13,8 @@
 //!
 //! 对象体布局（Load `0x71869b60` 的版本分支）：
 //!
-//! 1. 2 字节版本 short：>3 拒绝（原生 `FUN_719f1570` 记 `0x80004005`）；
-//!    版本 1 只读 32 字节（无 int32、无空间参考段）；版本 0/2/3 再读 int32；
+//! 1. 2 字节有符号版本 short：>3 拒绝（原生 `FUN_719f1570` 记 `0x80004005`）；
+//!    版本 1 只读 32 字节（无 int32、无空间参考段）；其他可接受版本再读 int32；
 //! 2. 32 字节 = 4 个小端 double，字段序 `[XMin, YMin, XMax, YMax]`（写方向
 //!    确定，见上）；
 //! 3. int32 原样保留（RTTI 命名 IAttributeAwareness 候选，语义未定；样本
@@ -205,11 +205,8 @@ pub(crate) fn read_spatial_reference_body_10_1(
 pub struct Envelope10_1 {
     /// 2 字节版本 short 的无符号位模式。
     ///
-    /// 原生对 >3 的版本经 `FUN_719f1570` 记 `0x80004005` 并退出；写侧恒写
-    /// 静态常量 3，样本 25/25 为 3。比较的符号性未在证据闭合：按无符号解释
-    /// 时 0x8000..0xffff 同样大于 3，若原生为有符号比较则负值位模式可能通过
-    /// 原生检查，此处一并拒绝（较原生更严，与 map_object 的版本处理一致）。
-    /// 版本 0 与 2 读取相同字段，尚无真实旧档验证。
+    /// 原生在 `0x71869ba1–0x71869ba5` 按有符号 short 比较，拒绝大于 3 的值；
+    /// 保存恒写 3。负版本、版本 0 和版本 2 共用布局。
     pub version: u16,
     /// WKSEnvelope 32 字节的 4 个小端 double，按写方向确定的字段序
     /// `[XMin, YMin, XMax, YMax]` 排列。
@@ -221,7 +218,7 @@ pub struct Envelope10_1 {
     /// （FL 版本 ≥0xf 槽与 LELP 槽呈「视图相交范围 ↔ 数据范围」混合分布，
     /// 见模块文档与证据文档归因轮），不作数值断言。
     pub coords: [f64; 4],
-    /// 版本 0/2/3 分支的 int32，按无符号位模式原样保留、不解释。
+    /// 版本 1 之外的 int32，按无符号位模式原样保留、不解释。
     ///
     /// 原生 Save 写 `this+0xc` 子接口虚表 +0xc 槽的返回值（RTTI 命名
     /// IAttributeAwareness 候选，语义未定）；Load 在其非零时调 `this+0xc`
@@ -287,9 +284,9 @@ pub fn read_envelope_10_1(
     let mut trial = reader.clone();
     let mut trial_table = table.clone();
 
-    // 1. 2 字节版本 short：无符号解释（符号性未闭合，见结构体字段注释）。
+    // 1. 按原生有符号上限比较，保留原始版本位模式。
     let version = trial.read_u16_le()?;
-    if version > 3 {
+    if (version as i16) > 3 {
         return Err(invalid(&format!(
             "版本 {version} 超出原生读取方法的接受范围（>3 记 0x80004005）"
         )));

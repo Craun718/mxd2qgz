@@ -31,7 +31,8 @@ pub use crate::layers::layer_extensions::{
 };
 use crate::layers::raster_dataset_name::{
     INTERNET_TILED_LAYER_NAME_CLASS_ID, IS_RASTER_DATASET_NAME_CLASS_ID,
-    NETCDF_RASTER_DATASET_NAME_CLASS_ID, RASTER_TYPE_NAME_CLASS_ID, RasterDatasetNameEntryBody10_1,
+    NETCDF_RASTER_DATASET_NAME_CLASS_ID, RASTER_BAND_COLLECTION_NAME_CLASS_ID,
+    RASTER_BAND_NAME_CLASS_ID, RASTER_TYPE_NAME_CLASS_ID, RasterDatasetNameEntryBody10_1,
     RasterDatasetWorkspaceSlot10_1, read_supported_raster_name_body_10_1,
     read_supported_raster_name_entry_10_1,
 };
@@ -319,6 +320,8 @@ fn is_supported_related_raster_name(class_id: [u8; 16]) -> bool {
             | INTERNET_TILED_LAYER_NAME_CLASS_ID
             | IS_RASTER_DATASET_NAME_CLASS_ID
             | NETCDF_RASTER_DATASET_NAME_CLASS_ID
+            | RASTER_BAND_COLLECTION_NAME_CLASS_ID
+            | RASTER_BAND_NAME_CLASS_ID
             | RASTER_TYPE_NAME_CLASS_ID
             | crate::layers::wcs_name::WCS_COVERAGE_NAME_CLASS_ID
     )
@@ -882,7 +885,9 @@ pub(super) fn read_raster_layer_tail(
         return Err(unsupported(&format!("尚未接入 v{version} 尾段")));
     }
     if version == 12 && boundary == RasterLayerBoundary::Inline {
-        return Err(unsupported("v12 需要对象体边界以判定可选变换和包络槽"));
+        return Err(unsupported(
+            "v12 无对象体边界，且无法从已持久化的对象确定数据集打开结果，不能判定可选变换和包络槽",
+        ));
     }
     let mut trial = reader.clone();
     let mut staged = table.clone();
@@ -917,6 +922,9 @@ pub(super) fn read_raster_layer_tail(
             .transpose()?;
         let objects = read_slots(&mut trial, &mut staged, "关联对象列表", |r, t| {
             let slot = read_relationship_slot(r, max_bytes, t)?;
+            if slot.entry == ObjectEntry10_1::Null {
+                return Err(invalid("RasterLayer 关系名称列表含空对象"));
+            }
             if let ObjectEntry10_1::BackReference { key, .. } = slot.entry
                 && t.registered_class(key).is_some_and(|class| {
                     !matches!(
@@ -969,9 +977,6 @@ pub(super) fn read_raster_layer_tail(
                     ObjectEntry10_1::Null => true,
                 }
             })
-            || related_objects
-                .iter()
-                .any(|slot| slot.entry != ObjectEntry10_1::Null)
             || envelope_f0.as_ref().is_some_and(|slot| {
                 // 旧包络只写入持久化视图 +0xf0。回引按登记对象查询接口，不重读对象体。
                 match slot.entry {
@@ -1003,7 +1008,7 @@ pub(super) fn read_raster_layer_tail(
                     (None, _) => false,
                     (Some(name), Some(path)) => {
                         // 这些已知空结果的名称不会被路径展开修改。
-                        !name.open_without_result()
+                        !name.open_without_result(&staged)
                             || (!path.is_empty()
                                 && !matches!(
                                     name.as_ref(),
@@ -1012,6 +1017,20 @@ pub(super) fn read_raster_layer_tail(
                                         | RasterDatasetNameEntryBody10_1::InternetTiledLayer(_)
                                         | RasterDatasetNameEntryBody10_1::NetCdf(_)
                                         | RasterDatasetNameEntryBody10_1::ImageServerReference(_)
+                                        | RasterDatasetNameEntryBody10_1::Band(_)
+                                )
+                                && !matches!(
+                                    name.as_ref(),
+                                    RasterDatasetNameEntryBody10_1::BandCollection(collection)
+                                        if matches!(
+                                            collection.name.entry,
+                                            ObjectEntry10_1::NewObject { key, .. }
+                                            | ObjectEntry10_1::BackReference { key, .. }
+                                                if staged.registered_class(key) == Some(RASTER_BAND_NAME_CLASS_ID)
+                                                    || (matches!(staged.registered_class(key),
+                                                        Some(NETCDF_RASTER_DATASET_NAME_CLASS_ID | IS_RASTER_DATASET_NAME_CLASS_ID))
+                                                        && staged.raster_dataset_name_has_null_workspace(key))
+                                        )
                                 )
                                 && !matches!(
                                     name.as_ref(),

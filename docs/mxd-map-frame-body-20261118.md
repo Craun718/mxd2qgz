@@ -129,3 +129,31 @@ MapElements.dll 10.1.0.3035 的 `0x79570d25 / 0x79570db4`
 `0x7ffd0063` 按对象键找到登记实例再查询接口。两个集合据此
 保留支持的登记类。构造 MapFrame 测试覆盖有效回引后的边框字段
 及误引 Map 时的整体回滚。原生宿主尚待人工验证。
+
+### 8.3 保存时的 IMap 槽
+
+在同摘要 MapElements.dll 10.1.0.3035 中，持久化虚表的
+Load 项 `0x7959c47c` 指向 `0x79570a20`，下一项指向
+Save `0x79571140`。Save 在 `0x79571162` 对入参 IStream
+查询文档索引，并在 `0x79571174` 查询五项 short 表
+`0x7959963c`，值为 `[2, 2, 2, 2, 4]`。因此索引 0 写
+MapFrame v2。写出版本 short 成功后，`0x795711bb` 调 AfCore
+SaveObject，将持久化视图 `+0x128` 的 Map 指针及原来的
+IStream 入参直接传递。版本小于 4 的分支位于该调用之后，
+不会跳过 IMap 槽。
+
+结合 [8.3 文档保存的换流路径](mxd-us-media-renderer-paragraph-20261118.md#83-保存索引的跨流写侧)，
+当布局内 MapFrame 引用的是已保存的同一根 Map 实例时，
+这个槽可使用先前登记的对象键。取证范围为 10.1 写侧；
+8.3 另存实档及 ArcMap/QGIS 人工验收仍待验证。
+
+PageLayout.dll 10.1.0.3035 的 Save `0x7b6e6a00` 用文档
+索引查询 `0x7b71c840` 的版本表 `[7, 9, 9, 10, 14, 15]`。
+8.3 对应布局 v7。布局元素写入点 `0x7b6e6c51` 和
+`0x7b6e6e7b` 都经 IAT `0x7b71c258` 调 AfCore
+ExtraSafeWriteObject，同时传入原来的 `[ebp+0xc]` IStream。
+AfCore.dll 10.1.0.3035（SHA-256
+`031858c414c0105b3b978c754f3d0f31ba1d98f15d44ff15b1589c9adcc47c17`）
+的 ExtraSafeWriteObject `0x68a7bd70` 在 `0x68a7bdbd`
+以同一 IStream 调 SaveObject。该包装只在流内写入并回填边界，
+因此 MapFrame 的持久化入口能沿用文档级 ObjectStream。

@@ -460,12 +460,16 @@ pub const MULTIPATCH_CLASS_ID: [u8; 16] = [
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeometryBagSlot10_1 {
     pub entry: ObjectEntry10_1,
+    /// 首次登记的实际类。仅登记键或空槽时无类信息。
+    pub registered_class: Option<[u8; 16]>,
     pub body: Option<Box<GeometryBody10_1>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeometryBag10_1 {
     pub version: u16,
+    /// 原始有符号成员计数。非正数不进入成员循环。
+    pub declared_member_count: i32,
     /// 子几何循环前的 IGeometry 缓存槽。
     pub cached_geometry: GeometryBagSlot10_1,
     pub members: Vec<GeometryBagSlot10_1>,
@@ -622,14 +626,16 @@ fn read_geometry_bag(
     let mut trial = reader.clone();
     let mut staged = table.clone();
     let version = trial.read_u16_le()?;
-    if version > 1 {
+    // 原生 CMP word / JLE 比较有符号版本，结果保留原始位模式。
+    if (version as i16) > 1 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "不支持的 GeometryBag 版本",
         ));
     }
-    let count = trial.read_u32_le()? as i32;
-    if count < 0 || count as usize > max_bytes.min(trial.remaining()) / 16 {
+    let declared_member_count = trial.read_u32_le()? as i32;
+    let count = declared_member_count.max(0) as usize;
+    if count > max_bytes.min(trial.remaining()) / 16 {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "GeometryBag 几何数量超出范围",
@@ -646,7 +652,17 @@ fn read_geometry_bag(
             }
             _ => None,
         };
-        Ok::<_, io::Error>(GeometryBagSlot10_1 { entry, body })
+        let registered_class = match entry {
+            ObjectEntry10_1::Null => None,
+            ObjectEntry10_1::NewObject { key, .. } | ObjectEntry10_1::BackReference { key, .. } => {
+                staged.registered_class(key)
+            }
+        };
+        Ok::<_, io::Error>(GeometryBagSlot10_1 {
+            entry,
+            registered_class,
+            body,
+        })
     };
     let cached_geometry = read_slot()?;
     let mut members = Vec::new();
@@ -659,6 +675,7 @@ fn read_geometry_bag(
     *table = staged;
     Ok(GeometryBag10_1 {
         version,
+        declared_member_count,
         cached_geometry,
         members,
         spatial_reference,
