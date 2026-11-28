@@ -6638,3 +6638,64 @@ Rust 在共享编码值分派中接收 DETable 新对象，并以登记类校验
 分别经 IDataElement 和 IGPValue 读取，核对版本、`DETableBase`
 尾部、Indexes 子槽及回引。真实编码值域宿主及 ArcMap/QGIS
 人工验收仍待验证。
+
+## FeatureBookmark 的 IMS 服务名称
+
+前轮 IName 类型库审计去重得到 59 个实现类。55 类已由现有
+名称体分派覆盖；`UnknownDatasetName` 与 `SdeRasterTableName`
+已有原生证据证明没有可用 IPersistStream；剩余可直接回读的
+两类是 `IMSServiceNameClass`
+`{630F3DE8-E213-4A5E-AC01-2BD5BCD646B6}` 与
+`IMSMetadataServiceNameClass`
+`{D2B6FCE3-3F56-478B-8125-177B3373A634}`。本轮据此闭合
+FeatureBookmark 的 IName 实现清单，同时保留前两类明确停止边界。
+
+核对 `ImsWorkspaceFactory.dll` 固定文件版本 10.1.0.3035，
+SHA-256
+`61853a7f308299a4e13d5dd65a8b6ca47bd569805f4afa6c2975d5494f76581b`。
+`IMSServiceName` 的主 QI 为 `0x78145f10`，IName 返回完整
+对象 `+0x24`，IPersistStream 返回 `+0x2c`；持久化虚表
+`0x78151244`，GetClassID `0x78147f10`，Load `0x78148170`，
+Save `0x78147f50`。`IMSMetadataServiceName` 的主 QI 为
+`0x781429f0`，IName 返回 `+0x14`，IPersistStream 返回
+`+0x18`；持久化虚表 `0x78150be0`，GetClassID
+`0x78142380`，Load `0x78143400`，Save `0x78142db0`。
+
+两个 Load 均先读有符号 short 版本，原生按大于上限拒绝；
+本读取器同时拒绝负版本位模式，较原生更严。所有字符串调用
+AfCore 自由函数 `ReadString 0x68a7b7a0`，布局是
+`[UTF-16 码元数:4]`；非零时随后写该数量的 UTF-16 码元和
+一个终止零。这与 `String::Read` 的“包含终止零的字节数”
+布局不同。带对象值的槽调用 `Variant::Read(false)`；AfCore
+`0x68a7c6fd` 明确在 VARTYPE 后跳过 14 字节保留区，故 Rust
+接入已有的带保留区 ObjectStream Variant 读取器。
+
+`IMSServiceName` Load 的版本段为：
+
+1. 版本 short，上限 7；
+2. 两个 `ReadString`；
+3. int32；
+4. 版本 ≥2：`ReadString`；
+5. 版本 ≥2：`Variant::Read(false)`；
+6. 版本 ≥3：int32；
+7. 版本 ≥4：short；
+8. 版本 ≥5：short；
+9. 版本 ≥6：int32。
+
+`IMSMetadataServiceName` 的版本 short 上限 15。两个版本共用前
+三段，版本 ≥2 至 ≥5 与上类相同；之后依次为版本 ≥6 的三个
+`ReadString`、版本 ≥7 的三个只读废弃字符串、版本 ≥8 的三个
+字符串、版本 ≥9 的六个字符串和 `short ×2 + int32`。版本 ≥10
+通过 `LoadObject` 请求 IEnvelope（GUID 常量 `0x78150d88`
+解码为 `{1B077914-C538-11D0-92D2-00805F7C28B0}`），读取器只
+接受空标记、Envelope 回引或已闭合的 Envelope 新对象。版本 ≥11
+读 1 字节，版本 ≥12 读 int32，版本 ≥13 读字符串，版本 ≥14 读
+int32；版本 15 没有额外字段。
+
+Rust 在 `BookmarkNameEntry10_1` 中增加两类名称体，复用
+ObjectStream 引用表、带保留区 Variant 和 Envelope 读取器。回归
+覆盖 `IMSServiceName` v0–7、`IMSMetadataServiceName` v0–15、
+空字符串、v10 Envelope 新对象和同键回引、未知 Envelope 类停止、
+后继字节以及每个版本的逐字节截断回滚。测试字节按本轮原生
+读写布局构造，不等同真实 MXD 宿主验证；本地历史候选仍未检出
+FeatureBookmark，ArcMap 10.1 与 QGIS 人工验收尚未执行。

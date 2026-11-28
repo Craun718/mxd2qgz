@@ -715,3 +715,30 @@ WorkspaceName（`0x7fb7d10c`，
 WorkspaceName setter。由此也确认了 Shapefile 分支的内嵌名称
 使用现有 WorkspaceName 读取器所识别的 CLSID。非空格网宿主的
 实际保存字节仍待验证。
+
+### 叠加格网的 IMS 服务名称
+
+对 10.1 Desktop 的 60 个互操作程序集按 IName 实现关系去重后，
+得到 59 个实现类；排除 `UnknownDatasetName` 与
+`SdeRasterTableName` 两类的明确不可持久化边界后，剩余均已有
+读取分派。CustomOverlayGrid 的 `0x7954ead4` 只请求 IName，
+不按具体宿主类型限定，因此最后两个
+`IMSServiceNameClass` 与 `IMSMetadataServiceNameClass` 也应接入
+格网的来源槽。
+
+核对 `ImsWorkspaceFactory.dll` 10.1.0.3035，SHA-256
+`61853a7f308299a4e13d5dd65a8b6ca47bd569805f4afa6c2975d5494f76581b`。
+`IMSServiceName` 的 IName 是完整对象 `+0x24`，持久化
+Load/Save 为 `0x78148170`/`0x78147f50`，接受 v0–7；
+`IMSMetadataServiceName` 的 IName 是 `+0x14`，Load/Save 为
+`0x78143400`/`0x78142db0`，接受 v0–15。两类字符串均由 AfCore
+自由函数 `ReadString 0x68a7b7a0` 读取，使用 UTF-16 码元数前缀；
+版本 2 的 Variant 为 `Variant::Read(false)`，含 14 字节保留区；
+元数据名称 v10 的对象槽请求 IEnvelope。
+
+格网名称分派增加两类结果，并复用书签新增的完整名称体读取器。
+MapFrame 构造测试分别写入 `IMSServiceName` v2 和
+`IMSMetadataServiceName` v0，验证来源槽、引用键、后续格网编号
+和对象终点。至此 CustomOverlayGrid 的类型库 IName 实现清单闭合。
+测试字节按原生读写布局构造，未取得真实 CustomOverlayGrid 名称
+宿主，ArcMap/QGIS 人工验收仍未执行。

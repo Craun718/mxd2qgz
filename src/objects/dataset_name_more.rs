@@ -94,18 +94,20 @@ use crate::maps::map_surround::{
     GP_SERVER_TOOL_NAME_CLASS_ID, GP_SERVER_TOOLBOX_NAME_CLASS_ID, GP_TOOL_NAME_CLASS_ID,
     GP_TOOLBOX_NAME_CLASS_ID, GP_VALUE_TABLE_TYPE_NAME_CLASS_ID, GpDataTypeName10_1,
     GpFunctionName10_1, GpSaTopoFeaturesTypeName10_1, GpServerToolName10_1, GpToolName10_1,
-    GpToolboxName10_1, LAS_DATASET_NAME_CLASS_ID, LOCATOR_NAME_CLASS_ID,
-    LOCATOR_WORKSPACE_NAME_CLASS_ID, LasDatasetName10_1, REPRESENTATION_CLASS_NAME_CLASS_ID,
-    RepresentationClassName10_1, SCHEMATIC_WORKSPACE_NAME_CLASS_ID, SHORTCUT_NAME_CLASS_ID,
-    read_file_name_body_10_1, read_gp_composite_data_type_name_body_10_1,
-    read_gp_data_type_name_body_10_1, read_gp_drag_drop_object_name_body_10_1,
-    read_gp_function_name_body_10_1, read_gp_graph_data_table_type_name_body_10_1,
-    read_gp_in_memory_toolbox_name_body_10_1, read_gp_multi_value_type_name_body_10_1,
-    read_gp_python_toolbox_name_body_10_1, read_gp_sa_geo_data_type_name_body_10_1,
-    read_gp_sa_topo_features_type_name_body_10_1, read_gp_server_tool_name_body_10_1,
-    read_gp_server_toolbox_name_body_10_1, read_gp_tool_name_body_10_1,
-    read_gp_toolbox_name_body_10_1, read_gp_value_table_type_name_body_10_1,
-    read_las_dataset_name_body_10_1, read_locator_name_body_10_1,
+    GpToolboxName10_1, IMS_METADATA_SERVICE_NAME_CLASS_ID, IMS_SERVICE_NAME_CLASS_ID,
+    ImsMetadataServiceName10_1, ImsServiceName10_1, LAS_DATASET_NAME_CLASS_ID,
+    LOCATOR_NAME_CLASS_ID, LOCATOR_WORKSPACE_NAME_CLASS_ID, LasDatasetName10_1,
+    REPRESENTATION_CLASS_NAME_CLASS_ID, RepresentationClassName10_1,
+    SCHEMATIC_WORKSPACE_NAME_CLASS_ID, SHORTCUT_NAME_CLASS_ID, read_file_name_body_10_1,
+    read_gp_composite_data_type_name_body_10_1, read_gp_data_type_name_body_10_1,
+    read_gp_drag_drop_object_name_body_10_1, read_gp_function_name_body_10_1,
+    read_gp_graph_data_table_type_name_body_10_1, read_gp_in_memory_toolbox_name_body_10_1,
+    read_gp_multi_value_type_name_body_10_1, read_gp_python_toolbox_name_body_10_1,
+    read_gp_sa_geo_data_type_name_body_10_1, read_gp_sa_topo_features_type_name_body_10_1,
+    read_gp_server_tool_name_body_10_1, read_gp_server_toolbox_name_body_10_1,
+    read_gp_tool_name_body_10_1, read_gp_toolbox_name_body_10_1,
+    read_gp_value_table_type_name_body_10_1, read_ims_metadata_service_name_body_10_1,
+    read_ims_service_name_body_10_1, read_las_dataset_name_body_10_1, read_locator_name_body_10_1,
     read_locator_workspace_name_body_10_1, read_representation_class_name_body_10_1,
     read_shortcut_name_body_10_1,
 };
@@ -453,6 +455,8 @@ pub enum DatasetNameMoreBody10_1 {
     XyEventSource(Box<XyEventSourceNameBody10_1>),
     RouteEventSource(Box<RouteEventSourceNameBody10_1>),
     RouteMeasureLocator(Box<RouteMeasureLocatorName10_1>),
+    ImsServiceName(Box<ImsServiceName10_1>),
+    ImsMetadataServiceName(Box<ImsMetadataServiceName10_1>),
     AmsDatasetName(Box<AmsDatasetName10_1>),
     /// FeatureDatasetName（第六轮读取器）。
     FeatureDataset(Box<FeatureDatasetNameBody10_1>),
@@ -1417,6 +1421,22 @@ fn read_dataset_name_object_body_10_1(
                 stop,
             ))
         }
+        IMS_SERVICE_NAME_CLASS_ID => {
+            let BookmarkNameEntry10_1::ImsServiceName(body) =
+                read_ims_service_name_body_10_1(reader, max_bytes, table)?
+            else {
+                unreachable!("IMSServiceName 分派返回了其他名称体");
+            };
+            Ok((DatasetNameMoreBody10_1::ImsServiceName(body), None))
+        }
+        IMS_METADATA_SERVICE_NAME_CLASS_ID => {
+            let BookmarkNameEntry10_1::ImsMetadataServiceName(body) =
+                read_ims_metadata_service_name_body_10_1(reader, max_bytes, table)?
+            else {
+                unreachable!("IMSMetadataServiceName 分派返回了其他名称体");
+            };
+            Ok((DatasetNameMoreBody10_1::ImsMetadataServiceName(body), None))
+        }
         XY_EVENT_SOURCE_NAME_CLASS_ID => {
             let mut body = read_xy_event_source_name_body_10_1(reader, max_bytes, table, key)?;
             let stop = nested_stop!(body);
@@ -1841,6 +1861,8 @@ pub(crate) fn read_overlay_name_slot_10_1(
                     | SCHEMATIC_DIAGRAM_NAME_CLASS_ID
                     | SCHEMATIC_FOLDER_NAME_CLASS_ID
                     | SCHEMATIC_WORKSPACE_NAME_CLASS_ID
+                    | IMS_SERVICE_NAME_CLASS_ID
+                    | IMS_METADATA_SERVICE_NAME_CLASS_ID
             )
     })
 }

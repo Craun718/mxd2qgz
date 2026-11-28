@@ -226,8 +226,9 @@ use crate::objects::network_source_directions::{
 };
 use crate::objects::property_set::{
     PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, PropertyValueObjectStream10_1,
-    read_padded_variant_object_stream_nested_10_1, read_property_set_object_stream_10_1,
-    read_variant_object_body_10_1, read_variant_object_stream_value_10_1,
+    read_padded_variant_object_stream_10_1, read_padded_variant_object_stream_nested_10_1,
+    read_property_set_object_stream_10_1, read_variant_object_body_10_1,
+    read_variant_object_stream_value_10_1,
 };
 use crate::objects::route_event_name::{
     ROUTE_EVENT_SOURCE_NAME_CLASS_ID, ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID,
@@ -3000,6 +3001,50 @@ pub const FILE_NAME_CLASS_ID: [u8; 16] = [
     0xdf, 0x75, 0xda, 0x53, 0x1a, 0xd0, 0xd2, 0x11, 0x9f, 0x27, 0x00, 0xc0, 0x4f, 0x6b, 0xc6, 0x9e,
 ];
 
+pub const IMS_SERVICE_NAME_CLASS_ID: [u8; 16] = [
+    0xe8, 0x3d, 0x0f, 0x63, 0x13, 0xe2, 0x5e, 0x4a, 0xac, 0x01, 0x2b, 0xd5, 0xbc, 0xd6, 0x46, 0xb6,
+];
+
+pub const IMS_METADATA_SERVICE_NAME_CLASS_ID: [u8; 16] = [
+    0xe3, 0xfc, 0xb6, 0xd2, 0x56, 0x3f, 0x8b, 0x47, 0x81, 0x25, 0x17, 0x7b, 0x33, 0x73, 0xa6, 0x34,
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImsServiceName10_1 {
+    pub version: i16,
+    pub strings: [String; 2],
+    pub raw_long: i32,
+    pub version_two_string: Option<String>,
+    pub version_two_variant: Option<PropertyValueObjectStream10_1>,
+    pub version_three_long: Option<i32>,
+    pub version_four_short: Option<u16>,
+    pub version_five_short: Option<u16>,
+    pub version_six_long: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImsMetadataServiceName10_1 {
+    pub version: i16,
+    pub strings: [String; 2],
+    pub raw_long: i32,
+    pub version_two_string: Option<String>,
+    pub version_two_variant: Option<PropertyValueObjectStream10_1>,
+    pub version_three_long: Option<i32>,
+    pub version_four_short: Option<u16>,
+    pub version_five_short: Option<u16>,
+    pub version_six_strings: Option<[String; 3]>,
+    pub version_seven_obsolete_strings: Option<[String; 3]>,
+    pub version_eight_strings: Option<[String; 3]>,
+    pub version_nine_strings: Option<[String; 6]>,
+    pub version_nine_shorts: Option<[u16; 2]>,
+    pub version_nine_long: Option<i32>,
+    pub version_ten_envelope: Option<RuleSlot10_1<Envelope10_1>>,
+    pub version_eleven_flag: Option<u8>,
+    pub version_twelve_long: Option<i32>,
+    pub version_thirteen_string: Option<String>,
+    pub version_fourteen_long: Option<i32>,
+}
+
 pub const REPRESENTATION_CLASS_NAME_CLASS_ID: [u8; 16] = [
     0x22, 0xaa, 0x74, 0x4e, 0xb6, 0xa1, 0xd4, 0x47, 0x99, 0x14, 0x20, 0xf8, 0xc6, 0xc2, 0xb6, 0x99,
 ];
@@ -3184,6 +3229,8 @@ pub enum BookmarkNameEntry10_1 {
         version: i16,
         name_string: String,
     },
+    ImsServiceName(Box<ImsServiceName10_1>),
+    ImsMetadataServiceName(Box<ImsMetadataServiceName10_1>),
     AgsServerObjectName(Box<AgsServerObjectName10_1>),
     AgsServerConnectionName(Box<AgsServerConnectionName10_1>),
     CadastralFabricName(Box<CadastralFabricName10_1>),
@@ -11123,6 +11170,203 @@ pub(crate) fn read_file_name_body_10_1(
     })
 }
 
+fn read_ims_name_version(reader: &mut Reader<'_>, max_version: i16, name: &str) -> io::Result<i16> {
+    let version = reader.read_u16_le()? as i16;
+    if !(0..=max_version).contains(&version) {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("{name} 版本 {version} 超出 10.1 接受范围 0..={max_version}"),
+        ));
+    }
+    Ok(version)
+}
+
+fn read_ims_envelope_slot_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<RuleSlot10_1<Envelope10_1>> {
+    let offset = reader.position();
+    let entry = read_object_entry_10_1(reader, table)?;
+    let body = match &entry {
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { class_id, key } => {
+            let registered = table.registered_class(*key);
+            if registered.unwrap_or(*class_id) != ENVELOPE_CLASS_ID {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!(
+                        "IMSMetadataServiceName IEnvelope 槽 offset 0x{offset:x}: 回引键 \
+                         {key} 的登记类不是 Envelope"
+                    ),
+                ));
+            }
+            None
+        }
+        ObjectEntry10_1::NewObject { class_id, key } if *class_id == ENVELOPE_CLASS_ID => {
+            Some(Box::new(read_envelope_10_1(reader, max_bytes, table)?))
+        }
+        ObjectEntry10_1::NewObject { class_id, key } => {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!(
+                    "IMSMetadataServiceName IEnvelope 槽 offset 0x{offset:x}: 类标识 {}（键 \
+                     {key}）不是 Envelope，无法跳过未知对象体",
+                    class_id_hex(class_id)
+                ),
+            ));
+        }
+    };
+    Ok(RuleSlot10_1 { entry, body })
+}
+
+pub(crate) fn read_ims_service_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<BookmarkNameEntry10_1> {
+    let version = read_ims_name_version(reader, 7, "IMSServiceName")?;
+    let strings = [
+        read_bstr_string_10_1(reader, max_bytes)?,
+        read_bstr_string_10_1(reader, max_bytes)?,
+    ];
+    let raw_long = reader.read_u32_le()? as i32;
+    let version_two_string = (version >= 2)
+        .then(|| read_bstr_string_10_1(reader, max_bytes))
+        .transpose()?;
+    let version_two_variant = (version >= 2)
+        .then(|| read_padded_variant_object_stream_10_1(reader, max_bytes, table))
+        .transpose()?;
+    let version_three_long = (version >= 3)
+        .then(|| reader.read_u32_le().map(|value| value as i32))
+        .transpose()?;
+    let version_four_short = (version >= 4).then(|| reader.read_u16_le()).transpose()?;
+    let version_five_short = (version >= 5).then(|| reader.read_u16_le()).transpose()?;
+    let version_six_long = (version >= 6)
+        .then(|| reader.read_u32_le().map(|value| value as i32))
+        .transpose()?;
+    Ok(BookmarkNameEntry10_1::ImsServiceName(Box::new(
+        ImsServiceName10_1 {
+            version,
+            strings,
+            raw_long,
+            version_two_string,
+            version_two_variant,
+            version_three_long,
+            version_four_short,
+            version_five_short,
+            version_six_long,
+        },
+    )))
+}
+
+pub(crate) fn read_ims_metadata_service_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+) -> io::Result<BookmarkNameEntry10_1> {
+    let version = read_ims_name_version(reader, 15, "IMSMetadataServiceName")?;
+    let strings = [
+        read_bstr_string_10_1(reader, max_bytes)?,
+        read_bstr_string_10_1(reader, max_bytes)?,
+    ];
+    let raw_long = reader.read_u32_le()? as i32;
+    let version_two_string = (version >= 2)
+        .then(|| read_bstr_string_10_1(reader, max_bytes))
+        .transpose()?;
+    let version_two_variant = (version >= 2)
+        .then(|| read_padded_variant_object_stream_10_1(reader, max_bytes, table))
+        .transpose()?;
+    let version_three_long = (version >= 3)
+        .then(|| reader.read_u32_le().map(|value| value as i32))
+        .transpose()?;
+    let version_four_short = (version >= 4).then(|| reader.read_u16_le()).transpose()?;
+    let version_five_short = (version >= 5).then(|| reader.read_u16_le()).transpose()?;
+    let version_six_strings = (version >= 6)
+        .then(|| {
+            Ok::<_, io::Error>([
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+            ])
+        })
+        .transpose()?;
+    let version_seven_obsolete_strings = (version >= 7)
+        .then(|| {
+            Ok::<_, io::Error>([
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+            ])
+        })
+        .transpose()?;
+    let version_eight_strings = (version >= 8)
+        .then(|| {
+            Ok::<_, io::Error>([
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+            ])
+        })
+        .transpose()?;
+    let version_nine_strings = (version >= 9)
+        .then(|| {
+            Ok::<_, io::Error>([
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+                read_bstr_string_10_1(reader, max_bytes)?,
+            ])
+        })
+        .transpose()?;
+    let version_nine_shorts = (version >= 9)
+        .then(|| Ok::<_, io::Error>([reader.read_u16_le()?, reader.read_u16_le()?]))
+        .transpose()?;
+    let version_nine_long = (version >= 9)
+        .then(|| reader.read_u32_le().map(|value| value as i32))
+        .transpose()?;
+    let version_ten_envelope = (version >= 10)
+        .then(|| read_ims_envelope_slot_10_1(reader, max_bytes, table))
+        .transpose()?;
+    let version_eleven_flag = (version >= 11)
+        .then(|| reader.read_bytes(1).map(|bytes| bytes[0]))
+        .transpose()?;
+    let version_twelve_long = (version >= 12)
+        .then(|| reader.read_u32_le().map(|value| value as i32))
+        .transpose()?;
+    let version_thirteen_string = (version >= 13)
+        .then(|| read_bstr_string_10_1(reader, max_bytes))
+        .transpose()?;
+    let version_fourteen_long = (version >= 14)
+        .then(|| reader.read_u32_le().map(|value| value as i32))
+        .transpose()?;
+    Ok(BookmarkNameEntry10_1::ImsMetadataServiceName(Box::new(
+        ImsMetadataServiceName10_1 {
+            version,
+            strings,
+            raw_long,
+            version_two_string,
+            version_two_variant,
+            version_three_long,
+            version_four_short,
+            version_five_short,
+            version_six_strings,
+            version_seven_obsolete_strings,
+            version_eight_strings,
+            version_nine_strings,
+            version_nine_shorts,
+            version_nine_long,
+            version_ten_envelope,
+            version_eleven_flag,
+            version_twelve_long,
+            version_thirteen_string,
+            version_fourteen_long,
+        },
+    )))
+}
+
 pub(crate) fn read_shortcut_name_body_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -12095,6 +12339,14 @@ fn read_bookmark_name_slot_10_1(
             class_id: FILE_NAME_CLASS_ID,
             ..
         } => read_file_name_body_10_1(reader, max_bytes)?,
+        ObjectEntry10_1::NewObject {
+            class_id: IMS_SERVICE_NAME_CLASS_ID,
+            ..
+        } => read_ims_service_name_body_10_1(reader, max_bytes, table)?,
+        ObjectEntry10_1::NewObject {
+            class_id: IMS_METADATA_SERVICE_NAME_CLASS_ID,
+            ..
+        } => read_ims_metadata_service_name_body_10_1(reader, max_bytes, table)?,
         ObjectEntry10_1::NewObject {
             class_id: AGS_SERVER_OBJECT_NAME,
             ..

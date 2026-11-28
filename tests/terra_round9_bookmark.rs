@@ -185,6 +185,18 @@ fn bookmark_string_10_1(text: &str) -> Vec<u8> {
     bytes
 }
 
+fn bookmark_bstr_string_10_1(text: &str) -> Vec<u8> {
+    let units = text.encode_utf16().count() as u32;
+    let mut bytes = units.to_le_bytes().to_vec();
+    if units != 0 {
+        for unit in text.encode_utf16() {
+            bytes.extend(unit.to_le_bytes());
+        }
+        bytes.extend(0_u16.to_le_bytes());
+    }
+    bytes
+}
+
 fn bookmark_entry_10_1(class_id: &[u8; 16], key: u32) -> Vec<u8> {
     let mut bytes = class_id.to_vec();
     bytes.extend(key.to_le_bytes());
@@ -9390,4 +9402,315 @@ fn feature_bookmark_reads_native_fgdb_feature_class_name() {
     assert!(bookmark.name.is_empty());
     assert!(refs.contains(0));
     assert_eq!(reader.position(), end);
+}
+
+fn ims_padded_i4(value: i32) -> Vec<u8> {
+    let mut bytes = 3_u16.to_le_bytes().to_vec();
+    bytes.extend([0; 14]);
+    bytes.extend(value.to_le_bytes());
+    bytes
+}
+
+fn ims_service_name_body(version: i16) -> Vec<u8> {
+    let mut bytes = version.to_le_bytes().to_vec();
+    bytes.extend(bookmark_bstr_string_10_1("服务"));
+    bytes.extend(bookmark_bstr_string_10_1("地址"));
+    bytes.extend(7_i32.to_le_bytes());
+    if version >= 2 {
+        bytes.extend(bookmark_bstr_string_10_1("用户"));
+        bytes.extend(ims_padded_i4(11));
+    }
+    if version >= 3 {
+        bytes.extend(12_i32.to_le_bytes());
+    }
+    if version >= 4 {
+        bytes.extend(13_u16.to_le_bytes());
+    }
+    if version >= 5 {
+        bytes.extend(14_u16.to_le_bytes());
+    }
+    if version >= 6 {
+        bytes.extend(15_i32.to_le_bytes());
+    }
+    bytes
+}
+
+fn ims_metadata_service_name_body(version: i16, envelope: &[u8]) -> Vec<u8> {
+    let mut bytes = version.to_le_bytes().to_vec();
+    bytes.extend(bookmark_bstr_string_10_1("元数据"));
+    bytes.extend(bookmark_bstr_string_10_1("地址"));
+    bytes.extend(21_i32.to_le_bytes());
+    if version >= 2 {
+        bytes.extend(bookmark_bstr_string_10_1("用户"));
+        bytes.extend(ims_padded_i4(22));
+    }
+    if version >= 3 {
+        bytes.extend(23_i32.to_le_bytes());
+    }
+    if version >= 4 {
+        bytes.extend(24_u16.to_le_bytes());
+    }
+    if version >= 5 {
+        bytes.extend(25_u16.to_le_bytes());
+    }
+    if version >= 6 {
+        for text in ["六A", "六B", "六C"] {
+            bytes.extend(bookmark_bstr_string_10_1(text));
+        }
+    }
+    if version >= 7 {
+        for text in ["obsolete", "o", "b"] {
+            bytes.extend(bookmark_bstr_string_10_1(text));
+        }
+    }
+    if version >= 8 {
+        for text in ["八A", "八B", "八C"] {
+            bytes.extend(bookmark_bstr_string_10_1(text));
+        }
+    }
+    if version >= 9 {
+        for text in ["九A", "九B", "九C", "九D", "九E", "九F"] {
+            bytes.extend(bookmark_bstr_string_10_1(text));
+        }
+        bytes.extend(91_u16.to_le_bytes());
+        bytes.extend(92_u16.to_le_bytes());
+        bytes.extend(93_i32.to_le_bytes());
+    }
+    if version >= 10 {
+        bytes.extend(envelope);
+    }
+    if version >= 11 {
+        bytes.push(0x7f);
+    }
+    if version >= 12 {
+        bytes.extend(94_i32.to_le_bytes());
+    }
+    if version >= 13 {
+        bytes.extend(bookmark_bstr_string_10_1("十三"));
+    }
+    if version >= 14 {
+        bytes.extend(95_i32.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn feature_bookmark_reads_all_ims_service_name_versions() {
+    use mxd2qgz::maps::map_surround::IMS_SERVICE_NAME_CLASS_ID;
+    use mxd2qgz::objects::property_set::{PropertyValue10_1, PropertyValueObjectStream10_1};
+
+    for version in 0..=7 {
+        let mut bytes = bookmark_header_10_1(&IMS_SERVICE_NAME_CLASS_ID, 17);
+        bytes.extend(ims_service_name_body(version));
+        bytes.extend(bookmark_string_10_1("书签"));
+        let end = bytes.len();
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+        let BookmarkNameEntry10_1::ImsServiceName(body) = bookmark.name_object else {
+            panic!("应读取 IMSServiceName v{version}");
+        };
+        assert_eq!(body.version, version);
+        assert_eq!(body.strings, ["服务".to_string(), "地址".to_string()]);
+        assert_eq!(body.raw_long, 7);
+        assert_eq!(
+            body.version_two_string.as_deref(),
+            (version >= 2).then_some("用户")
+        );
+        assert_eq!(
+            body.version_two_variant,
+            (version >= 2).then_some(PropertyValueObjectStream10_1::Inline(
+                PropertyValue10_1::Raw4(11_i32.to_le_bytes())
+            ))
+        );
+        assert_eq!(body.version_three_long, (version >= 3).then_some(12));
+        assert_eq!(body.version_four_short, (version >= 4).then_some(13));
+        assert_eq!(body.version_five_short, (version >= 5).then_some(14));
+        assert_eq!(body.version_six_long, (version >= 6).then_some(15));
+        assert_eq!(bookmark.name, "书签");
+        assert_eq!(reader.position(), end);
+        assert!(refs.contains(17));
+
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            let mut refs = RefTable10_1::new();
+            assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    let mut bytes = bookmark_header_10_1(&IMS_SERVICE_NAME_CLASS_ID, 17);
+    bytes.extend(ims_service_name_body(8));
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let error = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+
+    let mut empty = bookmark_header_10_1(&IMS_SERVICE_NAME_CLASS_ID, 20);
+    empty.extend(0_i16.to_le_bytes());
+    empty.extend(bookmark_bstr_string_10_1(""));
+    empty.extend(bookmark_bstr_string_10_1(""));
+    empty.extend(0_i32.to_le_bytes());
+    empty.extend(bookmark_string_10_1("空串"));
+    let empty_end = empty.len();
+    empty.push(0xa5);
+    let mut reader = Reader::new(&empty);
+    let mut refs = RefTable10_1::new();
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).unwrap();
+    let BookmarkNameEntry10_1::ImsServiceName(body) = bookmark.name_object else {
+        panic!("应读取空字符串 IMSServiceName");
+    };
+    assert_eq!(body.strings, [String::new(), String::new()]);
+    assert_eq!(bookmark.name, "空串");
+    assert_eq!(reader.position(), empty_end);
+}
+
+#[test]
+fn feature_bookmark_reads_all_ims_metadata_service_name_versions() {
+    use mxd2qgz::maps::map_surround::IMS_METADATA_SERVICE_NAME_CLASS_ID;
+
+    for version in 0..=15 {
+        let mut bytes = bookmark_header_10_1(&IMS_METADATA_SERVICE_NAME_CLASS_ID, 17);
+        bytes.extend(ims_metadata_service_name_body(version, &[0; 16]));
+        bytes.extend(bookmark_string_10_1("书签"));
+        let end = bytes.len();
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let bookmark = read_feature_bookmark_10_1(&mut reader, 2048, &mut refs).unwrap();
+        let BookmarkNameEntry10_1::ImsMetadataServiceName(body) = bookmark.name_object else {
+            panic!("应读取 IMSMetadataServiceName v{version}");
+        };
+        assert_eq!(body.version, version);
+        assert_eq!(body.strings, ["元数据".to_string(), "地址".to_string()]);
+        assert_eq!(body.raw_long, 21);
+        assert_eq!(body.version_three_long, (version >= 3).then_some(23));
+        assert_eq!(body.version_four_short, (version >= 4).then_some(24));
+        assert_eq!(body.version_five_short, (version >= 5).then_some(25));
+        assert_eq!(
+            body.version_six_strings,
+            (version >= 6).then(|| ["六A".to_string(), "六B".to_string(), "六C".to_string()])
+        );
+        assert_eq!(
+            body.version_seven_obsolete_strings,
+            (version >= 7).then(|| ["obsolete".to_string(), "o".to_string(), "b".to_string()])
+        );
+        assert_eq!(body.version_nine_shorts, (version >= 9).then_some([91, 92]));
+        assert_eq!(body.version_nine_long, (version >= 9).then_some(93));
+        assert!(body.version_ten_envelope.is_some() == (version >= 10));
+        assert_eq!(body.version_eleven_flag, (version >= 11).then_some(0x7f));
+        assert_eq!(body.version_twelve_long, (version >= 12).then_some(94));
+        assert_eq!(
+            body.version_thirteen_string.as_deref(),
+            (version >= 13).then_some("十三")
+        );
+        assert_eq!(body.version_fourteen_long, (version >= 14).then_some(95));
+        assert_eq!(bookmark.name, "书签");
+        assert_eq!(reader.position(), end);
+        assert!(refs.contains(17));
+
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            let mut refs = RefTable10_1::new();
+            assert!(read_feature_bookmark_10_1(&mut reader, 2048, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    let mut bytes = bookmark_header_10_1(&IMS_METADATA_SERVICE_NAME_CLASS_ID, 17);
+    bytes.extend(ims_metadata_service_name_body(16, &[0; 16]));
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let error = read_feature_bookmark_10_1(&mut reader, 2048, &mut refs).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+}
+
+#[test]
+fn feature_bookmark_reads_ims_metadata_service_name_envelope() {
+    use mxd2qgz::maps::map_surround::IMS_METADATA_SERVICE_NAME_CLASS_ID;
+    use mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    let mut envelope = ENVELOPE_CLASS_ID.to_vec();
+    envelope.extend(18_u32.to_le_bytes());
+    envelope.extend(1_u16.to_le_bytes());
+    for value in [1.5_f64, 2.5, 3.5, 4.5] {
+        envelope.extend(value.to_le_bytes());
+    }
+
+    let mut bytes = bookmark_header_10_1(&IMS_METADATA_SERVICE_NAME_CLASS_ID, 17);
+    bytes.extend(ims_metadata_service_name_body(10, &envelope));
+    bytes.extend(bookmark_string_10_1("书签"));
+    let end = bytes.len();
+    bytes.push(0xa5);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 2048, &mut refs).unwrap();
+    let BookmarkNameEntry10_1::ImsMetadataServiceName(body) = bookmark.name_object else {
+        panic!("应读取 IMSMetadataServiceName");
+    };
+    let envelope = body.version_ten_envelope.unwrap();
+    assert!(matches!(
+        envelope.entry,
+        ObjectEntry10_1::NewObject {
+            class_id: ENVELOPE_CLASS_ID,
+            key: 18
+        }
+    ));
+    assert_eq!(envelope.body.as_ref().unwrap().coords, [1.5, 2.5, 3.5, 4.5]);
+    assert_eq!(reader.position(), end);
+    assert!([17, 18].into_iter().all(|key| refs.contains(key)));
+
+    let mut backref = bookmark_header_10_1(&IMS_METADATA_SERVICE_NAME_CLASS_ID, 19);
+    let mut envelope_backref = ENVELOPE_CLASS_ID.to_vec();
+    envelope_backref.extend(18_u32.to_le_bytes());
+    backref.extend(ims_metadata_service_name_body(10, &envelope_backref));
+    backref.extend(bookmark_string_10_1("回引"));
+    let backref_end = backref.len();
+    backref.push(0x5a);
+    let mut reader = Reader::new(&backref);
+    let bookmark = read_feature_bookmark_10_1(&mut reader, 2048, &mut refs).unwrap();
+    let BookmarkNameEntry10_1::ImsMetadataServiceName(body) = bookmark.name_object else {
+        panic!("应读取回引 Envelope 的 IMSMetadataServiceName");
+    };
+    let envelope = body.version_ten_envelope.unwrap();
+    assert!(matches!(
+        envelope.entry,
+        ObjectEntry10_1::BackReference {
+            class_id: ENVELOPE_CLASS_ID,
+            key: 18
+        }
+    ));
+    assert!(envelope.body.is_none());
+    assert_eq!(reader.position(), backref_end);
+    assert!(refs.contains(19));
+
+    for cut in 0..end {
+        let mut reader = Reader::new(&bytes[..cut]);
+        let mut refs = RefTable10_1::new();
+        assert!(read_feature_bookmark_10_1(&mut reader, 2048, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    let class_offset = bookmark_header_10_1(&IMS_METADATA_SERVICE_NAME_CLASS_ID, 17).len()
+        + ims_metadata_service_name_body(10, &[]).len();
+    let mut unknown = bytes.clone();
+    unknown[class_offset..class_offset + 16].fill(0xaa);
+    let mut reader = Reader::new(&unknown);
+    let mut refs = RefTable10_1::new();
+    let error = read_feature_bookmark_10_1(&mut reader, 2048, &mut refs).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
 }

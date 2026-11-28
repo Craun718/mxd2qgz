@@ -169,6 +169,10 @@
 - [x] 接入 FeatureLayer `IFeatureRenderer` 槽的 ClassBreaksRenderer v1–v8 对象体，覆盖断点数组、版本门、四类图例项、NumberFormat、DataExclusion、RotationRenderer、SizeRenderer、ColorRamp、最终 Symbol 及嵌套停止点，见[原生布局](docs/mxd-10.1-class-breaks-renderer.md)。
 - [x] 2026-11-21 ClassBreaksRenderer 自动验证：`cargo fmt --check`、`cargo test` 和参考样本 `parse` 通过；参考工程结束位置不变。尚未进行 ArcMap/QGIS 人工目视验收。
 
+- [x] 2026-11-28 FeatureBookmark 名称续查：闭合 IName 实现清单，接入 `IMSServiceName` v0–7 与 `IMSMetadataServiceName` v0–15，覆盖自由函数字符串、带保留区 Variant、IEnvelope 新对象/回引和全版本截断回滚，见[原生读写](docs/mxd-terra-round9-bookmark.md#featurebookmark-的-ims-服务名称)。
+
+- [x] 2026-11-28 CustomOverlayGrid 名称续查：把 IMS 服务名称接入格网来源槽，类型库公开的 59 个 IName 实现类在排除两类无持久化体后已全部覆盖，见[格网取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-ims-服务名称)。
+
 - [x] 2026-11-18 Basemap 续查：读通空图层列表的内嵌 Map、正式子图层回引、空扩展尾部和已确认类型的逐层遮罩。10.1 候选工程中新有 10 份到达布局，9 份读完元素列表，见[原生复核与介质统计](docs/mxd-basemap-continuation-20261118.md)。
 
 - [x] 2026-11-18 布局续查：读通 Graticule、DMSGridLabel、SimpleMapGridBorder 和 LocatorRectangle；接通 SimpleFillSymbol 的多图层线轮廓。10.1 介质中进入页面元素集合的 48 份均读完集合，见[网格与定位框复核](docs/mxd-page-layout-grid-20261118.md)。
@@ -324,7 +328,7 @@
     - [x] 接入 CustomOverlayGrid 的 GPCompositeDataTypeName 对象体。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gpcompositedatatypename)
     - [x] 接入 CustomOverlayGrid 的 GPSAGeoDataTypeName 对象体。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gpsageodatatypename)
     - [x] 接入 CustomOverlayGrid 的 GPGraphDataTableTypeName 对象体。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gpgraphdatatabletypename)
-    - [ ] 补齐 CustomOverlayGrid 尚未核实的 IName 实现。[格网名称取证](docs/mxd-page-layout-grid-20261118.md#自定义叠加格网的要素来源)
+    - [x] 补齐 CustomOverlayGrid 尚未核实的 IName 实现。[格网名称取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-ims-服务名称)
     - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPToolboxName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gptoolboxname)
     - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPPythonToolboxName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gppythontoolboxname)
     - [x] 接入 CustomOverlayGrid 要素来源槽中的 GPServerToolboxName。[原生取证](docs/mxd-page-layout-grid-20261118.md#叠加格网的-gpservertoolboxname)
@@ -1046,7 +1050,7 @@
       - [x] 接入 FeatureBookmark 的 ObjectClassName 与 QueryTableName，分别复用 FdbTableName 和查询名称读取器；未知查询描述停止时整书签回滚，见[书签续查](docs/mxd-terra-round9-bookmark.md#objectclassname-与-querytablename-的后续接线)。
       - [x] 接入 FeatureBookmark 的 RelationshipClassName 与 MemoryRelationshipClassName，覆盖选择子、端点槽、四条尾串及未知嵌套停止时整书签回滚，见[书签续查](docs/mxd-terra-round9-bookmark.md#关系类名称的后续接线)。
       - [x] 统一书签及嵌套 IName 槽对 PropertySet、UID 和 GPMultiValue 回引的接口检查，保留 LocatorWorkspaceName 的 IUnknown 回引行为。[取证](docs/mxd-terra-round9-bookmark.md#locatorworkspacename-回引的接口检查)
-      - [ ] 补齐 FeatureBookmark 中尚未核对的 IName 实现。原生先调用 IName::Open，再对返回对象查询 IFeatureClass。[书签续查](docs/mxd-terra-round9-bookmark.md)
+      - [x] 补齐 FeatureBookmark 中尚未核对的 IName 实现。原生先调用 IName::Open，再对返回对象查询 IFeatureClass。[书签续查](docs/mxd-terra-round9-bookmark.md#featurebookmark-的-ims-服务名称)
       - [x] 接入 FeatureBookmark 的 TopologyName 实现和原生版本门。[取证](docs/mxd-terra-round9-bookmark.md#topologyname)
       - [x] 接入 FeatureBookmark 的 FeatureDatasetName 实现和原生版本门。[取证](docs/mxd-terra-round9-bookmark.md#featuredatasetname)
       - [x] 接入 FeatureBookmark 的 CoverageName 聚合名称及外层版本门。[取证](docs/mxd-terra-round9-bookmark.md#coveragename)
