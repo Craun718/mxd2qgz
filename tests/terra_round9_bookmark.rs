@@ -9076,6 +9076,46 @@ fn feature_bookmark_reads_gp_address_locator_style_reference_rows() {
 }
 
 #[test]
+fn feature_bookmark_reads_index_coded_value() {
+    use mxd2qgz::layers::image_server_rules::RuleSlot10_1;
+    use mxd2qgz::maps::map_surround::{DeTableIndex10_1, GpCodedValue10_1, INDEX_CLASS_ID};
+    use mxd2qgz::objects::fields::{FIELDS_CLASS_ID, FieldsBody10_1};
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    let mut payload = bookmark_string_10_1("索引");
+    payload.extend([1, 0, 1]);
+    payload.extend(bookmark_entry_10_1(&FIELDS_CLASS_ID, 21));
+    payload.extend(0_u16.to_le_bytes());
+    payload.extend(0_i32.to_le_bytes());
+
+    for version in 0_u16..=1 {
+        assert_legacy_topo_coded_value(
+            INDEX_CLASS_ID,
+            version,
+            &payload,
+            GpCodedValue10_1::Index(Box::new(DeTableIndex10_1 {
+                version,
+                gp_value_version: 1,
+                gp_value_short: 7,
+                name: "索引".into(),
+                flags: [1, 0, 1],
+                fields: RuleSlot10_1 {
+                    entry: ObjectEntry10_1::NewObject {
+                        class_id: FIELDS_CLASS_ID,
+                        key: 21,
+                    },
+                    body: Some(Box::new(FieldsBody10_1 {
+                        version: 0,
+                        fields: Vec::new(),
+                        longs_v2: None,
+                    })),
+                },
+            })),
+        );
+    }
+}
+
+#[test]
 fn feature_bookmark_reads_xml_index_tag_coded_values() {
     use mxd2qgz::maps::map_surround::{GpCodedValue10_1, XML_INDEX_TAG_CLASS_ID};
 
