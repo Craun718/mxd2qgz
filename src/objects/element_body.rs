@@ -1069,6 +1069,7 @@ pub enum ElementBody10_1 {
     MultiPatchElement(Box<MultiPatchElement10_1>),
     Text3dElement(Box<Text3dElement10_1>),
     PictureElement(Box<crate::maps::picture_element::PictureElement10_1>),
+    InkGraphic(Box<crate::maps::ink_graphic::InkGraphicElement10_1>),
 }
 
 impl ElementBody10_1 {
@@ -1081,7 +1082,8 @@ impl ElementBody10_1 {
             Self::PictureElement(_)
             | Self::FrameElement(_)
             | Self::MultiPatchElement(_)
-            | Self::Text3dElement(_) => None,
+            | Self::Text3dElement(_)
+            | Self::InkGraphic(_) => None,
         }
     }
 }
@@ -1104,6 +1106,7 @@ pub(crate) fn is_known_element_class_10_1(class_id: &[u8; 16]) -> bool {
             | crate::maps::rectangle_element::CIRCLE_ELEMENT_CLASS_ID
             | crate::maps::group_element::GROUP_ELEMENT_CLASS_ID
             | crate::maps::surround_frame::MAP_SURROUND_FRAME_CLASS_ID
+            | crate::maps::ink_graphic::INK_GRAPHIC_CLASS_ID
     ) || crate::maps::picture_element::PictureElementKind10_1::from_class(class_id).is_some()
 }
 
@@ -1162,6 +1165,10 @@ pub fn read_element_body_of_class_10_1(
     } else if let Some(kind) = PictureElementKind10_1::from_class(class_id) {
         Ok(ElementBody10_1::PictureElement(Box::new(
             read_picture_element_10_1(reader, max_bytes, table, kind)?,
+        )))
+    } else if *class_id == crate::maps::ink_graphic::INK_GRAPHIC_CLASS_ID {
+        Ok(ElementBody10_1::InkGraphic(Box::new(
+            crate::maps::ink_graphic::read_ink_graphic_body_10_1(reader, max_bytes, table)?,
         )))
     } else {
         Err(io::Error::new(

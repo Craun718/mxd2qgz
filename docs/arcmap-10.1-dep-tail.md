@@ -3003,3 +3003,40 @@ QI `0x100011b0` 直接比较 `0x10043758` 的 ISymbol IID，
 `0x100398a2` 返回 E_NOINTERFACE。上述六项均无
 IPersistStream。该类提供 ISymbol，但普通对象流没有可调用的
 持久化 Load。此结论限于所核对的内置实现。
+
+### 三维容器的 IElement 实现清单与 InkGraphic
+
+对 10.1 Desktop 互操作程序集重新审计 `IElement`/`IGraphicsContainer`
+的直接实现清单。`GraphicsLayer3D`、`GlobeGraphicsLayer`、`Map`、
+`PageLayout` 与 `CompositeGraphicsLayer` 是宿主或图层容器，不是元素条目；
+`GraphicsSubLayer` 没有持久化入口。公开可持久化元素 coclass 中，普通
+Text/ParagraphText/Marker/Line/Polygon、Rectangle/Circle/Ellipse、
+Group/MapFrame/MapSurroundFrame、FrameElement、MultiPatchElement、
+Text3DElement、PMFTitleTextElement 与九种图片元素此前已接入；最后一个没有
+专用读取体的是 `GraphicElements.dll` 的 InkGraphic。
+
+10.1 `GraphicElements.dll`（PE x86，SHA-256
+`f24451c8bf25cce7c1906ea67e5fa3ce351b8f9918c6ddcd2a40083151f77ae9`）的
+RTTI `.?AVInkGraphic@@`、主 QI `0x7503b100` 和持久化虚表 `0x75070184`
+互证：主 QI 把 IPersistStream IID `{00000109-0000-0000-C000-000000000046}`
+映到完整对象 `+0x20`，GetClassID `0x7503aef0` 写出 CLSID
+`F42249E8-6280-4CE2-A779-45691B68274A`。Load `0x7503b930` 的有符号版本
+上限为 4；Save `0x7503bdc0` 与写入调用逐字段对齐。对象体依次为版本、
+内联 Point 体、按 Polyline 类创建的内联 IGeometry 体、8 字节标量、
+两组字符串、SafeArray 上界与载荷、两个 LONG（Color/Width）、两个字节、
+版本 3 的 int32 和版本 4 的 int32/String。版本 1 的两组字符串走
+`ReadString` 的码元计数布局（零码元仍带终止零）；其余版本走 AfCore
+`String::Read`。SafeArray 上界为 -1 时无载荷，非负时载荷长度为上界加一。
+
+构造测试覆盖 v0–v4、空/非空数组、两组版本化字符串、两个几何内联体、
+同键回引、全部版本边界与逐字节截断回滚。对 84 份本地 MXD/MXT/SXD/3DD
+的 `/Maps`、`/PageLayout`、`/3D Analyst` 扫描没有发现该 CLSID，尚无
+真实宿主；ArcMap/QGIS 人工目视未做。第三方注册元素仍不在内置清单范围。
+
+空间对象和扩展实现也按公开清单复核：10.1 `Geometry.dll` 中直接公开且带
+IPersistStream 的 IGeometry 类仍是 Polyline/Polygon/Point/Multipoint/
+Envelope/GeometryBag/MultiPatch，Path/Ring/Line/BezierCurve/EllipticArc
+没有可装载的普通对象体；Globe 的 IGeometry 回引已按登记类接受以上集合。
+LayerLib ExtensionHelper 的内置可持久化项及独立 PropertySet 已按声明长度
+与各自真实字段接入，无法创建实例的第三方类由容器按体长保留；运行期注册
+的第三方实现无法由类型库清单证明，仍不属于已闭合范围。

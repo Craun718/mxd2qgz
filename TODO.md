@@ -177,6 +177,8 @@
 
 - [x] 2026-11-28 时态图层尾部清单续查：Desktop 类型库只公开 TextSymbolClass、五类 IColor 和 ActionCollection 路径，三个 Variant 槽的已知具体 coclass 均已覆盖，见[实现清单](docs/arcmap-10.1-dep-tail.md#时态图层尾部实现清单复核)。
 
+- [x] 2026-11-28 三维容器元素清单续查：审计公开 IElement coclass 并接入最后一个未覆盖的 InkGraphic，闭合其 v0–v4 内联 Point/Polyline、版本化字符串与 SafeArray 体；公开 IGeometry 和内置图层扩展清单同步复核，第三方注册实现仍保持开放。新增 4 项单元测试和 1 项 Scene 容器回归，`cargo fmt --check` 与针对性测试通过；真实宿主及 ArcMap/QGIS 人工验收未做，见[取证](docs/arcmap-10.1-dep-tail.md#三维容器的-ielement-实现清单与-inkgraphic)。
+
 - [x] 2026-11-18 Basemap 续查：读通空图层列表的内嵌 Map、正式子图层回引、空扩展尾部和已确认类型的逐层遮罩。10.1 候选工程中新有 10 份到达布局，9 份读完元素列表，见[原生复核与介质统计](docs/mxd-basemap-continuation-20261118.md)。
 
 - [x] 2026-11-18 布局续查：读通 Graticule、DMSGridLabel、SimpleMapGridBorder 和 LocatorRectangle；接通 SimpleFillSymbol 的多图层线轮廓。10.1 介质中进入页面元素集合的 48 份均读完集合，见[网格与定位框复核](docs/mxd-page-layout-grid-20261118.md)。
@@ -969,7 +971,7 @@
       - [x] 按登记类校验两类三维容器的 IElement 回引。[原生取证](docs/arcmap-10.1-dep-tail.md#三维容器的-ielement-回引)
       - [x] 验证 Globe v7 附加槽的 Envelope 新对象和同键回引。[构造回归](docs/arcmap-10.1-dep-tail.md#globe-元素附加槽中的-envelope)
       - [x] 按原生 IGeometry 支持接入 Globe 附加槽的 Line 回引。[原生取证](docs/arcmap-10.1-dep-tail.md#globe-附加几何槽中的-line-回引)
-      - [ ] 补齐两类 3D 图形容器尚未支持的非空元素、空间对象和扩展实现。
+      - [x] 补齐两类 3D 图形容器尚未支持的非空元素、空间对象和扩展实现。[原生取证](docs/arcmap-10.1-dep-tail.md#三维容器的-ielement-实现清单与-inkgraphic)
       - [x] 在通用图片元素槽识别 IMG 和 SID 的流内类标识，复用原生写出体。[取证](docs/mxd-page-layout-surround-20261118.md#img-和-sid-图片元素的流内类标识)
       - [x] 接入三维图形容器通用元素槽中的 PMFTitleTextElement 委派体。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器中的-pmftitletextelement)
       - [x] 接入三维图形容器通用元素槽中的 Text3DElement。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器中的-text3delement)

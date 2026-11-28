@@ -163,6 +163,7 @@ pub enum ElementEntry10_1 {
     MultiPatchElement(Box<crate::objects::element_body::MultiPatchElement10_1>),
     Text3dElement(Box<crate::objects::element_body::Text3dElement10_1>),
     PictureElement(Box<crate::maps::picture_element::PictureElement10_1>),
+    InkGraphic(Box<crate::maps::ink_graphic::InkGraphicElement10_1>),
 }
 
 impl ElementEntry10_1 {
@@ -177,7 +178,8 @@ impl ElementEntry10_1 {
             Self::PictureElement(_)
             | Self::FrameElement(_)
             | Self::MultiPatchElement(_)
-            | Self::Text3dElement(_) => None,
+            | Self::Text3dElement(_)
+            | Self::InkGraphic(_) => None,
         }
     }
 }
@@ -527,6 +529,7 @@ fn read_stoppable_entry<'a>(
                 }
                 ElementBody10_1::Text3dElement(body) => ElementEntry10_1::Text3dElement(body),
                 ElementBody10_1::PictureElement(body) => ElementEntry10_1::PictureElement(body),
+                ElementBody10_1::InkGraphic(body) => ElementEntry10_1::InkGraphic(body),
             };
             Ok(Some(entry))
         }

@@ -1077,6 +1077,85 @@ fn graphics_3d_reads_a_standalone_frame_and_its_back_reference() {
 }
 
 #[test]
+fn scene_graphics_reads_an_ink_graphic_and_its_back_reference() {
+    use mxd2qgz::layers::graphics_3d::{GRAPHICS_LAYER_3D_CLASS_ID, read_graphics_3d_layer_10_1};
+    use mxd2qgz::maps::ink_graphic::INK_GRAPHIC_CLASS_ID;
+    use mxd2qgz::objects::element_body::ElementBody10_1;
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    let mut data = scene_version_one(&[0; 16]);
+    data.truncate(data.len() - 4);
+    data.extend(2_i32.to_le_bytes());
+    let header = [INK_GRAPHIC_CLASS_ID.as_slice(), &74_u32.to_le_bytes()].concat();
+    data.extend(&header);
+    data.extend(0_u16.to_le_bytes());
+
+    data.extend(2_u16.to_le_bytes());
+    data.extend(20_u32.to_le_bytes());
+    data.extend(1_u32.to_le_bytes());
+    data.extend(2.5_f64.to_le_bytes());
+    data.extend(3.5_f64.to_le_bytes());
+    data.extend([0; 16]);
+
+    data.extend(2_u16.to_le_bytes());
+    data.extend(80_u32.to_le_bytes());
+    data.extend(3_u32.to_le_bytes());
+    for value in [2.0_f64, 3.0, 4.0, 5.0] {
+        data.extend(value.to_le_bytes());
+    }
+    data.extend(1_u32.to_le_bytes());
+    data.extend(2_u32.to_le_bytes());
+    data.extend(0_u32.to_le_bytes());
+    for value in [2.0_f64, 3.0, 4.0, 5.0] {
+        data.extend(value.to_le_bytes());
+    }
+    data.extend([0; 16]);
+
+    data.extend(7.25_f64.to_le_bytes());
+    empty_string(&mut data);
+    empty_string(&mut data);
+    data.extend((-1_i32).to_le_bytes());
+    data.extend(0x1020_3040_u32.to_le_bytes());
+    data.extend(0x5060_7080_u32.to_le_bytes());
+    data.extend([0xaa, 0xbb]);
+    data.extend(&header);
+    let end = data.len();
+    data.push(0xa5);
+
+    let mut reader = Reader::new(&data);
+    let mut refs = RefTable10_1::new();
+    let result =
+        read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+            .unwrap();
+    let Some(ElementBody10_1::InkGraphic(body)) = result.elements[0].element.body.as_deref() else {
+        panic!("应读取 InkGraphic");
+    };
+    assert_eq!(body.version, 0);
+    assert_eq!(body.ink_upper_bound_raw, -1);
+    assert!(body.ink_data.is_empty());
+    assert_eq!(body.flags, [0xaa, 0xbb]);
+    assert_eq!(
+        result.elements[1].element.entry,
+        ObjectEntry10_1::BackReference {
+            class_id: INK_GRAPHIC_CLASS_ID,
+            key: 74,
+        }
+    );
+    assert_eq!(reader.position(), end);
+
+    for cut in 0..end {
+        let mut reader = Reader::new(&data[..cut]);
+        let mut refs = RefTable10_1::new();
+        assert!(
+            read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+                .is_err()
+        );
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
 fn scene_graphics_reads_a_multipatch_element_with_a_new_geometry() {
     use mxd2qgz::layers::graphics_3d::{GRAPHICS_LAYER_3D_CLASS_ID, read_graphics_3d_layer_10_1};
     use mxd2qgz::objects::element_body::{ElementBody10_1, MULTIPATCH_ELEMENT_CLASS_ID};
