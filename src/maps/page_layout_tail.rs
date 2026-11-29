@@ -923,20 +923,20 @@ fn read_extensions(
             (MARKER_NORTH_ARROW_CLASS_ID, 1..) => {
                 let mut trial_body = body.clone();
                 let mut trial_refs = refs.clone();
-                let arrow =
-                    read_marker_north_arrow_body(&mut trial_body, max, &mut trial_refs, ())?;
-                if arrow.stop.is_some() {
-                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                match read_marker_north_arrow_body(&mut trial_body, max, &mut trial_refs, ()) {
+                    Ok(arrow) if arrow.stop.is_none() => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions
+                            .marker_north_arrows
+                            .push(LayoutMarkerNorthArrowExtension10_1 { index, body: arrow });
+                    }
+                    Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
+                    _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
                         index,
                         class_id,
                         body: body.read_bytes(size)?.to_vec(),
-                    });
-                } else {
-                    body = trial_body;
-                    *refs = trial_refs;
-                    extensions
-                        .marker_north_arrows
-                        .push(LayoutMarkerNorthArrowExtension10_1 { index, body: arrow });
+                    }),
                 }
             }
             (LEGEND_FORMAT_CLASS_ID, 1..) => {
@@ -960,46 +960,58 @@ fn read_extensions(
                         });
                 }
             }
-            (MAP_TITLE_CLASS_ID, 1..) => extensions.map_titles.push(LayoutMapTitleExtension10_1 {
-                index,
-                body: read_map_title_body(&mut body, max, refs, ())?,
-            }),
-            (SCALE_TEXT_CLASS_ID, 1..) => {
-                let mut trial_body = body.clone();
-                let mut trial_refs = refs.clone();
-                let scale_text = read_scale_text_body(&mut trial_body, max, &mut trial_refs, ())?;
-                if scale_text.stop.is_some() {
+            (MAP_TITLE_CLASS_ID, 1..) => match read_map_title_body(&mut body, max, refs, ()) {
+                Ok(title) => extensions
+                    .map_titles
+                    .push(LayoutMapTitleExtension10_1 { index, body: title }),
+                Err(err) if err.kind() == ErrorKind::Unsupported => {
+                    // 无键扩展外层有长度，内联 Map 不支持时可保留整个扩展。
                     extensions.opaque.push(OpaqueLayoutExtension10_1 {
                         index,
                         class_id,
                         body: body.read_bytes(size)?.to_vec(),
                     });
-                } else {
-                    body = trial_body;
-                    *refs = trial_refs;
-                    extensions.scale_texts.push(LayoutScaleTextExtension10_1 {
+                }
+                Err(err) => return Err(err),
+            },
+            (SCALE_TEXT_CLASS_ID, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_scale_text_body(&mut trial_body, max, &mut trial_refs, ()) {
+                    Ok(scale_text) if scale_text.stop.is_none() => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions.scale_texts.push(LayoutScaleTextExtension10_1 {
+                            index,
+                            body: scale_text,
+                        });
+                    }
+                    Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
+                    _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
                         index,
-                        body: scale_text,
-                    });
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    }),
                 }
             }
             (SCALEBAR_CLASS_ID, 1..) => {
                 let mut trial_body = body.clone();
                 let mut trial_refs = refs.clone();
-                let scalebar = read_scalebar_body(&mut trial_body, max, &mut trial_refs, ())?;
-                if scalebar.stop.is_some() {
-                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                match read_scalebar_body(&mut trial_body, max, &mut trial_refs, ()) {
+                    Ok(scalebar) if scalebar.stop.is_none() => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions.scalebars.push(LayoutScalebarExtension10_1 {
+                            index,
+                            body: scalebar,
+                        });
+                    }
+                    Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
+                    _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
                         index,
                         class_id,
                         body: body.read_bytes(size)?.to_vec(),
-                    });
-                } else {
-                    body = trial_body;
-                    *refs = trial_refs;
-                    extensions.scalebars.push(LayoutScalebarExtension10_1 {
-                        index,
-                        body: scalebar,
-                    });
+                    }),
                 }
             }
             (SHARE_INFO, 1..) => extensions.share_info.push(LayoutShareInfoExtension10_1 {

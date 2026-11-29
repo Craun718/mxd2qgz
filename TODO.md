@@ -321,6 +321,8 @@
     - [ ] 补齐跨流布局中尚未支持的扩展对象体。[布局尾段](docs/mxd-page-layout-tail-20261118.md)
     - [x] 按 IPersistStream 分派读取有界无键 ScaleText 布局扩展。[读侧取证](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-scaletext)
     - [x] 接入原生可写出的 MapTitle 无键布局扩展。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-maptitle)
+    - [x] 保留含未支持内联 Map 的有界 MapTitle 扩展及后继槽。[边界回归](docs/mxd-page-layout-tail-20261118.md#maptitle-扩展中的内联地图)
+    - [x] 保留含未支持内联 Map 的指北针、比例尺文本和比例尺有界扩展。[边界回归](docs/mxd-page-layout-tail-20261118.md#maptitle-扩展中的内联地图)
     - [x] 接入原生可写出的 LegendFormat 无键布局扩展。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-legendformat)
     - [x] 原生验证 LegendFormat 布局扩展中的两个非空图斑和子对象键。[原生探针](docs/mxd-page-layout-tail-20261118.md#legendformat-的非空图斑槽)
     - [x] 原生验证图斑的非空 Polyline 和 Polygon 子对象及流内键。[原生探针](docs/mxd-page-layout-tail-20261118.md#图斑的非空几何槽)

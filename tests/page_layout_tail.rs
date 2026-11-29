@@ -1559,6 +1559,25 @@ fn layout_reads_native_map_title_extension() {
         assert_eq!(reader.position(), 0);
         assert!(refs.is_empty());
     }
+
+    use mxd2qgz::maps::map_object::MAP_CLASS_ID;
+    let body_offset = offset + 28;
+    let map_offset = body_offset + 28;
+    bytes[map_offset..map_offset + 16].copy_from_slice(&MAP_CLASS_ID);
+    bytes.splice(map_offset + 16..map_offset + 16, 22_u32.to_le_bytes());
+    bytes[offset + 4..offset + 12].copy_from_slice(&82_u64.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.map_title_extensions.is_empty());
+    assert_eq!(
+        tail.opaque_extensions[0].body,
+        bytes[body_offset..body_offset + 82]
+    );
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+    assert_eq!(refs.len(), 1);
+    assert!(refs.contains(9));
 }
 
 #[test]
@@ -1636,6 +1655,52 @@ fn layout_reads_bounded_scale_text_and_preserves_unknown_child() {
     assert_eq!(reader.position(), bytes.len());
     assert_eq!(refs.len(), 1);
     assert!(refs.contains(9));
+}
+
+#[test]
+fn layout_preserves_surround_extensions_with_inline_map() {
+    use mxd2qgz::maps::map_object::MAP_CLASS_ID;
+    use mxd2qgz::maps::map_surround_family::{
+        MARKER_NORTH_ARROW_CLASS_ID, SCALE_TEXT_CLASS_ID, SCALEBAR_CLASS_ID,
+    };
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(3_u32.to_le_bytes());
+    let records = [
+        (MARKER_NORTH_ARROW_CLASS_ID, &[2, 0, 4, 0][..]),
+        (SCALE_TEXT_CLASS_ID, &[3, 0][..]),
+        (SCALEBAR_CLASS_ID, &[1, 0][..]),
+    ]
+    .map(|(class, version)| {
+        let mut body = version.to_vec();
+        body.extend([3, 0, 2, 0, 0, 0, 0, 0]); // 共用版本 3 和空名称。
+        body.extend(MAP_CLASS_ID);
+        body.extend(22_u32.to_le_bytes());
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(class);
+        bytes.extend(&body);
+        (class, body)
+    });
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.marker_north_arrow_extensions.is_empty());
+    assert!(tail.scale_text_extensions.is_empty());
+    assert!(tail.scalebar_extensions.is_empty());
+    assert_eq!(tail.opaque_extensions.len(), records.len());
+    for (index, (entry, (class, body))) in tail.opaque_extensions.iter().zip(records).enumerate() {
+        assert_eq!(entry.index, index);
+        assert_eq!(entry.class_id, class);
+        assert_eq!(entry.body, body);
+    }
+    assert_eq!(refs.len(), 1);
+    assert!(refs.contains(9));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
 }
 
 #[test]
