@@ -4015,7 +4015,7 @@ fn feature_bookmark_reads_model_parameter_versions() {
 fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
     use mxd2qgz::maps::map_surround::{
         GP_DRAG_DROP_OBJECT_NAME_CLASS_ID, GP_LONG_CLASS_ID, GP_MESSAGE_CLASS_ID,
-        GP_MESSAGES_CLASS_ID, GpCodedValue10_1, MD_PROCESS_CLASS_ID,
+        GP_MESSAGES_CLASS_ID, GP_TOOL_NAME_CLASS_ID, GpCodedValue10_1, MD_PROCESS_CLASS_ID,
     };
 
     for version in [0_i16, 1, 2, 3, 4] {
@@ -4041,7 +4041,16 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
         bytes.extend([1, 0, 0, 0, b'd', 0, 0, 0]);
         bytes.extend(bookmark_entry_10_1(&GP_MESSAGE_CLASS_ID, 21));
         bytes.extend(4_i16.to_le_bytes());
-        bytes.extend([0; 16]);
+        if version == 4 {
+            bytes.extend(bookmark_entry_10_1(&GP_TOOL_NAME_CLASS_ID, 22));
+            bytes.extend(2_i16.to_le_bytes());
+            for value in [b'a', b'b', b'c', b'd'] {
+                bytes.extend([1, 0, 0, 0, value, 0, 0, 0]);
+            }
+            bytes.extend([0; 4 + 16 + 16 + 4]);
+        } else {
+            bytes.extend([0; 16]);
+        }
         bytes.extend((-1_i32).to_le_bytes());
         if version >= 2 {
             bytes.extend([0; 16]);
@@ -4090,6 +4099,14 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
             mxd2qgz::storage::object_refs::ObjectEntry10_1::BackReference { key: 21, .. }
         ));
         assert_eq!(process.base_v3_short, Some(4));
+        if version == 4 {
+            let BookmarkNameEntry10_1::GpToolName(tool) = process.tool_name else {
+                panic!("应读取模型进程的工具名称");
+            };
+            assert_eq!(tool.strings, ["a", "b", "c", "d"]);
+        } else {
+            assert!(matches!(process.tool_name, BookmarkNameEntry10_1::Null));
+        }
         assert_eq!(process.raw_parameter_count, -1);
         assert_eq!(process.raw_value_count, (version == 4).then_some(1));
         if version >= 3 {

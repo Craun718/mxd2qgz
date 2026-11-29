@@ -5448,6 +5448,32 @@ MdProcess 的内联流布局续查如下。地址仍为同摘要 MdObjects.dll�
 `0x7a137cc0`，以及 GeoProcessor.dll 的 GPEnvironmentManager
 主表 `0x71f7d0f0`。真实 MXD 与 ArcMap/QGIS 验收待查。
 
+##### 模型进程的工具名称槽
+
+对同摘要 MdObjects.dll 10.1.0.3035 的 Load 使用 objdump 复核。
+`0x7a13c023` 从输入流加载 IName，之后通过
+`0x7a144ef0 → 0x7a1455c0` 查询
+IGPToolName（`3CABEAAF-91A8-4C02-AA2F-95C9E01D1682`，
+类型库 hreftype `0x5dc`）。查询成功时 `0x7a13c06d`
+从该接口取对象，再经 `0x7a144f20 → 0x7a145670` 查询
+IDatasetName，`0x7a13c0a8` 从其 +0x20 槽取工作空间名称。
+该支路通过 CRT `_wfullpath`（`0x7a13c101`）处理路径。
+
+无论 IGPToolName 查询结果如何，原 IName 非空时
+`0x7a13c1b7` 都调用 Open，再由
+`0x7a144f50 → 0x7a145720` 查询 IGPTool
+（`252C58FD-4042-4628-A9D0-DE54C158BA55`，类型库
+hreftype `0x708`）。这些运行期调用未收到原输入流。
+参数计数的流读取从 `0x7a13c22e` 恢复。Save 在
+`0x7a13c891` 通过 AfCore SaveObject 写出名称对象。
+因此磁盘槽继续按 IName 分派，IGPToolName 用于路径处理，
+不能把查询失败当成磁盘名称无效。
+
+构造回归经拖放名称进入 MdProcess v4 的非空 GPToolName，
+检查后继参数计数、值列表、书签标题及逐字节截断回滚。
+其他 IName 类在该槽的原生写出、真实宿主及 ArcMap/QGIS
+人工验收仍待验证。
+
 ##### 模型进程的消息列表
 
 FeatureDataElements.dll 10.1.0.3035 的 SHA-256 为
@@ -5504,6 +5530,23 @@ GeoProcessor.dll 10.1.0.3035 的 SHA-256 为
 
 MdParameter 的接口对象仍需逐个定名和核对持久化边界。
 本节仅完成静态取证，尚未接入解析器，也未进行 ArcMap 人工验证。
+
+##### 模型进程参数接口的 10.1 介质筛查
+
+从已有 10.1 原生探针目录中解析 DLL 链接，对 1,077 个不同文件
+检索 IMdParameter IID `9411CD59-50B7-4852-8DFF-A0C33F622216`
+的小端字节，再用 PE 节地址和 objdump 区分接口请求与实现。
+
+| 10.1.0.3035 模块 | 命中及用途 |
+| --- | --- |
+| ModelBuilder.dll | `0x100704f8` 由 `0x1005d733` 作为参数传给 `0x1005d743` 的外部对象 QI。SHA-256 `773816b0a1a55a9014b500065d71dcb013e4c7210d15efae52ab896b75b4e1a9`。 |
+| MdDialog.dll | `0x10033a2c` 由 `0x10026f23` 传给 `0x10026f33` 的外部对象 QI。SHA-256 `abea55a88d2832061916945fd280f33cd31d614a5f2de5ef1d0472ec56bbefe6`。 |
+| MdObjects.dll | `0x7a15ba7c` 的直接引用均用于查询其他对象。`0x7a15c430` 用于 MdProcess Load 的参数槽请求、其他对象查询，以及 MdParameter QI 在 `0x7a137a8f` 起的实现分支。模块摘要见上文。 |
+
+本批介质直接 IID 引用中，只确认了已接入的 MdParameter 持久化实现。
+扫描对间接接口表、外部注册类和未纳入的模块没有覆盖保证。
+该证据用于收窄参数槽候选，未扩大到同一进程内的其他接口槽。
+真实 MXD 与 ArcMap/QGIS 人工验收仍待验证。
 
 ##### MdVariable 的持久化入口
 
@@ -5807,6 +5850,24 @@ v7 起读两个 short，仅 v7 另读一个 short，接着 v7 及
 边界和截断回滚。列表使用已支持的 IUnknown 子集，
 尚未接入 GPEnvironment 专用类体，也未做真实 MXD 或
 ArcMap/QGIS 人工验收。
+
+###### 环境管理器接口的 10.1 介质筛查
+
+沿用参数接口的 1,077 个 DLL 候选集，检索
+`91C2EDF4-6E2C-43F5-B526-E1A94F6615AA` 的小端字节，
+在 15 个模块中命中。按 PE 地址用 objdump 核对直接引用。
+GeoProcessor.dll 的 `0x71f52187–0x71f521b6` 是实现分支，
+匹配后返回 GPEnvironmentManager 对象 +0x28。MdObjects.dll
+在 `0x7a12ca22` 和 `0x7a13c303` 把 IID 传给 AfCore LoadObject；
+这两处是读取方。GridManager、TitusUI 和 ToolboxExt 请求同一
+CLSID `2AAF2B97-8381-469B-A2A7-FBD19AE43688`，三个常量地址
+分别为 `0x752b0214`、`0x10108b90`、`0x1014d64c`。
+创建包装的调用点分别是 `0x751dc282`、`0x10067573`、
+`0x10005291`。其余十个命中模块的直接引用把 IID 传给对象 QI。
+
+在本批直接引用中仅确认已有读取器支持的 GPEnvironmentManager
+持久化实现。间接接口表、外部注册模块和真实 MXD 的实际类分布
+仍待核实，ArcMap/QGIS 人工验收未执行。
 
 ##### GPEnvironment
 
