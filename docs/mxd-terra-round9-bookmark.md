@@ -5704,6 +5704,14 @@ hreftype `0x708`）。这些运行期调用未收到原输入流。
 其他 IName 类在该槽的原生写出、真实宿主及 ArcMap/QGIS
 人工验收仍待验证。
 
+进一步核对原生汇合点。`0x7a13c1b7` 调用 Open 后未检查
+HRESULT，直接尝试将输出查询为 IGPTool。其后 `0x7a13c1dd`
+的安装调用失败，或 +0x3c 未取得工具时，`0x7a13c206 →
+0x7a144f80 → 0x7a1455c0` 再对原始名称查询 IGPToolName。
+随后仍读取参数计数。构造回归使用 GPDataTypeName 验证 MdProcess
+v3 的共享 IName 分派、后继参数计数和单值槽。该组合缺原生写出
+实档，目标软件的 Open 输出仍未验证。
+
 ##### 模型进程的消息列表
 
 FeatureDataElements.dll 10.1.0.3035 的 SHA-256 为
@@ -6277,6 +6285,12 @@ CLSID `2AAF2B97-8381-469B-A2A7-FBD19AE43688`，三个常量地址
 在本批直接引用中仅确认已有读取器支持的 GPEnvironmentManager
 持久化实现。间接接口表、外部注册模块和真实 MXD 的实际类分布
 仍待核实，ArcMap/QGIS 人工验收未执行。
+
+MdProcess 的构造回归用已登记的 GPEnvironmentManager 键和
+GPEnvironment 头读取回引，再读到外层书签标题。将登记类和
+头部类对调后，环境槽报告不支持，外层游标与引用表一并回滚。
+这与上文原生请求 IGPEnvironmentManager 的接口约束一致。
+真实工程中的环境管理器回引仍待验证。
 
 ##### GPEnvironment
 

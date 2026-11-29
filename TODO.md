@@ -1493,6 +1493,8 @@
       - [x] 验证 10.1 原生 ObjectStream 写出的嵌套消息列表和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#消息列表中的嵌套-gpmessages)
       - [x] 用 10.1 原生 Load 和 Save 验证 GPMessages 中的空成员保留。[原生探针](docs/mxd-terra-round9-bookmark.md#消息列表中的空成员)
       - [x] 原生验证 GPMessages 负版本的旧 LONG 与流边界。[原生探针](docs/mxd-terra-round9-bookmark.md#消息列表的负版本读取)
+      - [x] 核对 MdProcess 工具名称打开后的回退分支并验证名称后的参数与值边界。[指令与回归](docs/mxd-terra-round9-bookmark.md#模型进程的工具名称槽)
+      - [x] 验证 MdProcess 的 IGPEnvironmentManager 回引按登记类校验及错类回滚。[接口取证与回归](docs/mxd-terra-round9-bookmark.md#环境管理器接口的-101-介质筛查)
       - [ ] 核实 MdProcess 其余接口槽中的持久化类覆盖。[取证](docs/mxd-terra-round9-bookmark.md#mdparameter-的内联读取入口)
       - [x] 接入共享 IName 槽中的 GPDragDropObjectName。[取证](docs/mxd-terra-round9-bookmark.md#gpdragdropobjectname)
       - [x] 接入共享 IName 槽中的 GPServerToolName。[取证](docs/mxd-terra-round9-bookmark.md#gpservertoolname)
