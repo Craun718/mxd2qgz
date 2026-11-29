@@ -202,3 +202,31 @@ FeatureLayer 键 346。布局的第一个 MapFrame 键 706 回引
 回引，确认在这一版本组合中键表同时服务 PageIndex 的
 同流地图框回引及跨流图层回引。
 [实档来源与复现](mxd-page-layout-tail-20261118.md#公开数据驱动页面工程的-pageindex)
+
+### 8.3 目标布局的读侧回归
+
+基于上述 ArcMap.exe 和 Map.dll 10.1.0.3035 的保存分支，
+构造 /Version 索引 0、/Maps v22 和 /PageLayout v7。
+Map v22 含两组空旧图层列表及明确的 /Maps 尾标志，
+PageLayout v7 的 IMap 槽使用 /Maps 根对象的键。
+从公开解析入口验证两流完整消费、Map 识别为回引以及布局尾槽
+继续读取。同一回归加入带长度的 MapFrame v2 元素，验证该元素
+和布局自身的两个 IMap 槽均命中 /Maps 根键，地图框的旧范围模式与
+比例也保持对齐。尚缺 8.3 真实工程及 ArcMap/QGIS 人工检查。
+
+### 六个保存索引的原生跨流引用表
+
+在隔离的 32 位 Wine 中，从 SystemCore.dll 10.1.0.3035
+（SHA-256 `f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a`）
+的类工厂创建 ObjectStream 和 UID。每轮用新 ObjectStream，
+查询 IDocumentVersion `{ECC43C55-0148-4EC1-BF87-B9A183C5DC98}`，
+在 `0x7ffd0610` 设置索引，随后从 `0x7ffd0630` 回读核对。
+索引 0 至 5 分别运行一次。每轮依次用 SetStream `0x7ffcf7a0`
+连接两个独立内存流，再用 `0x7ffcf7e0` 写同一 UID 实例。
+
+六轮结果一致。首流为 43 字节（对象头及 UID 正文），次流为
+20 字节，逐字节等于首流对象头。另建读取实例，通过
+`0x7ffcff70` 从首流实例化，再换流读取第二个头；每轮均
+返回同一个 IUnknown 指针。该运行证据覆盖 10.1 ObjectStream
+本身的六个保存索引及跨流读写键表。8.3 完整工程、其他应用宿主
+及 ArcMap/QGIS 人工检查仍待验证。

@@ -346,6 +346,93 @@ fn print_settings_legacy_paper_accepts_empty_and_populated_dev_mode() {
 }
 
 #[test]
+fn arcmap_83_layout_reuses_map_v22_key_across_streams() {
+    use mxd2qgz::maps::map_object::MAP_CLASS_ID;
+    use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1_with_version;
+    use mxd2qgz::maps::page_layout_prefix::{MAP_FRAME_CLASS_ID, PAGE_LAYOUT_CLASS_ID};
+    use mxd2qgz::version::{
+        mxd_version::identify_version, version_stream::write_arcmap_header_10_1,
+    };
+
+    let mut maps = 1_u32.to_le_bytes().to_vec();
+    maps.extend(MAP_CLASS_ID);
+    maps.extend(7_u32.to_le_bytes());
+    maps.extend(22_u16.to_le_bytes());
+    for _ in 0..2 {
+        maps.extend([2, 0, 0, 0, 0, 0]); // 两个空字符串。
+    }
+    maps.extend([0; 16 + 8]); // 空空间参考和两组空图层。
+    maps.extend((-1_i32).to_le_bytes());
+    maps.extend([0; 16 + 4 + 2]); // 基本图形层和遮罩字段。
+    maps.extend([0; 4 + 32 + 8 + 16 + 4]);
+    maps.extend(0xffff_u16.to_le_bytes());
+    maps.extend([0; 2 + 8 + 2 + 4 + 16 + 12]);
+    maps.extend([0; 32]);
+    maps.extend([0; 2 + 16 + 2 + 16 + 2 + 2 + 8]);
+    maps.extend([0; 4 + 4 + 2 + 8 + 4]);
+    maps.extend([0; 8 + 2 + 16 + 16]); // 含末尾空 AnnotateMap。
+    maps.extend(1_u32.to_le_bytes()); // /Maps 尾标志。
+
+    let mut page = PAGE_LAYOUT_CLASS_ID.to_vec();
+    page.extend(1_u32.to_le_bytes());
+    page.extend(7_u16.to_le_bytes());
+    page.extend(0_u32.to_le_bytes());
+    page.extend(1_u32.to_le_bytes());
+
+    let mut frame = MAP_FRAME_CLASS_ID.to_vec();
+    frame.extend(8_u32.to_le_bytes());
+    frame.extend(2_u16.to_le_bytes());
+    frame.extend(MAP_CLASS_ID);
+    frame.extend(7_u32.to_le_bytes());
+    frame.extend(3_u32.to_le_bytes());
+    frame.extend(500_f64.to_le_bytes());
+    frame.extend([0; 16]); // 空范围对象。
+    frame.extend([0; 8]); // 两个空集合。
+    frame.extend([0; 2 + 2 + 16]); // BaseFrameElement、RectShapeElement、空几何。
+    frame.extend(0_u16.to_le_bytes()); // ElementProperties v0。
+    for _ in 0..2 {
+        frame.extend([2, 0, 0, 0, 0, 0]);
+    }
+    frame.extend([0; 4 + 16 + 16 + 16 + 2]); // 旧属性及框体装饰。
+    page.extend((frame.len() as u64).to_le_bytes());
+    page.extend(frame);
+
+    let mut tail = layout_tail(7, 0);
+    let map_offset = tail.len() - (24 + 88);
+    tail[map_offset..map_offset + 16].copy_from_slice(&MAP_CLASS_ID);
+    tail.splice(map_offset + 16..map_offset + 16, 7_u32.to_le_bytes());
+    page.extend(tail);
+    page.extend(0_u16.to_le_bytes());
+
+    let version = identify_version(&write_arcmap_header_10_1(0, "8.3", None).unwrap()).unwrap();
+    let report = parse_mxd_streams_10_1_with_version(&maps, Some(&page), Some(&version)).unwrap();
+    assert_eq!(report.confirmed_tail, Some((maps.len() - 4, 1)));
+    let layout = report.page_layout.unwrap();
+    assert!(layout.tail_error.is_none(), "{:?}", layout.tail_error);
+    assert_eq!(layout.consumed_end_offset(), page.len());
+    assert!(layout.prefix.extra_safe);
+    assert_eq!(layout.consumed_elements, 1);
+    let [frame] = layout.map_frames.as_slice() else {
+        panic!("应从 8.3 布局读取一个地图框");
+    };
+    assert_eq!(frame.prefix.version, 2);
+    assert_eq!(frame.prefix.frame_key, 8);
+    let extent = frame.extent_settings.as_ref().unwrap();
+    assert_eq!(extent.mode_bits, 3);
+    assert_eq!(f64::from_bits(extent.scale_bits), 500.0);
+    let layout_tail = layout.tail.unwrap();
+    assert_eq!(
+        layout_tail.map,
+        ObjectEntry10_1::BackReference {
+            class_id: MAP_CLASS_ID,
+            key: 7,
+        }
+    );
+    assert_eq!(frame.prefix.map, layout_tail.map);
+    assert!(layout_tail.map_body.is_none());
+}
+
+#[test]
 fn legacy_split_print_layouts_follow_the_save_version() {
     use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1_with_version;
     use mxd2qgz::maps::page_layout_prefix::PAGE_LAYOUT_CLASS_ID;
