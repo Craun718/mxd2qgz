@@ -1599,6 +1599,45 @@ mod tests {
     }
 
     #[test]
+    fn inline_raster_v12_accepts_mosaic_dataset_name_without_path() {
+        use super::super::raster_dataset_name::MOSAIC_DATASET_NAME_CLASS_ID;
+
+        let mut standard_prefix = body_prefix(12, 1);
+        dataset_name(&mut standard_prefix, 60);
+        let standard = raster_with_empty_slots(12, false);
+
+        let mut bytes = body_prefix(12, 1);
+        bytes.extend(MOSAIC_DATASET_NAME_CLASS_ID);
+        bytes.extend(60_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        let name_start = bytes.len();
+        bytes.extend(encoded_string(""));
+        bytes.extend(encoded_string("A"));
+        bytes.extend([0; 16]); // 空 IWorkspaceName。
+        bytes.extend(&standard[standard_prefix.len()..]);
+        let end = bytes.len();
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let raster = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        let tail = raster.tail.unwrap();
+        assert!(tail.geodata_xform_v13.is_none());
+        assert!(tail.envelope_v13.is_none());
+        assert!(refs.raster_name_opens_without_result(60));
+        assert_eq!(reader.position(), end);
+        assert_eq!(reader.read_bytes(1).unwrap(), [0xa5]);
+
+        bytes.splice(name_start..name_start + 6, encoded_string("mosaic.gdb"));
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let error = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
     fn inline_raster_v12_ends_without_transform_after_known_open_failure() {
         use super::super::raster_dataset_name::RASTER_TYPE_NAME_CLASS_ID;
         use crate::layers::layer_list::{

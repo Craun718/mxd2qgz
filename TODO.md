@@ -775,6 +775,8 @@
       - [x] 验证 Globe 高程属性中 WCSLayer 包装的 RasterLayer v12 边界。[宿主取证](docs/mxd-10.1-raster-layer-tail.md#globe-高程属性中的-wcslayer-包装)
       - [x] 核对 10.1 RasterLayer 保存端的尾槽版本门和空数据集写入路径。[原生取证](docs/mxd-10.1-raster-layer-tail.md#101-保存端的尾槽门)
       - [ ] 补齐普通 RasterLayer v12 在数据集打开结果未知时的对象边界。[原生取证](docs/mxd-10.1-raster-layer-tail.md#v12-尾段的原生读取实验)
+      - [x] 按原生空打开结果读取首项为空 MosaicDatasetName 的普通 RasterLayer v12。[原生探针](docs/mxd-10.1-raster-layer-tail.md#空-mosaicdatasetname-的-v12-普通槽)
+      - [x] 对位 MosaicDatasetName 空工作空间时的第一串文件路径，支持非空第二串。[原生探针](docs/mxd-10.1-raster-layer-tail.md#空-mosaicdatasetname-的-v12-普通槽)
       - [x] 按原生失败分支拒绝 RasterLayer 列表中的空关系名称。[指令与回归](docs/mxd-10.1-raster-layer-tail.md#无界-v12-的已知打开失败组合)
       - [x] 接入数据集状态已知为空的普通 v12 非空关系名称列表。[原生追加路径](docs/mxd-10.1-raster-layer-tail.md#v12-非空关系名称与数据集状态)
       - [x] 将 GroupLayer 前缀读取的 ExtraSafe 边界传给 RasterLayer v12 子项。[宿主边界](docs/mxd-10.1-raster-layer-tail.md#grouplayer-前缀读取的-v12-子项边界)

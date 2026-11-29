@@ -339,6 +339,11 @@ impl RasterDatasetNameEntryBody10_1 {
             }
             // IName::Open 在连接名称为空时直接返回 E_FAIL。
             Self::WcsCoverage(name) => name.connection.entry == ObjectEntry10_1::Null,
+            // 无工作空间时 Open 只用第一串尝试文件路径。
+            Self::Mosaic(name) => {
+                matches!(name.workspace, RasterDatasetWorkspaceSlot10_1::Null)
+                    && name.strings[0].is_empty()
+            }
             // NetCDF 的工作空间打开助手先检查已加载的工作空间名称。
             Self::NetCdf(name) => matches!(name.workspace, RasterDatasetWorkspaceSlot10_1::Null),
             // 内嵌 IName 为空时，影像服务栅格名称直接返回 E_PENDING。

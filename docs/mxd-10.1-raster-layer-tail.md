@@ -2896,3 +2896,54 @@ SHA-256 为 `7b8dc4c31ed3c10d3b7267627ab19e25a894ca5acdfae23a563fa53066d1f646`�
 以 13 为进入两槽的下限。SP1 保留了 RTM 的条件语义，
 成员偏移由 +0xb0 移至 +0xb4。该补丁提供的是兼容读取证据，
 仍缺实际写出 v12 的旧版模块和数据集状态未知的无界宿主。
+
+#### 空 MosaicDatasetName 的 v12 普通槽
+
+同摘要 MosaicDB.dll 10.1.0.3035 的 IName::Open 为
+`0x7a3f4d80`。入口在 `0x7a3f4daa` 清空输出，工作空间
+为空时从 `0x7a3f4dba` 进入文件路径探测；路径不存在时，
+`0x7a3f4ea1` 跳到清理，未打开工作空间则在
+`0x7a3f4f9b` 返回 `0x8004100b`。
+
+在 32 位 Wine 调用该类的 IPersistStream Load `0x7a3f5b30`，
+传入 v1、两个空串及空 IWorkspaceName 的 30 字节正文。
+Load 返回 S_OK，后继字节为 `0xa5`。随后调用 IName::Open，
+返回 `0x8004100b` 和空输出，与默认构造的对照一致。
+Rust 仅在两个字符串及工作空间均为空时登记确定的空打开结果，
+可经既有 v12 守卫读取到可选槽前。回归覆盖后继哨兵，并验证
+非空名称仍返回 Unsupported 且回滚。真实无界 v12 工程与
+ArcMap/QGIS 人工打开仍待验证。
+
+#### AISImageServiceName 的空串打开依赖
+
+同摘要 ImageServer.dll 10.1.0.3035 的原生类工厂创建
+AISImageServiceName 后，用 Load `0x77f01530` 读取 v1 和三个空串。
+32 位 Wine 中 Load 返回 S_OK，后继哨兵仍为 `0xa5`。
+IName::Open 虚表入口 `0x77f01370` 返回 `0x80040154` 和空接口。
+该错误来自环境依赖：`0x77f01395` 调 `0x77f01660`，
+后者经 `0x77f01980` 创建
+`{3B62E82D-29B1-4D6B-9916-249D34E19831}`，创建失败即返回。
+三个空串并未在该创建调用之前触发提前返回。
+
+本地工厂对照仅调用 DllGetClassObject。aisclient.dll 返回 S_OK，
+aisservermanager.dll 和 imageserver.dll 均返回 `0x80040111`。
+aisclient.dll 的 SHA-256 为
+`6bd2f54015f34e9e22700527d6a37eccc533a0b9f8913a916cbce2e5d7265147`。
+因此当前探针结果只证明未登记依赖时的失败路径。读取器保留
+AISImageServiceName 的未知打开状态；工厂成功后的打开行为及
+真实无界 v12 宿主仍待核对。
+
+复核 MosaicDatasetName 构造器 `0x7a3f484a` 安装的 IName 视图
+位于对象 +0x10，IPersistStream 位于 +0x18。Open 以 IName
+`+0x18` 为路径，即持久化 Load 在 `0x7a3f5b83` 读入的第一串。
+第二串来自 `0x7a3f5b91`，空工作空间的路径探测分支不读取它。
+AfCore.dll 10.1.0.3035（SHA-256
+`031858c414c0105b3b978c754f3d0f31ba1d98f15d44ff15b1589c9adcc47c17`）
+的 FileSystemPath 构造器 `0x68a812e0` 调规范化入口
+`0x68a81b30`，空串直接返回。Exists `0x68a81bc0` 将该路径
+原样交给 GetFileAttributesW。
+
+在原生探针中仅把第二串改为 `A`。Load 仍返回 S_OK，
+后继哨兵保持可读，Open 仍返回 `0x8004100b` 和空输出。
+Rust 因此只要求第一串和工作空间为空。回归保留非空第二串，
+并用非空第一串对照未知结果。真实工程和人工验证仍待完成。
