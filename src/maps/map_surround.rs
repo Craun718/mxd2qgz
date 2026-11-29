@@ -11038,6 +11038,20 @@ fn read_md_variable_10_1(
     table: &mut RefTable10_1,
     depth: usize,
 ) -> io::Result<GpCodedValueBody10_1> {
+    let mut trial = reader.clone();
+    let mut staged = table.clone();
+    let body = read_md_variable_body(&mut trial, max_bytes, &mut staged, depth)?;
+    *reader = trial;
+    *table = staged;
+    Ok(body)
+}
+
+fn read_md_variable_body(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    depth: usize,
+) -> io::Result<GpCodedValueBody10_1> {
     if depth >= MAX_BOOKMARK_NAME_NESTING {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
@@ -14590,7 +14604,15 @@ mod tests {
             bytes.extend(GP_BOOLEAN_CLASS_ID);
             bytes.extend(41_u32.to_le_bytes());
             bytes.extend([1, 0, 1, 0, 0, 0, 1, 0]);
-            bytes.extend([0; 16 + 4]);
+            bytes.extend(GP_MULTI_VALUE_TYPE_NAME_CLASS_ID);
+            bytes.extend(42_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(GP_DATA_TYPE_NAME_CLASS_ID);
+            bytes.extend(43_u32.to_le_bytes());
+            bytes.extend(2_u16.to_le_bytes());
+            bytes.extend(2_u16.to_le_bytes());
+            bytes.extend([0; 4 * 4]); // GPName v2 的四条空 BSTR。
+            bytes.extend([0; 4]); // MdVariable v2、v3 的 short。
             if version >= 4 {
                 if version <= 6 {
                     bytes.extend(1_u16.to_le_bytes());
@@ -14632,6 +14654,18 @@ mod tests {
             };
             assert_eq!(variable.base_long, 9);
             assert!(matches!(
+                variable.value_name,
+                BookmarkNameEntry10_1::GpMultiValueTypeName { version: 1, element_type }
+                    if matches!(*element_type, BookmarkNameEntry10_1::GpDataTypeName(_))
+            ));
+            assert_eq!(variable.v2_short, Some(0));
+            assert_eq!(variable.v3_short, Some(0));
+            assert_eq!(
+                refs.registered_class(42),
+                Some(GP_MULTI_VALUE_TYPE_NAME_CLASS_ID)
+            );
+            assert_eq!(refs.registered_class(43), Some(GP_DATA_TYPE_NAME_CLASS_ID));
+            assert!(matches!(
                 variable.value.body.unwrap().value,
                 GpCodedValue10_1::Boolean(1)
             ));
@@ -14652,7 +14686,12 @@ mod tests {
             assert_eq!(reader.read_u16_le().unwrap(), 0xabcd);
             let mut reader = Reader::new(&bytes[..end - 1]);
             let mut refs = RefTable10_1::new();
-            assert!(read_gp_coded_value_slot(&mut reader, 4096, &mut refs, 0).is_err());
+            read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+            let body_start = reader.position();
+            assert!(read_md_variable_10_1(&mut reader, 4096, &mut refs, 0).is_err());
+            assert_eq!(reader.position(), body_start);
+            assert_eq!(refs.len(), 1);
+            assert_eq!(refs.registered_class(40), Some(MD_VARIABLE_CLASS_ID));
             if version >= 5 {
                 bytes[variable_offset..variable_offset + 16].copy_from_slice(&MD_VARIABLE_CLASS_ID);
                 bytes[variable_offset + 16..variable_offset + 20]
@@ -14663,6 +14702,46 @@ mod tests {
                 assert_eq!(error.kind(), ErrorKind::Unsupported);
             }
         }
+    }
+
+    #[test]
+    #[ignore = "需要本地 Desktop 10.8 工具箱提取文件"]
+    fn toolbox_spatial_statistics_md_variable_name_reaches_its_body_end() {
+        use std::io::Read;
+
+        let path = std::env::var_os("MXD2QGZ_SPATIAL_STATISTICS_TBX")
+            .expect("请提供 Spatial Statistics Tools.tbx 的路径");
+        let mut document = cfb::open(path).unwrap();
+        let mut tool = Vec::new();
+        document
+            .open_stream("/Tool27")
+            .unwrap()
+            .read_to_end(&mut tool)
+            .unwrap();
+        let mut reader = Reader::new(&tool);
+        reader.read_bytes(0x3b11).unwrap();
+        let mut refs = RefTable10_1::new();
+        let slot = read_gp_coded_value_slot(&mut reader, tool.len(), &mut refs, 0).unwrap();
+        assert_eq!(
+            slot.entry,
+            ObjectEntry10_1::NewObject {
+                class_id: MD_VARIABLE_CLASS_ID,
+                key: 147,
+            }
+        );
+        let body = slot.body.unwrap();
+        assert_eq!((body.version, body.base_version), (10, 3));
+        let GpCodedValue10_1::MdVariable(variable) = body.value else {
+            panic!("应读取模型变量正文");
+        };
+        assert!(matches!(
+            variable.value_name,
+            BookmarkNameEntry10_1::GpDataTypeName(name)
+                if name.version == 2 && matches!(name.base_uid.as_ref().map(|uid| uid.entry),
+                    Some(ObjectEntry10_1::NewObject { class_id: UID_CLASS_ID, key: 150 }))
+        ));
+        assert_eq!(refs.registered_class(150), Some(UID_CLASS_ID));
+        assert_eq!(reader.position(), 0x3c56);
     }
 
     #[test]

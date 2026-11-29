@@ -5956,6 +5956,12 @@ IGPValue 列表与 ILongArray 共用既有分派，IGPVariable
 工具箱顶层及外层 GPParameterBase v8 仍待验证。
 样本来自 Desktop 10.8，ArcMap 10.1 与 QGIS 人工验收未执行。
 
+同一条记录可用按需回归复核。令环境变量
+`MXD2QGZ_SPATIAL_STATISTICS_TBX` 指向本地提取文件，然后运行
+`cargo test --lib toolbox_spatial_statistics_md_variable_name_reaches_its_body_end -- --ignored`。
+用例检查变量版本、IName 类型、UID 登记和正文终点。
+
+
 ##### MdVariable v10 实档分派筛查
 
 在范围域筛查的同一批 246 份本地文档、3,447 条流中，
@@ -6095,6 +6101,16 @@ GPMultiValueTypeName。另有 13 处遇到 10.8 Field v3，
 替代对象来源、完整工具箱宿主派发及其他运行时名称类仍待核实。
 读取器遇到未知类时继续停在对象头并回滚。ArcMap/QGIS 人工验收待验证。
 
+构造回归在 MdVariable v3、v6、v9 和 v10 的 IName 槽中
+放入实档已见的 GPMultiValueTypeName，并按同版 GpObjects.dll
+Load `0x746f0d00` 的 IGPName 子槽布局嵌入 GPDataTypeName。
+测试经共用 IGPValue 入口核对两层名称键、后继版本字段和截短错误。
+该测试覆盖读取，其他运行时名称类仍待取证。
+
+MdVariable 正文读取事务从对象头之后开始。后继字段截断时，
+回滚正文游标及读入的两层名称键，保留调用者此前登记的宿主键。
+外层对象头仍由 IGPValue 槽的调用者处理。
+
 ###### MdVariable 名称打开后的类型回退
 
 对同摘要 MdObjects.dll 的 10.1.0.3035 指令及导入表复核。
@@ -6112,6 +6128,22 @@ GPStringType 是运行期补入的类型对象，不能据此把它加入磁盘 
 构造回归经 MdVariable v2 名称槽检验已支持的 GPCompositeDataTypeName
 正文、同键回引和后继 short 的边界。尚无该类在 MdVariable 槽中的
 原生写出或真实宿主证据，其他名称实现与 ArcMap/QGIS 人工验收待查。
+
+###### MdVariable 对名称打开错误的处理
+
+以 `winedump` 和 `objdump` 复核 MdObjects.dll 10.1.0.3035，
+SHA-256 `4184aa3908adf816e82c33b76d5835516c84c0393c01a8e06b1cfe3b9dce3099`。
+`0x7a14eefa` 的 LoadObject 在 `0x7a14ef05` 检查负 HRESULT。
+成功读取名称后，`0x7a14ef36` 调用 IName::Open，其后直接用
+输出指针进入 `0x7a14ef40` 的类型查询，未检查 Open 的返回码。
+输出为空且两次回退也未提供类型时，`0x7a14ef81` 跳到
+`0x7a14efae`，仍按版本门读取后继 short。
+
+同版 GpObjects.dll 的 GPMultiValue 在 `0x746ef45f` 调用 Open 后，
+于 `0x746ef463` 把负 HRESULT 送到退出路径。这一区别把
+MdVariable 的磁盘名称加载错误与名称所指对象的运行时打开失败
+区分开。Rust 的 MdVariable 名称槽继续按磁盘对象体和后继版本字段
+定界。实际 Open 输出、其他名称类及目标软件运行仍待验证。
 
 ###### GPStringType 回退后的保存名称
 
