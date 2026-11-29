@@ -3055,3 +3055,26 @@ Scene.dll `0x7d2a4af4` 与 GlobeLayers.dll `0x72f60131`
 Map 对象的键还有独立的身份登记。三维关联槽现在先检查这一登记，
 即使缺少 CLSID 且回引头声称是图层，也会拒绝已确认的 Map。
 Scene 和 Globe 的构造回归使用仅有 Map 身份的键验证拒绝及回滚。
+
+#### DummyLayer 原生工厂的颜色依赖
+
+32 位 Wine 中直接调用 Layer.dll 10.1.0.3035 的
+DllGetClassObject，DummyLayer 返回 S_OK。CreateInstance
+期间在 Layer.dll 模块偏移 `0xc91d`（首选地址 `0x7865c91d`）
+发生访问异常。该指令解引用前一调用 `0x78661a20` 的输出。
+辅助例程用 `0x7866f160` 的 RgbColor CLSID 调 AfCreateInstance，
+随后运行对象并查询颜色接口。隔离前缀添加 32 位 RgbColor
+注册后，工厂仍进入 WineDbg，尚未完成实例的接口查询。
+该探针补充了首次构造依赖，持久化接口结论仍基于上面的原生
+QI 静态路径。
+
+对照探针单独调用 RgbColor 的 AfCreateInstance、OleRun 及
+`20CD40B1-8F3D-11D0-8590-0800091A2A72` 接口查询，
+在隔离前缀注册颜色类后均返回 S_OK。重新运行 DummyLayer 时，
+故障先移到 `0x7865c92d`，该处向 `0x78661900` 建立的
+SimpleFillSymbol 视图设置颜色。注册 SimpleFillSymbol 后，
+故障移到 `0x7865ca2d`。此时先由 `0x7865c99c` 从填充
+符号获取子符号，再用该子符号设置颜色。补充 SimpleLineSymbol
+和 SimpleMarkerSymbol 的工厂注册仍未使工厂调用完成。已定位
+颜色注册之后的依赖链，最终子符号初始化条件与 DummyLayer 的
+运行期持久化接口结果仍待验证。
