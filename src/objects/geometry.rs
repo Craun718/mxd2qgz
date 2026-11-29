@@ -210,13 +210,6 @@ use crate::objects::envelope::{
     read_spatial_reference_entry_10_1,
 };
 use crate::objects::multi_patch::{MultiPatchRecord10_1, decode_multi_patch_record};
-use crate::objects::spatial_reference::{
-    PROJECTED_COORDINATE_SYSTEM_CLASS_ID, read_projected_coordinate_system_10_1,
-};
-use crate::objects::spatial_reference_slots::{
-    GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, UNKNOWN_COORDINATE_SYSTEM_CLASS_ID,
-    read_geographic_coordinate_system_10_1, read_unknown_coordinate_system_10_1,
-};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
@@ -650,6 +643,25 @@ fn read_geometry_bag(
                 remember_geometry_marker_string(&body, key, &mut staged);
                 Some(Box::new(body))
             }
+            ObjectEntry10_1::BackReference { class_id, key } => {
+                let resolved = staged.registered_class(key).unwrap_or(class_id);
+                if !matches!(
+                    resolved,
+                    POLYLINE_CLASS_ID
+                        | POLYGON_CLASS_ID
+                        | POINT_CLASS_ID
+                        | MULTIPOINT_CLASS_ID
+                        | ENVELOPE_CLASS_ID
+                        | GEOMETRY_BAG_CLASS_ID
+                        | MULTIPATCH_CLASS_ID
+                ) {
+                    return Err(io::Error::new(
+                        ErrorKind::Unsupported,
+                        format!("GeometryBag 的 IGeometry 回引键 {key} 指向未支持的类"),
+                    ));
+                }
+                None
+            }
             _ => None,
         };
         let registered_class = match entry {
@@ -803,14 +815,8 @@ pub fn read_point_body_10_1(
     };
     debug_assert_eq!(trial.position(), record_offset + record_len(declared));
 
-    let spatial_reference = read_nested_spatial_reference_10_1(
-        &mut trial,
-        &mut trial_table,
-        max_bytes,
-        version,
-        start,
-        label,
-    )?;
+    let spatial_reference =
+        read_nested_spatial_reference_10_1(&mut trial, &mut trial_table, max_bytes, version)?;
     *reader = trial;
     *table = trial_table;
     Ok(PointBody10_1 {
@@ -853,14 +859,8 @@ pub fn read_multipoint_body_10_1(
     };
     debug_assert_eq!(trial.position(), record_offset + record_len(declared));
 
-    let spatial_reference = read_nested_spatial_reference_10_1(
-        &mut trial,
-        &mut trial_table,
-        max_bytes,
-        version,
-        start,
-        label,
-    )?;
+    let spatial_reference =
+        read_nested_spatial_reference_10_1(&mut trial, &mut trial_table, max_bytes, version)?;
     *reader = trial;
     *table = trial_table;
     Ok(MultipointBody10_1 {
@@ -918,67 +918,16 @@ fn read_and_gate_declared_length_10_1(
     Ok(declared)
 }
 
-/// 步骤 4（四类共享）：版本 > 1 的嵌套空间参考条目（类身份完全由流内对象
-/// 头决定；语义循 envelope 读取器：Null/回引原样返回，新键按 F 轮三分派
-/// 认投影/地理/未知坐标系，其余类 Unsupported——嵌套对象体无外部长度字段，
-/// 无法跳过未知类继续读取）。版本 ≤ 1 原生按 `jl` 跳过该段（无样本，合成
-/// 测试覆盖），返回 `None`。
+/// 四类几何的版本 2 读取 ISpatialReference 槽，沿用共用的类校验。
 fn read_nested_spatial_reference_10_1(
     trial: &mut Reader<'_>,
     trial_table: &mut RefTable10_1,
     max_bytes: usize,
     version: u16,
-    start: usize,
-    label: &str,
 ) -> io::Result<Option<SpatialReferenceEntry10_1>> {
-    if version <= 1 {
-        return Ok(None);
-    }
-    let nested_offset = trial.position();
-    match read_object_entry_10_1(trial, trial_table)? {
-        ObjectEntry10_1::Null => Ok(Some(SpatialReferenceEntry10_1::Null)),
-        ObjectEntry10_1::BackReference { class_id, key } => {
-            Ok(Some(SpatialReferenceEntry10_1::BackReference {
-                class_id,
-                key,
-            }))
-        }
-        ObjectEntry10_1::NewObject { class_id, key }
-            if class_id == PROJECTED_COORDINATE_SYSTEM_CLASS_ID =>
-        {
-            let body = read_projected_coordinate_system_10_1(trial, max_bytes)?;
-            Ok(Some(SpatialReferenceEntry10_1::Projected { key, body }))
-        }
-        ObjectEntry10_1::NewObject { class_id, key }
-            if class_id == GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID =>
-        {
-            // 地理坐标系（F 轮接线三分派）。
-            let body = read_geographic_coordinate_system_10_1(trial, max_bytes)?;
-            Ok(Some(SpatialReferenceEntry10_1::Geographic { key, body }))
-        }
-        ObjectEntry10_1::NewObject { class_id, key }
-            if class_id == UNKNOWN_COORDINATE_SYSTEM_CLASS_ID =>
-        {
-            // 未知坐标系（F 轮接线三分派）。
-            let body = read_unknown_coordinate_system_10_1(trial, max_bytes)?;
-            Ok(Some(SpatialReferenceEntry10_1::UnknownCoordinateSystem {
-                key,
-                body,
-            }))
-        }
-        ObjectEntry10_1::NewObject { class_id, key } => {
-            let id: String = class_id.iter().map(|byte| format!("{byte:02x}")).collect();
-            Err(io::Error::new(
-                ErrorKind::Unsupported,
-                format!(
-                    "{label} 对象体嵌套空间参考 offset 0x{nested_offset:x}（对象体 offset \
-                     0x{start:x}）: 类标识 {id}（键 {key}）不是已闭合的空间参考类；本读取器\
-                     仅支持投影/地理/未知坐标系嵌套（F 轮三分派），且对象体无外部长度字段，\
-                     无法跳过未知类继续读取"
-                ),
-            ))
-        }
-    }
+    (version > 1)
+        .then(|| read_spatial_reference_entry_10_1(trial, max_bytes, trial_table))
+        .transpose()
 }
 
 /// Polyline/Polygon 共享的 wrapper 内部实现（Load `0x7192db20`）：返回
@@ -1019,14 +968,8 @@ fn read_polycurve_parts_10_1(
     };
     debug_assert_eq!(trial.position(), record_offset + record_len);
 
-    let spatial_reference = read_nested_spatial_reference_10_1(
-        &mut trial,
-        &mut trial_table,
-        max_bytes,
-        version,
-        start,
-        label,
-    )?;
+    let spatial_reference =
+        read_nested_spatial_reference_10_1(&mut trial, &mut trial_table, max_bytes, version)?;
 
     *reader = trial;
     *table = trial_table;

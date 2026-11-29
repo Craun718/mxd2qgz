@@ -1124,6 +1124,58 @@ fn layout_reads_native_property_set_extension() {
 }
 
 #[test]
+fn layout_preserves_property_set_extension_with_unsupported_variant() {
+    use mxd2qgz::objects::property_set::PROPERTY_SET_CLASS_ID;
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut properties = 1_u16.to_le_bytes().to_vec();
+    properties.extend(2_i32.to_le_bytes());
+    for (name, class_id, key) in [('A', PROPERTY_SET_CLASS_ID, 90_u32), ('B', [0x81; 16], 91)] {
+        properties.extend(4_u32.to_le_bytes());
+        properties.extend((name as u16).to_le_bytes());
+        properties.extend(0_u16.to_le_bytes());
+        properties.extend(13_u16.to_le_bytes());
+        properties.extend(class_id);
+        properties.extend(key.to_le_bytes());
+        if key == 90 {
+            properties.extend([1, 0, 0, 0, 0, 0]);
+        }
+    }
+    let read_layout = |body: &[u8], refs: &mut RefTable10_1| {
+        let mut bytes = baseline[..offset].to_vec();
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(PROPERTY_SET_CLASS_ID);
+        bytes.extend(body);
+        bytes.extend(&baseline[offset + 4..]);
+        let mut reader = Reader::new(&bytes);
+        let result = read_page_layout_tail_10_1(&mut reader, refs, 11, 0, 8192, |_| false);
+        assert_eq!(
+            reader.position(),
+            if result.is_ok() { bytes.len() } else { 0 }
+        );
+        result
+    };
+
+    let mut refs = RefTable10_1::new();
+    let layout = read_layout(&properties, &mut refs).unwrap();
+    assert!(layout.property_set_extensions.is_empty());
+    let [opaque] = layout.opaque_extensions.as_slice() else {
+        panic!("应保留一条原始扩展");
+    };
+    assert_eq!(opaque.index, 0);
+    assert_eq!(opaque.class_id, PROPERTY_SET_CLASS_ID);
+    assert_eq!(opaque.body, properties);
+    assert_eq!(layout.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert!(!refs.contains(90) && !refs.contains(91));
+
+    let mut refs = RefTable10_1::new();
+    assert!(read_layout(&properties[..properties.len() - 1], &mut refs).is_err());
+    assert!(refs.is_empty());
+}
+
+#[test]
 fn layout_reads_multipatch_extension_accepted_by_native_loader() {
     use mxd2qgz::objects::geometry::{GeometryBody10_1, MULTIPATCH_CLASS_ID};
 
@@ -1309,6 +1361,46 @@ fn layout_geometry_bags_share_nested_object_keys() {
     assert!(refs.contains(90));
     assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
     assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn layout_preserves_geometry_bag_with_unsupported_member() {
+    use mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
+    use mxd2qgz::objects::geometry::GEOMETRY_BAG_CLASS_ID;
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bag = 1_u16.to_le_bytes().to_vec();
+    bag.extend(1_i32.to_le_bytes());
+    bag.extend(ENVELOPE_CLASS_ID);
+    bag.extend(90_u32.to_le_bytes());
+    bag.extend(1_u16.to_le_bytes());
+    bag.extend([0; 32]);
+    bag.extend([0x81; 16]);
+    bag.extend(91_u32.to_le_bytes());
+    bag.extend([0xa5; 8]);
+    bag.extend([0; 17]);
+
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend((bag.len() as u64).to_le_bytes());
+    bytes.extend(GEOMETRY_BAG_CLASS_ID);
+    bytes.extend(&bag);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.geometry_extensions.is_empty());
+    let [extension] = tail.opaque_extensions.as_slice() else {
+        panic!("应保留一条原始几何集合扩展");
+    };
+    assert_eq!(extension.index, 0);
+    assert_eq!(extension.class_id, GEOMETRY_BAG_CLASS_ID);
+    assert_eq!(extension.body, bag);
+    assert!(!refs.contains(90) && !refs.contains(91));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.remaining(), 0);
 }
 
 #[test]

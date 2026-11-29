@@ -28,7 +28,8 @@ use crate::objects::geometry::{
     read_point_body_10_1,
 };
 use crate::objects::property_set::{
-    PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, read_property_set_object_stream_10_1,
+    PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, UnsupportedPropertySetValue,
+    read_property_set_object_stream_10_1,
 };
 use crate::objects::spatial_reference::{
     PROJECTED_COORDINATE_SYSTEM_CLASS_ID, ProjectedCoordinateSystem10_1,
@@ -1062,12 +1063,28 @@ fn read_extensions(
                 }
             }
             (PROPERTY_SET_CLASS_ID, 1..) => {
-                extensions
-                    .property_sets
-                    .push(LayoutPropertySetExtension10_1 {
-                        index,
-                        body: read_property_set_object_stream_10_1(&mut body, max, refs)?,
-                    })
+                match read_property_set_object_stream_10_1(&mut body, max, refs) {
+                    Ok(properties) => {
+                        extensions
+                            .property_sets
+                            .push(LayoutPropertySetExtension10_1 {
+                                index,
+                                body: properties,
+                            })
+                    }
+                    Err(err)
+                        if err
+                            .get_ref()
+                            .is_some_and(|cause| cause.is::<UnsupportedPropertySetValue>()) =>
+                    {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                }
             }
             (
                 GEOMETRY_BAG_CLASS_ID
@@ -1077,10 +1094,24 @@ fn read_extensions(
                 | POLYLINE_CLASS_ID,
                 1..,
             ) => {
-                extensions.geometries.push(LayoutGeometryExtension10_1 {
-                    index,
-                    body: read_geometry_body_10_1(&class_id, &mut body, max, refs)?,
-                });
+                match read_geometry_body_10_1(&class_id, &mut body, max, refs) {
+                    Ok(geometry) => extensions.geometries.push(LayoutGeometryExtension10_1 {
+                        index,
+                        body: geometry,
+                    }),
+                    Err(err)
+                        if class_id == GEOMETRY_BAG_CLASS_ID
+                            && err.kind() == ErrorKind::Unsupported =>
+                    {
+                        // 几何集合读取失败时已回滚全部子对象键。
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                }
             }
             (POINT_CLASS_ID, 1..) => extensions.points.push(LayoutPointExtension10_1 {
                 index,

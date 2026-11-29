@@ -223,6 +223,44 @@ fn back_reference_spatial_reference_keeps_registration_table() {
 }
 
 #[test]
+fn nested_spatial_reference_uses_the_class_registered_for_the_key() {
+    use mxd2qgz::objects::property_set::PROPERTY_SET_CLASS_ID;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    let record = record_bytes(3, &COORDS, &[0], &POINTS);
+    for (registered, wire_class) in [
+        (PROJECTED_COORDINATE_SYSTEM_CLASS_ID, PROPERTY_SET_CLASS_ID),
+        (PROPERTY_SET_CLASS_ID, PROJECTED_COORDINATE_SYSTEM_CLASS_ID),
+    ] {
+        let mut header = registered.to_vec();
+        header.extend(30_u32.to_le_bytes());
+        let mut refs = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+
+        let mut bytes = body_with(2, &record, &[]);
+        push_entry_header(&mut bytes, &wire_class, 30);
+        bytes.extend(b"tail");
+        let mut reader = Reader::new(&bytes);
+        let result = read_polyline_body_10_1(&mut reader, usize::MAX, &mut refs);
+        if registered == PROJECTED_COORDINATE_SYSTEM_CLASS_ID {
+            assert_eq!(
+                result.unwrap().spatial_reference,
+                Some(SpatialReferenceEntry10_1::BackReference {
+                    class_id: registered,
+                    key: 30,
+                })
+            );
+            assert_eq!(reader.read_bytes(4).unwrap(), b"tail");
+        } else {
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+            assert_eq!(reader.position(), 0);
+        }
+        assert_eq!(refs.len(), 1);
+        assert!(refs.contains(30));
+    }
+}
+
+#[test]
 fn new_projected_spatial_reference_body_is_parsed() {
     // 新键 + 投影坐标系：嵌套 PCS 体被解析并消费。
     let record = record_bytes(3, &COORDS, &[0], &POINTS);
@@ -1107,6 +1145,35 @@ fn geometry_bag_reads_cached_geometry_nested_members_and_shared_keys() {
     assert_eq!(reader.position(), end);
     assert_eq!(reader.read_u16_le().unwrap(), 0x1234);
     assert!(refs.contains(90) && refs.contains(91));
+}
+
+#[test]
+fn geometry_bag_references_check_the_registered_geometry_class() {
+    use mxd2qgz::objects::geometry::GEOMETRY_BAG_CLASS_ID;
+    use mxd2qgz::objects::property_set::PROPERTY_SET_CLASS_ID;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    let mut header = PROPERTY_SET_CLASS_ID.to_vec();
+    header.extend(90_u32.to_le_bytes());
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+    for is_member in [false, true] {
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        bytes.extend(i32::from(is_member).to_le_bytes());
+        if is_member {
+            bytes.extend([0; 16]);
+        }
+        bytes.extend(POINT_CLASS_ID);
+        bytes.extend(90_u32.to_le_bytes());
+        bytes.extend([0; 17]);
+        let mut reader = Reader::new(&bytes);
+        let error = read_geometry_body_10_1(&GEOMETRY_BAG_CLASS_ID, &mut reader, 4096, &mut refs)
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs.len(), 1);
+        assert!(refs.contains(90));
+    }
 }
 
 #[test]

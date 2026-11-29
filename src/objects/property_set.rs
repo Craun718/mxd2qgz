@@ -516,6 +516,17 @@ pub fn read_property_set_object_stream_10_1(
     read_property_set_object_stream_nested_10_1(reader, max_bytes, table, 0)
 }
 
+#[derive(Debug)]
+pub(crate) struct UnsupportedPropertySetValue(String);
+
+impl std::fmt::Display for UnsupportedPropertySetValue {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UnsupportedPropertySetValue {}
+
 fn read_property_set_object_stream_nested_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -557,13 +568,25 @@ fn read_property_set_object_stream_nested_10_1(
     for index in 0..count {
         let key = read_string_10_1(&mut trial, max_bytes)
             .map_err(|error| invalid(format!("条目 {index} 键名读取失败：{error}")))?;
-        let value = read_variant_object_stream_value_10_1(
-            &mut trial,
-            max_bytes,
-            &mut trial_table,
-            depth,
-        )
-        .map_err(|error| invalid(format!("条目 {index}（键 {key:?}）值读取失败：{error}")))?;
+        let value =
+            read_variant_object_stream_value_10_1(&mut trial, max_bytes, &mut trial_table, depth)
+                .map_err(|error| {
+                let message = format!("条目 {index}（键 {key:?}）值读取失败：{error}");
+                if error.kind() == ErrorKind::Unsupported
+                    || error
+                        .get_ref()
+                        .is_some_and(|cause| cause.is::<UnsupportedPropertySetValue>())
+                {
+                    io::Error::new(
+                        ErrorKind::InvalidData,
+                        UnsupportedPropertySetValue(format!(
+                            "PropertySet ObjectStream 体 offset 0x{start:x}: {message}"
+                        )),
+                    )
+                } else {
+                    invalid(message)
+                }
+            })?;
         entries.push(PropertyEntryObjectStream10_1 { key, value });
     }
     let result = PropertySetObjectStream10_1 {
