@@ -397,6 +397,15 @@ pub fn read_map_title_body_10_1(
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<MapTitleBody10_1> {
+    read_map_title_body(reader, max_bytes, table, key)
+}
+
+pub(super) fn read_map_title_body<K>(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: K,
+) -> io::Result<MapTitleBody10_1<K>> {
     let mut trial = reader.clone();
     // 原生仅检查 short 读取成功，随后无条件委派给共同前缀。
     let version = trial.read_u16_le()?;
@@ -411,9 +420,9 @@ pub fn read_map_title_body_10_1(
 
 /// MapTitle 对象体（Load `0x794426f0` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
-pub struct MapTitleBody10_1 {
-    /// 对象头键。
-    pub key: u32,
+pub struct MapTitleBody10_1<K = u32> {
+    /// 对象头键，无键扩展使用单元类型。
+    pub key: K,
     /// int16 自身版本的无符号位模式（原生无拒绝门；Save 恒写 1）。
     pub version: u16,
     /// MapSurround 族共同前缀（第 2 字段起，含其版本门条件字段）。

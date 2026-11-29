@@ -1325,6 +1325,53 @@ fn layout_reads_native_resaved_marker_north_arrow_extension() {
 }
 
 #[test]
+fn layout_reads_native_map_title_extension() {
+    // LayerLib 10.1 保存的扩展计数、无键头和 MapTitle 对象体。
+    let extension = [
+        0x01, 0x00, 0x00, 0x00, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xdf, 0x91, 0x3f,
+        0x7a, 0xe3, 0xb9, 0xd1, 0x11, 0x87, 0x56, 0x00, 0x00, 0xf8, 0x75, 0x17, 0x20, 0x01, 0x00,
+        0x03, 0x00, 0x14, 0x00, 0x00, 0x00, 0x4d, 0x00, 0x61, 0x00, 0x70, 0x00, 0x20, 0x00, 0x54,
+        0x00, 0x69, 0x00, 0x74, 0x00, 0x6c, 0x00, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00,
+    ];
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(extension);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [entry] = tail.map_title_extensions.as_slice() else {
+        panic!("应读取一条无键 MapTitle 扩展");
+    };
+    assert_eq!(entry.index, 0);
+    assert_eq!(entry.body.version, 1);
+    assert_eq!(entry.body.common.version, 3);
+    assert_eq!(entry.body.common.name, "Map Title");
+    assert!(tail.opaque_extensions.is_empty());
+    assert_eq!(refs.len(), 1);
+    assert!(refs.contains(9));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    for size in [77_u64, 79] {
+        bytes[offset + 4..offset + 12].copy_from_slice(&size.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        assert!(
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err()
+        );
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
 fn layout_reads_bounded_scale_text_and_preserves_unknown_child() {
     use mxd2qgz::maps::map_surround_family::SCALE_TEXT_CLASS_ID;
     use mxd2qgz::objects::number_format::NUMERIC_FORMAT_CLASS_ID;

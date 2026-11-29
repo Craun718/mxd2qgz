@@ -1236,3 +1236,18 @@ ObjectStream 键，子对象沿用布局引用表。有未支持的子对象时�
 子对象登记、短体回滚、未知子对象及后继布局槽。原生工厂探针仍
 受字体初始化阻碍，尚无原生无键输出或真实布局宿主，ArcMap/QGIS
 人工打开待验证。
+
+### 布局扩展中的 MapTitle
+
+沿用上述同摘要 Map.dll 与 LayerLib.dll 10.1.0.3035，
+在 32 位 Wine 从 MapTitle 类工厂取得 IPersistStream，交给
+`ExtensionHelper::SaveExtensions`（`0x786c1cf0`）。
+原生返回 S_OK，并输出 106 字节，含一条声明体长为 78 字节的
+无键扩展。正文从版本 1 开始，接 MapSurround 共同前缀 v3，
+名称为 `Map Title`，IMap 槽为空。与 Map.dll Load
+`0x794426f0` 和 Save `0x79442740` 的委派边界一致。
+
+Rust 在声明区间内复用 MapTitle 读取器，不给扩展本身登记键。
+回归将这份原生输出置于 PageLayout v11 尾段，检查名称、后继
+槽和短体或超长声明触发的回滚。真实布局宿主及 ArcMap/QGIS
+人工打开尚未验证。

@@ -320,6 +320,7 @@
     - [x] 原生回读非空转换选项的模板属性值及后继字节。[原生探针](docs/mxd-page-layout-tail-20261118.md#原生回读非空转换选项)
     - [ ] 补齐跨流布局中尚未支持的扩展对象体。[布局尾段](docs/mxd-page-layout-tail-20261118.md)
     - [x] 按 IPersistStream 分派读取有界无键 ScaleText 布局扩展。[读侧取证](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-scaletext)
+    - [x] 接入原生可写出的 MapTitle 无键布局扩展。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-maptitle)
     - [x] 修复 ScaleText 的 TextElement 槽事务性引用登记。[读侧取证](docs/arcmap-10.1-legend-family.md#scaletext-文本元素的引用登记)
     - [x] 按 10.1 有符号版本门读取 ScaleText 旧对象体。[指令取证](docs/arcmap-10.1-legend-family.md#scaletext-的有符号版本门)
     - [x] 对位 ScaleText 的 Style、Format、单位、单位标签及 Separator。[接口取证](docs/arcmap-10.1-legend-family.md#scaletext-的公开格式属性)
