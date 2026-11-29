@@ -1026,6 +1026,42 @@ fn layout_reads_multipatch_extension_accepted_by_native_loader() {
 }
 
 #[test]
+fn layout_reads_native_compressed_multipatch_extension() {
+    use mxd2qgz::objects::geometry::GeometryBody10_1;
+
+    // LayerLib 原生 SaveExtensions 输出，含计数、扩展头和压缩对象体。
+    let extension = [
+        0x01, 0x00, 0x00, 0x00, 0x42, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc6, 0x41, 0xc0,
+        0xf3, 0x4d, 0xae, 0xd2, 0x11, 0x9c, 0x93, 0x00, 0xc0, 0x4f, 0xb1, 0x78, 0x38, 0x02, 0x00,
+        0x2c, 0x00, 0x00, 0x00, 0x36, 0x00, 0xf0, 0x80, 0xa0, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00,
+        0x00, 0x78, 0xda, 0x33, 0x63, 0x60, 0x68, 0x60, 0xc0, 0x0a, 0x3e, 0xd8, 0xc3, 0x68, 0x46,
+        0x20, 0xc9, 0xcc, 0x40, 0x08, 0xc0, 0xd4, 0x13, 0x12, 0x27, 0xc4, 0x47, 0x05, 0x00, 0xae,
+        0x44, 0x07, 0xd5, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ];
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(extension);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [extension] = tail.geometry_extensions.as_slice() else {
+        panic!("应读取一条压缩 MultiPatch 扩展");
+    };
+    let GeometryBody10_1::MultiPatch(patch) = &extension.body else {
+        panic!("应读取 MultiPatch");
+    };
+    assert_eq!(patch.version, 2);
+    assert_eq!(patch.record_bytes.len(), 44);
+    assert!(patch.record.is_some());
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
 fn layout_reads_native_geometry_bag_extension_without_object_key() {
     use mxd2qgz::objects::geometry::{GEOMETRY_BAG_CLASS_ID, GeometryBody10_1};
 

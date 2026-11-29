@@ -756,8 +756,16 @@ IPersistStream::Load。Load 返回 S_OK，随后 SaveExtensions
 流位置为 190，等于计数、扩展头及对象体的总字节数。
 
 Rust 据此复用已有 MultiPatch 几何分派。构造回归核对读入的
-面片记录、后继布局槽及短体回滚。保存故障见上节，真实 MXD
-宿主及 ArcMap/QGIS 人工验收仍待验证。
+面片记录、后继布局槽及短体回滚。
+
+根据[容器探针定位的依赖](mxd-terra-round9-bookmark.md#容器模式回读-multipatch)，
+先登记 SystemCore.dll 10.1.0.3035 的 Compression 工厂，再用
+Geometry.dll Load 初始化同一三角带。原生 Load 与
+LayerLib::SaveExtensions `0x786c1cf0` 均返回 S_OK。
+原生输出 94 字节：计数 1、无键扩展头和 66 字节 v2 正文，
+其中 44 字节形状记录带 zlib 包装，末槽为空空间参考。
+Rust 布局回归验证这份原生输出能解码并读取后继 v11 对象槽。
+真实 MXD 宿主及 ArcMap/QGIS 人工验收仍待验证。
 
 #### Envelope 的有符号版本门
 

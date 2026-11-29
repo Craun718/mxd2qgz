@@ -7222,3 +7222,100 @@ SystemCore 原生 ObjectStream。在 32 位 Wine 中从同版 Geometry.dll
 Rust 复用 Envelope 正文读取器及宿主键表。回归覆盖坐标、回引、后继
 字节和逐字节截断。容器中其余持久化类和真实 MXD 宿主仍待验证，
 ArcMap/QGIS 人工验收尚未执行。
+
+###### 容器模式写入 Point
+
+复用同版 GpObjects.dll 的 AdditionalChildren setter
+`0x746a3120`、Save `0x746a3750` 和 SystemCore ObjectStream。
+在 32 位 Wine 中从上述同摘要 Geometry.dll 10.1.0.3035
+的类工厂创建默认 Point `00A5CB41-52DA-11D0-A8F2-00608C85EDE5`，
+同一实例加入数组两次。工厂、setter 和 Save 均返回 S_OK。
+
+输出共 114 字节，第一项为键 1 的 Point v2，含长度 20 的
+点记录和空空间参考，第二项仅写同键对象头。Rust 复用
+Point 对象体读取器和宿主引用表。回归使用原生输出的字节，
+核对后继字节和逐字节截断。真实 MXD 宿主与 ArcMap/QGIS
+人工验收仍待验证。
+
+使用同一探针的保存输出做原生回读。进程内登记 GPContainerSchema、
+Array 和 Point 的类工厂，在 114 字节记录后追加 `0xa5`，
+以新建的 SystemCore ObjectStream 从起点请求 IGPContainerSchema。
+原生 Load 和 AdditionalChildren getter `0x746a30e0` 均返回
+S_OK。数组计数为 2，两项返回相同的非空接口指针，底层流
+下一字节为 `0xa5`。这验证了 Point 的原生读取边界和回引。
+
+GpObjects 在 `0x746a36e5` 调 LoadObject，请求
+`0x747a426c` 的 IPersistStream IID，随后在
+`0x746a3700` 追加所得接口，无额外的 IDataElement 查询。
+因此 Point 可以通过实际子槽回读。其余 IPersistStream 类
+和实际文档中的子项分布仍需验证。
+
+###### 容器模式写入 Multipoint
+
+沿用 Point 的同版 DLL 和 32 位 Wine 内存流探针，把子项换为
+Geometry.dll 的 Multipoint `00A5CB40-52DA-11D0-A8F2-00608C85EDE5`。
+同一实例加入两次，原生保存共 134 字节。键 1 的第一项为
+v2，含长度 40 的形状记录、零点计数和空空间参考；第二项
+仅写同键对象头。换用新的 ObjectStream 回读返回 S_OK，
+AdditionalChildren 返回两个相同的非空接口指针，底层流
+下一字节为 `0xa5`。
+
+Rust 复用 Multipoint 正文读取器及宿主引用表，回归覆盖原生
+输出、同键回引、后继字节和逐字节截断。真实 MXD 宿主与
+ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 Polyline 和 Polygon
+
+同一 32 位 Wine 探针改用 Geometry.dll 10.1.0.3035 的
+Polyline `30707210-52D5-11D0-A8F2-00608C85EDE5` 和
+Polygon `00A5CB42-52DA-11D0-A8F2-00608C85EDE5`。
+每次均把同一个默认实例加入 AdditionalChildren 两次。
+原生分别写出 138 字节，首项为键 1 的 v2 对象，形状记录
+长 44 字节，部件和点计数均为零，空间参考为空。次项写同键
+对象头。新建 ObjectStream 回读均返回 S_OK，两个数组项
+指向同一对象，底层流后继字节仍为 `0xa5`。
+
+Rust 复用对应几何体读取器。回归覆盖两类原生对象的边界、
+同键回引及逐字节截断。真实 MXD 宿主与 ArcMap/QGIS 人工
+验收仍待验证。
+
+###### 容器模式写入 GeometryBag
+
+用同版 Geometry.dll 10.1.0.3035 与 32 位 Wine 创建默认
+GeometryBag `10B5F5C0-3781-11D2-BCC5-0000F875BCCE`，
+将同一实例加入 AdditionalChildren 两次。原生写出 111 字节。
+首项为键 1 的 v1 对象，成员计数为零，缓存几何和空间参考均为空，
+末尾标志为 0。次项复用同一键。独立 ObjectStream 回读返回
+S_OK，两个数组项得到同一非空接口，后继字节仍为 `0xa5`。
+
+Rust 通过带键几何体读取器接入；测试覆盖原生输出、回引和
+逐字节截断。真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式回读 MultiPatch
+
+在同一 32 位 Wine 探针中，构造 234 字节记录：容器键 0、
+MultiPatch 键 1 的 v2 三角带（140 字节形状记录、三个 XYZ 点、
+空空间参考），及同类同键回引。注册容器、Array 与 Geometry.dll
+10.1.0.3035 的 MultiPatch 工厂。原生 ObjectStream Load 与
+AdditionalChildren getter 均返回 S_OK，数组两项指向同一
+非空接口，后继字节为 `0xa5`。
+
+Rust 复用带键几何读取器，测试覆盖这份构造记录的原生读取
+边界、回引与逐字节截断。默认 MultiPatch 的原生 Save 探针
+在 Geometry.dll 模块偏移 `+0x10078a` 触发空地址读取，
+与[布局保存探针](mxd-page-layout-tail-20261118.md#multipatch-探针的失败位置)
+一致。因此本次证据覆盖读取，原生保存记录及真实 MXD 人工验收仍待补。
+
+MultiPatch 的两个构造路径在 `0x718fb036`、`0x718fb650`
+调用 `0x718fc3f0` 初始化 +0x188。该函数在 `0x718fc41b`
+创建 SystemCore 的 Compression 类
+`523C0660-35CC-40FF-B0DF-AA400F598752`，启动实例后
+在 `0x718fc448` 查询 `FEE4D81C-25D9-4389-A20C-16821EC90719`。
+任一步失败会留下空成员。先前的回读日志也曾报告该类未注册。
+
+在同一 Wine 探针中，于创建 MultiPatch 前从 SystemCore 原生
+工厂登记 Compression。默认 MultiPatch 随后可成功保存。
+完整输出 137 字节，首项为 v2，形状区间 43 字节，包含
+带长度的 zlib 包装；次项仍为同键。独立 ObjectStream 回读
+得到同一实例和后继字节 `0xa5`。Rust 回归同时验证构造三角带
+和这份原生压缩记录。真实 MXD 宿主和人工验收仍待验证。
