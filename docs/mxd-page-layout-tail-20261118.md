@@ -1220,3 +1220,19 @@ GetProperty 查询 `Probe`，返回 S_OK、VT_I4 和值 42。
 
 该回读确认原生对象边界和属性语义。探针使用内存流，
 真实 MXD 布局宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+### 布局扩展中的 ScaleText
+
+同摘要 Map.dll 10.1.0.3035 的构造器在 `0x79455af0`
+安装 ScaleText 的持久化虚表 `0x7948ce04`。表中 Load、Save
+分别经 `0x79457b80`、`0x79457c70` 调用既有的对象体入口
+`0x79457410`、`0x794576a0`。LayerLib LoadExtensions
+`0x786c240b` 对通过 CLSID 创建并取得 IPersistStream 的扩展
+调用同一 Load 槽，扩展头提供长度和 CLSID。
+
+Rust 由此在声明范围内复用 ScaleText 读取器，外层扩展不分配
+ObjectStream 键，子对象沿用布局引用表。有未支持的子对象时，
+保留整个扩展的原始字节并撤销试读键。合成回归覆盖完整对象、
+子对象登记、短体回滚、未知子对象及后继布局槽。原生工厂探针仍
+受字体初始化阻碍，尚无原生无键输出或真实布局宿主，ArcMap/QGIS
+人工打开待验证。

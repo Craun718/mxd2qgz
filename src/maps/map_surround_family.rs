@@ -623,6 +623,15 @@ pub fn read_scale_text_body_10_1(
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<ScaleTextBody10_1> {
+    read_scale_text_body(reader, max_bytes, table, key)
+}
+
+pub(super) fn read_scale_text_body<K>(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: K,
+) -> io::Result<ScaleTextBody10_1<K>> {
     let start = reader.position();
     let mut trial = reader.clone();
     let mut staged = table.clone();
@@ -635,7 +644,8 @@ pub fn read_scale_text_body_10_1(
 
     // 1. 自身版本 short：有符号 `3 < v` 拒绝。
     let version = trial.read_u16_le()?;
-    if (version as i16) > 3 || (version as i16) < 0 {
+    let signed_version = version as i16;
+    if signed_version > 3 {
         return Err(invalid(format!(
             "版本位模式 {version}（0x{version:04x}）超出 ScaleText::Load 接受范围（有符号 \
              >3 拒绝 0x80004005；Save 版本表 DAT_79480d08 = [2,2,2,3]，10.1 恒写 3）"
@@ -649,7 +659,7 @@ pub fn read_scale_text_body_10_1(
     let mut legacy_text = None;
     let mut legacy_symbol = SlotEntry10_1::Null;
     let mut stop = None;
-    if version < 2 {
+    if signed_version < 2 {
         legacy_text = Some(read_string_10_1(&mut trial, max_bytes)?);
         let (slot, reason) = read_family_text_slot(
             &mut trial,
@@ -681,16 +691,18 @@ pub fn read_scale_text_body_10_1(
     let mut number_format = SlotEntry10_1::Null;
     let mut other_number_format = None;
     if stop.is_none() {
-        if version < 2 {
+        if signed_version < 2 {
             legacy_discard = Some(i32::from_le_bytes(trial.read_bytes(4)?.try_into().unwrap()));
         } else {
-            let (slot, reason) = read_typed_slot_10_1(
+            let (slot, reason) = read_checked_family_slot(
                 &mut trial,
-                max_bytes,
-                table,
+                &mut staged,
                 "text_element(ITextElement)",
                 &TEXT_ELEMENT_CLASS_ID,
-                |reader, table, _key| read_text_element_body_10_1(reader, max_bytes, table),
+                |reader, table, _key| {
+                    let body = read_text_element_body_10_1(reader, max_bytes, table)?;
+                    Ok(body.stop.is_none().then_some(body))
+                },
             )?;
             text_element = slot;
             stop = reason;
@@ -708,7 +720,7 @@ pub fn read_scale_text_body_10_1(
 
     // 6. 版本 ≥3 格式串（<3 原生写内存默认，不读流）。
     let mut scale_format = None;
-    if stop.is_none() && version >= 3 {
+    if stop.is_none() && signed_version >= 3 {
         scale_format = Some(read_string_10_1(&mut trial, max_bytes)?);
     }
 
@@ -739,11 +751,10 @@ pub fn read_scale_text_body_10_1(
 
 /// ScaleText 对象体（Load `0x79457410` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
-pub struct ScaleTextBody10_1 {
-    /// 对象头键。
-    pub key: u32,
-    /// int16 自身版本的无符号位模式（有符号 >3 拒绝；10.1 恒写 3；负值
-    /// 拒绝较原生更严）。
+pub struct ScaleTextBody10_1<K = u32> {
+    /// 对象头键，无键扩展使用单元类型。
+    pub key: K,
+    /// int16 自身版本的原始位模式（原生有符号 >3 拒绝；负值走旧分支）。
     pub version: u16,
     /// MapSurround 族共同前缀。
     pub common: MapSurroundCommonPrefix10_1,
@@ -751,32 +762,65 @@ pub struct ScaleTextBody10_1 {
     pub legacy_text: Option<String>,
     /// 版本 <2 旧段 ITextSymbol 槽（装入 −0x38 槽；10.1 不可达）。
     pub legacy_symbol: SlotEntry10_1<TextSymbolBody10_1>,
-    /// int32（`−0x34`，位模式；写侧恒写）。
+    /// IScaleText::Style 的原始整数。
     pub raw_int32_a: Option<i32>,
-    /// String（`−0x30`，文本候选）。
+    /// IScaleText::Format。
     pub label: String,
-    /// int32（`−0x2c`，位模式）。
+    /// IScaleText::PageUnits 的原始整数。
     pub raw_int32_b: Option<i32>,
-    /// int32（`−0x28`，位模式）。
+    /// IScaleText::MapUnits 的原始整数。
     pub raw_int32_c: Option<i32>,
     /// 版本 <2 读入即丢的 int32（10.1 不可达）。
     pub legacy_discard: Option<i32>,
     /// 版本 ≥2 的 ITextElement 槽（`−0x38`；文本元素候选）。
     pub text_element: SlotEntry10_1<TextElementBody10_1>,
-    /// 版本 ≥2 的 String（`−0x24`，格式前缀候选）。
+    /// 版本 ≥2 的 IScaleText::PageUnitLabel。
     pub format_prefix: String,
-    /// 版本 ≥2 的 String（`−0x20`，格式后缀候选）。
+    /// 版本 ≥2 的 IScaleText::MapUnitLabel。
     pub format_suffix: String,
     /// 版本 ≥2 的 INumberFormat 槽（`−0x18`；本读取器仅分派 NumericFormat）。
     pub number_format: SlotEntry10_1<NumericFormatBody10_1>,
     /// 同一槽中的其他已确认数字格式，存在时 number_format 保留为空。
     pub other_number_format: Option<Box<NumberFormatSlot10_1>>,
-    /// 版本 ≥3 的 String（`−0x1c`，格式串候选；<3 时原生写内存默认）。
+    /// 版本 ≥3 的 IScaleText2::Separator（旧版本由原生实现设置内存默认值）。
     pub scale_format: Option<String>,
     /// 停止原因；`None` = 体已完整消费。
     pub stop: Option<FamilyStop10_1>,
     /// 停止点之后剩余的字节数。
     pub remaining_bytes: usize,
+}
+
+impl<K> ScaleTextBody10_1<K> {
+    pub fn style(&self) -> Option<i32> {
+        self.raw_int32_a
+    }
+
+    pub fn format(&self) -> Option<&str> {
+        self.raw_int32_a.map(|_| self.label.as_str())
+    }
+
+    pub fn page_units(&self) -> Option<i32> {
+        self.raw_int32_b
+    }
+
+    pub fn map_units(&self) -> Option<i32> {
+        self.raw_int32_c
+    }
+
+    /// 页面单位标签已读出时返回原始字符串，包括显式空串。
+    pub fn page_unit_label(&self) -> Option<&str> {
+        let labels_read = (self.version as i16) >= 2
+            && !matches!(self.text_element, SlotEntry10_1::Unsupported { .. });
+        labels_read.then_some(self.format_prefix.as_str())
+    }
+
+    pub fn map_unit_label(&self) -> Option<&str> {
+        self.page_unit_label().map(|_| self.format_suffix.as_str())
+    }
+
+    pub fn separator(&self) -> Option<&str> {
+        self.scale_format.as_deref()
+    }
 }
 
 /// 从对象头之后的位置读取 MarkerNorthArrow（标记指北针）对象体。
@@ -2325,8 +2369,13 @@ mod tests {
         assert_eq!(body.label, "1:1000");
         assert!(body.legacy_text.is_none());
         assert!(matches!(body.text_element, SlotEntry10_1::Null));
-        assert_eq!(body.format_prefix, "%");
-        assert_eq!(body.format_suffix, "m");
+        assert_eq!(body.style(), Some(1));
+        assert_eq!(body.format(), Some("1:1000"));
+        assert_eq!(body.page_units(), Some(2));
+        assert_eq!(body.map_units(), Some(3));
+        assert_eq!(body.page_unit_label(), Some("%"));
+        assert_eq!(body.map_unit_label(), Some("m"));
+        assert_eq!(body.separator(), Some("1:%s"));
         match &body.number_format {
             SlotEntry10_1::Body(nf) => assert_eq!(nf.int32s, [1, 2, 3, 4]),
             other => panic!("number_format 应为 NumericFormat，得到 {other:?}"),
@@ -2334,6 +2383,56 @@ mod tests {
         assert_eq!(body.scale_format.as_deref(), Some("1:%s"));
         assert_eq!(body.stop, None);
         assert_eq!(body.remaining_bytes, 0);
+    }
+
+    #[test]
+    fn scale_text_commits_text_element_key_only_after_complete_read() {
+        let mut data = scale_text_v3_bytes().split_off(20);
+        let offset = 2 + common_prefix_bytes().len() + 12 + string_bytes("1:1000").len();
+        let mut element = TEXT_ELEMENT_CLASS_ID.to_vec();
+        element.extend(22_u32.to_le_bytes());
+        element.extend(0_u16.to_le_bytes());
+        element.extend(0_u16.to_le_bytes());
+        element.extend(string_bytes(""));
+        element.extend(string_bytes(""));
+        element.extend(0_i32.to_le_bytes());
+        element.extend([0; 16]);
+        element.extend(string_bytes("1:1000"));
+        element.extend(0_i32.to_le_bytes());
+        let symbol_offset = offset + element.len();
+        element.extend([0; 32]);
+        data.splice(offset..offset + 16, element);
+
+        let mut reader = Reader::new(&data[..data.len() - 1]);
+        let mut table = RefTable10_1::new();
+        table.register(30);
+        assert!(read_scale_text_body_10_1(&mut reader, 4096, &mut table, 9).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(!table.contains(22));
+
+        let mut reader = Reader::new(&data);
+        let body = read_scale_text_body_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+        assert!(matches!(body.text_element, SlotEntry10_1::Body(_)));
+        assert_eq!(body.stop, None);
+        assert_eq!(reader.position(), data.len());
+        assert_eq!(table.registered_class(22), Some(TEXT_ELEMENT_CLASS_ID));
+
+        data.splice(
+            symbol_offset..symbol_offset + 16,
+            backref_header(&[0xab; 16], 23),
+        );
+        let mut reader = Reader::new(&data);
+        let mut table = RefTable10_1::new();
+        table.register(30);
+        let body = read_scale_text_body_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+        assert!(matches!(
+            body.stop,
+            Some(FamilyStop10_1::SlotUnsupported { key: 22, .. })
+        ));
+        assert_eq!(body.page_unit_label(), None);
+        assert_eq!(body.map_unit_label(), None);
+        assert_eq!(reader.position(), offset);
+        assert_eq!(table.len(), 1);
     }
 
     #[test]
@@ -2382,6 +2481,41 @@ mod tests {
         ));
         assert_eq!(body.bar_height(), Some(13.0));
         assert_eq!(body.remaining_bytes, 0);
+    }
+
+    #[test]
+    fn scale_text_signed_versions_consume_legacy_body() {
+        for version in [0x8000_u16, 0xffff, 0, 1] {
+            let mut data = version.to_le_bytes().to_vec();
+            data.extend(common_prefix_bytes());
+            data.extend(string_bytes("旧比例尺"));
+            data.extend([0; 16]);
+            data.extend(1_i32.to_le_bytes());
+            data.extend(string_bytes("1:1000"));
+            data.extend(2_i32.to_le_bytes());
+            data.extend(3_i32.to_le_bytes());
+            data.extend((-17_i32).to_le_bytes());
+            let end = data.len();
+            data.push(0xa5);
+
+            let mut table = RefTable10_1::new();
+            table.register(30);
+            let mut reader = Reader::new(&data[..end - 1]);
+            assert!(read_scale_text_body_10_1(&mut reader, 4096, &mut table, 9).is_err());
+            assert_eq!(reader.position(), 0);
+            assert_eq!(table.len(), 1);
+
+            let mut reader = Reader::new(&data);
+            let body = read_scale_text_body_10_1(&mut reader, 4096, &mut table, 9).unwrap();
+            assert_eq!(body.version, version);
+            assert_eq!(body.legacy_text.as_deref(), Some("旧比例尺"));
+            assert_eq!(body.legacy_discard, Some(-17));
+            assert_eq!(body.separator(), None);
+            assert_eq!(body.page_unit_label(), None);
+            assert_eq!(body.map_unit_label(), None);
+            assert_eq!(reader.position(), end);
+            assert_eq!(reader.read_bytes(1).unwrap(), [0xa5]);
+        }
     }
 
     #[test]

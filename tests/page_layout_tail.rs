@@ -1325,6 +1325,83 @@ fn layout_reads_native_resaved_marker_north_arrow_extension() {
 }
 
 #[test]
+fn layout_reads_bounded_scale_text_and_preserves_unknown_child() {
+    use mxd2qgz::maps::map_surround_family::SCALE_TEXT_CLASS_ID;
+    use mxd2qgz::objects::number_format::NUMERIC_FORMAT_CLASS_ID;
+
+    fn write_string(body: &mut Vec<u8>, value: &str) {
+        let units: Vec<_> = value.encode_utf16().chain([0]).collect();
+        body.extend(((units.len() * 2) as u32).to_le_bytes());
+        body.extend(units.into_iter().flat_map(u16::to_le_bytes));
+    }
+
+    let mut body = vec![3, 0, 3, 0];
+    write_string(&mut body, "");
+    body.extend([0; 50]); // 空 Map、标志和边界。
+    body.extend(1_i32.to_le_bytes());
+    write_string(&mut body, "1:1000");
+    body.extend(2_i32.to_le_bytes());
+    body.extend(3_i32.to_le_bytes());
+    let text_element = body.len();
+    body.extend([0; 16]);
+    write_string(&mut body, "cm");
+    write_string(&mut body, "m");
+    body.extend(NUMERIC_FORMAT_CLASS_ID);
+    body.extend(21_u32.to_le_bytes());
+    body.extend(1_u16.to_le_bytes());
+    body.extend([0; 22]);
+    write_string(&mut body, ":");
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend((body.len() as u64).to_le_bytes());
+    bytes.extend(SCALE_TEXT_CLASS_ID);
+    let body_offset = bytes.len();
+    bytes.extend(&body);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [entry] = tail.scale_text_extensions.as_slice() else {
+        panic!("应读取一条无键 ScaleText 扩展");
+    };
+    assert_eq!(entry.index, 0);
+    assert_eq!(entry.body.format(), Some("1:1000"));
+    assert_eq!(entry.body.separator(), Some(":"));
+    assert_eq!(refs.len(), 2); // Page 键 9 和 NumericFormat 键 21。
+    assert!(refs.contains(21));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let size = offset + 4..offset + 12;
+    bytes[size.clone()].copy_from_slice(&((body.len() - 1) as u64).to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+
+    bytes[size].copy_from_slice(&((body.len() + 4) as u64).to_le_bytes());
+    let child_offset = body_offset + text_element;
+    bytes[child_offset..child_offset + 16].fill(0xab);
+    bytes.splice(child_offset + 16..child_offset + 16, 22_u32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.scale_text_extensions.is_empty());
+    assert_eq!(
+        tail.opaque_extensions[0].body,
+        bytes[body_offset..body_offset + body.len() + 4]
+    );
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+    assert_eq!(refs.len(), 1);
+    assert!(refs.contains(9));
+}
+
+#[test]
 fn layout_reads_native_default_scalebar_extension() {
     use mxd2qgz::maps::map_surround_family::SCALEBAR_CLASS_ID;
 
