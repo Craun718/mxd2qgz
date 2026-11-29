@@ -5064,7 +5064,7 @@ IArray IID `AAFB54D9-AAF8-11D2-87F3-0000F8751720`
 `0x7dc07ec9` 将对象交给 SaveObject。SDC 内部还存在
 SDCNetworkAttributeParameterArray，但其 RTTI 与 IArray
 查询调用本身无法证明实际写入的类标识。SystemCore 的
-通用 Array 也尚无 IPersistStream 证据。
+通用 SystemCore Array 的 IPersistStream 查询结果见[容器探针](#容器模式写入通用-array-时的空槽)。
 
 同模块 SDCNetworkAttributeParameter 的 CLSID
 `86A33BB7-BC66-4DCD-84DE-CC4731307002` 由 GetClassID
@@ -7428,3 +7428,18 @@ Rust 复用 TimeZoneInfo 正文读取器，回归验证原生记录、
 计数为 3，首尾项返回同一非空接口，后继字节为 `0xa5`。
 Rust 回归验证 TimeReference 的内嵌回引、第三项和精确边界。
 真实 MXD 与 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入通用 Array 时的空槽
+
+在同版 32 位 Wine 探针中，从 SystemCore.dll 10.1.0.3035
+实例化通用 Array `8F2B6061-AB00-11D2-87F4-00F8751720`。
+用 IArray 加入一个空成员，再将同一 Array 实例两次传入
+外层 GPContainerSchema 的 AdditionalChildren。对该实例
+查询 IPersistStream 返回 E_NOINTERFACE。原生容器保存返回
+S_OK，64 字节记录保留计数 2，两个子项均为 16 字节空对象头。
+重新用 ObjectStream 回读，原生返回 S_OK，数组保留两个
+空槽，底层后继字节仍为 `0xa5`。Rust 回归验证两项均为空、
+不登记子项键、保留后继字节，并拒绝截断的第二个空槽。
+
+该证据覆盖通用 Array 类经容器保存的路径。其他实现 IArray
+的可持久化类仍须按其自身 CLSID 与正文核对。
