@@ -383,6 +383,7 @@
     - [x] 复核 Maplex 修复后的八份 10.1 实档跨流回引及流终点。[实档复核](docs/mxd-us-media-renderer-paragraph-20261118.md#maplex-修复后的本地跨流复核)
     - [ ] 确定跨流复用 ObjectStream 的版本适用性。实际 MapFrame 跨流回引已覆盖 /Version 文本候选 8.1、9.0、9.2、9.3、10.0、10.1，其中 9.0 覆盖 Java SDK 的两种头部组合。10.1 的 8.3 另存路径已静态证实共享键表，仍缺对应实档，并待核对其余版本边界及其他宿主。[版本取证](docs/mxd-us-media-renderer-paragraph-20261118.md)
     - [x] 原生验证 10.1 ObjectStream 在保存索引 0–5 下保留跨流读写键表。[原生探针](docs/mxd-us-media-renderer-paragraph-20261118.md#六个保存索引的原生跨流引用表)
+    - [x] 核对本地样本的 8.3 版本文本及两份 10.3 模板的 Map 版本拒绝点。[样本复核](docs/mxd-us-media-renderer-paragraph-20261118.md#本地样本的-83-搜索和-103-读取边界)
     - [x] 验证 8.3 目标组合中 PageLayout v7 自身 IMap 对 Map v22 的跨流回引。[读侧回归](docs/mxd-us-media-renderer-paragraph-20261118.md#83-目标布局的读侧回归)
     - [x] 验证 8.3 目标组合中 MapFrame v2 对 Map v22 的跨流回引和旧范围字段。[读侧回归](docs/mxd-us-media-renderer-paragraph-20261118.md#83-目标布局的读侧回归)
     - [x] 实测两个 10.8 头部工程在 10.1 Map 对象版本门停止。[实档边界](docs/mxd-us-media-renderer-paragraph-20261118.md#101-读取器的实档边界)
