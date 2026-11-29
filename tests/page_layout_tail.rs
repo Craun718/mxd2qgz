@@ -1374,23 +1374,60 @@ fn layout_reads_native_default_scalebar_extension() {
     assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
     assert_eq!(reader.position(), bytes.len());
 
-    // 原生重存仅改变比例尺首组旧标量。
+    // 原生重存保留了首组旧标量和第一个字体槽之前的 20 个 DWORD。
     let body_start = offset + 4 + 24;
     bytes[body_start + 60..body_start + 86].copy_from_slice(&[
         0xf9, 0xff, 0xff, 0xff, 0x17, 0x00, 0x00, 0x00, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0xd0, 0x53, 0x40, 0x03, 0x00, 0x00, 0x00, 0xfe, 0xff,
     ]);
+    for (index, chunk) in bytes[body_start + 86..body_start + 166]
+        .chunks_exact_mut(4)
+        .enumerate()
+    {
+        chunk.copy_from_slice(&(0xabc0_0000 + index as u32).to_le_bytes());
+    }
+    // 10.1 重存探针的字体槽间字段和非空字符串。
+    for (index, field_offset) in [182, 186, 206, 216, 220, 224, 228, 248]
+        .into_iter()
+        .enumerate()
+    {
+        bytes[body_start + field_offset..body_start + field_offset + 4]
+            .copy_from_slice(&(0xabd0_0000 + index as u32).to_le_bytes());
+    }
+    bytes.splice(
+        body_start + 210..body_start + 216,
+        [6, 0, 0, 0, b'k', 0, b'm', 0, 0, 0],
+    );
+    bytes[offset + 4..offset + 12].copy_from_slice(&256_u64.to_le_bytes());
     let mut reader = Reader::new(&bytes);
     let mut refs = RefTable10_1::new();
     let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
     let bar = &tail.scalebar_extensions[0].body;
     assert_eq!(bar.head_ints, [(-7_i32) as u32, 23, 41]);
     assert_eq!(bar.bar_double, 79.25);
+    assert_eq!(
+        bar.raw_before_tail,
+        [0xabc0_0000, 0xabc0_0001, 0xabc0_0002, 0xabc0_0003]
+    );
+    assert_eq!(
+        bar.raw_tail,
+        std::array::from_fn(|index| 0xabc0_0004 + index as u32)
+    );
+    assert!(bar.stop.is_none());
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
     assert_eq!(bar.bar_shorts, [3, 0, (-2_i16) as u16]);
+    assert_eq!(bar.mid_pair, [0xabd0_0000, 0xabd0_0001]);
+    assert_eq!(bar.tail_uint, Some(0xabd0_0002));
+    assert_eq!(bar.tail_string, "km");
+    assert_eq!(
+        bar.tail_ints,
+        [0xabd0_0003, 0xabd0_0004, 0xabd0_0005, 0xabd0_0006]
+    );
+    assert_eq!(bar.last_uint, Some(0xabd0_0007));
     assert_eq!(reader.position(), bytes.len());
 
     let baseline_refs = refs.len();
-    bytes[offset + 4] -= 1;
+    bytes[offset + 4..offset + 12].copy_from_slice(&255_u64.to_le_bytes());
     let mut reader = Reader::new(&bytes);
     assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
     assert_eq!(reader.position(), 0);
