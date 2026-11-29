@@ -324,6 +324,8 @@
     - [x] 按首次登记类校验 GeometryBag 缓存及成员的 IGeometry 回引。[指令取证](docs/mxd-round4-map-spatial-20261117.md#geometrybag-的-igeometry-回引校验)
     - [x] 按首次登记类校验 Point、Polyline、Polygon 和 Multipoint 的空间参考回引。[指令取证](docs/mxd-round4-map-spatial-20261117.md#四类几何的-ispatialreference-回引)
     - [ ] 补齐跨流布局中尚未支持的扩展对象体。[布局尾段](docs/mxd-page-layout-tail-20261118.md)
+    - [x] 接入 Hollow、Alternating、DoubleAlternating 和 SingleDivision 无键填充比例尺布局扩展。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的填充比例尺)
+    - [x] 接入 ScaleLine 和 SteppedScaleLine 无键线式比例尺布局扩展。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的线式比例尺)
     - [x] 按 IPersistStream 分派读取有界无键 ScaleText 布局扩展。[读侧取证](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-scaletext)
     - [x] 接入原生可写出的 MapTitle 无键布局扩展。[原生探针](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-maptitle)
     - [x] 保留含未支持内联 Map 的有界 MapTitle 扩展及后继槽。[边界回归](docs/mxd-page-layout-tail-20261118.md#maptitle-扩展中的内联地图)

@@ -2,12 +2,17 @@
 use super::map_decor::read_map_decor_slot_10_1;
 use super::map_object::{
     MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSuffixStop, read_map_with_suffix_10_1,
+    scalebar_subclass_kind,
 };
 use super::map_surround_family::{
+    ALTERNATING_SCALEBAR_CLASS_ID, DOUBLE_ALTERNATING_SCALEBAR_CLASS_ID, HOLLOW_SCALEBAR_CLASS_ID,
     LEGEND_FORMAT_CLASS_ID, LegendFormatBody10_1, MAP_TITLE_CLASS_ID, MARKER_NORTH_ARROW_CLASS_ID,
-    MapTitleBody10_1, MarkerNorthArrowBody10_1, SCALE_TEXT_CLASS_ID, SCALEBAR_CLASS_ID,
-    ScaleTextBody10_1, ScalebarBody10_1, read_legend_format_body, read_map_title_body,
-    read_marker_north_arrow_body, read_scale_text_body, read_scalebar_body,
+    MapTitleBody10_1, MarkerNorthArrowBody10_1, SCALE_LINE_CLASS_ID, SCALE_TEXT_CLASS_ID,
+    SCALEBAR_CLASS_ID, SINGLE_DIVISION_SCALEBAR_CLASS_ID, STEPPED_SCALE_LINE_CLASS_ID,
+    ScaleLineBody10_1, ScaleLineKind10_1, ScaleTextBody10_1, ScalebarBody10_1,
+    ScalebarSubclassBody10_1, read_legend_format_body, read_map_title_body,
+    read_marker_north_arrow_body, read_scale_line_body, read_scale_text_body, read_scalebar_body,
+    read_scalebar_subclass_body,
 };
 use crate::layers::cache_tile_reader::{
     AGS_SERVER_CONNECTION_NAME, AgsServerConnectionName10_1, read_ags_server_connection_name_body,
@@ -194,6 +199,18 @@ pub struct LayoutScalebarExtension10_1 {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct LayoutScalebarSubclassExtension10_1 {
+    pub index: usize,
+    pub body: ScalebarSubclassBody10_1<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutScaleLineExtension10_1 {
+    pub index: usize,
+    pub body: ScaleLineBody10_1<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutScaleTextExtension10_1 {
     pub index: usize,
     pub body: ScaleTextBody10_1<()>,
@@ -349,6 +366,8 @@ pub struct PageLayoutTail10_1 {
     pub legend_format_extensions: Vec<LayoutLegendFormatExtension10_1>,
     pub map_title_extensions: Vec<LayoutMapTitleExtension10_1>,
     pub scale_text_extensions: Vec<LayoutScaleTextExtension10_1>,
+    pub scale_line_extensions: Vec<LayoutScaleLineExtension10_1>,
+    pub scalebar_subclass_extensions: Vec<LayoutScalebarSubclassExtension10_1>,
     pub scalebar_extensions: Vec<LayoutScalebarExtension10_1>,
     pub share_info_extensions: Vec<LayoutShareInfoExtension10_1>,
     pub optimization_app_extensions: Vec<MapOptimizationAppExtension10_1>,
@@ -885,6 +904,8 @@ struct LayoutExtensions10_1 {
     legend_formats: Vec<LayoutLegendFormatExtension10_1>,
     map_titles: Vec<LayoutMapTitleExtension10_1>,
     scale_texts: Vec<LayoutScaleTextExtension10_1>,
+    scale_lines: Vec<LayoutScaleLineExtension10_1>,
+    scalebar_subclasses: Vec<LayoutScalebarSubclassExtension10_1>,
     scalebars: Vec<LayoutScalebarExtension10_1>,
     share_info: Vec<LayoutShareInfoExtension10_1>,
     optimization_apps: Vec<MapOptimizationAppExtension10_1>,
@@ -986,6 +1007,63 @@ fn read_extensions(
                             index,
                             body: scale_text,
                         });
+                    }
+                    Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
+                    _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    }),
+                }
+            }
+            (
+                HOLLOW_SCALEBAR_CLASS_ID
+                | SINGLE_DIVISION_SCALEBAR_CLASS_ID
+                | ALTERNATING_SCALEBAR_CLASS_ID
+                | DOUBLE_ALTERNATING_SCALEBAR_CLASS_ID,
+                1..,
+            ) => {
+                let kind = scalebar_subclass_kind(&class_id).unwrap();
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_scalebar_subclass_body(&mut trial_body, max, &mut trial_refs, (), kind) {
+                    Ok(bar) if bar.stop.is_none() => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions
+                            .scalebar_subclasses
+                            .push(LayoutScalebarSubclassExtension10_1 { index, body: bar });
+                    }
+                    Ok(_) => extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    }),
+                    Err(error) if error.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            (SCALE_LINE_CLASS_ID | STEPPED_SCALE_LINE_CLASS_ID, 1..) => {
+                let kind = if class_id == SCALE_LINE_CLASS_ID {
+                    ScaleLineKind10_1::ScaleLine
+                } else {
+                    ScaleLineKind10_1::SteppedScaleLine
+                };
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_scale_line_body(&mut trial_body, max, &mut trial_refs, (), kind) {
+                    Ok(line) if line.stop.is_none() => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions
+                            .scale_lines
+                            .push(LayoutScaleLineExtension10_1 { index, body: line });
                     }
                     Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
                     _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
@@ -1464,6 +1542,8 @@ pub fn read_page_layout_tail_10_1(
         legend_format_extensions: extensions.legend_formats,
         map_title_extensions: extensions.map_titles,
         scale_text_extensions: extensions.scale_texts,
+        scale_line_extensions: extensions.scale_lines,
+        scalebar_subclass_extensions: extensions.scalebar_subclasses,
         scalebar_extensions: extensions.scalebars,
         share_info_extensions: extensions.share_info,
         optimization_app_extensions: extensions.optimization_apps,

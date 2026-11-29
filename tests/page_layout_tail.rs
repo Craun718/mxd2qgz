@@ -1943,6 +1943,147 @@ fn layout_preserves_surround_extensions_with_inline_map() {
 }
 
 #[test]
+fn layout_reads_unkeyed_scale_line_extensions() {
+    use mxd2qgz::maps::map_surround_family::{
+        SCALE_LINE_CLASS_ID, STEPPED_SCALE_LINE_CLASS_ID, ScaleLineKind10_1,
+    };
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    for (class, kind) in [
+        (SCALE_LINE_CLASS_ID, ScaleLineKind10_1::ScaleLine),
+        (
+            STEPPED_SCALE_LINE_CLASS_ID,
+            ScaleLineKind10_1::SteppedScaleLine,
+        ),
+    ] {
+        let mut body = 1_u16.to_le_bytes().to_vec();
+        body.extend(6_u16.to_le_bytes());
+        body.extend(3_u16.to_le_bytes());
+        body.extend([2, 0, 0, 0, 0, 0]);
+        body.extend([0; 16 + 2 + 32]);
+        body.extend([0; 8 + 6 + 4]);
+        body.extend([2, 0, 0, 0, 0, 0]);
+        body.extend([0; 4 + 8 + 16 + 4 + 4 + 8 + 16 + 16 + 4 + 8 + 2 + 2]);
+        body.extend(1_u16.to_le_bytes());
+        let symbol_offset = body.len();
+        body.extend([0; 16]);
+        body.extend(2_u16.to_le_bytes());
+        body.extend([0; 32 + 16 + 8]);
+        if kind == ScaleLineKind10_1::SteppedScaleLine {
+            body.extend(13_f64.to_le_bytes());
+        }
+
+        let encode_layout = |body: &[u8]| {
+            let mut bytes = baseline[..offset].to_vec();
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend((body.len() as u64).to_le_bytes());
+            bytes.extend(class);
+            bytes.extend(body);
+            bytes.extend(&baseline[offset + 4..]);
+            bytes
+        };
+        let bytes = encode_layout(&body);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let layout =
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+        let [line] = layout.scale_line_extensions.as_slice() else {
+            panic!("应读取一条无键线式比例尺扩展");
+        };
+        assert_eq!(line.index, 0);
+        assert_eq!(line.body.kind, kind);
+        assert_eq!(
+            line.body.stepped_bar_height(),
+            (kind == ScaleLineKind10_1::SteppedScaleLine).then_some(13.0)
+        );
+        assert_eq!(layout.version_11_slot, Some(ObjectEntry10_1::Null));
+        assert_eq!(refs.len(), 1);
+        assert_eq!(reader.remaining(), 0);
+
+        let bytes = encode_layout(&body[..body.len() - 1]);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        assert!(
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err()
+        );
+        assert!(refs.is_empty());
+        assert_eq!(reader.position(), 0);
+
+        body[symbol_offset..symbol_offset + 16].fill(0x81);
+        body.splice(symbol_offset + 16..symbol_offset + 16, 90_u32.to_le_bytes());
+        let bytes = encode_layout(&body);
+        let mut reader = Reader::new(&bytes);
+        let layout =
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+        assert!(layout.scale_line_extensions.is_empty());
+        assert_eq!(layout.opaque_extensions[0].body, body);
+        assert_eq!(layout.version_11_slot, Some(ObjectEntry10_1::Null));
+        assert!(!refs.contains(90));
+        assert_eq!(reader.remaining(), 0);
+    }
+}
+
+#[test]
+fn layout_reads_unkeyed_fill_scalebar_subclasses() {
+    use mxd2qgz::maps::map_surround_family::{
+        ALTERNATING_SCALEBAR_CLASS_ID, DOUBLE_ALTERNATING_SCALEBAR_CLASS_ID,
+        HOLLOW_SCALEBAR_CLASS_ID, SINGLE_DIVISION_SCALEBAR_CLASS_ID,
+    };
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    for (class, fill_count) in [
+        (HOLLOW_SCALEBAR_CLASS_ID, 2),
+        (ALTERNATING_SCALEBAR_CLASS_ID, 2),
+        (DOUBLE_ALTERNATING_SCALEBAR_CLASS_ID, 2),
+        (SINGLE_DIVISION_SCALEBAR_CLASS_ID, 1),
+    ] {
+        let mut body = 1_u16.to_le_bytes().to_vec();
+        body.extend(6_u16.to_le_bytes());
+        body.extend(3_u16.to_le_bytes());
+        body.extend([2, 0, 0, 0, 0, 0]);
+        body.extend([0; 16 + 2 + 32]);
+        body.extend([0; 8 + 6 + 4]);
+        body.extend([2, 0, 0, 0, 0, 0]);
+        body.extend([0; 4 + 8 + 16 + 4 + 4 + 8 + 16 + 16 + 4 + 8 + 2 + 2]);
+        body.extend(1_u16.to_le_bytes());
+        body.extend(13_f64.to_le_bytes());
+        body.extend(vec![0; 16 * fill_count]);
+        body.extend(2_u16.to_le_bytes());
+        body.extend([0; 32 + 16 + 8]);
+        for cut in [0, 1] {
+            let mut bytes = baseline[..offset].to_vec();
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend(((body.len() - cut) as u64).to_le_bytes());
+            bytes.extend(class);
+            bytes.extend(&body[..body.len() - cut]);
+            bytes.extend(&baseline[offset + 4..]);
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes);
+            let result = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false);
+            if cut != 0 {
+                assert!(result.is_err());
+                assert!(refs.is_empty());
+                assert_eq!(reader.position(), 0);
+                continue;
+            }
+            let layout = result.unwrap();
+            let [bar] = layout.scalebar_subclass_extensions.as_slice() else {
+                panic!("应读取一条无键填充比例尺扩展");
+            };
+            assert_eq!(bar.index, 0);
+            assert_eq!(bar.body.bar_height(), Some(13.0));
+            assert_eq!(bar.body.fill_symbols.len(), fill_count);
+            assert!(layout.opaque_extensions.is_empty());
+            assert_eq!(layout.version_11_slot, Some(ObjectEntry10_1::Null));
+            assert_eq!(refs.len(), 1);
+            assert_eq!(reader.position(), bytes.len());
+        }
+    }
+}
+
+#[test]
 fn layout_reads_native_default_scalebar_extension() {
     use mxd2qgz::maps::map_surround_family::SCALEBAR_CLASS_ID;
 

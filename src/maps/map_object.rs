@@ -2656,7 +2656,7 @@ pub(super) fn read_map_surround_body_10_1(
 
 /// 按流内类标识映射比例尺子类种类（C 轮接线；四类常量与映射依据
 /// docs/arcmap-10.1-legend-family.md）。
-fn scalebar_subclass_kind(class_id: &[u8; 16]) -> Option<ScalebarSubclassKind10_1> {
+pub(super) fn scalebar_subclass_kind(class_id: &[u8; 16]) -> Option<ScalebarSubclassKind10_1> {
     if *class_id == HOLLOW_SCALEBAR_CLASS_ID {
         Some(ScalebarSubclassKind10_1::Hollow)
     } else if *class_id == SINGLE_DIVISION_SCALEBAR_CLASS_ID {

@@ -1245,6 +1245,16 @@ pub fn read_scalebar_subclass_body_10_1(
     key: u32,
     kind: ScalebarSubclassKind10_1,
 ) -> io::Result<ScalebarSubclassBody10_1> {
+    read_scalebar_subclass_body(reader, max_bytes, table, key, kind)
+}
+
+pub(super) fn read_scalebar_subclass_body<K>(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: K,
+    kind: ScalebarSubclassKind10_1,
+) -> io::Result<ScalebarSubclassBody10_1<K>> {
     let mut staged = table.clone();
     let start = reader.position();
     let mut trial = reader.clone();
@@ -1421,9 +1431,9 @@ pub fn read_scalebar_subclass_body_10_1(
 /// 比例尺子类对象体（Hollow/SingleDivision/Alternating/DoubleAlternating
 /// 共享层级布局）。
 #[derive(Debug, Clone, PartialEq)]
-pub struct ScalebarSubclassBody10_1 {
-    /// 对象头键。
-    pub key: u32,
+pub struct ScalebarSubclassBody10_1<K = u32> {
+    /// 普通对象头键；布局扩展无键。
+    pub key: K,
     /// 子类种类（决定中段填充符号槽个数；CLSID 由调用者比对）。
     pub kind: ScalebarSubclassKind10_1,
     /// int16 自身版本的无符号位模式（有符号 >1 拒绝；Save 恒写 1）。
@@ -1527,8 +1537,9 @@ pub enum ScaleLineStop10_1 {
 
 /// 已确认的比例尺线对象体；`stop == None` 才表示完整消费。
 #[derive(Debug, Clone, PartialEq)]
-pub struct ScaleLineBody10_1 {
-    pub key: u32,
+pub struct ScaleLineBody10_1<K = u32> {
+    /// 普通对象头键；布局扩展无键。
+    pub key: K,
     pub kind: ScaleLineKind10_1,
     pub version: u16,
     pub base_version: u16,
@@ -1556,7 +1567,7 @@ fn scale_bar_division(version: u16, base: f64, override_value: Option<f64>) -> O
     Some(if value == 0.0 { base } else { value })
 }
 
-impl ScalebarSubclassBody10_1 {
+impl<K> ScalebarSubclassBody10_1<K> {
     /// 当前持久化字段对应的 IScaleBar.Division。
     pub fn division(&self) -> Option<f64> {
         scale_bar_division(self.base_version, self.base_double_a, self.tail_double)
@@ -1590,7 +1601,7 @@ impl ScalebarSubclassBody10_1 {
     }
 }
 
-impl ScaleLineBody10_1 {
+impl<K> ScaleLineBody10_1<K> {
     fn raw_field<const N: usize>(&self, key: &str) -> Option<[u8; N]> {
         self.fields.iter().find_map(|field| match field {
             ScaleLineField10_1::Raw { name, bytes } if *name == key => {
@@ -1748,6 +1759,16 @@ pub fn read_scale_line_body_10_1(
     key: u32,
     kind: ScaleLineKind10_1,
 ) -> io::Result<ScaleLineBody10_1> {
+    read_scale_line_body(reader, max_bytes, table, key, kind)
+}
+
+pub(super) fn read_scale_line_body<K>(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: K,
+    kind: ScaleLineKind10_1,
+) -> io::Result<ScaleLineBody10_1<K>> {
     let mut trial = reader.clone();
     let mut staged = table.clone();
     let version = read_scale_version(&mut trial, 1, "ScaleLine")?;

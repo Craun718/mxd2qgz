@@ -1365,3 +1365,34 @@ MarkerNorthArrow、ScaleText 和 Scalebar 也通过 Map.dll 10.1.0.3035
 暂存键。长度、版本或截断错误仍按失败传播。合成回归在同一个
 布局尾部放入这三种带未登记 Map 键的扩展，检查扩展顺序、
 原始字节、共享引用表和后继槽。
+
+### 布局扩展中的填充比例尺
+
+Map.dll 10.1.0.3035（SHA-256
+`1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8`）
+的 Ghidra 导出中，Hollow、Alternating 和 DoubleAlternating
+的持久化委派入口 `0x793a2320 / 0x793b3620` 进入共用读取
+`0x793a1be0`。SingleDivision 的 `0x79458c20` 进入
+`0x79458830`。在 PE 只读区复核这些入口表项及各类 GetClassID，
+对象体细节见[比例尺族记录](arcmap-10.1-legend-family.md)。
+LayerLib 的扩展读取通过 IPersistStream 调用已实例化对象的 Load，
+外层扩展只有声明长度和 CLSID。
+
+Rust 为四类扩展复用带键对象的字段读取器，以无键形式返回正文。
+构造回归核对一槽和两槽的填充符号分支、比例尺高度、后继布局槽
+及截短回滚。内联子对象未支持时保留原始扩展。原生扩展写出和真实
+布局宿主仍待取证，尚未执行 ArcMap/QGIS 人工验收。
+
+### 布局扩展中的线式比例尺
+
+在同摘要 Map.dll 10.1.0.3035 的 PE 只读区用 `objdump` 复核
+ScaleLine 持久化表 `0x7948c858` 和 SteppedScaleLine 表
+`0x7948e530` 的 +0x14 槽，分别为 `0x79453b80` 和
+`0x794685c0`。Ghidra 导出显示两条跳板分别进入
+`0x794537f0` 和 `0x794682d0`。与 LayerLib 扩展 Load 分派
+结合，布局读取可复用已有线式比例尺体，保留 SteppedScaleLine
+独有的末尾 double。对象版本与字段详见[线式比例尺记录](mxd-terra-nextpass-scale.md)。
+
+构造回归检查无键扩展的完整消费、后继布局槽、截短回滚与未知
+线符号的原始扩展保留。原生扩展写出、真实布局宿主及 ArcMap/QGIS
+人工验收仍待验证。
