@@ -14,7 +14,9 @@ use crate::layers::feature_layer::FEATURE_LAYER_CLASS_ID;
 use crate::layers::feature_layer_tail::{
     UID_CLASS_ID, UnkeyedUidBody10_1, read_unkeyed_uid_body_10_1,
 };
-use crate::layers::layer_list::read_complete_layer_body_10_1;
+use crate::layers::layer_list::{
+    read_complete_bounded_layer_body_10_1, read_complete_layer_body_10_1,
+};
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::element_decor::{DecorKind10_1, DecorSlot10_1};
 use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
@@ -546,6 +548,7 @@ fn read_prepare_results(
     r: &mut Reader<'_>,
     max: usize,
     refs: &mut RefTable10_1,
+    ends_at_extension_boundary: bool,
 ) -> io::Result<Vec<LayoutPrepareResult10_1>> {
     // 最短记录包含版本、两个 LONG、空转换选项和零对象数。
     let n = (r.read_u32_le()? as i32).max(0) as usize;
@@ -553,7 +556,7 @@ fn read_prepare_results(
         return Err(invalid("布局准备结果计数超过剩余字节或资源限额"));
     }
     (0..n)
-        .map(|_| {
+        .map(|result_index| {
             let version = r.read_u16_le()? as i16;
             if version > 2 {
                 return Err(invalid("布局准备结果版本超限"));
@@ -569,24 +572,35 @@ fn read_prepare_results(
                 }
                 n
             };
+            let last_result_reaches_boundary =
+                ends_at_extension_boundary && result_index + 1 == n && version != 1;
             let objects = (0..count)
-                .map(|_| {
+                .map(|object_index| {
                     let entry = read_object_entry_10_1(r, refs)?;
                     if let ObjectEntry10_1::NewObject { class_id, key } = entry {
                         match class_id {
                             MAP_CLASS_ID => {
                                 read_layout_map_body(r, max, refs, key)?;
                             }
-                            _ => match read_complete_layer_body_10_1(r, class_id, max, refs) {
-                                Ok(_) => {}
-                                Err(err) if err.kind() == ErrorKind::Unsupported => {
-                                    return Err(io::Error::new(
-                                        ErrorKind::Unsupported,
-                                        UnknownPrepareResultClass(class_id),
-                                    ));
+                            _ => {
+                                let body = if last_result_reaches_boundary
+                                    && object_index + 1 == count
+                                {
+                                    read_complete_bounded_layer_body_10_1(r, class_id, max, refs)
+                                } else {
+                                    read_complete_layer_body_10_1(r, class_id, max, refs)
+                                };
+                                match body {
+                                    Ok(_) => {}
+                                    Err(err) if err.kind() == ErrorKind::Unsupported => {
+                                        return Err(io::Error::new(
+                                            ErrorKind::Unsupported,
+                                            UnknownPrepareResultClass(class_id),
+                                        ));
+                                    }
+                                    Err(err) => return Err(err),
                                 }
-                                Err(err) => return Err(err),
-                            },
+                            }
                         }
                     }
                     Ok(entry)
@@ -633,7 +647,7 @@ fn read_extension(
         return Err(invalid("MapOptimizationLayoutExtension 版本超限"));
     }
     // CartoConverter 0x6ccc0e2a 委派 MappingCoreLib::LoadResults。
-    let prepare_results = read_prepare_results(r, max, refs)?;
+    let prepare_results = read_prepare_results(r, max, refs, version < 2)?;
     let string_2 = (version >= 2)
         .then(|| read_string_10_1(r, max))
         .transpose()?;

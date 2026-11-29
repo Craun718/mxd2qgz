@@ -2423,3 +2423,65 @@ fn map_book_data_driven_pages_reads_page_index() {
     assert_eq!(index.strings, ["PageName", "PageNumber", "", "", "", ""]);
     assert_eq!(index.loaded_index_modes(), [0, 2]);
 }
+
+#[test]
+fn layout_last_prepare_result_layer_uses_extension_boundary() {
+    const RASTER_LAYER_CLASS_ID: [u8; 16] = [
+        0xc9, 0x71, 0x23, 0xd0, 0xf7, 0x35, 0xd2, 0x11, 0xb1, 0xf2, 0, 0xc0, 0x4f, 0x8e, 0xde, 0xff,
+    ];
+    use mxd2qgz::layers::raster_dataset_name::RASTER_DATASET_NAME_CLASS_ID;
+
+    let optimization_class = [
+        0x9f, 0xd8, 0x29, 0x6c, 0xba, 0xb7, 0xb0, 0x4f, 0xa8, 0x8d, 0xfe, 0xa7, 0x7a, 0x03, 0xba,
+        0x0e,
+    ];
+    let empty_string = [2, 0, 0, 0, 0, 0];
+    for (version, pair) in [(1_u16, false), (1, true), (2, false)] {
+        let mut body = version.to_le_bytes().to_vec();
+        body.extend(1_u32.to_le_bytes());
+        body.extend(2_u16.to_le_bytes());
+        body.extend([0; 8 + 16]);
+        body.extend(1_u32.to_le_bytes());
+        body.extend(RASTER_LAYER_CLASS_ID);
+        body.extend(74_u32.to_le_bytes());
+        body.extend(12_i32.to_le_bytes());
+        body.extend(empty_string.repeat(2));
+        body.extend([0; 6]);
+        body.extend(1_i32.to_le_bytes());
+        body.extend(RASTER_DATASET_NAME_CLASS_ID);
+        body.extend(75_u32.to_le_bytes());
+        body.extend(4_i32.to_le_bytes());
+        body.extend(empty_string.repeat(4));
+        body.extend([0; 16 + 8]);
+        body.extend(empty_string);
+        body.extend([0; 16 + 22 + 4 + 4 + 8 + 32 + 8 + 16]);
+        body.extend(empty_string);
+        body.extend([0; 16]);
+        if pair {
+            body.extend([0; 32]);
+        }
+        if version == 2 {
+            body.extend(empty_string);
+        }
+        let baseline = layout_tail(11, 0);
+        let offset = baseline.len() - 12;
+        let mut bytes = baseline[..offset].to_vec();
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(optimization_class);
+        bytes.extend(body);
+        bytes.extend(&baseline[offset + 4..]);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let tail =
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+        assert_eq!(
+            tail.optimization_extensions.len(),
+            usize::from(version == 1)
+        );
+        assert_eq!(tail.opaque_extensions.len(), usize::from(version == 2));
+        assert_eq!(refs.contains(74), version == 1);
+        assert_eq!(refs.contains(75), version == 1);
+        assert_eq!(reader.position(), bytes.len());
+    }
+}

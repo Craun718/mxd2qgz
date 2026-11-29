@@ -5,10 +5,9 @@ use super::feature_id_set::{
 };
 use super::image_server_rules::{RuleSlot10_1, slot, unsupported_class};
 use super::layer_list::{
-    LayerBodyPrefix10_1, RASTER_LAYER_CLASS_ID, read_complete_layer_body_10_1,
+    LayerBodyPrefix10_1, RASTER_LAYER_CLASS_ID, read_complete_bounded_layer_body_10_1,
 };
-use super::raster_layer::read_complete_bounded_raster_body_10_1;
-use super::wcs_layer::{WCS_LAYER_CLASS_ID, read_wcs_layer_body_10_1};
+use super::wcs_layer::WCS_LAYER_CLASS_ID;
 use crate::objects::property_set::{
     PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, read_property_set_object_stream_10_1,
 };
@@ -241,16 +240,14 @@ fn read_height_layer(
         ));
     }
     let mut region = r.read_region(len)?;
-    let layer = slot(&mut region, refs, |r, refs, class_id, _| match class_id {
-        RASTER_LAYER_CLASS_ID => refs.with_nested_graphics(|refs| {
-            read_complete_bounded_raster_body_10_1(r, max, refs)
-                .map(LayerBodyPrefix10_1::RasterLayer)
-        }),
-        WCS_LAYER_CLASS_ID => refs.with_nested_graphics(|refs| {
-            read_wcs_layer_body_10_1(r, max, refs, true)
-                .map(|body| LayerBodyPrefix10_1::WcsLayer(Box::new(body)))
-        }),
-        _ => read_complete_layer_body_10_1(r, class_id, max, refs),
+    let layer = slot(&mut region, refs, |r, refs, class_id, _| {
+        if matches!(class_id, RASTER_LAYER_CLASS_ID | WCS_LAYER_CLASS_ID) {
+            refs.with_nested_graphics(|refs| {
+                read_complete_bounded_layer_body_10_1(r, class_id, max, refs)
+            })
+        } else {
+            read_complete_bounded_layer_body_10_1(r, class_id, max, refs)
+        }
     })?;
     finish_body(&region, "GlobeHeightProperties 的 ExtraSafe ILayer")?;
     Ok(layer)

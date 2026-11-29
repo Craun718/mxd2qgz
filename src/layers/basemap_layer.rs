@@ -366,15 +366,18 @@ pub fn read_basemap_prefix_10_1(
                     class_id,
                     super::group_layer::GROUP_LAYER_CLASS_ID
                         | super::feature_layer::FEATURE_LAYER_CLASS_ID
+                        | super::layer_list::RASTER_LAYER_CLASS_ID
+                        | super::wcs_layer::WCS_LAYER_CLASS_ID
                 )
             {
                 let length = if b == 0 { a } else { b };
                 if length >= 20 && length as usize <= max_bytes {
-                    let mut candidate = probe.clone();
-                    let mut region = candidate.read_region(length as usize - 20)?;
+                    let mut candidate = r.clone();
+                    candidate.read_bytes(8)?;
+                    let mut region = candidate.read_region(length as usize)?;
                     let mut refs = t.clone();
-                    refs.register(key);
-                    if let Ok(body) = super::layer_list::read_complete_layer_body_10_1(
+                    let entry = read_object_entry_10_1(&mut region, &mut refs)?;
+                    if let Ok(body) = super::layer_list::read_complete_bounded_layer_body_10_1(
                         &mut region,
                         class_id,
                         max_bytes,
@@ -382,7 +385,7 @@ pub fn read_basemap_prefix_10_1(
                     ) && region.remaining() == 0
                     {
                         sublayer_bodies.push((key, Box::new(body)));
-                        sublayers.push(ObjectEntry10_1::NewObject { class_id, key });
+                        sublayers.push(entry);
                         r = candidate;
                         t = refs;
                         continue;

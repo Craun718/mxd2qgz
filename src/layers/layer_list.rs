@@ -787,18 +787,12 @@ pub(crate) fn read_legacy_layer_lists_10_1(
                 entry.object = LayerEntryObject::Entry(object);
                 if let ObjectEntry10_1::NewObject { class_id, key } = object {
                     // 旧 Map 的第一组也可用 ExtraSafe；v12 栅格靠这个界区分可选尾部。
-                    let parsed = match (prefix, class_id) {
-                        (Some(_), RASTER_LAYER_CLASS_ID) => {
-                            super::raster_layer::read_complete_bounded_raster_body_10_1(
-                                objects, max_bytes, &mut refs,
-                            )
-                            .map(LayerBodyPrefix10_1::RasterLayer)
-                        }
-                        (Some(_), WCS_LAYER_CLASS_ID) => {
-                            read_wcs_layer_body_10_1(objects, max_bytes, &mut refs, true)
-                                .map(|body| LayerBodyPrefix10_1::WcsLayer(Box::new(body)))
-                        }
-                        _ => read_complete_layer_body_10_1(objects, class_id, max_bytes, &mut refs),
+                    let parsed = if prefix.is_some() {
+                        read_complete_bounded_layer_body_10_1(
+                            objects, class_id, max_bytes, &mut refs,
+                        )
+                    } else {
+                        read_complete_layer_body_10_1(objects, class_id, max_bytes, &mut refs)
                     };
                     match parsed {
                         Ok(parsed) => entry.parsed = Some(parsed),
@@ -1769,6 +1763,24 @@ fn read_wms_layer(reader: &mut Reader<'_>, max: usize) -> io::Result<WmsLayerBod
         string_v4,
         tail_v5,
     })
+}
+
+/// 读取已由父对象限定区间的图层体。
+pub(crate) fn read_complete_bounded_layer_body_10_1(
+    reader: &mut Reader<'_>,
+    class_id: [u8; 16],
+    max_bytes: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<LayerBodyPrefix10_1> {
+    match class_id {
+        RASTER_LAYER_CLASS_ID => {
+            super::raster_layer::read_complete_bounded_raster_body_10_1(reader, max_bytes, refs)
+                .map(LayerBodyPrefix10_1::RasterLayer)
+        }
+        WCS_LAYER_CLASS_ID => read_wcs_layer_body_10_1(reader, max_bytes, refs, true)
+            .map(|body| LayerBodyPrefix10_1::WcsLayer(Box::new(body))),
+        _ => read_complete_layer_body_10_1(reader, class_id, max_bytes, refs),
+    }
 }
 
 /// 消费普通 LoadObject 槽的完整图层体。没有外层长度，部分读取结果不提交。

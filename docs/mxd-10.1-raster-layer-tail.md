@@ -899,6 +899,16 @@ LoadObject 请求并读取 16 字节空对象标记。四组使用完全相同�
 `temp/mxd-rule-objects/raster-v12-native/`。普通对象的读取仍需
 从宿主结构或真实旧档得到独立的边界证据。
 
+#### 普通 v12 尾槽与父对象的字节歧义
+
+上述 10.1.0.3035 原生分支中，打开结果为空时不会尝试读取
+任何末槽；结果非空时会在同一位置读取两个对象头。两个空对象头
+与父对象自己的两个连续空槽同为 32 字节零值。单看该字节序列
+无法判断普通图层体在哪个位置结束。当前回归使用同一份缓冲区，
+分别以可选槽前和可选槽后的独立边界进入有界读取，验证两种解释
+均可成功。走普通无界入口时，为避免吞掉父对象字段，读取失败后
+保留游标和键表。真实无界宿主中能够消除歧义的证据仍待补充。
+
 ### v12 单名称打开失败后的读取
 
 复核同摘要 RasterLayer.dll 10.1.0.3035 的 `0x7c73b380`。
@@ -1580,6 +1590,44 @@ GlobeHeightProperties 的图层本身带 ExtraSafe 尺寸，Map 和 GroupLayer
 其 Reader 的剩余字节可能包含其他对象与父字段。合成 WCSLayer 用例
 验证同一 v12 子体在有界路径中读完，在无界路径中保留游标和引用表。
 普通 v12 的数据源打开结果仍待取证，ArcMap 10.1 与 QGIS 人工验收未进行。
+
+#### BasemapLayer 正式子图层的 v12 边界
+
+复用 [BasemapLayer 10.1 取证](mxd-round2-basemap-20261117.md)。
+同摘要 10.1.0.3035 BasemapLayer.dll 的 Load `0x6b646260`
+在正式集合中于 `0x6b6464eb` 调 ExtraSafeReadObject，请求
+ILayer。Rust 已为 GroupLayer 和 FeatureLayer 划定子区间，
+现在还将该区间交给 RasterLayer 的有界读取器，按区间终点
+判定 v12 可选尾槽。使用对象头登记子图层类及键。
+
+构造回归覆盖 A/B 不同的两种 v12 尾段、同键子层回引、父级后继
+字节，以及区间截短时保留子槽起点和引用表。真实 BasemapLayer
+中的 v12 栅格子层及 ArcMap/QGIS 人工验收尚未验证。
+
+#### BasemapLayer 的 WCSLayer 子图层
+
+BasemapLayer 10.1.0.3035 的正式子层读取点 `0x6b6464eb`
+同样为 WCSLayer 提供 ExtraSafe 区间。RasterLayer.dll 同版的
+WCSLayer Load `0x7c75b9b0` 将底层 IUnknown 槽作为末字段，
+读取后不再推进流。Rust 通过现有有界 WCSLayer 读取路径把该
+子层区间继续传给底层 RasterLayer v12。
+
+构造回归覆盖两种可选尾段、WCSLayer 及栅格对象键、WCSLayer
+回引和子区间截短回滚。真实底图中的 WCSLayer 宿主及
+ArcMap/QGIS 人工验收仍待验证。
+
+#### MdVariable 图层槽的 v12 边界
+
+MdObjects.dll 10.1.0.3035 的 MdVariable Load
+`0x7a14ee50` 在 v8 起于 `0x7a14f188` 调用
+ExtraSafeReadObject 读取 ILayer。Rust 读取该槽时已经依据
+A/B 前缀建立限定区间。本轮将区间传给有界图层分派，使
+RasterLayer v12 可用槽终点决定是否读取变换和包络，也沿用
+WCSLayer 末尾子体的有界入口。
+
+构造回归以不同的 A/B 值界定 RasterLayer 子体，覆盖两种尾部、
+名称对象键和父级后继字节。真实 MdVariable 工程中的栅格子体、
+普通无界 v12 及 ArcMap/QGIS 人工验收仍待验证。
 
 RasterLayer v12 尾部的 IEnvelope IID 来自 RasterLayer.dll 10.1.0.3035
 的 `0x7c768fa0`。与 LoadRaster 共用的包络槽遵循 SystemCore 按键
@@ -2785,6 +2833,16 @@ A 与 B 不同，分别验证底层 RasterLayer v12 有无变换与包络
 时均在区间末端停止，后续高程 double 值保持准确。截短对象体时，
 外层撤销高程属性和图层新增的键。真实高程宿主及 ArcMap/QGIS
 人工验收待验证。
+
+#### Globe 高程属性中的 WCSLayer 包装
+
+复用同版 GlobeLayers.dll 的 ExtraSafe ILayer 读取点
+`0x72f3b233`，以及 RasterLayer.dll 的 WCSLayer Load
+`0x7c75b9b0`，后者在底层普通图层槽后结束。Globe 高程属性
+沿用有界 WCSLayer 路径，现与旧 Map、底图和 MdVariable 共用
+有界图层分派。构造回归同时覆盖 WCSLayer 包装后的两种 v12
+尾段、后继高程 double、内外对象键及截短后的引用表回滚。
+真实 Globe 工程和 ArcMap/QGIS 人工验收仍待验证。
 
 #### RasterBasemapLayer 中的 v12 子体边界
 

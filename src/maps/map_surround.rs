@@ -11016,7 +11016,7 @@ fn read_md_variable_layer(
     };
     let body = match entry {
         ObjectEntry10_1::NewObject { class_id, .. } => Some(Box::new(
-            crate::layers::layer_list::read_complete_layer_body_10_1(
+            crate::layers::layer_list::read_complete_bounded_layer_body_10_1(
                 &mut region,
                 class_id,
                 max_bytes,
@@ -13374,6 +13374,54 @@ mod tests {
             }
         ));
         assert_eq!(reader.position(), bytes.len());
+    }
+
+    #[test]
+    fn md_variable_layer_uses_extra_safe_boundary_for_raster_v12() {
+        use crate::layers::layer_list::{LayerBodyPrefix10_1, RASTER_LAYER_CLASS_ID};
+        use crate::layers::raster_dataset_name::RASTER_DATASET_NAME_CLASS_ID;
+
+        for pair in [false, true] {
+            let mut layer = RASTER_LAYER_CLASS_ID.to_vec();
+            layer.extend(40_u32.to_le_bytes());
+            layer.extend(12_i32.to_le_bytes());
+            layer.extend([2, 0, 0, 0, 0, 0].repeat(2));
+            layer.extend([0; 6]);
+            layer.extend(1_i32.to_le_bytes());
+            layer.extend(RASTER_DATASET_NAME_CLASS_ID);
+            layer.extend(41_u32.to_le_bytes());
+            layer.extend(4_i32.to_le_bytes());
+            layer.extend([2, 0, 0, 0, 0, 0].repeat(4));
+            layer.extend([0; 16 + 8]);
+            layer.extend([2, 0, 0, 0, 0, 0]);
+            layer.extend([0; 16 + 22 + 4 + 4 + 8 + 32 + 8 + 16]);
+            layer.extend([2, 0, 0, 0, 0, 0]);
+            layer.extend([0; 16]);
+            if pair {
+                layer.extend([0; 32]);
+            }
+            let mut bytes = 0_u32.to_le_bytes().to_vec();
+            bytes.extend((layer.len() as u32).to_le_bytes());
+            bytes.extend(layer);
+            let end = bytes.len();
+            bytes.push(0xa5);
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let slot = read_md_variable_layer(&mut reader, 4096, &mut refs).unwrap();
+            let Some(LayerBodyPrefix10_1::RasterLayer(raster)) = slot.body.as_deref() else {
+                panic!("应读取栅格图层");
+            };
+            assert_eq!(
+                raster.tail.as_ref().unwrap().geodata_xform_v13.is_some(),
+                pair
+            );
+            assert_eq!(
+                refs.registered_class(41),
+                Some(RASTER_DATASET_NAME_CLASS_ID)
+            );
+            assert_eq!(reader.position(), end);
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+        }
     }
 
     #[test]
