@@ -846,6 +846,35 @@ DEVMODE 时须分别核实各自的版本文本。
 IID 筛查的范围限于磁盘中显式出现的字节序列。ArcMap/QGIS
 人工验收待验证。
 
+#### SP1 的布局扩展添加入口
+
+从本地法语 SP1 发布物的主补丁 `ArcGISDesktop101sp1.msp`
+提取 `PCW_CAB_3BB5ACA4` 中的 353 个 DLL 载荷，筛查
+`IPageLayoutExtensions` IID 及 `MapOptimizationLayoutExtension`
+CLSID 的 Windows 字节序。IID 仍只命中 PageLayout、
+CartoConverter、GpServerFunctions 与 PublishUI。四者的 PE
+版本资源均为 10.1.1.3143。CLSID 命中 CartoConverter 和 PublishUI。
+
+在 PublishUI 的映像基址 `0x10000000` 上，`0x1001b973`
+引用扩展接口 IID，`0x10019548` 压入上述优化扩展 CLSID，
+`0x10019550` 调创建辅助函数。随后 `0x10019581` 通过
+接口表 +0x14 调用添加槽，其参数来自创建函数的输出。这条
+路径与 RTM 一致，对应已接入的布局优化扩展。补丁扫描只覆盖
+该 CAB 中的显式 GUID 字节及上述直接调用，其他扩展的加载宿主
+和 ArcMap/QGIS 人工验收仍待取证。
+
+SP1 PageLayout 的接口查询在 `0x1004030d` 匹配 IID，
+在 `0x10040351` 返回完整对象 +0x6c。构造指令
+`0x1003da81` 在此处安装虚表 `0x10090ac0`，其 +0x14
+指向 `0x1005a9c0`。该入口拒绝空指针，随后在
+`0x1005a9df` 调用传入对象的 AddRef，在 `0x1005a9f0`
+将其追加到接口视图 +0x198 的数组。入口无 QI 和类标识检查。
+持久化 Load 和 Save 在 `0x10056af6`、`0x100586d7`
+分别将持久化视图 +0x1a4 交给 LayerLib 的 LoadExtensions、
+SaveExtensions，与 RTM 中同一数组的接口换算一致。由此，
+PublishUI 的调用点能确认一个真实添加类，而容器实现本身
+没有提供可用于限制未知扩展类的清单。
+
 #### 公开数据驱动页面工程的 PageIndex
 
 [ArcGIS Online 的 GenerateMapBookWithIndexPages_10_v2 示例](https://www.arcgis.com/home/item.html?id=0588e23e83f245afaa8501e84e7b25e5)
