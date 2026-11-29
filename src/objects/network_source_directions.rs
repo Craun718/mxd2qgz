@@ -10,6 +10,76 @@ use crate::stream::native_string::{read_bstr_string_10_1, read_string_10_1};
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
 
+pub(crate) const TURN_DELAY_CATEGORIES_CLASS_ID: [u8; 16] = [
+    0xf6, 0xec, 0x6a, 0x77, 0x7b, 0x27, 0x25, 0x4e, 0x9c, 0xca, 0x45, 0xed, 0xf7, 0xcc, 0x9d, 0xc7,
+];
+pub(crate) const TURN_DELAY_CATEGORY_CLASS_ID: [u8; 16] = [
+    0xce, 0x84, 0x5c, 0x61, 0xc5, 0xa6, 0xda, 0x4a, 0xad, 0x2e, 0xa4, 0x78, 0x35, 0x0c, 0x00, 0x9b,
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnDelayCategory10_1 {
+    pub version: u16,
+    pub seconds_bits: u64,
+    pub angle_category: i32,
+    pub from_road_category: i32,
+    pub to_road_category: i32,
+    pub cross_road_category: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnDelayCategories10_1 {
+    pub version: i16,
+    pub raw_count: i32,
+    pub categories: Vec<DirectionSlot10_1<TurnDelayCategory10_1>>,
+}
+
+pub(crate) fn read_turn_delay_category(
+    reader: &mut Reader<'_>,
+) -> io::Result<TurnDelayCategory10_1> {
+    let version = reader.read_u16_le()?;
+    if version != 1 {
+        return Err(version_error("NetworkGlobalTurnDelayCategory"));
+    }
+    Ok(TurnDelayCategory10_1 {
+        version,
+        seconds_bits: reader.read_f64_le()?.to_bits(),
+        angle_category: reader.read_u32_le()? as i32,
+        from_road_category: reader.read_u32_le()? as i32,
+        to_road_category: reader.read_u32_le()? as i32,
+        cross_road_category: reader.read_u32_le()? as i32,
+    })
+}
+
+pub(crate) fn read_turn_delay_categories(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<TurnDelayCategories10_1> {
+    let version = reader.read_u16_le()? as i16;
+    if version > 1 {
+        return Err(version_error("NetworkGlobalTurnDelayCategories"));
+    }
+    let (raw_count, categories) = read_list(reader, 16, max_bytes, |reader| {
+        let slot = read_slot(reader, refs, TURN_DELAY_CATEGORY_CLASS_ID, |reader, _| {
+            read_turn_delay_category(reader)
+        })?;
+        // 原生读取子项后立即查询类别接口。
+        if slot.entry == ObjectEntry10_1::Null {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "转向延迟类别子项为空",
+            ));
+        }
+        Ok(slot)
+    })?;
+    Ok(TurnDelayCategories10_1 {
+        version,
+        raw_count,
+        categories,
+    })
+}
+
 pub const NETWORK_SOURCE_DIRECTIONS_CLASS_ID: [u8; 16] = [
     0x5c, 0x82, 0xe5, 0x29, 0xcd, 0x6b, 0x63, 0x40, 0xa6, 0xda, 0xf9, 0x43, 0xe8, 0xb2, 0x62, 0xbd,
 ];

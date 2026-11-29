@@ -5177,6 +5177,117 @@ Operator 导出在 `0x7108e6c7` 显式设置 VT_BSTR。
 以上往返路径允许保留 Variant 本身，但没有给出某个对象
 CLSID 实际进入配置的证据。仍需样本或运行取证。
 
+##### Constant 和 Function 的操作数类型门
+
+复核 `GdbNetwork.dll` 10.1.0.3035 的接口表及 OLEAUT32
+导入表。Constant 的配置接口表 `0x71194524` 在 +0x0c
+指向 `0x71003ed0`，其转换分支在 `0x71003f6e` 调
+VariantChangeType（OLEAUT32 序号 12）。Constant 还有独立的
+值设置槽，表 `0x7119455c` 的 +0x0c 指向 `0x71004490`，
+在 `0x710044ab` 直接调用 VariantCopy（序号 10）复制
+传入值，中间没有 VARTYPE 或 CLSID 检查。配置导出可以
+直接复制该成员，因此标量归一化不能作为流格式的限制。
+
+Function 的两个操作数设置函数 `0x7108e9f0` 和
+`0x7108ead0` 均只接受 VARTYPE 2–5 和 8（I2、I4、R4、
+R8、BSTR），通过检查后于 `0x7108ea1e` 和
+`0x7108eafe` 调 VariantCopy。配置导入则绕过这些设置
+函数，分别于 `0x7108e8b4` 和 `0x7108e98b` 直接将
+属性集的值读入 Setup 接口指针 +0x14 和 +0x34。
+两种入口的类型门不同，共享 Variant 解析仍需保留
+原值和对象键。这里确认的是原生入口的约束，尚无证据
+确定真实 MXD 中通过这些路径保存的对象实例。
+
+##### GlobalTurnDelay 的类别对象值
+
+对介质中的 `GdbNetwork.dll` 用 `winedump` 校验 PE 版本资源
+（FileVersion 与 ProductVersion 均为 10.1.0.3035，映像基址
+`0x70f80000`），再用 `objdump` 对照指令、导入表和 UTF-16 常量。
+GlobalTurnDelay 导出方法在 `0x7109192d` 取得 Setup 接口指针
++0x64 的类别对象成员，随后在 `0x71091966` 调 `0x71094900`
+做内存流往返。成功分支在 `0x710919ce` 调 AfCore
+`Variant::Variant(IUnknown*)`，并以
+`NetworkGlobalTurnDelayCategories` 为键传入属性集。这是可进入
+配置的非空 `VT_UNKNOWN` 写入路径。
+
+往返辅助函数先查询 IPersistStream，失败时尝试 IID
+`67a4d651-69e0-11d2-8500-0000f875b9c6`，两个接口皆不可用时
+返回 `E_INVALIDARG`。成功时在 `0x710949ed` 创建内存
+ObjectStream，在 `0x71094a30` 调 SaveObject，复位后在
+`0x71094a8b` 调 LoadObject 请求 IUnknown。属性集中保存的是
+该往返产生的对象。
+
+导入侧在 `0x71091f85` 读取同名属性，`0x71091fbc` 要求
+`VT_UNKNOWN`，`0x71092026` 再走内存流往返。随后
+`0x710920bd` 调 `0x71094680`，查询
+`d8bbd13a-5865-4414-9729-7624ef09cd1e` 并更新 Setup 接口
++0x64 的成员。该 IID 在 RTTI 标识为
+`NetworkGlobalTurnDelayCategories` 的主 QI `0x7115ad40`
+中匹配。该类的 IPersistStream 表为 `0x711a3b30`，
+GetClassID `0x7115a900` 返回
+`776aecf6-277b-4e25-9cca-45edf7cc9dc7`。
+
+| 对象 | Load / Save | 流布局 |
+| --- | --- | --- |
+| NetworkGlobalTurnDelayCategories | `0x7115a960` / `0x7115aa30` | 有符号 i16 版本（Load 接受 ≤1，Save 写 1）、有符号 i32 数量、正数时逐条读子对象 |
+| NetworkGlobalTurnDelayCategory | `0x710907b0` / `0x71090870` | i16 版本 1、f64、四个 i32（通过 AfStreamRead 的 long 重载） |
+
+子项的 XML 写入 `0x71090430` 使用完整对象 +0x1c 的
+接口视图。对照初始化指令 `0x71184930–0x711849ba` 为
+五个键分配的字符串，以及二进制 Load 的成员地址，可定名
+五个标量。类别值的枚举范围仍保留原始有符号整数。
+
+| 流内顺序 | 完整对象偏移 | XML 键 | 二进制读取 |
+| --- | --- | --- | --- |
+| 1 | +0x38 | Seconds | `0x710907f1` |
+| 2 | +0x28 | AngleCategory | `0x7109080e` |
+| 3 | +0x2c | FromRoadCategory | `0x71090820` |
+| 4 | +0x30 | ToRoadCategory | `0x71090832` |
+| 5 | +0x34 | CrossRoadCategory | `0x71090844` |
+
+用 `winedump` 核对同介质的
+`ESRI.ArcGIS.Geodatabase.dll` 版本资源为 10.1.0.3035。
+`ilspycmd` 导出的 `INetworkGlobalTurnDelayCategory` IID
+与原生类别接口一致。其参数类型与枚举值如下。
+
+| 类型 | 枚举值 |
+| --- | --- |
+| `esriNetworkTurnAngleCategory` | 0 Straight、1 Reverse、2 Right、3 Left |
+| `esriNetworkRoadCategory` | 0 None、1 Local、2 Secondary、4 Primary、6 Major、7 Any |
+
+原生 Initialize `0x710902b0` 限制转角为 0–3，
+驶入与驶出道路均只允许 1、2、4。交叉道路通过
+`0x710903b8` 跳转表和 `0x710903c0` 索引表允许
+0、1、2、4、6、7。相比之下，二进制 Load
+`0x710907b0` 通过版本门后直接读取四个 LONG，仅检查
+各次读取的 HRESULT。共享 Variant 读取器保留这些位置的
+任意 i32，和原生二进制 Load 一致。
+
+集合在 `0x7115a9fc` 和 `0x7115aaa8` 调主表的读写子项
+方法。子项分别经 `0x7115a53b` 的 LoadObject 和 `0x7115a4a7`
+的 SaveObject 读写。LoadObject 请求 IUnknown，然后
+`0x7115a55b` 查询子项 IID
+`a67bf724-a607-4820-b8e4-7017a398066c`。此 IID 命中 RTTI
+标识为 `NetworkGlobalTurnDelayCategory` 的主 QI
+`0x710901c0`。其 IPersistStream 表 `0x71199ac4` 的
+GetClassID 转到 `0x71090770`，返回
+`615c84ce-a6c5-4ada-ad2e-a478350c009b`。共享 Variant 分派已接入这两个类。构造 PropertySet 复用
+同一对象表，验证子项同键回引及集合边界。对逐字节截断、空子项、
+未知子项类及子项未来版本，Variant 读取回滚游标和引用表。
+尚未在真实 MXD 中验证，也未进行 ArcMap / QGIS 人工检查。
+Constant 和 Function 操作数中的实际对象实例仍待宿主取证。
+
+同一轮补齐下列配置键的常量地址。表中的地址为导出方法引用
+键名的指令地址。
+
+| 求值器 | 补充配置键 |
+| --- | --- |
+| Field | PreLogic `0x71081b09`、Language `0x71081b9c` |
+| Script | PreLogic `0x71097359`、Language `0x710973ec` |
+| GlobalTurnDelay | UseCustomRoadCategoryRanges `0x7109178f`、CustomPrimaryRoadCategoryMaxValue `0x71091804`、CustomSecondaryRoadCategoryMaxValue `0x71091877`、DefaultSeconds `0x710918e3` |
+| Function | Arg2ParameterNameOrConstantValue `0x7108e75f` |
+| EdgeTraffic | TimeNeutralAttributeName `0x71080096` |
+
 本地宿主筛查按 Windows 磁盘字节序查找 DENetworkDataset、
 SDCNetworkAttribute、SDCNetworkAttributeParameterArray、
 NetworkConstantEvaluator 和 NetworkFunctionEvaluator 的完整

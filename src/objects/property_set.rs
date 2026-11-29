@@ -388,6 +388,20 @@ pub enum PropertyValueObjectStream10_1 {
     Geometry(Box<VariantGeometry10_1>),
     Color(Box<EncodedVariantObject10_1<ColorBody10_1>>),
     ColorRamp(Box<EncodedVariantObject10_1<ColorRampSlot10_1>>),
+    TurnDelayCategories(
+        Box<
+            EncodedVariantObject10_1<
+                crate::objects::network_source_directions::TurnDelayCategories10_1,
+            >,
+        >,
+    ),
+    TurnDelayCategory(
+        Box<
+            EncodedVariantObject10_1<
+                crate::objects::network_source_directions::TurnDelayCategory10_1,
+            >,
+        >,
+    ),
     GraphicAttributes(Box<EncodedVariantObject10_1<GraphicAttributeList10_1>>),
     SpatialReference(Box<EncodedVariantObject10_1<SpatialReferenceEntry10_1>>),
     RasterInfo(Box<EncodedVariantObject10_1<RasterInfoVariantBody10_1>>),
@@ -639,6 +653,10 @@ pub(crate) fn read_variant_object_body_10_1(
     use crate::objects::geodata_xform::{
         read_geodata_xform_body_10_1, supports_geodata_xform_body_10_1,
     };
+    use crate::objects::network_source_directions::{
+        TURN_DELAY_CATEGORIES_CLASS_ID, TURN_DELAY_CATEGORY_CLASS_ID, read_turn_delay_categories,
+        read_turn_delay_category,
+    };
     use crate::objects::query_filter::{
         FILTER_DEFS_CLASS_ID, QUERY_FILTER_CLASS_ID, SPATIAL_FILTER_CLASS_ID,
         XML_FILTER_DEF_CLASS_ID,
@@ -652,6 +670,39 @@ pub(crate) fn read_variant_object_body_10_1(
                 class_id: table.registered_class(key).unwrap_or(class_id),
                 key,
             }
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ TURN_DELAY_CATEGORIES_CLASS_ID,
+            key,
+        } => {
+            check_variant_object_depth(depth)?;
+            let mut wire = reader
+                .clone()
+                .read_region(max_bytes.min(reader.remaining()))?;
+            let body = read_turn_delay_categories(&mut wire, max_bytes, table)?;
+            let bytes = Arc::from(reader.read_bytes(wire.position())?);
+            PropertyValueObjectStream10_1::TurnDelayCategories(Box::new(EncodedVariantObject10_1 {
+                class_id,
+                key,
+                bytes,
+                body,
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: class_id @ TURN_DELAY_CATEGORY_CLASS_ID,
+            key,
+        } => {
+            let mut wire = reader
+                .clone()
+                .read_region(max_bytes.min(reader.remaining()))?;
+            let body = read_turn_delay_category(&mut wire)?;
+            let bytes = Arc::from(reader.read_bytes(wire.position())?);
+            PropertyValueObjectStream10_1::TurnDelayCategory(Box::new(EncodedVariantObject10_1 {
+                class_id,
+                key,
+                bytes,
+                body,
+            }))
         }
         ObjectEntry10_1::NewObject { class_id, key }
             if crate::layers::raster_renderer::supports_raster_renderer_body_10_1(class_id) =>
@@ -2683,6 +2734,101 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::Unsupported);
         assert_eq!(reader.position(), 0);
         assert_eq!(refs, original);
+    }
+
+    #[test]
+    fn turn_delay_categories_preserve_child_keys_and_roll_back() {
+        use crate::objects::network_source_directions::{
+            TURN_DELAY_CATEGORIES_CLASS_ID, TURN_DELAY_CATEGORY_CLASS_ID,
+        };
+
+        let mut bytes = 13u16.to_le_bytes().to_vec();
+        bytes.extend(TURN_DELAY_CATEGORIES_CLASS_ID);
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend(1i16.to_le_bytes());
+        bytes.extend(2i32.to_le_bytes());
+        bytes.extend(TURN_DELAY_CATEGORY_CLASS_ID);
+        bytes.extend(2u32.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(7.5f64.to_le_bytes());
+        for value in [1i32, -2, 3, 4] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(TURN_DELAY_CATEGORY_CLASS_ID);
+        bytes.extend(2u32.to_le_bytes());
+        let end = bytes.len();
+        bytes.extend(13u16.to_le_bytes());
+        bytes.extend(TURN_DELAY_CATEGORY_CLASS_ID);
+        bytes.extend(2u32.to_le_bytes());
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::default();
+        let PropertyValueObjectStream10_1::TurnDelayCategories(value) =
+            read_variant_object_stream_value_10_1(&mut reader, bytes.len(), &mut refs, 0).unwrap()
+        else {
+            panic!("应读取转向延迟类别集合");
+        };
+        assert_eq!(reader.position(), end);
+        assert_eq!(&*value.bytes, &bytes[22..end]);
+        let category = value.body.categories[0].body.as_ref().unwrap();
+        assert_eq!(f64::from_bits(category.seconds_bits), 7.5);
+        assert_eq!(category.angle_category, 1);
+        assert_eq!(category.from_road_category, -2);
+        assert_eq!(category.to_road_category, 3);
+        assert_eq!(category.cross_road_category, 4);
+        assert!(matches!(
+            value.body.categories[1].entry,
+            ObjectEntry10_1::BackReference { key: 2, .. }
+        ));
+        assert_eq!(
+            read_variant_object_stream_value_10_1(&mut reader, bytes.len(), &mut refs, 0).unwrap(),
+            PropertyValueObjectStream10_1::BackReference {
+                class_id: TURN_DELAY_CATEGORY_CLASS_ID,
+                key: 2
+            }
+        );
+        assert_eq!(reader.remaining(), 0);
+
+        for cut in 0..end {
+            let mut reader = Reader::new(&bytes[..cut]);
+            let mut refs = RefTable10_1::default();
+            assert!(read_variant_object_stream_value_10_1(&mut reader, end, &mut refs, 0).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+
+        let mut property_set = 1u16.to_le_bytes().to_vec();
+        property_set.extend(1i32.to_le_bytes());
+        let name: Vec<u16> = "NetworkGlobalTurnDelayCategories"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        property_set.extend(((name.len() * 2) as u32).to_le_bytes());
+        for unit in name {
+            property_set.extend(unit.to_le_bytes());
+        }
+        property_set.extend(&bytes[..end]);
+        let mut reader = Reader::new(&property_set);
+        let mut refs = RefTable10_1::default();
+        let properties =
+            read_property_set_object_stream_10_1(&mut reader, property_set.len(), &mut refs)
+                .unwrap();
+        assert!(matches!(
+            properties.entries[0].value,
+            PropertyValueObjectStream10_1::TurnDelayCategories(_)
+        ));
+        assert_eq!(reader.remaining(), 0);
+
+        // 未知子项、空子项以及子项的未来版本均无法消费。
+        for (offset, invalid) in [(28, &[0xaa][..]), (28, &[0; 16]), (48, &[2])] {
+            let mut broken = bytes[..end].to_vec();
+            broken[offset..offset + invalid.len()].copy_from_slice(invalid);
+            let mut reader = Reader::new(&broken);
+            let mut refs = RefTable10_1::default();
+            assert!(read_variant_object_stream_value_10_1(&mut reader, end, &mut refs, 0).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
     }
 
     #[test]
