@@ -140,7 +140,6 @@ use crate::layers::legend_item_family::{
 use crate::layers::na_layer::{
     NETWORK_DATASET_NAME_CLASS_ID, NetworkDatasetName10_1, read_network_dataset_name,
 };
-use crate::layers::raster_dataset_name::RASTER_CATALOG_NAME_CLASS_ID;
 use crate::layers::raster_dataset_name::RasterDatasetWorkspaceSlot10_1;
 use crate::layers::raster_dataset_name::{
     ACCESS_RASTER_DATASET_NAME_CLASS_ID, AIS_IMAGE_SERVICE_NAME_CLASS_ID,
@@ -151,6 +150,10 @@ use crate::layers::raster_dataset_name::{
     RASTER_DATASET_NAME83_CLASS_ID, RASTER_TYPE_NAME_CLASS_ID, RasterDatasetNameEntryBody10_1,
     SDE_RASTER_DATASET_NAME_CLASS_ID, read_supported_raster_name_body_10_1,
 };
+use crate::layers::raster_dataset_name::{
+    LONG_ARRAY_CLASS_ID, RASTER_CATALOG_NAME_CLASS_ID, read_long_array_body,
+};
+use crate::layers::raster_renderer::{DOUBLE_ARRAY_CLASS_ID, read_double_array_body};
 use crate::layers::scene_layer_properties::{
     TIN_NAME_CLASS_ID, TinName10_1, read_surface_workspace_name_10_1, read_tin_name_body_10_1,
 };
@@ -2751,6 +2754,9 @@ pub enum GpContainerChild10_1 {
     Uid(UidBody10_1),
     PropertySet(Box<PropertySetObjectStream10_1>),
     Schema(Box<GpParameterSchema10_1>),
+    Envelope(Box<Envelope10_1>),
+    LongArray { version: u16, values: Vec<i32> },
+    DoubleArray { version: u16, values: Vec<f64> },
     StringArray { version: u16, values: Vec<String> },
 }
 
@@ -10653,6 +10659,32 @@ fn read_gp_container_child(
     let entry = read_object_entry_10_1(reader, table)?;
     let body = match entry {
         ObjectEntry10_1::NewObject {
+            class_id: ENVELOPE_CLASS_ID,
+            ..
+        } => Some(Box::new(GpContainerChild10_1::Envelope(Box::new(
+            read_envelope_10_1(reader, max_bytes, table)?,
+        )))),
+        ObjectEntry10_1::NewObject {
+            class_id: DOUBLE_ARRAY_CLASS_ID,
+            ..
+        } => {
+            let (version, values) = read_double_array_body(reader)?;
+            Some(Box::new(GpContainerChild10_1::DoubleArray {
+                version,
+                values,
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: LONG_ARRAY_CLASS_ID,
+            ..
+        } => {
+            let (version, values) = read_long_array_body(reader, max_bytes)?;
+            Some(Box::new(GpContainerChild10_1::LongArray {
+                version,
+                values,
+            }))
+        }
+        ObjectEntry10_1::NewObject {
             class_id: UID_CLASS_ID,
             key,
         } => Some(Box::new(GpContainerChild10_1::Uid(read_uid_body_10_1(
@@ -10692,6 +10724,9 @@ fn read_gp_container_child(
                 UID_CLASS_ID
                     | PROPERTY_SET_CLASS_ID
                     | STR_ARRAY_CLASS_ID
+                    | LONG_ARRAY_CLASS_ID
+                    | ENVELOPE_CLASS_ID
+                    | DOUBLE_ARRAY_CLASS_ID
                     | GP_CONTAINER_SCHEMA_CLASS_ID
                     | GP_TABLE_SCHEMA_CLASS_ID
                     | GP_FEATURE_SCHEMA_CLASS_ID
@@ -12900,6 +12935,141 @@ mod tests {
         ));
         assert_eq!(reader.position(), 95);
         assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+    }
+
+    #[test]
+    fn gp_container_schema_reads_native_long_array_and_back_reference() {
+        let mut bytes = GP_CONTAINER_SCHEMA_CLASS_ID.to_vec();
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend([1, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0]);
+        bytes.extend(LONG_ARRAY_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([1, 0, 2, 0, 0, 0, 42, 0, 0, 0, 249, 255, 255, 255]);
+        bytes.extend(LONG_ARRAY_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        assert_eq!(bytes.len(), 86);
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let object = read_gp_parameter_schema_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+        let Some(GpParameterSchema10_1::Container { children, .. }) = object.body.as_deref() else {
+            panic!("应读取容器模式");
+        };
+        assert_eq!(children.len(), 2);
+        assert!(matches!(children[0].body.as_deref(),
+            Some(GpContainerChild10_1::LongArray { version: 1, values }) if values == &[42, -7]));
+        assert!(matches!(
+            children[1].entry,
+            ObjectEntry10_1::BackReference { key: 1, .. }
+        ));
+        assert!(children[1].body.is_none());
+        assert_eq!(refs.registered_class(1), Some(LONG_ARRAY_CLASS_ID));
+        assert_eq!(reader.position(), 86);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+        assert!(
+            read_gp_parameter_schema_slot_10_1(
+                &mut Reader::new(&bytes[..63]),
+                1024,
+                &mut RefTable10_1::new(),
+                0
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn gp_container_schema_reads_native_envelope_and_back_reference() {
+        // 原生写出的 Envelope v3，含空空间参考及同键回引。
+        let mut bytes = GP_CONTAINER_SCHEMA_CLASS_ID.to_vec();
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend([1, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0]);
+        bytes.extend(ENVELOPE_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(3_u16.to_le_bytes());
+        for coord in [1.0_f64, 2.0, 7.0, 9.0] {
+            bytes.extend(coord.to_le_bytes());
+        }
+        bytes.extend([0; 20]);
+        bytes.extend(ENVELOPE_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        assert_eq!(bytes.len(), 126);
+        for end in 0..bytes.len() {
+            assert!(
+                read_gp_parameter_schema_slot_10_1(
+                    &mut Reader::new(&bytes[..end]),
+                    1024,
+                    &mut RefTable10_1::new(),
+                    0
+                )
+                .is_err(),
+                "截断位置 {end}"
+            );
+        }
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let object = read_gp_parameter_schema_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+        let Some(GpParameterSchema10_1::Container { children, .. }) = object.body.as_deref() else {
+            panic!("应读取容器模式");
+        };
+        assert_eq!(children.len(), 2);
+        assert!(
+            matches!(children[0].body.as_deref(), Some(GpContainerChild10_1::Envelope(envelope))
+            if envelope.version == 3 && envelope.coords == [1.0, 2.0, 7.0, 9.0])
+        );
+        assert!(matches!(
+            children[1].entry,
+            ObjectEntry10_1::BackReference { key: 1, .. }
+        ));
+        assert!(children[1].body.is_none());
+        assert_eq!(refs.registered_class(1), Some(ENVELOPE_CLASS_ID));
+        assert_eq!(reader.position(), 126);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+    }
+
+    #[test]
+    fn gp_container_schema_reads_native_double_array_and_back_reference() {
+        let mut bytes = GP_CONTAINER_SCHEMA_CLASS_ID.to_vec();
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend([1, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0]);
+        bytes.extend(DOUBLE_ARRAY_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([1, 0, 2, 0, 0, 0]);
+        bytes.extend(1.25_f64.to_le_bytes());
+        bytes.extend((-2.5_f64).to_le_bytes());
+        bytes.extend(DOUBLE_ARRAY_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        assert_eq!(bytes.len(), 94);
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let object = read_gp_parameter_schema_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+        let Some(GpParameterSchema10_1::Container { children, .. }) = object.body.as_deref() else {
+            panic!("应读取容器模式");
+        };
+        assert_eq!(children.len(), 2);
+        assert!(matches!(children[0].body.as_deref(),
+            Some(GpContainerChild10_1::DoubleArray { version: 1, values }) if values == &[1.25, -2.5]));
+        assert!(matches!(
+            children[1].entry,
+            ObjectEntry10_1::BackReference { key: 1, .. }
+        ));
+        assert!(children[1].body.is_none());
+        assert_eq!(refs.registered_class(1), Some(DOUBLE_ARRAY_CLASS_ID));
+        assert_eq!(reader.position(), 94);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+        assert!(
+            read_gp_parameter_schema_slot_10_1(
+                &mut Reader::new(&bytes[..73]),
+                1024,
+                &mut RefTable10_1::new(),
+                0
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -6758,3 +6758,49 @@ ObjectStream 引用表、带保留区 Variant 和 Envelope 读取器。回归
 后继字节以及每个版本的逐字节截断回滚。测试字节按本轮原生
 读写布局构造，不等同真实 MXD 宿主验证；本地历史候选仍未检出
 FeatureBookmark，ArcMap 10.1 与 QGIS 人工验收尚未执行。
+
+###### 容器模式写入 LongArray
+
+沿用 10.1.0.3035 GpObjects.dll 的 GPContainerSchema Save
+`0x746a3750`、AdditionalChildren setter `0x746a3120` 和
+SystemCore 原生 ObjectStream。32 位 Wine 中，从 SystemCore
+工厂创建 LongArray `{98BFB808-E91F-11D2-9F81-00C04F8ECE27}`，
+用其 IPersistStream 加载构造的 v1 数组 `[42, -7]`，
+再把同一实例两次追加到 AdditionalChildren。Load、setter
+和 Save 均返回 S_OK。原生输出 86 字节，模式键为 0，
+第一个子项以键 1 写出 14 字节数组正文，第二项为同键回引。
+
+Rust 复用 LongArray 正文读取器。回归使用原生输出检查两个
+有符号值、回引、后继字节及截断。真实 MXD 宿主、其他子类和
+ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 DoubleArray
+
+沿用 10.1.0.3035 GpObjects.dll 的 GPContainerSchema Save
+`0x746a3750`、AdditionalChildren setter `0x746a3120` 和
+SystemCore 原生 ObjectStream。在 32 位 Wine 中从 SystemCore
+工厂创建 DoubleArray `{60C06CA7-E09E-11D2-9F7B-00C04F8ECE27}`，
+通过 IPersistStream 加载构造的 v1 数组 `[1.25, -2.5]`，再将同一
+实例追加两次。Load、setter 和 Save 均返回 S_OK。原生输出为
+94 字节，容器键为 0，第一个子项以键 1 写出 22 字节正文，第二个
+子项使用同键回引。
+
+Rust 复用 DoubleArray 正文读取器。回归按原生输出重建字节，核对
+数组值、回引、后继字节和截断。其他子类、真实 MXD 宿主以及
+ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 Envelope
+
+沿用 10.1.0.3035 GpObjects.dll 的 GPContainerSchema Save
+`0x746a3750`、AdditionalChildren setter `0x746a3120` 和
+SystemCore 原生 ObjectStream。在 32 位 Wine 中从同版 Geometry.dll
+（SHA-256 `c57d154f207ee249adc69136574cf274771370ff93a15eb0be5682ce828f0d47`）
+工厂创建 Envelope `{30707212-52D5-11D0-A8F2-00608C85EDE5}`，
+用 Load `0x71869b60` 读取 v1 四坐标 `[1, 2, 7, 9]`，再将同一实例
+加入 AdditionalChildren 两次。Load、setter 和 Save 均返回 S_OK。
+
+原生输出为 126 字节。Envelope Save `0x71869da0` 以键 1 写出 v3
+的 54 字节正文，属性标志为 0，空间参考为空。第二项复用同一对象键。
+Rust 复用 Envelope 正文读取器及宿主键表。回归覆盖坐标、回引、后继
+字节和逐字节截断。容器中其余持久化类和真实 MXD 宿主仍待验证，
+ArcMap/QGIS 人工验收尚未执行。
