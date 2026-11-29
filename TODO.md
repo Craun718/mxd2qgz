@@ -1665,6 +1665,7 @@
       - [x] 原生验证独立 Scalebar 首个字体槽前的 20 个 DWORD 原样往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-字体槽前-dword-的原生往返)
       - [x] 原生验证独立 Scalebar 字体槽间及尾部的八个 DWORD 和非空字符串往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-字体槽间字段的原生往返)
       - [ ] 定性独立 Scalebar 类的其余标量字段。[比例尺续查](docs/mxd-terra-nextpass-scale.md)
+      - [x] 核对独立 Scalebar 的 IClone 复制、赋值和比较路径。[虚表取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的-iclone-字段访问边界)
       - [x] 核对独立 Scalebar 主表 +0x70 的两个 double 输出来源。[指令取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的双输出槽)
       - [x] 核对独立 Scalebar 聚合与非聚合激活，以及固定尺寸访问器对旧字段定名的证据边界。[取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-类工厂与固定尺寸)
       - [x] 静态核对独立 Scalebar 的 QueryBounds 主表派发。[取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的边界计算派发)
