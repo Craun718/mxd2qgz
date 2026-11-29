@@ -1051,3 +1051,41 @@ FeatureLayer 实档，布局解析在 Map 分支之外复用普通图层完整�
 核对对象键、后继布局字段和终点。扩展 v2 的 String 仍位于
 栅格之后，缺少独立子体边界时保留扩展原文并撤销临时键。
 真实工程和 ArcMap/QGIS 人工验收待验证。
+
+#### 转换选项中未知的属性集类
+
+同摘要 CartoConverter.dll 10.1.0.3035 的 ConverterOption Load
+在 `0x6ccc0229` 请求 IPropertySet。接口约束允许多个类。
+Rust 已读取 PropertySet 和 RasterFunctionTemplateArguments。
+在有独立体长的布局优化扩展中，若这个槽出现未知新类，则保留
+整条扩展原文、撤销该扩展临时登记的键，并从声明体末尾继续。
+错误回引和已知类的截断仍报告错误。
+
+构造回归从已知模板参数替换为未知类，验证原文字节、
+既有键和后继布局位置。该未知类是合成输入。真实布局宿主中的
+其他属性集实现和 ArcMap/QGIS 人工验收仍待验证。
+
+#### 准备结果中未知的转换选项类
+
+同版 MappingCoreLib.dll 在 `0x79b6faca` 将
+`0A22B09C-7BA4-4AA0-998A-48535DD07252` 传给 LoadObject。
+扫描本地 1,077 个 DLL 的 IID 字节并复核直接引用，只确认
+CartoConverter.dll 在 `0x6ccc0029` 实现该接口。其他命中包括
+MappingCoreLib 的读取调用，以及 EnginePackager、GpServerFunctions
+和 PublishUI 的接口请求。间接分派和外部扩展仍可能提供其他类。
+
+有界布局优化扩展现在也保留含未知转换选项新对象的整条扩展，
+撤销临时对象键，并继续读后继布局字段。构造回归单独替换转换
+选项类头验证这一分支。真实 MXD 宿主和 ArcMap/QGIS 人工验收待查。
+
+#### 布局优化扩展中未知的服务连接名
+
+沿用 CartoConverter.dll 10.1.0.3035 的 Load
+`0x6ccc0de0`。从 v3 起，它在 `0x6ccc0fa2` 按
+IAGSServerConnectionName IID 请求对象。已知连接名继续使用
+现有类体读取器，回引仍按引用表中的对象类校验。遇到未知新类时，
+Rust 按扩展声明的体长保留整条扩展并撤销该条的临时键。
+
+构造回归将第二条扩展改成含未知新连接名，验证第一条扩展及键保留、
+第二条原文和后继字段位置。真实 MXD 中其他连接名实现和
+ArcMap/QGIS 人工验收仍待验证。

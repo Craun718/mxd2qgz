@@ -508,6 +508,12 @@ fn read_converter_properties(
         } => Some(ConverterProperties10_1::RasterTemplate(Box::new(
             read_arguments(r, max, refs, RASTER_FUNCTION_TEMPLATE_ARGUMENTS, 0)?,
         ))),
+        ObjectEntry10_1::NewObject { class_id, .. } => {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                UnknownOptimizationChildClass(class_id),
+            ));
+        }
         _ => return Err(unsupported("ConverterOption IPropertySet 的实现类尚未支持")),
     };
     Ok(LayoutSlot10_1 { entry, body })
@@ -518,31 +524,49 @@ pub(crate) fn read_converter_option(
     max: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<LayoutSlot10_1<ConverterOption10_1>> {
-    read_slot(r, refs, CONVERTER_OPTION, "ConverterOption", |r, refs| {
-        let version = r.read_u16_le()? as i16;
-        if version > 1 {
-            return Err(invalid("ConverterOption 版本超限"));
+    let entry = read_object_entry_10_1(r, refs)?;
+    let body = match entry {
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { key, .. }
+            if refs.registered_class(key) == Some(CONVERTER_OPTION) =>
+        {
+            None
         }
-        let raw_long = r.read_u32_le()?;
-        let properties = read_converter_properties(r, max, refs)?;
-        Ok(ConverterOption10_1 {
-            version,
-            raw_long,
-            properties,
-        })
-    })
+        ObjectEntry10_1::NewObject {
+            class_id: CONVERTER_OPTION,
+            ..
+        } => {
+            let version = r.read_u16_le()? as i16;
+            if version > 1 {
+                return Err(invalid("ConverterOption 版本超限"));
+            }
+            Some(ConverterOption10_1 {
+                version,
+                raw_long: r.read_u32_le()?,
+                properties: read_converter_properties(r, max, refs)?,
+            })
+        }
+        ObjectEntry10_1::NewObject { class_id, .. } => {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                UnknownOptimizationChildClass(class_id),
+            ));
+        }
+        _ => return Err(unsupported("转换选项回引的实现类尚未支持")),
+    };
+    Ok(LayoutSlot10_1 { entry, body })
 }
 
 #[derive(Debug)]
-struct UnknownPrepareResultClass([u8; 16]);
+struct UnknownOptimizationChildClass([u8; 16]);
 
-impl std::fmt::Display for UnknownPrepareResultClass {
+impl std::fmt::Display for UnknownOptimizationChildClass {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "布局准备结果对象类尚未支持：{:02x?}", self.0)
+        write!(f, "布局优化扩展子对象类尚未支持：{:02x?}", self.0)
     }
 }
 
-impl std::error::Error for UnknownPrepareResultClass {}
+impl std::error::Error for UnknownOptimizationChildClass {}
 
 fn read_prepare_results(
     r: &mut Reader<'_>,
@@ -595,7 +619,7 @@ fn read_prepare_results(
                                     Err(err) if err.kind() == ErrorKind::Unsupported => {
                                         return Err(io::Error::new(
                                             ErrorKind::Unsupported,
-                                            UnknownPrepareResultClass(class_id),
+                                            UnknownOptimizationChildClass(class_id),
                                         ));
                                     }
                                     Err(err) => return Err(err),
@@ -637,6 +661,34 @@ fn read_prepare_results(
         .collect()
 }
 
+fn read_optimization_connection(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<LayoutSlot10_1<AgsServerConnectionName10_1>> {
+    let entry = read_object_entry_10_1(r, refs)?;
+    let body = match entry {
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { key, .. }
+            if refs.registered_class(key) == Some(AGS_SERVER_CONNECTION_NAME) =>
+        {
+            None
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: AGS_SERVER_CONNECTION_NAME,
+            ..
+        } => Some(read_ags_server_connection_name_body(r, max, refs)?),
+        ObjectEntry10_1::NewObject { class_id, .. } => {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                UnknownOptimizationChildClass(class_id),
+            ));
+        }
+        _ => return Err(unsupported("IAGSServerConnectionName 回引的实现类尚未支持")),
+    };
+    Ok(LayoutSlot10_1 { entry, body })
+}
+
 fn read_extension(
     r: &mut Reader<'_>,
     max: usize,
@@ -653,13 +705,7 @@ fn read_extension(
         .transpose()?;
     let (values_3, server_connection) = if version >= 3 {
         let values = [r.read_u32_le()?, r.read_u32_le()?];
-        let connection = read_slot(
-            r,
-            refs,
-            AGS_SERVER_CONNECTION_NAME,
-            "IAGSServerConnectionName",
-            |r, refs| read_ags_server_connection_name_body(r, max, refs),
-        )?;
+        let connection = read_optimization_connection(r, max, refs)?;
         (Some(values), Some(connection))
     } else {
         (None, None)
@@ -922,7 +968,7 @@ fn read_extensions(
                     Err(err)
                         if err
                             .get_ref()
-                            .is_some_and(|cause| cause.is::<UnknownPrepareResultClass>()) =>
+                            .is_some_and(|cause| cause.is::<UnknownOptimizationChildClass>()) =>
                     {
                         extensions.opaque.push(OpaqueLayoutExtension10_1 {
                             index,

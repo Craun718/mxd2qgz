@@ -1943,6 +1943,24 @@ fn layout_optimization_extension_reads_connection_and_shared_reference() {
     assert_eq!(reader.position(), 0);
     assert_eq!(refs.len(), 0);
 
+    // 未知连接名出现在第二条扩展时，第一条及其对象键仍应保留。
+    let mut unknown = bytes.clone();
+    let second_body_start = unknown.len() - 8 - (2 + 4 + 6 + 8 + 20);
+    let second_connection = unknown.len() - 8 - 20;
+    unknown[second_connection + 16..second_connection + 20].copy_from_slice(&74_u32.to_le_bytes());
+    let mut reader = Reader::new(&unknown);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert_eq!(tail.optimization_extensions.len(), 1);
+    let [opaque] = tail.opaque_extensions.as_slice() else {
+        panic!("应保留未知连接名所在的布局扩展");
+    };
+    assert_eq!(opaque.index, 1);
+    assert_eq!(opaque.body, unknown[second_body_start..unknown.len() - 8]);
+    assert!(refs.contains(73));
+    assert!(!refs.contains(74));
+    assert_eq!(reader.position(), unknown.len());
+
     // 伪装为正确 CLSID 的回引仍不能把 Page 当作连接名。
     let reference_start = bytes.len() - 8 - 20;
     bytes[reference_start..reference_start + 16].copy_from_slice(&AGS_SERVER_CONNECTION_NAME);
@@ -2025,6 +2043,27 @@ fn layout_optimization_extension_reads_prepare_result_versions_and_options() {
     assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
     assert_eq!(reader.position(), 0);
     assert_eq!(refs.len(), 0);
+    // 转换选项或其属性集类未知时仍读到布局后继字段。
+    let body_start = extensions_offset + 4 + 24;
+    let converter_class = body_start + 2 + 4 + 2 + 8;
+    let property_class = converter_class + 20 + 2 + 4;
+    for offset in [converter_class, property_class] {
+        let mut bytes = bytes.clone();
+        bytes[offset..offset + 16].fill(0x77);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        refs.register(91);
+        let tail =
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+        assert!(tail.optimization_extensions.is_empty());
+        let [opaque] = tail.opaque_extensions.as_slice() else {
+            panic!("应保留一条布局优化扩展");
+        };
+        assert_eq!(opaque.body, bytes[body_start..bytes.len() - 8]);
+        assert_eq!(refs.len(), 2);
+        assert!(refs.contains(91));
+        assert_eq!(reader.position(), bytes.len());
+    }
 }
 
 #[test]
