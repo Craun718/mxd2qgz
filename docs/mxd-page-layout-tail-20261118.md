@@ -1251,3 +1251,84 @@ Rust 在声明区间内复用 MapTitle 读取器，不给扩展本身登记键�
 回归将这份原生输出置于 PageLayout v11 尾段，检查名称、后继
 槽和短体或超长声明触发的回滚。真实布局宿主及 ArcMap/QGIS
 人工打开尚未验证。
+
+### 布局扩展中的 LegendFormat
+
+沿用同摘要 Map.dll 与 LayerLib.dll 10.1.0.3035。
+在隔离 Wine 中，默认 LegendFormat 可取得 IPersistStream，
+保存时在 DisplayCore 模块偏移 `+0xa069d` 遇到空指针。
+用 Map.dll Load `0x793e0c50` 装入构造的 v2 记录，标题
+符号和两个图斑槽均为空，返回 S_OK，后继哨兵 `0xa5` 可读。
+随后 LayerLib SaveExtensions `0x786c1cf0` 返回 S_OK，
+输出 190 字节，含 162 字节无键对象体，与装入的正文一致。
+
+Rust 在声明范围内复用 LegendFormat 读取器，扩展自身不登记键，
+嵌套对象沿用布局引用表。回归覆盖重存字节、短体回滚及未知标题
+符号时保留整个扩展和后继槽。含非空标题符号的原生扩展、真实
+MXD 宿主及 ArcMap/QGIS 人工打开仍待验证。
+
+#### LegendFormat 的有符号版本门
+
+同摘要 Map.dll 10.1.0.3035 的 Load `0x793e0c50` 在
+`0x793e0c81/0x793e0c86` 用有符号 CMP 2 / JLE 实现上限，
+在 `0x793e0e63/0x793e0e67` 用有符号比较将小于 2 的版本
+送到两个尾部 double 的内存清零分支。
+
+隔离 Wine 探针将 146 字节的构造 v-1 正文交给原生 Load。
+返回 S_OK，后继字节为 `0xa5`。LayerLib SaveExtensions
+`0x786c1cf0` 返回 S_OK，重存为 190 字节的扩展记录，
+其中正文为 v2 并包含两个尾部 double。Rust 保留原始版本位模式，
+在旧分支不消费两个 double。布局回归覆盖负值两端、v0/v1、
+后继槽及短体回滚。真实旧档和 ArcMap/QGIS 人工打开仍待验证。
+
+#### LegendFormat 的非空图斑槽
+
+沿用上述 Map.dll、LayerLib.dll 和同版 Layer.dll（SHA-256
+`fe52bd9988b66f9d6f906b014e5684f28fc20e9b97b53c90909fa3d44e9efed8`）。
+在隔离 Wine 注册 LinePatch、AreaPatch，以及默认图斑构造依赖的
+Point、Polyline、Polygon 和 Envelope。缺少 Envelope 时，
+AreaPatch 构造在 Layer.dll 首选地址 `0x7865c80c` 解引用空接口。
+补登记后，从 SystemCore ObjectStream 加载含两个 v3 图斑的
+构造记录，LinePatch 名称为 Line，AreaPatch 为 Area，两者
+几何槽为空。原生 Load 返回 S_OK，并保留哨兵 `0xa5`。
+
+同一实例交给 SaveExtensions。使用裸 IStream 时写出
+258 字节，子对象不含键。使用新的 SystemCore ObjectStream 时，
+写出 266 字节，外层仍为无键扩展，238 字节正文内的两个图斑
+分别登记为键 0、1。Rust 回归使用后者，核对名称、引用表及
+后继布局槽。非空标题符号、实档宿主及 ArcMap/QGIS 人工打开仍待验证。
+
+#### 图斑的有符号版本门
+
+同摘要 Layer.dll 10.1.0.3035 的共享 Patch Load
+`0x78666b70` 在 `0x78666b9f/0x78666ba4` 按有符号 16 位
+比较版本上限 3，在 `0x78666bfe/0x78666c02` 对版本 ≤1
+跳过比例标志。版本 ≤2 仍调用 `0x786664b0` 整理装入的几何，
+这一步不读流。
+
+沿用上节的原生 ObjectStream 探针，将 LinePatch 改为 v−1、
+AreaPatch 改为 v1，两个体均去掉 2 字节比例标志。LegendFormat
+原生 Load 返回 S_OK 并停在 `0xa5` 哨兵之前，重存返回 S_OK
+并恢复为 266 字节记录，两个子体版本均为 3。Rust 分派保留
+版本位模式，回归覆盖两个负值边界、v0/v1 及后继字节。
+真实旧档与 ArcMap/QGIS 人工打开仍待验证。
+
+#### 图斑的非空几何槽
+
+沿用同版 Layer.dll Patch Load `0x78666b70`、
+Save `0x78666c40` 和前述 LegendFormat 原生探针。
+将同版 Geometry.dll 原生写出的 v2 Polyline 和 Polygon
+分别作为新对象放入两个图斑，原生 Load 返回 S_OK，
+后继哨兵仍为 `0xa5`。几何对象存在，形状记录的部件数为零。
+
+LayerLib SaveExtensions `0x786c1cf0` 经独立 ObjectStream
+重存得到 406 字节。正文长 378，LinePatch、Polyline、
+AreaPatch、Polygon 按深度优先顺序分配键 0、1、2、3。
+Rust 回归消费此正文，检查各几何类型、四个子对象键和后继布局槽。
+真实 MXD 宿主、带坐标图斑与 ArcMap/QGIS 人工打开仍待验证。
+
+同一原生记录也用于边界回归。声明体截在第二个图斑的 Polygon
+对象头内时，布局读取失败，游标和引用表回到调用前的状态。
+将该 Polygon 的类标识替换为未知类时，保留扩展原始字节，
+撤销两个图斑及第一个几何的暂存键，继续读取后继布局槽。
+独立图斑回归逐字节截断对象体，并检查已有键不受影响。

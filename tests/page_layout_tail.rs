@@ -1325,6 +1325,196 @@ fn layout_reads_native_resaved_marker_north_arrow_extension() {
 }
 
 #[test]
+fn layout_reads_native_legend_format_extension() {
+    use mxd2qgz::maps::map_surround_family::LEGEND_FORMAT_CLASS_ID;
+
+    // 10.1 原生重存的无键 LegendFormat，三个嵌套槽为空。
+    let mut body = [0_u8; 162];
+    body[..4].copy_from_slice(&[2, 0, 1, 0]);
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend((body.len() as u64).to_le_bytes());
+    bytes.extend(LEGEND_FORMAT_CLASS_ID);
+    let body_offset = bytes.len();
+    bytes.extend(body);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [format] = tail.legend_format_extensions.as_slice() else {
+        panic!("应读取一条无键 LegendFormat 扩展");
+    };
+    assert_eq!(format.index, 0);
+    assert_eq!(format.body.version, 2);
+    assert_eq!(format.body.extra_short, 1);
+    assert_eq!(format.body.patch_doubles, Some([0.0; 2]));
+    assert!(tail.opaque_extensions.is_empty());
+    assert_eq!(refs.len(), 1); // 只有 Page 键。
+    assert_eq!(reader.position(), bytes.len());
+
+    let size = offset + 4..offset + 12;
+    bytes[size.clone()].copy_from_slice(&161_u64.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert!(refs.is_empty());
+
+    bytes[size].copy_from_slice(&166_u64.to_le_bytes());
+    bytes[body_offset + 4..body_offset + 20].fill(0xab);
+    bytes.splice(body_offset + 20..body_offset + 20, 22_u32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.legend_format_extensions.is_empty());
+    assert_eq!(
+        tail.opaque_extensions[0].body,
+        bytes[body_offset..body_offset + 166]
+    );
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+    assert_eq!(refs.len(), 1);
+    assert!(!refs.contains(22));
+}
+
+#[test]
+fn layout_reads_native_legend_format_with_keyed_patches() {
+    use mxd2qgz::maps::map_surround_family::{LEGEND_FORMAT_CLASS_ID, SlotEntry10_1};
+
+    use mxd2qgz::layers::patch::PatchGeometrySlot10_1;
+    use mxd2qgz::objects::geometry::GeometryBody10_1;
+
+    // 原生 ObjectStream 重存的两个图斑、子几何和 LegendFormat 尾部。
+    let native_tail = [
+        0x7f, 0x26, 0x66, 0x20, 0xb8, 0xe3, 0xd2, 0x11, 0xb8, 0x68, 0x00, 0x60, 0x08, 0x02, 0xe6,
+        0x03, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x10, 0x72, 0x70, 0x30, 0xd5, 0x52, 0xd0, 0x11,
+        0xa8, 0xf2, 0x00, 0x60, 0x8c, 0x85, 0xed, 0xe5, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x2c,
+        0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8,
+        0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x4c, 0x00, 0x69, 0x00, 0x6e, 0x00, 0x65, 0x00,
+        0x00, 0x00, 0x01, 0x00, 0x7e, 0x26, 0x66, 0x20, 0xb8, 0xe3, 0xd2, 0x11, 0xb8, 0x68, 0x00,
+        0x60, 0x08, 0x02, 0xe6, 0x03, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x42, 0xcb, 0xa5, 0x00,
+        0xda, 0x52, 0xd0, 0x11, 0xa8, 0xf2, 0x00, 0x60, 0x8c, 0x85, 0xed, 0xe5, 0x03, 0x00, 0x00,
+        0x00, 0x02, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x41, 0x00, 0x72, 0x00,
+        0x65, 0x00, 0x61, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    let mut body = vec![0; 112];
+    body[..4].copy_from_slice(&[2, 0, 1, 0]);
+    body.extend(native_tail);
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend((body.len() as u64).to_le_bytes());
+    bytes.extend(LEGEND_FORMAT_CLASS_ID);
+    let body_offset = bytes.len();
+    let body_len = body.len();
+    bytes.extend(body);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let format = &tail.legend_format_extensions[0].body;
+    let (SlotEntry10_1::Body(line), SlotEntry10_1::Body(area)) =
+        (&format.line_patch, &format.area_patch)
+    else {
+        panic!("应读取原生线、面图斑");
+    };
+    assert_eq!((line.key, line.name.as_str()), (0, "Line"));
+    assert_eq!((area.key, area.name.as_str()), (2, "Area"));
+    assert!(matches!(
+        line.geometry,
+        PatchGeometrySlot10_1::Geometry(GeometryBody10_1::Polyline(_))
+    ));
+    assert!(matches!(
+        area.geometry,
+        PatchGeometrySlot10_1::Geometry(GeometryBody10_1::Polygon(_))
+    ));
+    assert_eq!(refs.len(), 5);
+    assert!([0, 1, 2, 3, 9].into_iter().all(|key| refs.contains(key)));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+    // 流在第二个图斑的 Polygon 类头中截断。
+    let polygon_offset = body_offset + 258;
+    let mut truncated = bytes.clone();
+    truncated.drain(polygon_offset + 8..body_offset + body_len);
+    let short_len = (polygon_offset + 8 - body_offset) as u64;
+    truncated[offset + 4..offset + 12].copy_from_slice(&short_len.to_le_bytes());
+    let mut reader = Reader::new(&truncated);
+    let mut refs = RefTable10_1::new();
+    refs.register(99);
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), 1);
+    assert!(refs.contains(99));
+
+    // 第二个图斑的几何类未知时，保留扩展并撤销两个图斑及第一个几何的键。
+    bytes[polygon_offset..polygon_offset + 16].fill(0xab);
+    let mut reader = Reader::new(&bytes);
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.legend_format_extensions.is_empty());
+    assert_eq!(
+        tail.opaque_extensions[0].body,
+        bytes[body_offset..body_offset + body_len]
+    );
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+    assert_eq!(refs.len(), 2);
+    assert!(refs.contains(9) && refs.contains(99));
+}
+
+#[test]
+fn layout_legend_format_signed_versions_use_legacy_body() {
+    use mxd2qgz::maps::map_surround_family::LEGEND_FORMAT_CLASS_ID;
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    // 原生 Load 对版本 -1 消费 146 字节，之后的哨兵保持可读。
+    for version in [0xffff_u16, 0x8000, 0, 1] {
+        let mut body = [0_u8; 146];
+        body[..2].copy_from_slice(&version.to_le_bytes());
+        body[2] = 1;
+        let mut bytes = baseline[..offset].to_vec();
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(LEGEND_FORMAT_CLASS_ID);
+        bytes.extend(body);
+        bytes.extend(&baseline[offset + 4..]);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let tail =
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+        let format = &tail.legend_format_extensions[0].body;
+        assert_eq!(format.version, version);
+        assert_eq!(format.tail_short, Some(0));
+        assert_eq!(format.patch_doubles, None);
+        assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+        assert_eq!(reader.position(), bytes.len());
+
+        bytes[offset + 4..offset + 12].copy_from_slice(&145_u64.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        assert!(
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err()
+        );
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
 fn layout_reads_native_map_title_extension() {
     // LayerLib 10.1 保存的扩展计数、无键头和 MapTitle 对象体。
     let extension = [

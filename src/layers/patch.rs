@@ -16,14 +16,14 @@
 //! ## 字段序（Patch 共享体 Load `0x78666b70` / Save `0x78666c40`，对称）
 //!
 //! 1. int16 版本：汇编 `3 < (short)v` 有符号拒绝 `0x80004005`（负值位模式
-//!    原生通过，本读取器一并拒绝，较原生更严）。Save 侧
+//!    原生按旧短体读取）。Save 侧
 //!    `AfStreamGetSaveVersion(docVer, 3, DAT_7866d954)`，版本表
 //!    `[2,2,3]` → 10.1（docVer=5）恒写 3；
 //! 2. `LoadObject`（请求 IID `{1B07790D-38C5-11D0-92D2-00805F7C28B0}` =
 //!    IGeometry，类型库 esriGeometry）→ 对象 −8：补丁形状对象；LinePatch
 //!    预期 Polyline、AreaPatch 预期 Polygon（类身份由流内 16 字节对象头
-//!    决定；请求 IID 只约束接口）。本读取器对新对象按四类闭合几何
-//!    （Polyline/Polygon/Point/Multipoint）分派整体消费，其余类停止；
+//!    决定；请求 IID 只约束接口）。本读取器用共享几何读取器分派
+//!    已支持的新对象，其余类停止；
 //! 3. String（→ 对象 −0x10，IPatch.Name）；
 //! 4. 版本 ≥2：int16（→ 对象 −0xc，IPatch.PreserveAspectRatio 的原始位模式）；
 //! 5. 版本 <3：原生调 `FUN_786664b0` 做装载后整理（不读流）——10.1 写侧
@@ -39,10 +39,8 @@
 //! 游标、不修改登记表。`max_bytes` 约束名称字符串，`usize::MAX` 表示不
 //! 额外设限。
 //!
-//! 未解决问题（详见研究记录）：
-//! 版本 0/1/2 短体形态无字节佐证（Save 恒写 3）；补丁几何类分布未观察
-//! （样本 0 实例）；全部结论为静态反编译观察，未经目标软件运行验证，
-//! 不得声称已验证。
+//! 10.1 原生探针已验证空几何的 v−1/v1 读取与 v3 重存；真实旧档和
+//! ArcMap/QGIS 人工打开尚未验证。
 
 use crate::objects::geometry::{GeometryBody10_1, read_keyed_geometry_body_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
@@ -76,7 +74,7 @@ const MAX_PATCH_VERSION: i16 = 3;
 
 /// 补丁几何槽（请求 IID `{1B07790D-…}` IGeometry）的分类结果。
 ///
-/// 新对象为四类闭合几何（Polyline/Polygon/Point/Multipoint）时整体消费
+/// 新对象为共享读取器已支持的几何类时整体消费
 /// 其体；其余类为停止点（体未知且无外部长度，游标回退到槽位起点）。
 #[derive(Debug, Clone, PartialEq)]
 pub enum PatchGeometrySlot10_1 {
@@ -105,9 +103,7 @@ pub struct PatchBody10_1 {
     /// 对象头键（由调用者在分类新对象时按「登记先于持久化」登记；本
     /// 读取器不重复登记，仅登记嵌套槽位的新键）。
     pub key: u32,
-    /// 体首 int16 版本的无符号位模式。原生有符号比较 >3 拒绝（负值原生
-    /// 通过，读取器一并拒绝较原生更严）；Save 版本表 `[2,2,3]` 在 10.1
-    /// 恒写 3。
+    /// 体首 int16 版本的原始位模式。原生按有符号比较，负值走旧短体。
     pub version: u16,
     /// 第 2 步几何槽（请求 IID IGeometry；→ 对象 −8）。
     pub geometry: PatchGeometrySlot10_1,
@@ -144,14 +140,13 @@ pub fn read_patch_body_10_1(
         )
     };
 
-    // 1. 版本 short：原生有符号 `3 < v` 拒绝（负值位模式原生通过）。负值
-    //    一并拒绝，较原生更严。
+    // 1. 版本 short：按有符号上限比较，并保留原始位模式。
     let version = trial.read_u16_le()?;
-    if (version as i16) > MAX_PATCH_VERSION || (version as i16) < 0 {
+    let signed_version = version as i16;
+    if signed_version > MAX_PATCH_VERSION {
         return Err(invalid(format!(
             "版本位模式 {version}（0x{version:04x}）超出 Patch::Load 接受范围（有符号 >3 \
-             拒绝 0x80004005；Save 版本表 DAT_7866d954 = [2,2,3]，10.1 恒写 3；负值位模式\
-             原生通过，此处一并拒绝，较原生更严）"
+             拒绝 0x80004005；Save 版本表 DAT_7866d954 = [2,2,3]，10.1 恒写 3）"
         )));
     }
 
@@ -196,7 +191,7 @@ pub fn read_patch_body_10_1(
     if stop.is_none() {
         name = read_string_10_1(&mut trial, max_bytes)?;
         // 4. 版本 ≥2：int16 原样。
-        if version >= 2 {
+        if signed_version >= 2 {
             extra_short = Some(trial.read_u16_le()?);
         }
         // 5. 版本 <3：原生装载后整理（不读流），读取器无对应动作。
@@ -311,17 +306,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_version_above_3_and_negative() {
+    fn rejects_version_above_3() {
         let data = sample_body(&crate::objects::geometry::POLYLINE_CLASS_ID, 3, true);
         // 体版本在 20 字节对象头之后（偏移 20）。
         let mut over = data.clone();
         over[20] = 4;
         over[21] = 0;
         assert!(read_from(&over, &AREA_PATCH_CLASS_ID).is_err());
-        let mut negative = data.clone();
-        negative[20] = 0xff;
-        negative[21] = 0xff; // -1 位模式
-        assert!(read_from(&negative, &AREA_PATCH_CLASS_ID).is_err());
     }
 
     #[test]
@@ -350,26 +341,34 @@ mod tests {
     #[test]
     fn truncation_leaves_reader_unmoved() {
         let data = sample_body(&crate::objects::geometry::POLYLINE_CLASS_ID, 3, true);
-        for cut in 1..data.len() {
+        for cut in 20..data.len() {
             let mut table = RefTable10_1::default();
-            let mut reader = Reader::new(&data);
+            table.register(5);
+            let mut reader = Reader::new(&data[..cut]);
             reader.read_bytes(20).unwrap();
-            let pos = reader.position();
-            let result = read_patch_body_10_1(&mut reader, 4096, &mut table, 5);
-            if result.is_err() {
-                assert_eq!(reader.position(), pos, "截断 {cut} 处失败必须不推进游标");
-            }
+            assert!(
+                read_patch_body_10_1(&mut reader, 4096, &mut table, 5).is_err(),
+                "截断 {cut} 处应失败"
+            );
+            assert_eq!(reader.position(), 20);
+            assert_eq!(table.len(), 1);
+            assert!(table.contains(5));
         }
     }
 
     #[test]
     fn short_versions_read_only_own_fields() {
-        // 版本 1：无 int16 尾字段；版本 2：有。
-        let without_tail = sample_body(&crate::objects::geometry::POLYLINE_CLASS_ID, 1, false);
-        let body = read_from(&without_tail, &AREA_PATCH_CLASS_ID).expect("版本 1 体");
-        assert_eq!(body.extra_short, None);
-        assert_eq!(body.stop, None);
-        assert_eq!(body.remaining_bytes, 0);
+        // 旧短体不消费比例标志。
+        for version in [0x8000_u16, 0xffff, 0, 1] {
+            let mut data =
+                sample_body(&crate::objects::geometry::POLYLINE_CLASS_ID, version, false);
+            data.push(0xa5);
+            let body = read_from(&data, &AREA_PATCH_CLASS_ID).expect("旧短体");
+            assert_eq!(body.version, version);
+            assert_eq!(body.extra_short, None);
+            assert_eq!(body.stop, None);
+            assert_eq!(body.remaining_bytes, 1);
+        }
 
         let with_tail = sample_body(&crate::objects::geometry::POLYLINE_CLASS_ID, 2, true);
         let body = read_from(&with_tail, &AREA_PATCH_CLASS_ID).expect("版本 2 体");

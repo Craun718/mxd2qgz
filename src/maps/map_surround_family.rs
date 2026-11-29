@@ -1018,6 +1018,15 @@ pub fn read_legend_format_body_10_1(
     table: &mut RefTable10_1,
     key: u32,
 ) -> io::Result<LegendFormatBody10_1> {
+    read_legend_format_body(reader, max_bytes, table, key)
+}
+
+pub(super) fn read_legend_format_body<K>(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: K,
+) -> io::Result<LegendFormatBody10_1<K>> {
     let start = reader.position();
     let mut trial = reader.clone();
     let mut staged = table.clone();
@@ -1030,7 +1039,8 @@ pub fn read_legend_format_body_10_1(
 
     // 1. 版本 short：有符号 `2 < v` 拒绝。
     let version = trial.read_u16_le()?;
-    if (version as i16) > 2 || (version as i16) < 0 {
+    let signed_version = version as i16;
+    if signed_version > 2 {
         return Err(invalid(format!(
             "版本位模式 {version}（0x{version:04x}）超出 LegendFormat::Load 接受范围（有符号 \
              >2 拒绝 0x80004005；Save 版本表 DAT_79480db8 = [1,1,1,1,1,2]，10.1 恒写 2）"
@@ -1100,7 +1110,7 @@ pub fn read_legend_format_body_10_1(
 
     // 9. 版本 ≥2：double ×2。
     let mut patch_doubles = None;
-    if stop.is_none() && version >= 2 {
+    if stop.is_none() && signed_version >= 2 {
         let a = trial.read_f64_le()?;
         let b = trial.read_f64_le()?;
         patch_doubles = Some([a, b]);
@@ -1127,11 +1137,10 @@ pub fn read_legend_format_body_10_1(
 
 /// LegendFormat 对象体（Load `0x793e0c50` 全部字段，体完全闭合）。
 #[derive(Debug, Clone, PartialEq)]
-pub struct LegendFormatBody10_1 {
-    /// 对象头键。
-    pub key: u32,
-    /// int16 版本的无符号位模式（有符号 >2 拒绝；10.1 恒写 2；负值拒绝
-    /// 较原生更严）。
+pub struct LegendFormatBody10_1<K = u32> {
+    /// 对象头键，无键扩展使用单元类型。
+    pub key: K,
+    /// int16 版本的原始位模式（原生有符号 >2 拒绝；负值走旧分支）。
     pub version: u16,
     /// ILegendFormat.ShowTitle 的原始 short 位模式。
     pub extra_short: u16,
