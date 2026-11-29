@@ -215,7 +215,7 @@ use crate::objects::dataset_name_more::{
 use crate::objects::domain::{DomainSlot10_1, read_domain_slot_nested_10_1};
 use crate::objects::envelope::{
     ENVELOPE_CLASS_ID, Envelope10_1, SpatialReferenceEntry10_1, read_envelope_10_1,
-    read_spatial_reference_entry_10_1,
+    read_spatial_reference_body_10_1, read_spatial_reference_entry_10_1,
 };
 use crate::objects::fields::{
     FIELD_CLASS_ID, FIELDS_CLASS_ID, FieldBody10_1, FieldsBody10_1, read_field_body_10_1,
@@ -242,6 +242,10 @@ use crate::objects::route_event_name::{
     ROUTE_EVENT_SOURCE_NAME_CLASS_ID, ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID,
     RouteEventSourceNameBody10_1, RouteMeasureLocatorName10_1,
     read_route_event_source_name_body_10_1, read_route_measure_locator_name_body_10_1,
+};
+use crate::objects::spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID;
+use crate::objects::spatial_reference_slots::{
+    GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, UNKNOWN_COORDINATE_SYSTEM_CLASS_ID,
 };
 use crate::objects::string_array::{
     STR_ARRAY_CLASS_ID, StringArraySlot10_1, read_string_array_body_10_1,
@@ -2766,6 +2770,7 @@ pub enum GpContainerChild10_1 {
     PropertySet(Box<PropertySetObjectStream10_1>),
     Schema(Box<GpParameterSchema10_1>),
     Multipoint(Box<MultipointBody10_1>),
+    SpatialReference(Box<SpatialReferenceEntry10_1>),
     Geometry(Box<GeometryBody10_1>),
     Polyline(Box<PolylineBody10_1>),
     Polygon(Box<PolygonBody10_1>),
@@ -10700,6 +10705,14 @@ fn read_gp_container_child(
     let entry = read_object_entry_10_1(reader, table)?;
     let body = match entry {
         ObjectEntry10_1::NewObject {
+            class_id:
+                UNKNOWN_COORDINATE_SYSTEM_CLASS_ID
+                | GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID
+                | PROJECTED_COORDINATE_SYSTEM_CLASS_ID,
+            ..
+        } => read_spatial_reference_body_10_1(reader, max_bytes, &entry)?
+            .map(|body| Box::new(GpContainerChild10_1::SpatialReference(Box::new(body)))),
+        ObjectEntry10_1::NewObject {
             class_id: class_id @ (GEOMETRY_BAG_CLASS_ID | MULTIPATCH_CLASS_ID),
             key,
         } => Some(Box::new(GpContainerChild10_1::Geometry(Box::new(
@@ -10796,6 +10809,9 @@ fn read_gp_container_child(
                     | PROPERTY_SET_CLASS_ID
                     | STR_ARRAY_CLASS_ID
                     | LONG_ARRAY_CLASS_ID
+                    | GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID
+                    | PROJECTED_COORDINATE_SYSTEM_CLASS_ID
+                    | UNKNOWN_COORDINATE_SYSTEM_CLASS_ID
                     | MULTIPATCH_CLASS_ID
                     | GEOMETRY_BAG_CLASS_ID
                     | POLYGON_CLASS_ID
@@ -13163,6 +13179,192 @@ mod tests {
             assert_eq!(reader.position(), end);
             assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
         }
+    }
+
+    #[test]
+    fn gp_container_schema_reads_native_geographic_and_projected_references() {
+        // 两条原生保存记录中的首个子项正文。
+        let geographic = [
+            0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x00, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8,
+            0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8,
+            0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f,
+        ];
+        let projected = [
+            0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8,
+            0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f,
+        ];
+        for (class_id, body, end) in [
+            (
+                GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID,
+                geographic.as_slice(),
+                193,
+            ),
+            (
+                PROJECTED_COORDINATE_SYSTEM_CLASS_ID,
+                projected.as_slice(),
+                177,
+            ),
+        ] {
+            let mut bytes = GP_CONTAINER_SCHEMA_CLASS_ID.to_vec();
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend([1, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0]);
+            bytes.extend(class_id);
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend(body);
+            bytes.extend(class_id);
+            bytes.extend(1_u32.to_le_bytes());
+            assert_eq!(bytes.len(), end);
+            for cut in 0..end {
+                assert!(
+                    read_gp_parameter_schema_slot_10_1(
+                        &mut Reader::new(&bytes[..cut]),
+                        1024,
+                        &mut RefTable10_1::new(),
+                        0,
+                    )
+                    .is_err(),
+                    "截断位置 {cut}"
+                );
+            }
+            bytes.push(0xa5);
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let object =
+                read_gp_parameter_schema_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+            let Some(GpParameterSchema10_1::Container { children, .. }) = object.body.as_deref()
+            else {
+                panic!("应读取容器模式");
+            };
+            let Some(GpContainerChild10_1::SpatialReference(reference)) =
+                children[0].body.as_deref()
+            else {
+                panic!("应读取空间参考");
+            };
+            assert!(matches!(
+                (class_id, reference.as_ref()),
+                (
+                    GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID,
+                    SpatialReferenceEntry10_1::Geographic { key: 1, .. }
+                ) | (
+                    PROJECTED_COORDINATE_SYSTEM_CLASS_ID,
+                    SpatialReferenceEntry10_1::Projected { key: 1, .. }
+                )
+            ));
+            assert!(matches!(
+                children[1].entry,
+                ObjectEntry10_1::BackReference { key: 1, .. }
+            ));
+            assert_eq!(refs.registered_class(1), Some(class_id));
+            assert_eq!(reader.position(), end);
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+        }
+    }
+
+    #[test]
+    fn gp_container_schema_reads_native_unknown_spatial_reference_and_back_reference() {
+        let mut bytes = GP_CONTAINER_SCHEMA_CLASS_ID.to_vec();
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend([1, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0]);
+        bytes.extend(UNKNOWN_COORDINATE_SYSTEM_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        // 原生默认 UnknownCoordinateSystem v3 的四个字符串和精度块。
+        bytes.extend(3_u16.to_le_bytes());
+        bytes.extend(16_u32.to_le_bytes());
+        for unit in "Unknown".encode_utf16().chain([0]) {
+            bytes.extend(unit.to_le_bytes());
+        }
+        bytes.extend([2, 0, 0, 0, 0, 0].repeat(3));
+        bytes.extend(0_u16.to_le_bytes());
+        bytes.extend(0x7ff8_0000_0000_0001_u64.to_le_bytes().repeat(10));
+        bytes.extend(UNKNOWN_COORDINATE_SYSTEM_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        assert_eq!(bytes.len(), 194);
+        for end in 0..bytes.len() {
+            assert!(
+                read_gp_parameter_schema_slot_10_1(
+                    &mut Reader::new(&bytes[..end]),
+                    1024,
+                    &mut RefTable10_1::new(),
+                    0,
+                )
+                .is_err(),
+                "截断位置 {end}"
+            );
+        }
+        bytes.push(0xa5);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let object = read_gp_parameter_schema_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+        let Some(GpParameterSchema10_1::Container { children, .. }) = object.body.as_deref() else {
+            panic!("应读取容器模式");
+        };
+        assert!(matches!(
+            children[0].body.as_deref(),
+            Some(GpContainerChild10_1::SpatialReference(body))
+                if matches!(body.as_ref(), SpatialReferenceEntry10_1::UnknownCoordinateSystem { key: 1, body }
+                    if body.save_version == 3 && body.strings[0] == "Unknown")
+        ));
+        assert!(matches!(
+            children[1].entry,
+            ObjectEntry10_1::BackReference { key: 1, .. }
+        ));
+        assert_eq!(
+            refs.registered_class(1),
+            Some(UNKNOWN_COORDINATE_SYSTEM_CLASS_ID)
+        );
+        assert_eq!(reader.position(), 194);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+
+        // 原生 Load 接受 Envelope 的内嵌槽回引前一条坐标系子项。
+        bytes[28..32].copy_from_slice(&3_i32.to_le_bytes());
+        let mut envelope = ENVELOPE_CLASS_ID.to_vec();
+        envelope.extend(2_u32.to_le_bytes());
+        envelope.extend(3_u16.to_le_bytes());
+        for coord in [1.0_f64, 2.0, 7.0, 9.0] {
+            envelope.extend(coord.to_le_bytes());
+        }
+        envelope.extend(0_u32.to_le_bytes());
+        envelope.extend(UNKNOWN_COORDINATE_SYSTEM_CLASS_ID);
+        envelope.extend(1_u32.to_le_bytes());
+        bytes.splice(174..174, envelope);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let object = read_gp_parameter_schema_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+        let Some(GpParameterSchema10_1::Container { children, .. }) = object.body.as_deref() else {
+            panic!("应读取容器模式");
+        };
+        let [_, envelope, reference] = children.as_slice() else {
+            panic!("应读取三条子项");
+        };
+        let Some(GpContainerChild10_1::Envelope(envelope)) = envelope.body.as_deref() else {
+            panic!("应读取 Envelope");
+        };
+        assert_eq!(envelope.coords, [1.0, 2.0, 7.0, 9.0]);
+        assert!(matches!(
+            envelope.spatial_reference,
+            Some(SpatialReferenceEntry10_1::BackReference {
+                class_id: UNKNOWN_COORDINATE_SYSTEM_CLASS_ID,
+                key: 1
+            })
+        ));
+        assert!(matches!(
+            reference.entry,
+            ObjectEntry10_1::BackReference { key: 1, .. }
+        ));
+        assert_eq!(reader.position(), 272);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
     }
 
     #[test]

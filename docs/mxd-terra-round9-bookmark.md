@@ -7319,3 +7319,40 @@ MultiPatch 的两个构造路径在 `0x718fb036`、`0x718fb650`
 带长度的 zlib 包装；次项仍为同键。独立 ObjectStream 回读
 得到同一实例和后继字节 `0xa5`。Rust 回归同时验证构造三角带
 和这份原生压缩记录。真实 MXD 宿主和人工验收仍待验证。
+
+###### 容器模式写入 UnknownCoordinateSystem
+
+同一 32 位 Wine 探针使用 Geometry.dll 10.1.0.3035 的
+UnknownCoordinateSystem `B286C06B-0879-11D2-AACA-00C04FA33C20`，
+把默认实例加入 AdditionalChildren 两次。原生保存 194 字节，
+首项为键 1 的 v3，含四个字符串、精度标志和十个 double；
+次项只写同键头。独立 ObjectStream 回读返回 S_OK，数组
+两项指向同一非空接口，底层流保留后继字节 `0xa5`。
+
+Rust 复用空间参考的正文读取器。回归覆盖原生记录、后继字节、
+同键回引和逐字节截断。投影和地理坐标系在此宿主中的取证、
+真实 MXD 以及 ArcMap/QGIS 人工验收仍待补充。
+
+###### 容器模式写入地理与投影坐标系
+
+沿用同版 Geometry.dll 与 32 位 Wine 内存流探针，分别把默认
+GeographicCoordinateSystem 和 ProjectedCoordinateSystem 实例
+加入 AdditionalChildren 两次。原生 Save 和独立 ObjectStream
+Load 均返回 S_OK，记录长分别为 193 和 177 字节。每条记录的
+首个子项为键 1，第二个子项仅写回引头。回读得到同一非空对象，
+并保留后继字节 `0xa5`。
+
+Rust 复用已有空间参考对象体读取器，回归覆盖两条原生记录、
+同键回引和逐字节截断。探针使用默认实例，真实 MXD 中携带
+实际坐标系定义的容器及 ArcMap/QGIS 人工验收仍待核对。
+
+###### 容器模式的跨子项坐标系回引
+
+用同版原生输出的 UnknownCoordinateSystem 作首项（键 1），
+插入 Envelope v3（键 2），其空间参考槽回引键 1；
+最后再以同一个键作为第三个容器子项。对这份 272 字节的
+构造记录运行 32 位 Wine 原生 ObjectStream Load。
+返回 S_OK，AdditionalChildren 计数为 3，首尾项返回同一
+非空接口，底层流下一字节为 `0xa5`。Rust 回归核对
+Envelope 的范围和嵌套坐标系回引、最后一个子项的回引及
+精确终点。真实 MXD 宿主和人工验收仍待验证。
