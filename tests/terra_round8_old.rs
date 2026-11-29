@@ -636,11 +636,12 @@ fn inventory_all_compound_streams_including_later_maps() {
 #[test]
 #[ignore = "需要 10.1 Java SDK 安装介质提取文件"]
 fn sdk_conservation_raster_v12_has_a_bounded_tail() {
+    use mxd2qgz::layers::composite_graphics::COMPOSITE_GRAPHICS_LAYER_CLASS_ID;
     use mxd2qgz::objects::geodata_xform::COMPOSITE_XFORM_CLASS_ID;
 
-    for (file, offset, xform_key, envelope_key) in [
-        ("conservationGDB", 0xbee3, 648, 653),
-        ("conservationMDB", 0xd381, 709, 714),
+    for (file, offset, end, xform_key, envelope_key, graphics_key) in [
+        ("conservationGDB", 0xbee3, 0xeb7d, 648, 653, 654),
+        ("conservationMDB", 0xd381, 0x1001b, 709, 714, 715),
     ] {
         let map = read_sdk_map(&format!(
             "temp/terra-round8-old/sdk-java/{file}.mxd.4896861F_D89C_46BA_ABEC_17591162B2B1"
@@ -674,7 +675,18 @@ fn sdk_conservation_raster_v12_has_a_bounded_tail() {
         let raster_io = tail.raster_io.as_ref().unwrap();
         assert!(raster_io.tag30_name.is_none());
         assert!(!raster_io.tag30_is_explicit_null);
-        assert_eq!(entry.body.as_ref().map(|body| body.len), Some(0));
+        let remaining = entry.body.as_ref().unwrap();
+        assert_eq!((remaining.offset, remaining.len), (end, 0));
+        assert_eq!(map.layer_list.active_index, Some(-1));
+        let graphics = map.base_graphics_layer.as_ref().unwrap();
+        assert_eq!(graphics.offset, end + 4);
+        assert_eq!(
+            graphics.entry,
+            ObjectEntry10_1::NewObject {
+                class_id: COMPOSITE_GRAPHICS_LAYER_CLASS_ID,
+                key: graphics_key,
+            }
+        );
     }
 }
 
