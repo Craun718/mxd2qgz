@@ -13354,6 +13354,53 @@ mod tests {
     }
 
     #[test]
+    fn md_variable_reads_composite_type_name_and_same_key_reference() {
+        // v2 的名称槽位于两个内联版本体和空 IGPValue 之后。
+        let mut bytes = 2_u16.to_le_bytes().to_vec();
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend([0; 4 + 4 + 6 + 2 + 16]);
+        let name_start = bytes.len();
+        bytes.extend(GP_COMPOSITE_DATA_TYPE_NAME_CLASS_ID);
+        bytes.extend(5_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(2_i32.to_le_bytes());
+        bytes.extend([0; 32]);
+        bytes.extend(7_i16.to_le_bytes());
+        let end = bytes.len();
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let body = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+        let GpCodedValue10_1::MdVariable(variable) = body.value else {
+            panic!("应读取 MdVariable");
+        };
+        assert!(matches!(variable.value_name,
+            BookmarkNameEntry10_1::GpCompositeDataTypeName { version: 1, raw_member_count: 2, members }
+                if members.len() == 2));
+        assert_eq!(variable.v2_short, Some(7));
+        assert_eq!(reader.position(), end);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+
+        let mut reference = bytes[..name_start + 20].to_vec();
+        reference.extend(8_i16.to_le_bytes());
+        let mut reader = Reader::new(&reference);
+        let body = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+        let GpCodedValue10_1::MdVariable(variable) = body.value else {
+            panic!("应读取 MdVariable");
+        };
+        assert!(matches!(
+            variable.value_name,
+            BookmarkNameEntry10_1::BackReference {
+                class_id: GP_COMPOSITE_DATA_TYPE_NAME_CLASS_ID,
+                key: 5
+            }
+        ));
+        assert_eq!(variable.v2_short, Some(8));
+        assert_eq!(reader.position(), reference.len());
+    }
+
+    #[test]
     fn gp_range_domain_reads_keyed_toolbox_record() {
         use crate::stream::variant_stream::VariantValue10_8;
 

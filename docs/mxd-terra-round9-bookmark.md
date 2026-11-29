@@ -5748,6 +5748,48 @@ GPMultiValueTypeName。另有 13 处遇到 10.8 Field v3，
 替代对象来源、完整工具箱宿主派发及其他运行时名称类仍待核实。
 读取器遇到未知类时继续停在对象头并回滚。ArcMap/QGIS 人工验收待验证。
 
+###### MdVariable 名称打开后的类型回退
+
+对同摘要 MdObjects.dll 的 10.1.0.3035 指令及导入表复核。
+`0x7a14ef40` 通过 `0x7a151d40 → 0x7a151fe0` 对
+IName::Open 的输出查询 `172A93A9-AFC1-432D-8F04-54B7309BA432`
+并更新 +0x58。成员为空且第一 IGPValue 非空时，`0x7a14ef6d`
+调用该值的 +0x0c，仍以 +0x58 为输出。若成员仍空，
+`0x7a14ef76` 调用 `0x7a151c40`，后者以
+`33292DAC-A6C4-40E3-89FA-F20FC4EC6EB9` 创建对象，调用
+ole32 OleRun（导入槽 `0x7a15a354`），再查询同一 IID。
+10.1 的 esri.clsid.xml 将该 CLSID 标为 GPStringType。
+这条回退发生在名称槽读取之后，且这几个调用均未收到原流。
+GPStringType 是运行期补入的类型对象，不能据此把它加入磁盘 IName 分派。
+
+构造回归经 MdVariable v2 名称槽检验已支持的 GPCompositeDataTypeName
+正文、同键回引和后继 short 的边界。尚无该类在 MdVariable 槽中的
+原生写出或真实宿主证据，其他名称实现与 ArcMap/QGIS 人工验收待查。
+
+###### MdVariable 的 XML 类型来源
+
+用 objdump 核对同摘要 MdObjects.dll 10.1.0.3035。构造指令
+`0x7a14c97d` 在对象 +0x20 安装表 `0x7a15d240`；该表 +0x0c、
++0x10 指向 `0x7a14fc30`、`0x7a14ff30`。序列化入口在
+`0x7a14fc51` 使用导入的 `c_xml_ns_esri`，并用 `0x7a15a4a0`
+处的 UTF-16 字符串 `MdVariable` 设置 XML 类型名。
+
+XML 写侧在 `0x7a14fd13` 调当前类型接口 +0x18 获取名称，
+`0x7a152231` 查询 IGPDataTypeName
+`DF228952-8E0A-408E-9873-CE8341EF7D57`。只有查询得到非空接口，
+才在 `0x7a14fd53` 调字段写入助手。XML 读侧先释放旧类型引用，
+在 `0x7a14ffd7` 以同一字段描述地址 `0x7a167868` 取对象，
+再通过 `0x7a144fb0 → 0x7a1457d0` 查询 IName。非空时
+`0x7a150008` 调用 Open，`0x7a15000f` 复用 MXD Load 的
+类型查询助手 `0x7a151d40` 更新成员。该成员相对 XML 接收者
+为 +0x50，相对持久化接收者（完整对象 +0x18）为 +0x58，
+两者均为完整对象 +0x70。
+
+这条路径表明 XML 导入也能设置随后被二进制 Save 使用的类型。
+IGPDataTypeName 查询发生在 XML 写侧。MXD Load 仍请求 IName，
+因此没有据此收紧 Rust 分派。XML 导入后实档中的名称类及
+ArcMap/QGIS 人工验收仍待验证。
+
 ##### GPEnvironmentManager
 
 同摘要 GeoProcessor.dll 中，+0x14 表 `0x71f7d13c` 的
