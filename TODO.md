@@ -323,6 +323,7 @@
     - [x] 保留含未支持子对象的有界 GeometryBag 扩展和后继槽。[布局回归](docs/mxd-page-layout-tail-20261118.md#geometrybag-的跨扩展键表)
     - [x] 按首次登记类校验 GeometryBag 缓存及成员的 IGeometry 回引。[指令取证](docs/mxd-round4-map-spatial-20261117.md#geometrybag-的-igeometry-回引校验)
     - [x] 按首次登记类校验 Point、Polyline、Polygon 和 Multipoint 的空间参考回引。[指令取证](docs/mxd-round4-map-spatial-20261117.md#四类几何的-ispatialreference-回引)
+    - [x] 在 `parse` 输出已解析的布局扩展数量及原样保留扩展的索引、类标识和体长。
     - [ ] 补齐跨流布局中尚未支持的扩展对象体。[布局尾段](docs/mxd-page-layout-tail-20261118.md)
     - [x] 接入 Hollow、Alternating、DoubleAlternating 和 SingleDivision 无键填充比例尺布局扩展。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的填充比例尺)
     - [x] 接入 ScaleLine 和 SteppedScaleLine 无键线式比例尺布局扩展。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的线式比例尺)

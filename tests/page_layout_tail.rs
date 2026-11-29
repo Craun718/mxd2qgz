@@ -2681,6 +2681,8 @@ fn layout_reads_native_uid_extension_without_object_key() {
 
 #[test]
 fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned() {
+    use std::io::Write;
+
     let optimization_class = [
         0x9f, 0xd8, 0x29, 0x6c, 0xba, 0xb7, 0xb0, 0x4f, 0xa8, 0x8d, 0xfe, 0xa7, 0x7a, 0x03, 0xba,
         0x0e,
@@ -2724,6 +2726,44 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
     assert!(old.string_2.is_none());
     assert!(tail.version_11_slot.is_some());
     assert_eq!(reader.position(), end);
+
+    use mxd2qgz::maps::page_layout_prefix::PAGE_LAYOUT_CLASS_ID;
+    let mut page = PAGE_LAYOUT_CLASS_ID.to_vec();
+    page.extend(1_u32.to_le_bytes());
+    page.extend(11_u16.to_le_bytes());
+    page.extend([0; 8]);
+    page.extend(&bytes[..end]);
+    page.extend(0_u16.to_le_bytes());
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("布局扩展.mxd");
+    let mut document = cfb::create(&path).unwrap();
+    for (name, data) in [("/Maps", &[0; 8][..]), ("/PageLayout", page.as_slice())] {
+        document
+            .create_stream(name)
+            .unwrap()
+            .write_all(data)
+            .unwrap();
+    }
+    drop(document);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_mxd2qgz"))
+        .arg("parse")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("已解析扩展 MapOptimizationLayoutExtension × 2"),
+        "{stdout}"
+    );
+    for (index, class, length) in [(0, unknown_class, 3), (1, optimization_class, 0)] {
+        let class = mxd2qgz::storage::class_id_hex(&class);
+        assert!(
+            stdout.contains(&format!("保留扩展[{index}]，类 {class}，{length} 字节")),
+            "{stdout}"
+        );
+    }
 
     bytes[extensions_offset + 4..extensions_offset + 12].copy_from_slice(&8192_u64.to_le_bytes());
     let mut reader = Reader::new(&bytes);

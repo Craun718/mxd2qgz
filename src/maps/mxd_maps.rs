@@ -410,6 +410,50 @@ pub fn parse_mxd_streams_10_1_with_limits(
                             tail.end_offset,
                             tail.anchors.len()
                         ));
+                        for (name, count) in [
+                            ("MarkerNorthArrow", tail.marker_north_arrow_extensions.len()),
+                            ("LegendFormat", tail.legend_format_extensions.len()),
+                            ("MapTitle", tail.map_title_extensions.len()),
+                            ("ScaleText", tail.scale_text_extensions.len()),
+                            (
+                                "ScaleLine / SteppedScaleLine",
+                                tail.scale_line_extensions.len(),
+                            ),
+                            ("填充比例尺", tail.scalebar_subclass_extensions.len()),
+                            ("Scalebar", tail.scalebar_extensions.len()),
+                            ("ShareInfo", tail.share_info_extensions.len()),
+                            (
+                                "MapOptimizationAppExtension",
+                                tail.optimization_app_extensions.len(),
+                            ),
+                            (
+                                "MapOptimizationLayoutExtension",
+                                tail.optimization_extensions.len(),
+                            ),
+                            ("PropertySet", tail.property_set_extensions.len()),
+                            ("UID", tail.uid_extensions.len()),
+                            ("Envelope", tail.envelope_extensions.len()),
+                            ("Point", tail.point_extensions.len()),
+                            ("几何", tail.geometry_extensions.len()),
+                            ("投影或地理坐标系", tail.coordinate_system_extensions.len()),
+                            (
+                                "UnknownCoordinateSystem",
+                                tail.unknown_coordinate_system_extensions.len(),
+                            ),
+                        ] {
+                            if count != 0 {
+                                diagnostics
+                                    .push(format!("/PageLayout 已解析扩展 {name} × {count}"));
+                            }
+                        }
+                        for extension in &tail.opaque_extensions {
+                            diagnostics.push(format!(
+                                "/PageLayout 保留扩展[{}]，类 {}，{} 字节",
+                                extension.index,
+                                crate::storage::class_id_hex(&extension.class_id),
+                                extension.body.len()
+                            ));
+                        }
                     }
                     if let Some(flag) = layout.print_settings_flag {
                         diagnostics.push(format!("/PageLayout 打印设置标记 0x{flag:04x}"));
