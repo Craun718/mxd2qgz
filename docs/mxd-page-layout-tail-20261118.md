@@ -1106,3 +1106,80 @@ LEPropertySet 的另一视图入口 `0x7139d5a0` 调整指针后亦
 这两条属性集视图未提供普通 ObjectStream 使用的 IPersistStream
 或 IPersistVariant，当前没有据此新增 ConverterOption 类体分派。
 其他模块的间接实现及真实 MXD 宿主仍待核对。
+
+#### 原生转换选项写出栅格模板属性集
+
+在 32 位 Wine 中从 CartoConverter.dll 和 FunctionRasterDB.dll
+10.1.0.3035 的原生类工厂分别创建 ConverterOption 和
+RasterFunctionTemplateArguments。后者的 IPropertySet 查询由
+`0x6fcf41c9` 进入返回 +0x14 的分支。转换选项接口 +0x14 的
+setter `0x6ccc00f0` 保存该接口，持久化 Save
+`0x6ccc0250` 在 `0x6ccc02b3` 将成员交给 AfCore SaveObject。
+
+原生 ObjectStream 写出 64 字节，转换选项键 0、v1、LONG -1，
+模板属性集键 1、基础版本 1、内层属性集为空。创建、设置和保存
+均返回 S_OK。Rust 用这些字节回归类分派、键和对象终点。
+带非空内层属性集的原生写出、真实 MXD 宿主及 ArcMap/QGIS
+人工验收仍待验证。
+
+#### 栅格模板属性集的设置与保存路径
+
+对同版 FunctionRasterDB.dll 的 IPropertySet 表 `0x6fd4bda0`
+复核，+0x1c 槽通过 `0x6fd2ce2c` 委派
+RasterCoreLib.dll 10.1.0.3035 的 BasicFunctionArguments::SetProperty
+`0x7beb6330`。该入口取属性集视图 +0x18 的内部对象，再调用
+其 +0x1c 槽，传递名称和按值传入的 16 字节 VARIANT。
+BasicFunctionArguments::Save `0x7beb64e0` 从持久化视图
++0x14 取出同一内部对象，在 `0x7beb655f` 交给对象保存助手。
+RasterCoreLib.dll SHA-256 为
+`6d89601832b788177aac492e7fdfb0f1b012db86e2a75e6e480e6e647508eb1f`。
+
+隔离 Wine 中工厂创建的模板对象尚未初始化该成员。探针用原生
+SystemCore PropertySet 填入内部槽后，SetProperty 对测试 BSTR
+和 VT_I4 值 42 返回 S_OK，ConverterOption 的 setter 也返回
+S_OK。随后进入 ObjectStream 保存时 WineDbg 接管，未取得保存
+结果或字节。探针使用了直接成员初始化，故此次只确认调用路径，
+非空属性集的完整写出、失败原因和真实宿主仍待验证。
+
+对同一非空探针开启 Wine 异常跟踪，保存失败定位到
+RasterCoreLib.dll 模块偏移 `0x7bce1`，即首选映像地址
+`0x7bf2bce1`。异常为 `0xc0000005`，该指令解引用 ECX，
+跟踪中 ECX 为零。它取的是准备写出的属性集副本，来源是
+`0x7bf2bc15` 调用的 `0x7beb77a0`。后者用
+AfCreateInstance 创建 SystemCore PropertySet
+`588E5A11-D09B-11D1-AA7C-00C04FA33A15`，再调用 OleRun
+并查询 IPropertySet。失败分支将输出清零。之后的属性复制循环
+直接调用输出对象的虚表。
+
+在隔离前缀中添加该 CLSID 的 InprocServer32 后，故障地址相同。
+本次确认了空副本导致的失败，尚未区分创建、OleRun 和接口查询
+哪一步失败。没有获得可用于 Rust 回归的非空原生字节。
+
+#### 原生转换选项写出非空模板属性
+
+将前述复制助手拆成三个原生调用。原隔离配置下
+AfCreateInstance 返回 `0x80040154`，未进入 OleRun 或 QI。
+在同一 Wine 前缀通过 32 位 HKCR 视图注册 PropertySet 的
+InprocServer32 后，三步均返回 S_OK，原生 Save 随即成功。
+
+本次工厂创建的模板已初始化属性集。通过 SetProperty 写入
+BSTR 名称 `Probe` 和 VT_I4 值 42，再通过 ConverterOption
+的 setter 安装模板。原生 ObjectStream 输出 96 字节，
+内层键 2 的 PropertySet v1 含一项属性，声明名称长度为 12
+字节（含 UTF-16 终止零）。Rust 回归核对属性和值、对象键
+中的嵌套定义与流尾。带此设置的真实 MXD 布局及 ArcMap/QGIS
+人工验收仍待验证。
+
+#### 原生回读非空转换选项
+
+在同一 32 位 Wine 前缀配置 ConverterOption、
+RasterFunctionTemplateArguments 和 PropertySet 的原生类工厂。
+将前述原生写出的 96 字节后接 `0xa5`，从流起点建立新的
+SystemCore ObjectStream。通过 +0x44 槽的 `0x7ffcff70`
+请求转换选项接口，回读结果为 S_OK。随后用转换选项 +0x18
+的 getter（`0x6ccc0130`）取得模板属性集接口，并用它的
+GetProperty 查询 `Probe`，返回 S_OK、VT_I4 和值 42。
+直接从底层流读取下一字节得到 `0xa5`。
+
+该回读确认原生对象边界和属性语义。探针使用内存流，
+真实 MXD 布局宿主和 ArcMap/QGIS 人工验收仍待验证。
