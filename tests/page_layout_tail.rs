@@ -433,6 +433,66 @@ fn arcmap_83_layout_reuses_map_v22_key_across_streams() {
 }
 
 #[test]
+fn index_three_english_resource_preserves_unknown_version_with_layout_v10() {
+    use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1_with_version;
+    use mxd2qgz::maps::page_layout_prefix::PAGE_LAYOUT_CLASS_ID;
+    use mxd2qgz::maps::print_settings::{EMF_PRINTER_CLASS_ID, PrinterBody10_1};
+    use mxd2qgz::version::{
+        mxd_version::identify_version, version_stream::write_arcmap_header_10_1,
+    };
+
+    // ArcMap.exe 10.1 保存索引 3 的英文回退资源 0x11a。
+    let text = "An unexpected error occured while printing the document.";
+    let version = identify_version(&write_arcmap_header_10_1(3, text, Some(2)).unwrap()).unwrap();
+    assert_eq!(version.text, text);
+    assert_eq!(version.compatibility_short, 16);
+    assert_eq!(version.object_count, Some(2));
+    assert_eq!(version.candidate_save_index, None);
+
+    let mut page = PAGE_LAYOUT_CLASS_ID.to_vec();
+    page.extend(1_u32.to_le_bytes());
+    page.extend(10_u16.to_le_bytes());
+    page.extend([0; 8]);
+    page.extend(layout_tail(10, 0));
+    page.extend(0_u16.to_le_bytes());
+
+    let report = parse_mxd_streams_10_1_with_version(&[0; 8], Some(&page), Some(&version)).unwrap();
+    let layout = report.page_layout.unwrap();
+    assert_eq!(layout.prefix.version, 10);
+    assert!(layout.tail_error.is_none(), "{:?}", layout.tail_error);
+    assert_eq!(layout.print_settings_flag, Some(0));
+    assert_eq!(layout.consumed_end_offset(), page.len());
+
+    page.truncate(page.len() - 2);
+    page.extend(1_u16.to_le_bytes());
+    page.extend(3_u16.to_le_bytes());
+    page.extend(0x409_u16.to_le_bytes());
+    page.extend(2_u32.to_le_bytes());
+    page.extend([0; 2]);
+    page.extend(0_u32.to_le_bytes());
+    page.extend(0_u32.to_le_bytes());
+    page.extend(EMF_PRINTER_CLASS_ID);
+    page.extend(7_u32.to_le_bytes());
+    page.extend(1_u16.to_le_bytes());
+
+    let known = identify_version(&write_arcmap_header_10_1(3, "9.3", Some(2)).unwrap()).unwrap();
+    assert_eq!(known.candidate_save_index, Some(3));
+    for header in [&version, &known] {
+        let report =
+            parse_mxd_streams_10_1_with_version(&[0; 8], Some(&page), Some(header)).unwrap();
+        let layout = report.page_layout.unwrap();
+        assert!(layout.tail_error.is_none(), "{:?}", layout.tail_error);
+        assert_eq!(layout.consumed_end_offset(), page.len());
+        let settings = layout.print_settings.unwrap();
+        assert_eq!(settings.paper.version, 3);
+        assert_eq!(
+            settings.printer_body,
+            Some(PrinterBody10_1::Emf { version: 1 })
+        );
+    }
+}
+
+#[test]
 fn legacy_split_print_layouts_follow_the_save_version() {
     use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1_with_version;
     use mxd2qgz::maps::page_layout_prefix::PAGE_LAYOUT_CLASS_ID;
