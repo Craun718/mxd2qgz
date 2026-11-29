@@ -1338,6 +1338,21 @@ fn layout_reads_native_default_scalebar_extension() {
     assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
     assert_eq!(reader.position(), bytes.len());
 
+    // 原生重存仅改变比例尺首组旧标量。
+    let body_start = offset + 4 + 24;
+    bytes[body_start + 60..body_start + 86].copy_from_slice(&[
+        0xf9, 0xff, 0xff, 0xff, 0x17, 0x00, 0x00, 0x00, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0xd0, 0x53, 0x40, 0x03, 0x00, 0x00, 0x00, 0xfe, 0xff,
+    ]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let bar = &tail.scalebar_extensions[0].body;
+    assert_eq!(bar.head_ints, [(-7_i32) as u32, 23, 41]);
+    assert_eq!(bar.bar_double, 79.25);
+    assert_eq!(bar.bar_shorts, [3, 0, (-2_i16) as u16]);
+    assert_eq!(reader.position(), bytes.len());
+
     let baseline_refs = refs.len();
     bytes[offset + 4] -= 1;
     let mut reader = Reader::new(&bytes);

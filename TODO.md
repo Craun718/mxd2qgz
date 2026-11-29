@@ -1605,6 +1605,7 @@
       - [x] 定位共用基类 v5 short 的跨模块接口访问及独立 Scalebar 的零返回分支。[虚调用取证](docs/mxd-terra-nextpass-scale.md#共用基类-v5-标量的接口访问)
       - [x] 定性四类填充比例尺派生中段的 double 为 IScaleBar.BarHeight，并从解析结果提供该值。[高度取证](docs/mxd-terra-nextpass-scale.md#填充比例尺高度)
       - [x] 用 10.1 原生保存记录核对独立 Scalebar 默认标量和完整对象体边界。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的原生默认记录)
+      - [x] 原生验证独立 Scalebar 首组七个非默认标量的往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-首组标量的原生往返)
       - [ ] 定性独立 Scalebar 类的其余标量字段。[比例尺续查](docs/mxd-terra-nextpass-scale.md)
       - [x] 核对独立 Scalebar 主表 +0x70 的两个 double 输出来源。[指令取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的双输出槽)
       - [x] 核对独立 Scalebar 聚合与非聚合激活，以及固定尺寸访问器对旧字段定名的证据边界。[取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-类工厂与固定尺寸)
