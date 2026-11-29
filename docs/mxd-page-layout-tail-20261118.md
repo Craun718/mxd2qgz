@@ -1089,3 +1089,20 @@ Rust 按扩展声明的体长保留整条扩展并撤销该条的临时键。
 构造回归将第二条扩展改成含未知新连接名，验证第一条扩展及键保留、
 第二条原文和后继字段位置。真实 MXD 中其他连接名实现和
 ArcMap/QGIS 人工验收仍待验证。
+
+#### 地理编码内部属性集的接口边界
+
+对本地 1,077 个 DLL 检索 IPropertySet IID，219 个模块命中。
+其中 Geocoding.dll 10.1.0.3035 除 GenericLocatorStyle 外，
+还有一个直接比较点 `0x7139be59`。同摘要 PE 的 RTTI 把
+使用该入口 `0x7139be40` 的虚表 `0x71503850` 和
+`0x71505c74` 分别对位到 LEPropertySet 和 ParserPS。
+该入口匹配 IPropertySet 时返回当前接口，其他请求委派
+`0x7135d4e0`。后者只匹配 `0x714f2ebc` 的 IUnknown，
+其余请求在 `0x7135d51a` 清空输出并返回 E_NOINTERFACE。
+LEPropertySet 的另一视图入口 `0x7139d5a0` 调整指针后亦
+跳回同一分派。
+
+这两条属性集视图未提供普通 ObjectStream 使用的 IPersistStream
+或 IPersistVariant，当前没有据此新增 ConverterOption 类体分派。
+其他模块的间接实现及真实 MXD 宿主仍待核对。
