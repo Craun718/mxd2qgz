@@ -1543,6 +1543,12 @@
       - [x] 复核 ColorRampSymbol v4 整数的直接写出路径及三个 SDK v5 实档取值。[实档取证](docs/arcmap-10.1-dep-tail.md#边界刻度字段的-sdk-实档取值)
       - [x] 证明 ColorRampSymbol v4 整数由图例组 ClassCount 赋值并提供访问器。[接口取证](docs/arcmap-10.1-dep-tail.md#边界刻度整数的赋值入口)
       - [ ] 定性 DisplayCore 符号类其余标量字段。
+      - [x] 对位柱状图特有的四个标量及统计图公共段的 MaxValue 与 Value。[接口取证](docs/arcmap-10.1-dep-tail.md#柱状图符号的标量属性)
+      - [x] 对位饼图的 UseOutline 与 Clockwise 写出顺序。[接口取证](docs/arcmap-10.1-dep-tail.md#饼图符号的顺时针与轮廓开关)
+      - [x] 对位堆叠图的 UseOutline、VerticalBar、Fixed 和 Width。[接口取证](docs/arcmap-10.1-dep-tail.md#堆叠图符号的标量属性)
+      - [x] 对位统计图首段的 Size、XOffset、YOffset 及饼图 Angle。[接口取证](docs/arcmap-10.1-dep-tail.md#统计图首段的标记符号属性)
+      - [x] 对位统计图的 Display3D、Thickness 及饼图 Tilt。[接口取证](docs/arcmap-10.1-dep-tail.md#统计图的三维显示属性)
+      - [x] 对位统计图公共段的 ROP2 和 MapLevel。[接口取证](docs/arcmap-10.1-dep-tail.md#统计图公共段的-rop2-和-maplevel)
       - [x] 对位 ArrowMarkerSymbol 的八个持久化标量，并核对 Size 的派生规则。[箭头取证](docs/arcmap-10.1-display-symbols-round2.md#箭头标记的标量属性)
       - [x] 对位 PictureLineSymbol 的 Rotate、Offset 和 Width。[图片线取证](docs/arcmap-10.1-display-symbols-round2.md#图片线的标量属性)
       - [x] 对位 PictureMarkerSymbol 的三个颜色槽、六个 double、ROP2、MapLevel 与前景背景交换标志。[图片标记取证](docs/arcmap-10.1-display-symbols-round2.md#图片标记的颜色与几何属性)

@@ -449,8 +449,141 @@ ILineCallout 和 IMarkerBackground 的 IID 分别在 `0x6ec0d6c4` 和 `0x6ec0d6d
 均由 LineCallout 的 QI `0x6eb577f0` 接受。后者也供 MultiLayerMarker 使用。
 IFillSymbol 和 ILineSymbol 的 IID 常量分别位于 `0x6ec0ce8c` 和 `0x6ec0d334`。
 
-解析器保留标量顺序，字段业务含义待验证。遇到未知嵌套对象时，回退统计图符号
+解析器保留标量顺序，已确认的语义见下节。遇到未知嵌套对象时，回退统计图符号
 整体及本次登记的键。截断、负计数及超过读取器限制的声明长度作为错误。
+
+#### 柱状图符号的标量属性
+
+在上述同一 PE 上用 `objdump` 追踪 `QueryInterface`、虚表和 Save，
+用 `ilspycmd` 从安装介质的 `ESRI.ArcGIS.Display.dll` 提取 COM 成员顺序。
+`IBarChartSymbol` 的 IID 位于 `0x6ec0d364`，QI 返回对象偏移 `+0xe4`。
+构造函数在 `0x6eb4691a` 安装虚表 `0x6ec0d294`，在
+`0x6eb46931` 按虚基表 `0x6ec0d314` 将 IPersistStream 虚表放在
+`+0x14+0x170 = +0x184`。以下对象偏移以完整对象为基准。
+
+| 流顺序 | COM 属性 | 访问器证据 | 对象偏移 | Save 取址 |
+| --- | --- | --- | --- | --- |
+| 第一个 byte | ShowAxes | getter `0x6eb48a00` 读接口 `+0x30` | `+0x114` | `0x6eb48690` |
+| 第二个 byte | VerticalBars | getter `0x6eb489a0` 读接口 `+0x31` | `+0x115` | `0x6eb486a8` |
+| 第一个 double | Spacing | getter `0x6eb48940` 读接口 `+0x3c` | `+0x120` | `0x6eb486c0` |
+| 第二个 double | Width | getter `0x6eb86490` 读接口 `+0x34` | `+0x118` | `0x6eb486d4` |
+
+`IChartSymbol` 的 IID 位于 `0x6ec0d354`，QI 返回 `+0x98`，
+虚表为 `0x6ec0d1f8`。getter `0x6eb4a430` 从接口 `+0x38`
+读取 MaxValue，对应对象 `+0xd0`。getter `0x6eb4a3c0` 经接口
+`+0x24` 的数组指针读取 Value(index)，对应对象 `+0xbc`。
+柱状图 Save 在 `0x6eb48701` 传入对象 `+0xe4` 调用公共段 Save。
+公共段在 `0x6eb4a872` 取 `[this-0x14]` 写出 MaxValue，在
+`0x6eb4a8cc` 从 `[this-0x28]` 取数组指针写出各项 Value。
+
+此次对位来自静态证据。ArcMap 和 QGIS 人工打开未验证。
+
+#### 饼图符号的顺时针与轮廓开关
+
+沿用上述 PE 和 COM 互操作程序集。饼图 QI 在 `0x6eb7e6a7`
+匹配 `0x6ec10a3c` 的 IPieChartSymbol IID，并返回对象 `+0xe4`。
+构造函数在 `0x6eb7e23a` 写入虚表 `0x6ec109ac`，在
+`0x6eb7e251` 按虚基表 `0x6ec10a1c` 将 IPersistStream 放在
+`+0x14+0x180 = +0x194`。IPieChartSymbol 的第一个 getter
+`0x6eb80350`（Clockwise）读接口 `+0x68`，对应对象 `+0x14c`。
+第二个属性的 getter `0x6eb803b0`（UseOutline）读接口 `+0x69`，
+对应对象 `+0x14d`。
+
+Save 在 `0x6eb80111` 从 IPersistStream `-0x47` 写出 UseOutline，
+在 `0x6eb80125` 从 `-0x48` 写出 Clockwise。因此
+`ChartSymbolFields10_1::Pie.flags` 依次保留 UseOutline、Clockwise。
+这一轮为静态取证，ArcMap 和 QGIS 人工打开未验证。
+
+#### 统计图公共段的 ROP2 和 MapLevel
+
+三类 Save 从 IPersistStream 分别减去 `0xa0`、`0xb0`、`0x98`，
+均将完整对象 `+0xe4` 传给公共 Save `0x6eb4a7f0`。其两个 int32
+分别在 `0x6eb4a83c` 和 `0x6eb4a857` 从 `this-0x8c` 和
+`this-0x84` 取址，对应完整对象 `+0x58` 和 `+0x60`。
+公共 Load 在 `0x6eb4a62e` 和 `0x6eb4a64a` 写回同一位置。
+
+在同一安装介质的 DisplayLib.dll（首选基址 `0x6ed60000`，
+SHA-256 `e16c4c2610f20896005cf7ae56965dd60a61530b27daa3d566682f6ac11982c6`）
+中，导出的 Symbol::get_ROP2 `0x6ed95300` 从 ISymbol 视图
+`+0x40` 取值，Symbol::get_MapLevel `0x6ed954b0` 从 IMapLevel
+视图 `+0x3c` 取值。视图在完整对象 `+0x18` 和 `+0x24`，
+与图片标记的公共字段使用相同偏移。柱状图虚表 `0x6ec0d12c`
+经 `0x6eb3dc70` 转发 ROP2 getter，三个 IMapLevel 虚表
+`0x6ec0d1e0`、`0x6ec108f8`、`0x6ec10ef8` 均经
+`0x6ebf973c` 转发 MapLevel getter。故写出顺序为 ROP2、MapLevel。
+本轮为静态取证，ArcMap 和 QGIS 人工打开未验证。
+
+#### 统计图的三维显示属性
+
+同一 10.1 PE 中，三类 QI 都通过 `0x6ec0d374` 的
+I3DChartSymbol IID 返回完整对象 `+0xe8`。柱状图、饼图和堆叠图
+的虚表分别为 `0x6ec0d2cc`、`0x6ec109d4` 和 `0x6ec10fe4`。
+安装介质的互操作程序集给出的 getter 顺序为 Display3D、Thickness、
+Tilt，每个 getter 后紧跟对应的 setter。
+
+| 类 | Display3D getter / 接口偏移 | Thickness getter / 接口偏移 | Save 取址（依次为 byte、double） |
+| --- | --- | --- | --- |
+| 柱状图 | `0x6eb48b90` / `+0x80` | `0x6eb48bf0` / `+0x88` | `0x6eb48660`、`0x6eb4867c` |
+| 饼图 | `0x6eb80570` / `+0x50` | `0x6eb805d0` / `+0x58` | `0x6eb800c3`、`0x6eb800df` |
+| 堆叠图 | `0x6eb86590` / `+0x78` | `0x6eb865f0` / `+0x80` | `0x6eb861cd`、`0x6eb861e9` |
+
+这两个属性分别对应首段四个 double 后的 byte 和末尾 double。
+厚度 getter 调用单位转换，读取器保留持久化数值。
+
+饼图 Tilt getter `0x6eb80630` 读取接口 `+0x60`，即完整对象
+`+0x148`。Load 在 `0x6eb7ff8e`、Save 在 `0x6eb800f3` 用
+IPersistStream `-0x4c` 访问同一 int32。构造函数在 `0x6eb7e2ca`
+将其初始化为 45，绘制计算在 `0x6eb7f1b0` 按 `Tilt / 90 × π / 2`
+构造弧度值。柱状图和堆叠图的 Tilt 方法落在 `0x6ebe84f0`，
+两者的 Save 均无独立的 Tilt 整数。
+
+本轮为静态取证。ArcMap 和 QGIS 人工打开未验证。
+
+#### 统计图首段的标记符号属性
+
+在同一 10.1 PE 中，三类的 QI 通过 `0x6ec0ca3c` 的
+IMarkerSymbol IID 返回完整对象 `+0xe0`。柱状图、饼图、堆叠图
+对应虚表分别为 `0x6ec0d25c`、`0x6ec10974`、`0x6ec10f74`。
+结合安装介质的互操作程序集成员顺序和 Save 取址，得到以下对位。
+三类 IPersistStream 的对象偏移分别为 `+0x184`、`+0x194`、
+`+0x17c`，虚基表取址见各类取证小节。
+
+| 首段位置 | 完整对象偏移 | 柱状图 / 饼图 / 堆叠图的 Save 取址 | 接口证据 |
+| --- | --- | --- | --- |
+| 第一个 double | `+0xf0` | `0x6eb485f7` / `0x6eb80057` / `0x6eb86167` | 三类 Size getter `0x6eb46e20` 读取接口 `+0x10` 后转换单位 |
+| 第二个 double | `+0xf8` | `0x6eb48612` / `0x6eb80072` / `0x6eb86182` | 饼图 Angle getter `0x6eb7e980` 读取接口 `+0x18`，setter `0x6eb7e910` 也定位同一字段 |
+| 第三个 double | `+0x100` | `0x6eb4862d` / `0x6eb8008d` / `0x6eb8619d` | 三类 XOffset getter `0x6eb46e80` 读取接口 `+0x20` 后转换单位 |
+| 第四个 double | `+0x108` | `0x6eb48648` / `0x6eb800a8` / `0x6eb861b5` | 三类 YOffset getter `0x6eb84c70` 读取接口 `+0x28` 后转换单位 |
+
+柱状图和堆叠图也保存第二个 double，但它们的 Angle getter
+`0x6eb84c10` 将输出置零并返回 `E_NOTIMPL`。
+读取器继续保留首段四个 double 的原始值。此次为静态取证，
+ArcMap 和 QGIS 人工打开未验证。
+
+#### 堆叠图符号的标量属性
+
+在同一 PE 中，堆叠图的 QI 在 `0x6eb84987` 匹配 `0x6ec11034`
+的 IStackedChartSymbol IID，并返回对象 `+0xe4`。构造函数在
+`0x6eb846ac` 写入虚表 `0x6ec10fac`，在 `0x6eb846c3`
+按虚基表 `0x6ec11fc0` 将 IPersistStream 放在
+`+0x14+0x168 = +0x17c`。按互操作程序集的成员顺序和原生
+getter 的取址，可对位首段之后的四个堆叠图特有标量。
+
+| 流顺序 | COM 属性 | getter | getter 相对接口偏移 | Save 取址 |
+| --- | --- | --- | --- | --- |
+| 第一个 byte | UseOutline | `0x6eb48a00` | `+0x30` | `0x6eb86201` |
+| 第二个 byte | VerticalBar | `0x6eb489a0` | `+0x31` | `0x6eb86219` |
+| 第三个 byte | Fixed | `0x6eb86530` | `+0x3c` | `0x6eb86231` |
+| double | Width | `0x6eb86490` | `+0x34` | `0x6eb86249` |
+
+Load 在 `0x6eb860e5` 请求 IFillSymbol。公开接口的 Outline
+属性类型为 ILineSymbol，其 getter `0x6eb864c0` 先从接口
+`+0x2c` 取填充对象，再调用 IFillSymbol 虚表 `+0x14` 的
+Outline getter。持久化读取沿用 IFillSymbol 槽。
+
+本轮为静态取证，ArcMap 和 QGIS 人工打开未验证。
+
+
 原生实现会忽略部分嵌套读失败，无法据此确定后一对象的起点。
 
 参考样本及介质、SDK 现有语料共有 111 个去重工程的 221 个 Maps/PageLayout
