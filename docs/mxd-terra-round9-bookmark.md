@@ -6014,6 +6014,69 @@ GPStringType 是运行期补入的类型对象，不能据此把它加入磁盘 
 正文、同键回引和后继 short 的边界。尚无该类在 MdVariable 槽中的
 原生写出或真实宿主证据，其他名称实现与 ArcMap/QGIS 人工验收待查。
 
+###### GPStringType 回退后的保存名称
+
+对 GpObjects.dll 10.1.0.3035（SHA-256
+`c9da22687b40e070d7178538846f707c04d26474d2fa835acb01ceaa46d2f896`）
+用 RTTI 和 objdump 定位 GPStringType。主 QI `0x747031f0`
+在 `0x7470323d` 查询与 MdVariable 回退相同的数据类型 IID，
+并在 `0x74703257` 返回完整对象 +0x10。该表
+`0x747b5418` 的 +0x18 经 `0x7478abf2` 跳到
+DECoreLib 的 GPDataType::get_FullName。
+
+构造指令 `0x74703047` 读字符串指针 `0x747fbb14`，
+`0x74703094–0x747030a9` 将工厂 CLSID
+`E41CFD44-5741-4F2B-8ACE-1A49E146D329` 写入完整对象
++0x3c（类型接口 +0x2c）。10.1 esri.clsid.xml 将该类
+标为 GPDataTypeFactory。该工厂的 IGPDataTypeFactory 表
+`0x747ac9c0` 在 +0x14 进入 `0x746acf20`，根据输入
+类型名在 `0x747fe430` 的 28 字节条目表中查找。
+与构造器共用字符串指针的条目 `0x747fe4a0` 在 +0x0c
+引用 `0x747acad8`，即 GPDataTypeName CLSID
+`960CB02A-8CAF-442B-ACF7-6B6256FC19F9`。
+`0x746acf86 → 0x746aca56 → 0x746ba169` 将此条目中的
+CLSID 传给 AfCreateInstance。
+
+继续核对该类型是否进入兼容转换。GPStringType 主 QI
+`0x747031f0` 比对的四个 IID 常量分别位于
+`0x747aa780`、`0x747a74bc`、`0x747b5384`、
+`0x747a745c`。未命中时在 `0x747032d6` 委派给
+`0x74786fe0`，它只比对 `0x747a422c`、`0x747a42cc`、
+`0x747bd098`，其余返回 E_NOINTERFACE。七个 IID
+均非 IDocumentVersionSupport 或 IDocumentVersionSupportGEN。
+MdVariable Save `0x7a14f37f` 将支持标记初始化为 -1，
+两项 QI 均返回空时跳过 `0x7a14f3f3` 与
+`0x7a14f43d`，保留该标记，故 `0x7a14f422` 直接
+调用 GPStringType 的 FullName。对于通过工厂成功创建名称的
+这一路径，写侧名称类为现有读取器支持的 GPDataTypeName。
+能提供兼容接口的其他类型及真实 MXD 宿主仍待验证。
+
+###### MdVariable 的名称槽拒绝回引自身
+
+MdObjects.dll 10.1.0.3035 的 RTTI 主表 `0x7a15d15c`
+指向 QI `0x7a14cc40`。未匹配时经 `0x7a14ce1c`
+委派到 `0x7a127de0`，最后在 `0x7a127f02` 进入
+`0x7a152b90`。这些分支比对的 IID 均不匹配
+Load 在 `0x7a14eefa` 使用的 IName 常量 `0x7a15bd64`，
+最终分支在 `0x7a152c82` 返回 E_NOINTERFACE。
+共享名称槽按登记的对象类拒绝 MdVariable 回引。
+构造用例对调回引头和登记类，确认名称对象仍可回引，
+而伪装成名称的 MdVariable 会返回错误。实际 MXD 宿主
+及 ArcMap/QGIS 人工验收仍待验证。
+
+###### MdVariable 的递归变量回引
+
+同版 MdObjects.dll 的 Load 在 `0x7a14f122` 检查版本
+至少为 5，随后在 `0x7a14f12c` 压入 IGPVariable IID
+`91290e84-b518-43e3-8e7a-9ee8e0cef5c9`，于
+`0x7a14f13a` 调 LoadObject。MdVariable 主 QI 在
+`0x7a14ccb9` 比对同一常量，匹配时返回完整对象 +0x4c。
+SystemCore 对回引按键取得原实例，再在该实例上查询接口。
+Rust 对递归槽回引优先校验登记的类。构造 v6、v9、v10
+验证错写回引头时仍能读取实际 MdVariable 键，且外层能接续
+读取后继字段。将同槽改为回引实际 GPBoolean 键时返回错误。
+真实 MXD 宿主及 ArcMap/QGIS 人工验收仍待验证。
+
 ###### MdVariable 的 XML 类型来源
 
 用 objdump 核对同摘要 MdObjects.dll 10.1.0.3035。构造指令

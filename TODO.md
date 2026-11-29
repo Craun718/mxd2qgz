@@ -1425,6 +1425,8 @@
       - [x] 核对并接入 MdVariable 嵌套值的 IStringArray 槽中的 Names 对象体。[原生取证](docs/mxd-terra-round9-bookmark.md#istringarray-槽中的-names)
       - [x] 对位 MdVariable 读取名称后回退到 GPStringType 的路径。[原生取证](docs/mxd-terra-round9-bookmark.md#mdvariable-名称打开后的类型回退)
       - [x] 对位 MdVariable 的 XML 导入如何填充二进制保存使用的类型成员。[原生取证](docs/mxd-terra-round9-bookmark.md#mdvariable-的-xml-类型来源)
+      - [x] 核对 MdVariable 的 GPStringType 回退经默认工厂生成的名称类。[原生取证](docs/mxd-terra-round9-bookmark.md#gpstringtype-回退后的保存名称)
+      - [x] 按原生接口约束拒绝 MdVariable 名称槽对 MdVariable 对象的回引。[取证](docs/mxd-terra-round9-bookmark.md#mdvariable-的名称槽拒绝回引自身)
       - [ ] 核实 MdVariable 的非空 IName 槽中其余名称实现。[原生取证](docs/mxd-terra-round9-bookmark.md#mdvariable-的-iname-写侧与样本边界)
       - [x] 对位 MdProcess 工具名称槽的 IName 读取及运行期接口查询，回归覆盖非空 GPToolName。[原生取证](docs/mxd-terra-round9-bookmark.md#模型进程的工具名称槽)
       - [x] 区分 10.1 介质中 IMdParameter 的直接 IID 请求方与持久化实现。[原生取证](docs/mxd-terra-round9-bookmark.md#模型进程参数接口的-101-介质筛查)

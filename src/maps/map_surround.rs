@@ -10946,10 +10946,14 @@ fn read_md_variable_10_1(
     let variable = (version >= 5)
         .then(|| {
             let entry = read_object_entry_10_1(reader, table)?;
-            if let ObjectEntry10_1::NewObject { class_id, .. }
-            | ObjectEntry10_1::BackReference { class_id, .. } = entry
-                && class_id != MD_VARIABLE_CLASS_ID
-            {
+            let actual_class = match entry {
+                ObjectEntry10_1::Null => None,
+                ObjectEntry10_1::NewObject { class_id, .. } => Some(class_id),
+                ObjectEntry10_1::BackReference { class_id, key } => {
+                    Some(table.registered_class(key).unwrap_or(class_id))
+                }
+            };
+            if actual_class.is_some_and(|class_id| class_id != MD_VARIABLE_CLASS_ID) {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
                     "MdVariable 的 IGPVariable 类尚未支持",
@@ -11944,6 +11948,7 @@ fn read_bookmark_name_slot_10_1(
                     | GP_RANDOM_NUMBER_GENERATOR_CLASS_ID
                     | GP_VALUE_TABLE_CLASS_ID
                     | GP_SA_TOPO_FEATURES_CLASS_ID
+                    | MD_VARIABLE_CLASS_ID
             ) {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -13449,8 +13454,10 @@ mod tests {
                 bytes.extend(GP_BOOLEAN_CLASS_ID);
                 bytes.extend(41_u32.to_le_bytes());
             }
+            let variable_offset = bytes.len();
             if version >= 5 {
-                bytes.extend([0; 16]);
+                bytes.extend(GP_BOOLEAN_CLASS_ID);
+                bytes.extend(40_u32.to_le_bytes());
             }
             if version >= 6 {
                 bytes.extend([0; 4]);
@@ -13487,11 +13494,26 @@ mod tests {
                     ObjectEntry10_1::BackReference { key: 41, .. }
                 ));
             }
+            if version >= 5 {
+                assert!(matches!(
+                    variable.variable.unwrap().entry,
+                    ObjectEntry10_1::BackReference { key: 40, .. }
+                ));
+            }
             assert_eq!(reader.position(), end);
             assert_eq!(reader.read_u16_le().unwrap(), 0xabcd);
             let mut reader = Reader::new(&bytes[..end - 1]);
             let mut refs = RefTable10_1::new();
             assert!(read_gp_coded_value_slot(&mut reader, 4096, &mut refs, 0).is_err());
+            if version >= 5 {
+                bytes[variable_offset..variable_offset + 16].copy_from_slice(&MD_VARIABLE_CLASS_ID);
+                bytes[variable_offset + 16..variable_offset + 20]
+                    .copy_from_slice(&41_u32.to_le_bytes());
+                let mut reader = Reader::new(&bytes);
+                let mut refs = RefTable10_1::new();
+                let error = read_gp_coded_value_slot(&mut reader, 4096, &mut refs, 0).unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::Unsupported);
+            }
         }
     }
 
@@ -13525,6 +13547,8 @@ mod tests {
         assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
 
         let mut reference = bytes[..name_start + 20].to_vec();
+        // 回引头的类标识与登记对象的身份无关。
+        reference[name_start..name_start + 16].copy_from_slice(&MD_VARIABLE_CLASS_ID);
         reference.extend(8_i16.to_le_bytes());
         let mut reader = Reader::new(&reference);
         let body = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
@@ -13540,6 +13564,18 @@ mod tests {
         ));
         assert_eq!(variable.v2_short, Some(8));
         assert_eq!(reader.position(), reference.len());
+
+        // 反向伪装：名称头不能使登记的 MdVariable 实现 IName。
+        let mut refs = RefTable10_1::new();
+        let mut registered = MD_VARIABLE_CLASS_ID.to_vec();
+        registered.extend(5_u32.to_le_bytes());
+        read_object_entry_10_1(&mut Reader::new(&registered), &mut refs).unwrap();
+        reference[name_start..name_start + 16]
+            .copy_from_slice(&GP_COMPOSITE_DATA_TYPE_NAME_CLASS_ID);
+        let mut reader = Reader::new(&reference);
+        let error = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert_eq!(refs.registered_class(5), Some(MD_VARIABLE_CLASS_ID));
     }
 
     #[test]
