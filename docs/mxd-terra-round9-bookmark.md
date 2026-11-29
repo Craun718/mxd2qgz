@@ -765,6 +765,22 @@ Load 在 `0x71367c5d` 查询 IName 回填前者，在
 静态取证将常规写侧候选约束到这两个成员；其他注册类
 仍可通过 IUnknown 读取入口出现，需实档或运行证据确定实例。
 
+###### IUnknown 槽的公开实现闭合
+
+Geocoding.dll 的 v2 IUnknown 入口只继续查询 IWorkspaceName、IName、
+IAGSServerConnectionName、IAGSServerConnection 和 IAGSServerObjectName。
+10.1 Desktop 类型库中，前三者与 IAGSServerObjectName 的可持久化实现已有
+读取器：WorkspaceName/FileName 走共享 IName 分派，PropertySet 与 UID 是
+通用 IUnknown 实现，AGSClient 的 AGSServerConnectionName 和
+AGSServerObjectName 各有独立读取体。AGSServerConnection 的 QI 回退链没有
+IPersistStream，证实不能作为普通新对象出现，读取器保留停止点。
+
+构造书签已覆盖 PropertySet、UID、AGSConnectionName、对应同键回引以及
+AGSServerConnection 的负例。Save 只从名称成员或连接名称成员写对象，二者
+均在上述清单内。由此，内置可持久化实现已闭合；运行期注册的其他
+IUnknown 实现仍无法由类型库清单证明，本地 246 份文件也未检出
+LocatorWorkspaceName 实档，ArcMap/QGIS 人工验收待补。
+
 在同一批 246 份文件、3,447 条流中搜索完整 CLSID，
 未命中 LocatorWorkspaceName。该结果只覆盖本地明文标识。
 ArcMap/QGIS 人工验收尚未执行。
@@ -5220,6 +5236,21 @@ ArcMap/QGIS 人工验收仍待核对。
 样本里的这批带键候选未发现额外类型名称类。
 无键工具箱父记录及 ArcMap/QGIS 人工验收仍待核对。
 
+##### 非空 IName 清单闭合边界
+
+GPMultiValue::Load 在类型槽请求 IName，随后调用 `IName::Open` 并只保留
+DataType 接口查询成功的成员；Save 则从内部 DataType 取 FullName 并保存。
+因此该槽可出现的磁盘类由 DataType 工厂的 FullName 产物决定。已核对的
+19 个 Desktop 类型库公开工厂均返回现有分派中的 GPDataTypeName 或其已接入
+派生类；10.1 原生 `GPDataType::get_FullName` 使用实例 `+0x2c` 的工厂
+CLSID 经 `IGPDataTypeFactory` 取 IName，未发现另一组公开 IName 持久化类。
+
+对 246 份本地文件的 3,447 条流扫描得到 60 个 GPMultiValue 候选，类型槽
+只有 59 个 GPDataTypeName 和 1 个 GPCompositeDataTypeName，均已有读取器；
+15 个带键起点的完整试读也未出现额外类。第三方或运行期注册的工厂仍可能
+返回未公开名称，这不是静态清单可覆盖的范围。由此，公开可确认的非空
+IName 实现已闭合，ArcMap 运行取证与人工验收仍待补。
+
 #### GPGraphDataTableTypeName
 
 同摘要的 GpObjects.dll 10.1.0.3035 中，RTTI 主表
@@ -5688,6 +5719,34 @@ Rust 读完对象并停在 `0xa55a`。
 前置定义），其余 13 处均为 10.8 工具箱的 Field v3，
 超出 10.1 原生上限。该结论覆盖本轮样本，完整工具箱入口、
 其他名称实现和 ArcMap/QGIS 人工验收仍待核对。
+
+##### MdVariable 的 IName 写侧与样本边界
+
+复核同版 MdObjects.dll 10.1.0.3035 的 MdVariable::Save
+`0x7a14f270` 原始指令。低版本的 `+0x34` 兼容路径和
+`+0x54` 直接路径均用于第一 IGPValue 槽。第二槽从
+`+0x58` 成员选取名称，并在 `0x7a14f566` 调用 AfCore SaveObject。
+
+`0x7a152090` 和 `0x7a152140` 分别向该成员查询
+IDocumentVersionSupport（`0x7a15d45c`）和
+IDocumentVersionSupportGEN（`0x7a15d44c`）。
+`0x7a14f43d` 和 `0x7a14f3f3` 调相应接口的 `+0x0c`，
+随后 `0x7a14f3f5` 比较输出 WORD。非零时，
+`0x7a14f422` 直接调用原成员的 `+0x18` 取名称。
+转换路径分别在 `0x7a14f477` 和 `0x7a14f4a9` 调用
+`+0x10`。GEN 的输出为 VARIANT，`0x7a14f4ab`
+检查类型 13（VT_UNKNOWN），`0x7a126560` 保存中间指针。
+两条转换路径汇合后，`0x7a151fe0` 请求
+`172A93A9-AFC1-432D-8F04-54B7309BA432`（常量地址
+`0x7a15d47c`），`0x7a14f528` 调查询结果的 `+0x18`
+取得最终名称。
+
+前文 374 处工具箱 MdVariable v10 候选中，361 处可由空表或补读
+前置定义完成。已识别的非空名称为 GPDataTypeName 和
+GPMultiValueTypeName。另有 13 处遇到 10.8 Field v3，
+属于已标注的跨版本边界。当前证据覆盖写侧分支和样本中的名称类。
+替代对象来源、完整工具箱宿主派发及其他运行时名称类仍待核实。
+读取器遇到未知类时继续停在对象头并回滚。ArcMap/QGIS 人工验收待验证。
 
 ##### GPEnvironmentManager
 

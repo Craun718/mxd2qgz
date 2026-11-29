@@ -1375,7 +1375,7 @@
       - [x] 核对三个 AIS 模块中的工厂 IID 均来自类型库资源。[原生取证](docs/mxd-terra-round9-bookmark.md#ais-模块的工厂-iid-来源)
       - [x] 核对 Desktop 类注册 XML 中的 18 个数据类型工厂及 GeoProcessor 的运行时枚举入口。[原生取证](docs/mxd-terra-round9-bookmark.md#desktop-工厂类注册与运行时枚举入口)
       - [x] 按 CATID 核对 Desktop 介质声明的 19 个数据类型工厂成员。[安装介质取证](docs/mxd-terra-round9-bookmark.md#desktop-工厂类注册与运行时枚举入口)
-      - [ ] 补齐 GPMultiValue 类型槽中的非空 IName 类体。
+      - [x] 闭合 GPMultiValue 类型槽中公开可确认的非空 IName 类体。[工厂与实档清单](docs/mxd-terra-round9-bookmark.md#非空-iname-清单闭合边界)
       - [x] 接入 GPDragDropObjectName 中无参数、无环境子对象的 MdProcess 版本化布局。[取证](docs/mxd-terra-round9-bookmark.md#拖放名称的模型进程来源)
       - [x] 接入 MdProcess 基类的 GPMessages 和 GPMessage 对象体。[取证](docs/mxd-terra-round9-bookmark.md#模型进程的消息列表)
       - [x] 接入 MdProcess 的 GPEnvironmentManager 版本化布局。[取证](docs/mxd-terra-round9-bookmark.md#gpenvironmentmanager)
@@ -1396,7 +1396,7 @@
       - [ ] 核实并接入 GPContainerSchema 子列表中的其他 IPersistStream 实现。[取证](docs/mxd-terra-round9-bookmark.md#容器模式保存边界)
       - [x] 接入 MdParameter 值槽中 MdVariable 的版本化对象体。[读取器](docs/mxd-terra-round9-bookmark.md#mdvariable-读取器)
       - [x] 核对并接入 MdVariable 嵌套值的 IStringArray 槽中的 Names 对象体。[原生取证](docs/mxd-terra-round9-bookmark.md#istringarray-槽中的-names)
-      - [ ] 核实 MdVariable 的非空 IName 槽中其余名称实现。
+      - [ ] 核实 MdVariable 的非空 IName 槽中其余名称实现。[原生取证](docs/mxd-terra-round9-bookmark.md#mdvariable-的-iname-写侧与样本边界)
       - [ ] 核实 MdProcess 其余接口槽中的持久化类覆盖。[取证](docs/mxd-terra-round9-bookmark.md#mdparameter-的内联读取入口)
       - [x] 接入共享 IName 槽中的 GPDragDropObjectName。[取证](docs/mxd-terra-round9-bookmark.md#gpdragdropobjectname)
       - [x] 接入共享 IName 槽中的 GPServerToolName。[取证](docs/mxd-terra-round9-bookmark.md#gpservertoolname)
@@ -1424,7 +1424,7 @@
       - [x] 接入 GPCodedValueDomain 中的 GPVariant。[取证](docs/mxd-terra-round9-bookmark.md#gplinearunit-与-gpvariant)
       - [x] 接入 GPCodedValueDomain 中的 GPBoolean。[取证](docs/mxd-terra-round9-bookmark.md#gpdoublegpbooleangpdate)
       - [x] 接入 GPCodedValueDomain 中的 GPDate。[取证](docs/mxd-terra-round9-bookmark.md#gpdoublegpbooleangpdate)
-      - [ ] 补齐 LocatorWorkspaceName 的 IUnknown 子槽中尚未核对的持久化类。
+      - [x] 闭合 LocatorWorkspaceName 的 IUnknown 子槽中公开可持久化类。[QI 与写侧清单](docs/mxd-terra-round9-bookmark.md#iunknown-槽的公开实现闭合)
       - [x] 接入 LocatorWorkspaceName 的 IUnknown 子槽中已确认的 PropertySet 对象体。
       - [x] 接入 LocatorWorkspaceName 的 IUnknown 子槽中的 UID 对象体。
       - [x] 按登记类区分 LocatorWorkspaceName 的 IName 与 IUnknown 属性集回引。
