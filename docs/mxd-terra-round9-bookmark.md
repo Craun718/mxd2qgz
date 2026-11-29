@@ -7356,3 +7356,75 @@ Rust 复用已有空间参考对象体读取器，回归覆盖两条原生记录
 非空接口，底层流下一字节为 `0xa5`。Rust 回归核对
 Envelope 的范围和嵌套坐标系回引、最后一个子项的回引及
 精确终点。真实 MXD 宿主和人工验收仍待验证。
+
+###### 容器模式写入 Time
+
+用 SystemCore.dll 10.1.0.3035 的工厂创建默认 Time
+`E1721810-8210-45B1-8590-FC4C911FBA20`，在同一 32 位
+Wine 探针中把该实例加入 AdditionalChildren 两次。原生
+ObjectStream 写出 94 字节，首项为键 1 的 Time v1、类型 2，
+次项仅写同键头。重新建立 ObjectStream 回读，返回 S_OK，
+数组两项为同一非空接口，下一字节为 `0xa5`。
+
+Rust 复用 Time 对象体读取器，回归覆盖原生输出、同键回引和
+逐字节截断。真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 TimeExtent
+
+在同一 32 位 Wine 探针中用 SystemCore.dll 10.1.0.3035 的
+工厂创建默认 TimeExtent `5DC783DE-283A-4963-AB53-25A05C5D76CC`，
+将同一实例加入 AdditionalChildren 两次。原生写出 123 字节，
+首项为键 1、版本 2、三个空对象槽及尾字节 1，次项为同键头。
+独立 ObjectStream 回读返回 S_OK，两项返回同一接口指针，
+后继字节为 `0xa5`。
+
+Rust 复用共用 TimeExtent 对象体读取器，检测到未完成的内嵌槽
+时返回错误，避免把未知体当作下一子项。回归核对原生默认记录、
+同键回引和逐字节截断。非空时间端点的容器原生记录及真实 MXD
+人工验收仍待验证。
+
+###### 容器模式的跨子项时间回引
+
+用同版原生 Time 输出构造 173 字节容器记录。首项为 Time
+键 1，第二项为 TimeExtent v2 键 2，其起点和终点均回引
+键 1，第三项再复用同一个 Time 键。SystemCore.dll
+10.1.0.3035 的原生 ObjectStream Load 返回 S_OK，
+AdditionalChildren 计数为 3，首尾对象同一，流的后继
+字节为 `0xa5`。Rust 回归核对两个端点回引、第三项与
+对象体终点。真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 TimeReference
+
+同版 SystemCore.dll 10.1.0.3035 的 TimeReference
+`EFB2E7DB-78F4-4E24-B01F-4F9C7AB800C5` 默认实例在
+AdditionalChildren 中出现两次。32 位 Wine 中的原生保存
+与独立 ObjectStream 回读均返回 S_OK。94 字节记录的首项为
+键 1、版本 1、空时区槽、两个值为 -1 的 short；次项为同键头。
+回读所得两项为同一非空接口，底层流保留后继字节 `0xa5`。
+
+Rust 接入共用 TimeReference 读取器，遇未知时区时拒绝继续
+读取容器。回归验证原生记录、回引、后继边界、逐字节截断
+及未知时区。真实 MXD 宿主与 ArcMap/QGIS 人工验收仍待查。
+
+###### 容器模式写入 TimeZoneInfo
+
+同版 SystemCore.dll 10.1.0.3035 的 TimeZoneInfo
+`78FAD5F1-60FA-458A-8D93-630DA920448D` 默认实例在
+AdditionalChildren 中出现两次。32 位 Wine 原生保存
+得到 270 字节，首项为键 1、版本 2，正文长 198 字节，
+包含三个空字符串及全零后续字段。第二项仅写同键头。
+独立 ObjectStream 回读返回 S_OK，两项指向同一非空接口，
+保留后继字节 `0xa5`。
+
+Rust 复用 TimeZoneInfo 正文读取器，回归验证原生记录、
+同键回引、后继边界与逐字节截断。真实 MXD 和人工验收仍待验证。
+
+###### 容器模式的跨子项时区回引
+
+用同版原生 TimeZoneInfo 输出构造 316 字节记录。首项为时区
+键 1，第二项为 TimeReference v1 键 2，其时区槽回引键 1，
+最后一项再次回引键 1。SystemCore.dll 10.1.0.3035 的
+原生 ObjectStream Load 返回 S_OK，AdditionalChildren
+计数为 3，首尾项返回同一非空接口，后继字节为 `0xa5`。
+Rust 回归验证 TimeReference 的内嵌回引、第三项和精确边界。
+真实 MXD 与 ArcMap/QGIS 人工验收仍待验证。
