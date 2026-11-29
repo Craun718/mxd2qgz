@@ -1363,3 +1363,41 @@ fn scene_graphics_reads_a_pmf_title_through_the_text_element_layout() {
         assert!(refs.is_empty());
     }
 }
+
+#[test]
+fn graphics_associated_layer_checks_class_of_key_only_reference() {
+    use mxd2qgz::layers::graphics_3d::{
+        GLOBE_GRAPHICS_LAYER_CLASS_ID, GRAPHICS_LAYER_3D_CLASS_ID, read_graphics_3d_layer_10_1,
+    };
+    use mxd2qgz::layers::group_layer::GROUP_LAYER_CLASS_ID;
+
+    for (host_class, short_bytes, tail_bytes) in [
+        (GRAPHICS_LAYER_3D_CLASS_ID, 8, 0),
+        (GLOBE_GRAPHICS_LAYER_CLASS_ID, 4, 8),
+    ] {
+        for (referenced_class, supported) in [([0x77; 16], false), (GROUP_LAYER_CLASS_ID, true)] {
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            empty_string(&mut bytes);
+            bytes.resize(bytes.len() + short_bytes, 0);
+            bytes.extend(referenced_class);
+            bytes.extend(74_u32.to_le_bytes());
+            bytes.resize(bytes.len() + 16 + 4 + tail_bytes, 0);
+            let end = bytes.len();
+            bytes.push(0xa5);
+            let mut refs = RefTable10_1::new();
+            refs.register(74);
+            let before = refs.clone();
+            let mut reader = Reader::new(&bytes);
+            let result = read_graphics_3d_layer_10_1(&host_class, &mut reader, 4096, &mut refs);
+            if supported {
+                result.unwrap();
+                assert_eq!(reader.position(), end);
+                assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+            }
+            assert_eq!(refs, before);
+        }
+    }
+}

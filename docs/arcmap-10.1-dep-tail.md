@@ -3040,3 +3040,18 @@ Envelope/GeometryBag/MultiPatch，Path/Ring/Line/BezierCurve/EllipticArc
 LayerLib ExtensionHelper 的内置可持久化项及独立 PropertySet 已按声明长度
 与各自真实字段接入，无法创建实例的第三方类由容器按体长保留；运行期注册
 的第三方实现无法由类型库清单证明，仍不属于已闭合范围。
+
+### 三维关联槽中只有键的回引
+
+Scene.dll `0x7d2a4af4` 与 GlobeLayers.dll `0x72f60131`
+的关联槽均向原生 LoadObject 请求 ILayer。原生以对象表中的
+实例执行 QI。Rust 存有登记类时仍使用该类；旧调用方若只提供
+对象键，则仅在回引头的类已确认实现 ILayer 时继续。头部类未知
+时保留原游标和引用表。这个后备检查用于缺少实例信息的解析上下文。
+
+两类容器的构造回归分别覆盖仅登记键的 GroupLayer 回引和未知 CLSID，
+核对后继字段位置与回滚。真实关联宿主及 ArcMap/QGIS 人工验收待验证。
+
+Map 对象的键还有独立的身份登记。三维关联槽现在先检查这一登记，
+即使缺少 CLSID 且回引头声称是图层，也会拒绝已确认的 Map。
+Scene 和 Globe 的构造回归使用仅有 Map 身份的键验证拒绝及回滚。

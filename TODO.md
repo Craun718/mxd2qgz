@@ -58,6 +58,7 @@
 2026-11-18 的六组原生取证、样本结果和剩余边界见 [并行复核记录](docs/mxd-luna-20261118-review.md)。
 
 - [x] 接入 Map 边框后 +0x30c 槽内的新 FeatureLayer 对象。[原生取证](docs/mxd-terra-round9-old.md#map-边框后的内嵌-featurelayer)
+- [x] 将 Map 边框后 ILayer 槽接入共用完整图层分派。[原生取证](docs/mxd-terra-round9-old.md#map-边框后图层槽的共用分派)
 - [x] 修正 Map 边框后 FeatureLayer 中 Maplex 堆叠分隔符的字符串长度单位。[实档与原生取证](docs/mxd-terra-round9-old.md#maplex-堆叠分隔符的字符串长度)
 - [x] 按码元读取 Maplex v1 沿线偏移记录的 BSTR。[原生取证](docs/mxd-terra-nextpass-expression.md#maplex-沿线偏移)
 - [x] 按码元读取 Maplex 放置属性 v11 及以前的临时 BSTR。[原生取证](docs/mxd-terra-nextpass-expression.md#maplex-旧版放置体的临时-bstr)
@@ -977,6 +978,7 @@
       - [x] 验证 WMSMapLayer 私有尾槽中的 InternetTiledLayer 新对象和同键回引。[原生与构造取证](docs/arcmap-10.1-dep-tail.md#wmsmaplayer-私有槽的保存对位)
       - [x] 核对 GraphicsSubLayer 的三维关联回引与首次加载限制。[原生取证](docs/arcmap-10.1-dep-tail.md#graphicssublayer-的三维关联槽)
       - [x] 用 10.1 原生类工厂验证 FDOGraphicsSubLayer 的独立激活限制。[原生探针](docs/arcmap-10.1-dep-tail.md#fdographicssublayer-的独立激活边界)
+      - [x] 校验两类三维关联槽中只登记了对象键的 ILayer 回引。[原生取证](docs/arcmap-10.1-dep-tail.md#三维关联槽中只有键的回引)
       - [ ] 补齐两类 3D 容器的关联 ILayer 槽中其余未支持的类体；已接入类的共用子槽缺口见各自条目。
       - [x] 接入普通 ILayer 槽中的 InternetTiledLayer 与 WMTSLayer，覆盖独立图层、组图层和三维关联图层。[接口及对象体证据](docs/mxd-10.1-raster-layer-tail.md#瓦片图层的独立-ilayer-宿主)
       - [x] 校验两类 3D 图形容器的 IEnvelope 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)

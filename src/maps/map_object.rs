@@ -1761,8 +1761,10 @@ pub(crate) fn read_map_with_suffix_10_1(
         }
         next_short!(short_308, 0);
         if matches!(stop, Some(MapSuffixStop::AfterBorderTail { stage: 1 })) {
-            use crate::layers::feature_layer::FEATURE_LAYER_CLASS_ID;
             use crate::layers::layer_list::read_complete_layer_body_10_1;
+            use crate::maps::layer_masking::{
+                LayerMaskingSupport10_1, known_layer_masking_support_10_1,
+            };
 
             let mut candidate = trial.clone();
             let mut refs = trial_table.clone();
@@ -1771,18 +1773,18 @@ pub(crate) fn read_map_with_suffix_10_1(
                 && let Ok(parsed) = match entry {
                     ObjectEntry10_1::Null => Ok(None),
                     ObjectEntry10_1::BackReference { key, .. }
-                        if refs.registered_class(key) == Some(FEATURE_LAYER_CLASS_ID) =>
+                        if refs.registered_class(key).is_some_and(|class| {
+                            known_layer_masking_support_10_1(&class)
+                                != LayerMaskingSupport10_1::Unresolved
+                        }) =>
                     {
                         Ok(None)
                     }
-                    ObjectEntry10_1::NewObject {
-                        class_id: FEATURE_LAYER_CLASS_ID,
-                        ..
-                    } => {
+                    ObjectEntry10_1::NewObject { class_id, .. } => {
                         // Map::Load 0x79400071 请求 ILayer，普通对象头后紧接类体。
                         read_complete_layer_body_10_1(
                             &mut candidate,
-                            FEATURE_LAYER_CLASS_ID,
+                            class_id,
                             max_bytes,
                             &mut refs,
                         )
