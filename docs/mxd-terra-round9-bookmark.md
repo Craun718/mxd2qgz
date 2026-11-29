@@ -5493,6 +5493,80 @@ LONG 和一个 AfCore BSTR。原生仅在 v1 将类型值 51 映射为
 字段、消息回引与截断回滚。非空模型参数、环境管理器及真实
 MXD 和 ArcMap/QGIS 验收仍待验证。
 
+###### 消息列表接口的 10.1 介质筛查
+
+对同批 1,077 个 DLL 搜索 IGPMessages IID
+`0696AA9D-C26B-4A3E-89B7-3763EA11F16C`，46 个模块命中。
+用 PE 节地址和 objdump 复核直接引用。唯一确认的实现分支是
+FeatureDataElements.dll 的 GPMessages QI `0x6f62d799`，
+匹配后返回对象 +0x28。该类已接入 MdProcess 基类读取器。
+
+除 MdObjects 的基类 Load `0x7a1286b4` 外，还确认两个
+读取方。GpServerFunctions.dll 的 `0x74bf5aa9` 将
+`0x74c80374` 处的 IID 传给 LoadObject（导入槽 `0x74c7f0ec`），
+模块 SHA-256 `7e8e7aa6062ac6fb175f3fcdafaf5976a57e2f6fd84929d909a7e86d90e89fc5`。
+NetworkAnalystClient.dll 的 `0x7b01fb84` 同样调用 LoadObject
+（`0x7b03e100`），使用 `0x7b0444f8` 处的 IID，
+模块 SHA-256 `d5ead46a198c7b78b107ae50da26004729c4156afa8a7dca436d5f97e8c15d79`。
+上述两处将 IID 用作读侧约束。
+
+此次证据覆盖直接 IID 引用。间接接口表、第三方类以及消息列表内
+IGPMessage 的其他实现仍需独立核查。真实宿主和 ArcMap/QGIS
+人工验收尚未执行。
+
+###### 消息列表中的嵌套 GPMessages
+
+对同批 1,077 个 DLL 检索 IGPMessage IID，40 个模块命中。
+其中同摘要 10.1.0.3035 FeatureDataElements.dll 在
+GPMessage QI `0x6f62ccd7` 和 GPMessages QI `0x6f62d767`
+都比较该 IID（常量 `0x6f661e60`）。后者匹配后返回对象 +0x24；
+它同时在下一分支提供 IGPMessages。列表的 Load 在
+`0x6f62eb54` 按 IGPMessage 加载每个成员，Save 在
+`0x6f62ec78` 调 AfCore SaveObject 写出成员。
+
+读取器现支持该成员槽中的 GPMessages 新对象和同键回引。
+嵌套列表复用宿主对象键表，且受既有深度上限约束。构造回归经
+MdProcess v4 验证新列表、跨层消息回引、列表回引、后继字段及
+逐字节截断回滚。真实 MXD 及 ArcMap/QGIS 人工验收仍待验证。
+
+在 32 位 Wine 中调用上述 10.1.0.3035 FeatureDataElements.dll
+的类工厂创建两份 GPMessages，外层取 IPersistStream，内层取
+IGPMessage，并通过 QI 取得其 IPersistStream。隔离环境中两份
+对象的数组成员均为空。按 Load `0x6f62eb60` 确认的偏移，
+用同版 SystemCore.dll 工厂创建原生 IArray 并填入两份
+IPersistStream 视图的 +0x10。用 IArray 的 +0x14 槽将同一个
+内层接口追加两次，再调用原生 ObjectStream 保存。创建、追加和
+保存均返回 S_OK。
+
+输出 72 字节。外层键 0、v3、计数 2，首个子项以键 1 写出
+v3 和零计数，第二个子项以同键回引。原生字节回归验证两个列表
+的版本、计数、回引与精确流尾。探针直接初始化了内部数组，
+真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 消息列表中的空成员
+
+复用同摘要 FeatureDataElements.dll 10.1.0.3035 和上述隔离
+32 位 Wine 探针。用原生 SystemCore IArray 初始化持久化视图
++0x10；将 v3、计数 1、16 字节空对象标记的 22 字节体传给
+GPMessages Load `0x6f62eaa0`。Load 返回 S_OK，IArray 的
+计数仍为 1。反汇编中，`0x6f62eb6d` 将 LoadObject 输出直接
+传给数组追加槽，`0x6f62eb74` 的空指针判断仅控制 Release。
+
+原生 ObjectStream 重存得到 42 字节，包含对象头、键 0、
+v3、计数 1 和原样空标记。回归核对 Rust 保留一个空成员及其后继
+字节。探针直接初始化内部数组，真实 MXD 宿主和 ArcMap/QGIS
+人工验收仍待验证。
+
+###### 消息列表的负版本读取
+
+同摘要 FeatureDataElements.dll 10.1.0.3035 的 Load 在
+`0x6f62eaf3` 按有符号 short 拒绝大于 3 的值，
+`0x6f62eb00` 在版本 ≤2 时读取旧 LONG。复用上述隔离探针，
+加载版本 -1、旧 LONG -7、计数 1、空成员及后继字节 `0xa5`。
+Load 返回 S_OK，读后立即取得 `0xa5`，数组计数为 1。
+重存写出 v3 和空成员，旧 LONG 不再输出。Rust 回归验证
+原始版本、旧 LONG 及后继字节。真实旧 MXD 和人工验收待验证。
+
 ##### MdParameter 的内联读取入口
 
 同摘要 MdObjects.dll 中，MdParameter 主表 `0x7a15c284` 的

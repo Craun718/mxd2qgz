@@ -4015,7 +4015,8 @@ fn feature_bookmark_reads_model_parameter_versions() {
 fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
     use mxd2qgz::maps::map_surround::{
         GP_DRAG_DROP_OBJECT_NAME_CLASS_ID, GP_LONG_CLASS_ID, GP_MESSAGE_CLASS_ID,
-        GP_MESSAGES_CLASS_ID, GP_TOOL_NAME_CLASS_ID, GpCodedValue10_1, MD_PROCESS_CLASS_ID,
+        GP_MESSAGES_CLASS_ID, GP_TOOL_NAME_CLASS_ID, GpCodedValue10_1, GpMessageEntry10_1,
+        MD_PROCESS_CLASS_ID,
     };
 
     for version in [0_i16, 1, 2, 3, 4] {
@@ -4033,13 +4034,21 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
         if message_list_version == 2 {
             bytes.extend((-6_i32).to_le_bytes());
         }
-        bytes.extend(2_i32.to_le_bytes());
+        let message_count = if version == 4 { 4_i32 } else { 2 };
+        bytes.extend(message_count.to_le_bytes());
         bytes.extend(bookmark_entry_10_1(&GP_MESSAGE_CLASS_ID, 21));
         bytes.extend(1_i16.to_le_bytes());
         bytes.extend(51_i32.to_le_bytes());
         bytes.extend(42_i32.to_le_bytes());
         bytes.extend([1, 0, 0, 0, b'd', 0, 0, 0]);
         bytes.extend(bookmark_entry_10_1(&GP_MESSAGE_CLASS_ID, 21));
+        if version == 4 {
+            bytes.extend(bookmark_entry_10_1(&GP_MESSAGES_CLASS_ID, 23));
+            bytes.extend(3_i16.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(bookmark_entry_10_1(&GP_MESSAGE_CLASS_ID, 21));
+            bytes.extend(bookmark_entry_10_1(&GP_MESSAGES_CLASS_ID, 23));
+        }
         bytes.extend(4_i16.to_le_bytes());
         if version == 4 {
             bytes.extend(bookmark_entry_10_1(&GP_TOOL_NAME_CLASS_ID, 22));
@@ -4087,8 +4096,26 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
             messages.legacy_long,
             (message_list_version == 2).then_some(-6)
         );
-        assert_eq!(messages.raw_count, 2);
-        let message = messages.messages[0].body.as_deref().unwrap();
+        assert_eq!(messages.raw_count, message_count);
+        let Some(GpMessageEntry10_1::Message(message)) = messages.messages[0].body.as_deref()
+        else {
+            panic!("应读取普通消息");
+        };
+        if version == 4 {
+            let Some(GpMessageEntry10_1::List(nested)) = messages.messages[2].body.as_deref()
+            else {
+                panic!("应读取嵌套消息列表");
+            };
+            assert_eq!(nested.raw_count, 1);
+            assert!(matches!(
+                nested.messages[0].entry,
+                mxd2qgz::storage::object_refs::ObjectEntry10_1::BackReference { key: 21, .. }
+            ));
+            assert!(matches!(
+                messages.messages[3].entry,
+                mxd2qgz::storage::object_refs::ObjectEntry10_1::BackReference { key: 23, .. }
+            ));
+        }
         assert_eq!(
             (message.version, message.raw_type, message.code),
             (1, 51, 42)

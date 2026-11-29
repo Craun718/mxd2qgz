@@ -2678,7 +2678,13 @@ pub struct GpMessages10_1 {
     pub version: i16,
     pub legacy_long: Option<i32>,
     pub raw_count: i32,
-    pub messages: Vec<RuleSlot10_1<GpMessage10_1>>,
+    pub messages: Vec<RuleSlot10_1<GpMessageEntry10_1>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GpMessageEntry10_1 {
+    Message(GpMessage10_1),
+    List(GpMessages10_1),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -10393,55 +10399,9 @@ fn read_gp_messages_slot_10_1(
         ObjectEntry10_1::NewObject {
             class_id: GP_MESSAGES_CLASS_ID,
             ..
-        } => {
-            let version = read_gp_name_version(reader, 3, "GPMessages")?;
-            let legacy_long = (version <= 2)
-                .then(|| reader.read_u32_le().map(|value| value as i32))
-                .transpose()?;
-            let raw_count = reader.read_u32_le()? as i32;
-            let count = raw_count.max(0) as usize;
-            if count > reader.remaining().min(max_bytes) / 16 {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidData,
-                    "GPMessages 条目数量超限",
-                ));
-            }
-            let mut messages = Vec::new();
-            for _ in 0..count {
-                let entry = read_object_entry_10_1(reader, table)?;
-                let body = match entry {
-                    ObjectEntry10_1::Null => None,
-                    ObjectEntry10_1::BackReference { class_id, key }
-                        if table.registered_class(key).unwrap_or(class_id)
-                            == GP_MESSAGE_CLASS_ID =>
-                    {
-                        None
-                    }
-                    ObjectEntry10_1::NewObject {
-                        class_id: GP_MESSAGE_CLASS_ID,
-                        ..
-                    } => Some(Box::new(GpMessage10_1 {
-                        version: read_gp_name_version(reader, 3, "GPMessage")?,
-                        raw_type: reader.read_u32_le()? as i32,
-                        code: reader.read_u32_le()? as i32,
-                        description: read_bstr_string_10_1(reader, max_bytes)?,
-                    })),
-                    _ => {
-                        return Err(io::Error::new(
-                            ErrorKind::Unsupported,
-                            "IGPMessage 槽中的类尚未支持",
-                        ));
-                    }
-                };
-                messages.push(RuleSlot10_1 { entry, body });
-            }
-            Some(Box::new(GpMessages10_1 {
-                version,
-                legacy_long,
-                raw_count,
-                messages,
-            }))
-        }
+        } => Some(Box::new(read_gp_messages_body_10_1(
+            reader, max_bytes, table, 0,
+        )?)),
         _ => {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,
@@ -10450,6 +10410,75 @@ fn read_gp_messages_slot_10_1(
         }
     };
     Ok(RuleSlot10_1 { entry, body })
+}
+
+fn read_gp_messages_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    depth: usize,
+) -> io::Result<GpMessages10_1> {
+    if depth >= MAX_BOOKMARK_NAME_NESTING {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "GPMessages 嵌套层数超限",
+        ));
+    }
+    let version = read_gp_name_version(reader, 3, "GPMessages")?;
+    let legacy_long = (version <= 2)
+        .then(|| reader.read_u32_le().map(|value| value as i32))
+        .transpose()?;
+    let raw_count = reader.read_u32_le()? as i32;
+    let count = raw_count.max(0) as usize;
+    if count > reader.remaining().min(max_bytes) / 16 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "GPMessages 条目数量超限",
+        ));
+    }
+    let mut messages = Vec::new();
+    for _ in 0..count {
+        let entry = read_object_entry_10_1(reader, table)?;
+        let body = match entry {
+            ObjectEntry10_1::Null => None,
+            ObjectEntry10_1::BackReference { class_id, key }
+                if matches!(
+                    table.registered_class(key).unwrap_or(class_id),
+                    GP_MESSAGE_CLASS_ID | GP_MESSAGES_CLASS_ID
+                ) =>
+            {
+                None
+            }
+            ObjectEntry10_1::NewObject {
+                class_id: GP_MESSAGE_CLASS_ID,
+                ..
+            } => Some(Box::new(GpMessageEntry10_1::Message(GpMessage10_1 {
+                version: read_gp_name_version(reader, 3, "GPMessage")?,
+                raw_type: reader.read_u32_le()? as i32,
+                code: reader.read_u32_le()? as i32,
+                description: read_bstr_string_10_1(reader, max_bytes)?,
+            }))),
+            ObjectEntry10_1::NewObject {
+                class_id: GP_MESSAGES_CLASS_ID,
+                ..
+            } => Some(Box::new(GpMessageEntry10_1::List(
+                read_gp_messages_body_10_1(reader, max_bytes, table, depth + 1)?,
+            ))),
+            _ => {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    "IGPMessage 槽中的类尚未支持",
+                ));
+            }
+        };
+        messages.push(RuleSlot10_1 { entry, body });
+    }
+    Ok(GpMessages10_1 {
+        version,
+        legacy_long,
+        raw_count,
+        messages,
+    })
 }
 
 fn read_gp_environment_body_10_1(
@@ -13280,6 +13309,71 @@ mod tests {
             assert_eq!(reader.position(), end);
             assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
         }
+    }
+
+    #[test]
+    fn gp_messages_preserves_native_null_member() {
+        for (version, legacy_long) in [(-1_i16, Some(-7_i32)), (3, None)] {
+            // 原生 Load 接受 -1；重存同一对象后写出 v3。
+            let mut bytes = GP_MESSAGES_CLASS_ID.to_vec();
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend(version.to_le_bytes());
+            if let Some(value) = legacy_long {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend([0; 16]);
+            let end = bytes.len();
+            bytes.push(0xa5);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let list = read_gp_messages_slot_10_1(&mut reader, 1024, &mut refs)
+                .unwrap()
+                .body
+                .unwrap();
+            assert_eq!(
+                (list.version, list.legacy_long, list.raw_count),
+                (version, legacy_long, 1)
+            );
+            assert_eq!(list.messages.len(), 1);
+            assert_eq!(list.messages[0].entry, ObjectEntry10_1::Null);
+            assert!(list.messages[0].body.is_none());
+            assert_eq!(reader.position(), end);
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+        }
+    }
+
+    #[test]
+    fn gp_messages_reads_native_nested_list_with_back_reference() {
+        // 10.1 ObjectStream 写出的两个 v3 列表，第二次出现的子项为回引。
+        let bytes = [
+            0x7c, 0x95, 0x59, 0x6d, 0xd2, 0xea, 0x1b, 0x49, 0x96, 0x3c, 0x2c, 0x41, 0xfe, 0xb7,
+            0x9c, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 0x7c, 0x95,
+            0x59, 0x6d, 0xd2, 0xea, 0x1b, 0x49, 0x96, 0x3c, 0x2c, 0x41, 0xfe, 0xb7, 0x9c, 0x2f,
+            0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7c, 0x95, 0x59, 0x6d,
+            0xd2, 0xea, 0x1b, 0x49, 0x96, 0x3c, 0x2c, 0x41, 0xfe, 0xb7, 0x9c, 0x2f, 0x01, 0x00,
+            0x00, 0x00,
+        ];
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let outer = read_gp_messages_slot_10_1(&mut reader, 1024, &mut refs)
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!((outer.version, outer.raw_count), (3, 2));
+        let Some(GpMessageEntry10_1::List(child)) = outer.messages[0].body.as_deref() else {
+            panic!("应读取嵌套消息列表");
+        };
+        assert_eq!((child.version, child.raw_count), (3, 0));
+        assert!(matches!(
+            outer.messages[1].entry,
+            ObjectEntry10_1::BackReference {
+                class_id: GP_MESSAGES_CLASS_ID,
+                key: 1
+            }
+        ));
+        assert_eq!(reader.position(), bytes.len());
     }
 
     #[test]
