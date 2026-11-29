@@ -5311,6 +5311,13 @@ GetClassID 转到 `0x71090770`，返回
 尚未在真实 MXD 中验证，也未进行 ArcMap / QGIS 人工检查。
 Constant 和 Function 操作数中的实际对象实例仍待宿主取证。
 
+DENetworkDataset v1–v4 的构造回归也将这个非空 VT_UNKNOWN
+放入求值器记录的配置 IPropertySet。测试走 IDataElement 和
+IGPValue 两条入口，核对属性名、集合子项、键登记、对象终点与
+截断错误。字节布局沿用上述 GdbNetwork.dll 10.1.0.3035 写侧
+证据，目前仍缺真实求值器宿主。
+
+
 同一轮补齐下列配置键的常量地址。表中的地址为导出方法引用
 键名的指令地址。
 
@@ -5321,6 +5328,27 @@ Constant 和 Function 操作数中的实际对象实例仍待宿主取证。
 | GlobalTurnDelay | UseCustomRoadCategoryRanges `0x7109178f`、CustomPrimaryRoadCategoryMaxValue `0x71091804`、CustomSecondaryRoadCategoryMaxValue `0x71091877`、DefaultSeconds `0x710918e3` |
 | Function | Arg2ParameterNameOrConstantValue `0x7108e75f` |
 | EdgeTraffic | TimeNeutralAttributeName `0x71080096` |
+
+##### 配置导出的标量分支
+
+对介质 PE 的 GdbNetwork.dll 用 `winedump` 复核文件与产品版本
+10.1.0.3035，SHA-256 为
+`36b1fcd7ea5951aea6c53e03855993a2fcbb2b78c3e8b068642a890c44a0995c`。
+以下调用点和 Variant 标签来自 `objdump`，构造参数类型用 PE
+导入表校验。
+
+| 求值器 | 写入配置属性的类型 | 指令锚点 |
+| --- | --- | --- |
+| Field | Version 为 VT_I2（1 或 2），Expression、PreLogic、Language 为 VT_BSTR | `0x710819b1`、`0x710819e8`；三处字符串分配为 `0x71081a61`、`0x71081ae9`、`0x71081b7c` |
+| Script | 同 Field | Version 分支汇合于 `0x7109723d`；三处字符串分配为 `0x710972b1`、`0x71097339`、`0x710973cc` |
+| EdgeTraffic | Version 为 short 1，其余三个属性名均为 VT_BSTR | `0x7107fee3`；字符串分配为 `0x7107ff66`、`0x7107ffee`、`0x71080076` |
+| GlobalTurnDelay | Version 为 short 1，自定义开关为 VT_BOOL，四项角度及范围为 long 构造，默认秒数为 double 构造 | `0x71091623`、`0x71091771`；long 构造为 `0x71091692`、`0x710916ff`、`0x710917eb`、`0x71091858`，double 构造为 `0x710918ca` |
+
+Field 与 Script 在配置版本小于 2 时跳过 Language。
+这三种纯标量导出入口中没有对象值构造；GlobalTurnDelay 的
+非空对象构造已由上节的类别集合路径覆盖。Constant 与 Function
+继续保留未限定的 Variant 路径，实际对象 CLSID 和真实 MXD 宿主
+仍待取证。
 
 本地宿主筛查按 Windows 磁盘字节序查找 DENetworkDataset、
 SDCNetworkAttribute、SDCNetworkAttributeParameterArray、

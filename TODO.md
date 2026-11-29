@@ -1254,6 +1254,8 @@
       - [x] 核对 Constant 与 Function 的操作数设置和配置导入类型门。[取证](docs/mxd-terra-round9-bookmark.md#constant-和-function-的操作数类型门)
       - [x] 通过 XML 写侧定名 GlobalTurnDelay 类别子项的五个标量。[取证](docs/mxd-terra-round9-bookmark.md#globalturndelay-的类别对象值)
       - [x] 核对 GlobalTurnDelay 类别子项的枚举及其初始化与流读取的约束。[取证](docs/mxd-terra-round9-bookmark.md#globalturndelay-的类别对象值)
+      - [x] 在 DENetworkDataset 求值器配置槽覆盖非空 GlobalTurnDelay 类别集合。[原生布局与回归](docs/mxd-terra-round9-bookmark.md#globalturndelay-的类别对象值)
+      - [x] 核对 Field、Script、EdgeTraffic 和 GlobalTurnDelay 的配置标量导出分支。[指令取证](docs/mxd-terra-round9-bookmark.md#配置导出的标量分支)
       - [ ] 核对网络求值器配置属性集中的非空 Variant 对象类。[取证](docs/mxd-terra-round9-bookmark.md#网络求值器记录的持久化边界)
       - [x] 闭合 IDataElement 的 47 个持久化实现清单，并保留原生 QI 排除项和紧凑 Info 补充项。[清单取证](docs/mxd-terra-round9-bookmark.md#idataelement-实现清单闭合)
       - [x] 接入 IDataElement 列表中的 DESchematicDataset 和 DESchematicFolder。[取证](docs/mxd-terra-round9-bookmark.md#deschematicdataset-与-deschematicfolder)

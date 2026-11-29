@@ -16259,7 +16259,9 @@ mod tests {
     #[test]
     fn network_dataset_dispatches_versions_and_nonempty_slots() {
         use crate::objects::network_source_directions::{
-            NETWORK_ATTRIBUTE_CLASS_ID, NETWORK_DIRECTIONS_CLASS_ID, TURN_FEATURE_SOURCE_CLASS_ID,
+            NETWORK_ATTRIBUTE_CLASS_ID, NETWORK_DIRECTIONS_CLASS_ID,
+            TURN_DELAY_CATEGORIES_CLASS_ID, TURN_DELAY_CATEGORY_CLASS_ID,
+            TURN_FEATURE_SOURCE_CLASS_ID,
         };
         let empty = [2, 0, 0, 0, 0, 0];
         for version in 1_u16..=4 {
@@ -16291,7 +16293,27 @@ mod tests {
             bytes.extend(empty);
             bytes.extend([0; 28]);
             bytes.extend(1_u32.to_le_bytes());
-            bytes.extend([0; 48]);
+            bytes.extend([0; 32]);
+            bytes.extend(PROPERTY_SET_CLASS_ID);
+            bytes.extend(47_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            let name = "NetworkGlobalTurnDelayCategories";
+            let name_utf16: Vec<_> = name.encode_utf16().chain([0]).collect();
+            bytes.extend(((name_utf16.len() * 2) as u32).to_le_bytes());
+            bytes.extend(name_utf16.into_iter().flat_map(u16::to_le_bytes));
+            bytes.extend(13_u16.to_le_bytes());
+            bytes.extend(TURN_DELAY_CATEGORIES_CLASS_ID);
+            bytes.extend(48_u32.to_le_bytes());
+            bytes.extend(1_i16.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(TURN_DELAY_CATEGORY_CLASS_ID);
+            bytes.extend(49_u32.to_le_bytes());
+            bytes.extend(1_i16.to_le_bytes());
+            bytes.extend(7.5_f64.to_le_bytes());
+            for value in [1_i32, 2, 4, 7] {
+                bytes.extend(value.to_le_bytes());
+            }
             bytes.extend(empty);
             bytes.extend(1_u32.to_le_bytes());
             bytes.extend(NETWORK_ATTRIBUTE_CLASS_ID);
@@ -16319,7 +16341,31 @@ mod tests {
             assert_eq!(reader.position(), end);
             assert_eq!(body.sources.1.len(), 1);
             assert_eq!(body.attributes.1.len(), 1);
-            assert_eq!(body.evaluator_rows.1.len(), 1);
+            let [evaluator] = body.evaluator_rows.1.as_slice() else {
+                panic!("应读取一个网络求值器记录");
+            };
+            let [property] = evaluator
+                .properties
+                .body
+                .as_ref()
+                .unwrap()
+                .entries
+                .as_slice()
+            else {
+                panic!("应读取一个求值器配置属性");
+            };
+            assert_eq!(property.key, name);
+            let PropertyValueObjectStream10_1::TurnDelayCategories(categories) = &property.value
+            else {
+                panic!("应读取转向延迟类别集合");
+            };
+            let [category] = categories.body().categories.as_slice() else {
+                panic!("应读取一个转向延迟类别");
+            };
+            assert_eq!(
+                f64::from_bits(category.body.as_ref().unwrap().seconds_bits),
+                7.5
+            );
             assert_eq!(body.values.1, [77]);
             assert_eq!(body.final_name.is_some(), version == 4);
             assert!(matches!(
@@ -16338,6 +16384,7 @@ mod tests {
                 if network == body)
             );
             assert!(refs.contains(44) && refs.contains(45) && refs.contains(46));
+            assert!(refs.contains(47) && refs.contains(48) && refs.contains(49));
             assert_eq!(reader.position(), end);
             let mut reader = Reader::new(&bytes[..20]);
             let slot = read_gp_coded_value_slot(&mut reader, 1024, &mut refs, 0).unwrap();
