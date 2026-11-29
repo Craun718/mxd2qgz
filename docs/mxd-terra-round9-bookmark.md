@@ -988,6 +988,40 @@ ArcMap/QGIS 人工验收仍待验证。
 的 0。Rust 回归确认首端点定义对象键，第二端点只消费对象头并
 保留回引，后继字节保持对齐。
 
+#### UID 对象端点
+
+沿用 GpObjects.dll 10.1.0.3035（SHA-256
+`c9da22687b40e070d7178538846f707c04d26474d2fa835acb01ceaa46d2f896`）
+及上述同版 GdbCore、SystemCore 原生探针。构造 GPRangeDomain v1，
+依次写入 VT_UNKNOWN 的默认 UID（键 1）与该 UID 的同键回引。
+原生 Load `0x746f7020` 返回 S_OK，后继哨兵为 `0xa5`。
+Save `0x746f71e0` 经新 ObjectStream 写出 34 字节，两个端点
+均为 VT_I2 的 0。Rust 回归按输入保留 UID 和回引，并核对
+子对象登记及流尾。真实宿主、其余 Variant 类与 ArcMap/QGIS
+人工验收仍待验证。
+
+#### Point 对象端点
+
+沿用上述 GpObjects、GdbCore、SystemCore 10.1.0.3035 原生探针，
+加入同版 Geometry.dll（SHA-256
+`c57d154f207ee249adc69136574cf274771370ff93a15eb0be5682ce828f0d47`）
+写出的默认 Point v2。第一个 VT_UNKNOWN 端点定义 Point 键 1，
+第二个 VT_UNKNOWN 端点引用同一键。Load `0x746f7020` 返回
+S_OK，后继哨兵为 `0xa5`。Save `0x746f71e0` 通过新的
+ObjectStream 写出 34 字节，两个端点均为 VT_I2 的 0。
+Rust 回归保留原始 Point 类型、子对象键及第二端点回引。
+真实 MXD 宿主及 ArcMap/QGIS 人工打开尚未验证。
+
+#### GPRangeDomain 的有符号版本门
+
+同摘要 GpObjects.dll 10.1.0.3035 在 Load 的
+`0x746f70b0/0x746f70b6` 对 short 执行有符号 CMP 1 / JLE。
+在同一 Point 端点探针中，将版本分别改成 `0x8000`、0 和 2。
+前两者仍读取 Point 及后继同键回引，Load 返回 S_OK，哨兵
+保持可读，重存仍为 34 字节。版本 2 返回 `0x80004005`。
+Rust 回归覆盖这三个额外值，确认保留输入版本、旧版本端点
+边界及超限时未登记端点。真实旧档及人工打开仍待验证。
+
 #### 端点保存的接收者
 
 复核上述 GpObjects.dll 10.1.0.3035 的构造入口 `0x746f6820`。

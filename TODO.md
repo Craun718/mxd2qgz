@@ -1145,6 +1145,9 @@
       - [x] 对位 GPRangeDomain 构造、复制与保存使用的内部端点接口成员。[原生取证](docs/mxd-terra-round9-bookmark.md#端点保存的接收者)
       - [x] 原生验证 GPRangeDomain 接受 PropertySet 端点及其重存形态。[原生探针](docs/mxd-terra-round9-bookmark.md#对象端点的原生读入与重存)
       - [ ] 核对 GPRangeDomain 端点中其余可持久化的 Variant 对象类。
+      - [x] 原生验证 GPRangeDomain 的 UID 对象端点和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#uid-对象端点)
+      - [x] 原生验证 GPRangeDomain 的 Point 几何端点和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#point-对象端点)
+      - [x] 原生验证 GPRangeDomain 旧版本与超限版本的对象端点读取门。[原生探针](docs/mxd-terra-round9-bookmark.md#gprangedomain-的有符号版本门)
       - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPWorkspaceDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpworkspacedomain)
       - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPDatasetDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpdatasetdomain)
       - [x] 接入 GPSATopoFeaturesTypeName 旧记录中的 GPFeatureClassDomain。[取证](docs/mxd-terra-round9-bookmark.md#gpfeatureclassdomain)

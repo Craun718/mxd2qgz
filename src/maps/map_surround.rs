@@ -14782,6 +14782,88 @@ mod tests {
     }
 
     #[test]
+    fn gp_range_domain_preserves_uid_and_point_endpoints_and_references() {
+        use crate::layers::feature_layer_tail::UID_CLASS_ID;
+
+        let mut uid = 1_u16.to_le_bytes().to_vec();
+        uid.extend([0; 21]);
+        // Geometry.dll 10.1 原生保存的默认 Point 对象体。
+        let mut point = 2_u16.to_le_bytes().to_vec();
+        point.extend(20_u32.to_le_bytes());
+        point.extend(1_u32.to_le_bytes());
+        for _ in 0..2 {
+            point.extend(0xffef_ffff_ffff_ffff_u64.to_le_bytes());
+        }
+        point.extend([0; 16]);
+
+        for (class, endpoint, version) in [
+            (UID_CLASS_ID, uid.as_slice(), 1_i16),
+            (POINT_CLASS_ID, point.as_slice(), 1),
+            (POINT_CLASS_ID, point.as_slice(), 0),
+            (POINT_CLASS_ID, point.as_slice(), i16::MIN),
+        ] {
+            let mut bytes = GP_RANGE_DOMAIN_CLASS_ID.to_vec();
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend(version.to_le_bytes());
+            bytes.extend(3_u32.to_le_bytes());
+            bytes.extend(13_u16.to_le_bytes());
+            bytes.extend(class);
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend(endpoint);
+            bytes.extend(13_u16.to_le_bytes());
+            bytes.extend(class);
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.push(0xa5);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let slot = read_gp_topo_domain_slot_10_1(&mut reader, 4096, &mut refs, 0).unwrap();
+            let Some(GpTopoDomain10_1::Range {
+                bounds,
+                version: parsed_version,
+                ..
+            }) = slot.body.as_deref()
+            else {
+                panic!("应读取范围域");
+            };
+            assert_eq!(*parsed_version, version);
+            let VariantValue10_1::Object {
+                value_type: 13,
+                body,
+                ..
+            } = &bounds[0]
+            else {
+                panic!("应读取对象端点");
+            };
+            match (class, body.as_ref()) {
+                (UID_CLASS_ID, PropertyValueObjectStream10_1::Uid(uid)) => assert_eq!(uid.key, 1),
+                (POINT_CLASS_ID, PropertyValueObjectStream10_1::Geometry(point)) => {
+                    assert_eq!(point.key, 1);
+                    assert!(matches!(point.body(), GeometryBody10_1::Point(_)));
+                }
+                _ => panic!("端点对象类不匹配"),
+            }
+            assert_eq!(
+                bounds[1],
+                VariantValue10_1::BackReference {
+                    value_type: 13,
+                    class_id: class,
+                    key: 1,
+                }
+            );
+            assert_eq!(refs.registered_class(1), Some(class));
+            assert_eq!(reader.read_bytes(1).unwrap(), [0xa5]);
+
+            bytes[20..22].copy_from_slice(&2_i16.to_le_bytes());
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let error = read_gp_topo_domain_slot_10_1(&mut reader, 4096, &mut refs, 0).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(!refs.contains(1));
+        }
+    }
+
+    #[test]
     fn gp_range_domain_reads_keyed_toolbox_record() {
         use crate::stream::variant_stream::VariantValue10_8;
 
