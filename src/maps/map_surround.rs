@@ -239,10 +239,10 @@ use crate::objects::network_source_directions::{
     read_network_source_slot_10_1, read_traffic_data_slot_10_1,
 };
 use crate::objects::property_set::{
-    PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, PropertyValueObjectStream10_1,
-    read_padded_variant_object_stream_10_1, read_padded_variant_object_stream_nested_10_1,
-    read_property_set_object_stream_10_1, read_variant_object_body_10_1,
-    read_variant_object_stream_value_10_1,
+    PROPERTY_SET_ARRAY_CLASS_ID, PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1,
+    PropertyValueObjectStream10_1, read_padded_variant_object_stream_10_1,
+    read_padded_variant_object_stream_nested_10_1, read_property_set_object_stream_10_1,
+    read_variant_object_body_10_1, read_variant_object_stream_value_10_1,
 };
 use crate::objects::route_event_name::{
     ROUTE_EVENT_SOURCE_NAME_CLASS_ID, ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID,
@@ -2773,6 +2773,7 @@ pub const GP_FEATURE_SCHEMA_CLASS_ID: [u8; 16] = [
 pub enum GpContainerChild10_1 {
     DataElement(Box<DeChild10_1>),
     Uid(UidBody10_1),
+    PropertySetArray(Box<PropertyValueObjectStream10_1>),
     PropertySet(Box<PropertySetObjectStream10_1>),
     Schema(Box<GpParameterSchema10_1>),
     Multipoint(Box<MultipointBody10_1>),
@@ -10715,6 +10716,12 @@ fn read_gp_container_child(
     let entry = read_object_entry_10_1(reader, table)?;
     let body = match entry {
         ObjectEntry10_1::NewObject {
+            class_id: PROPERTY_SET_ARRAY_CLASS_ID,
+            ..
+        } => Some(Box::new(GpContainerChild10_1::PropertySetArray(Box::new(
+            read_variant_object_body_10_1(reader, max_bytes, table, depth, entry)?,
+        )))),
+        ObjectEntry10_1::NewObject {
             class_id: TIME_ZONE_INFO_CLASS_ID,
             key,
         } => Some(Box::new(GpContainerChild10_1::TimeZoneInfo(Box::new(
@@ -10856,6 +10863,7 @@ fn read_gp_container_child(
             if matches!(
                 table.registered_class(key).unwrap_or(class_id),
                 UID_CLASS_ID
+                    | PROPERTY_SET_ARRAY_CLASS_ID
                     | PROPERTY_SET_CLASS_ID
                     | STR_ARRAY_CLASS_ID
                     | LONG_ARRAY_CLASS_ID
@@ -13598,6 +13606,108 @@ mod tests {
             ObjectEntry10_1::BackReference { key: 1, .. }
         ));
         assert_eq!(reader.position(), 316);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+    }
+
+    #[test]
+    fn gp_container_schema_shares_property_keys_with_array_entries() {
+        use crate::objects::property_set::VariantArrayObjectValues10_1;
+
+        let mut bytes = GP_CONTAINER_SCHEMA_CLASS_ID.to_vec();
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend([1, 0, 1, 0, 0, 0, 0, 0, 3, 0, 0, 0]);
+        let mut property_header = PROPERTY_SET_CLASS_ID.to_vec();
+        property_header.extend(1_u32.to_le_bytes());
+        bytes.extend(&property_header);
+        bytes.extend([1, 0, 0, 0, 0, 0]);
+        bytes.extend(PROPERTY_SET_ARRAY_CLASS_ID);
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend([1, 0, 1, 0, 0, 0]);
+        bytes.extend(&property_header);
+        bytes.extend(&property_header);
+        assert_eq!(bytes.len(), 124);
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let root = read_gp_parameter_schema_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+        let Some(GpParameterSchema10_1::Container { children, .. }) = root.body.as_deref() else {
+            panic!("应读取容器模式");
+        };
+        let [first, array, last] = children.as_slice() else {
+            panic!("应读取三条子项");
+        };
+        assert!(matches!(
+            first.body.as_deref(),
+            Some(GpContainerChild10_1::PropertySet(_))
+        ));
+        let Some(GpContainerChild10_1::PropertySetArray(array)) = array.body.as_deref() else {
+            panic!("应读取 PropertySetArray");
+        };
+        let PropertyValueObjectStream10_1::ArrayObject {
+            values: VariantArrayObjectValues10_1::PropertySets(values),
+            ..
+        } = array.as_ref()
+        else {
+            panic!("应读取属性集数组成员");
+        };
+        let [member] = values.as_slice() else {
+            panic!("应读取一条数组成员");
+        };
+        assert_eq!(member.entry, last.entry);
+        assert!(matches!(
+            member.entry,
+            ObjectEntry10_1::BackReference { key: 1, .. }
+        ));
+        assert!(member.body.is_none());
+        assert_eq!(reader.position(), 124);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+    }
+
+    #[test]
+    fn gp_container_schema_reads_native_property_set_array_and_back_reference() {
+        let mut bytes = GP_CONTAINER_SCHEMA_CLASS_ID.to_vec();
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend([1, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0]);
+        bytes.extend(PROPERTY_SET_ARRAY_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        // 原生 PropertySetArray v1，元素计数为零。
+        bytes.extend([1, 0, 0, 0, 0, 0]);
+        bytes.extend(PROPERTY_SET_ARRAY_CLASS_ID);
+        bytes.extend(1_u32.to_le_bytes());
+        assert_eq!(bytes.len(), 78);
+        for end in 0..bytes.len() {
+            assert!(
+                read_gp_parameter_schema_slot_10_1(
+                    &mut Reader::new(&bytes[..end]),
+                    1024,
+                    &mut RefTable10_1::new(),
+                    0,
+                )
+                .is_err(),
+                "截断位置 {end}"
+            );
+        }
+        bytes.push(0xa5);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let object = read_gp_parameter_schema_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+        let Some(GpParameterSchema10_1::Container { children, .. }) = object.body.as_deref() else {
+            panic!("应读取容器模式");
+        };
+        assert!(matches!(
+            children[0].body.as_deref(),
+            Some(GpContainerChild10_1::PropertySetArray(array))
+                if matches!(array.as_ref(), PropertyValueObjectStream10_1::ArrayObject {
+                    class_id: PROPERTY_SET_ARRAY_CLASS_ID, key: 1, version: 1, ..
+                })
+        ));
+        assert!(matches!(
+            children[1].entry,
+            ObjectEntry10_1::BackReference { key: 1, .. }
+        ));
+        assert_eq!(refs.registered_class(1), Some(PROPERTY_SET_ARRAY_CLASS_ID));
+        assert_eq!(reader.position(), 78);
         assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
     }
 

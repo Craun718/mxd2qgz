@@ -1434,6 +1434,7 @@
       - [x] 接入 GPContainerSchema 子列表中的 TimeReference 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-timereference)
       - [x] 接入 GPContainerSchema 子列表中的 TimeZoneInfo 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-timezoneinfo)
       - [x] 核对通用 SystemCore Array 作为 GPContainerSchema 子项时写为空槽。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入通用-array-时的空槽)
+      - [x] 接入 GPContainerSchema 子列表中的 PropertySetArray 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-propertysetarray)
       - [ ] 核实并接入 GPContainerSchema 子列表中的其他 IPersistStream 实现。[取证](docs/mxd-terra-round9-bookmark.md#容器模式保存边界)
       - [x] 接入 MdParameter 值槽中 MdVariable 的版本化对象体。[读取器](docs/mxd-terra-round9-bookmark.md#mdvariable-读取器)
       - [x] 核对并接入 MdVariable 嵌套值的 IStringArray 槽中的 Names 对象体。[原生取证](docs/mxd-terra-round9-bookmark.md#istringarray-槽中的-names)
