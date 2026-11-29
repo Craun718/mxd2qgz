@@ -968,6 +968,26 @@ Variant 直接转交给 Save。
 其他来源的对象值仍需实际流或写方证据。
 未在 ArcMap 中验证。
 
+#### 对象端点的原生读入与重存
+
+隔离 32 位 Wine 配置同版 GpObjects.dll、GdbCore.dll 和
+SystemCore.dll 的原生工厂。向新的 ObjectStream 送入构造的
+GPRangeDomain v1，两个端点分别是 VT_UNKNOWN 的空 PropertySet
+对象（键 1）和 VT_R8 的 11.5。Load 返回 S_OK，准确停在
+哨兵 `0xa5` 前。使用独立原生 ObjectStream 重存也返回 S_OK，
+输出 40 字节，端点分别变成 VT_I2 的 0 和 VT_R8 的 11.5。
+这与 Load 先读对象而后由内部范围域做数值转换的静态路径相符。
+
+Rust 回归按原输入保留 PropertySet 端点和键，并核对第二端点
+与流位置。探针输入为构造记录，真实 MXD 中的对象端点类分布及
+ArcMap/QGIS 人工验收仍待验证。
+
+同一原生探针将第二端点替换成首个 PropertySet 的同键回引，
+两次 Variant 仍按 VT_UNKNOWN 表示。Load 返回 S_OK，消费 76
+字节，下一字节为哨兵。重存得到 34 字节，两个端点均为 VT_I2
+的 0。Rust 回归确认首端点定义对象键，第二端点只消费对象头并
+保留回引，后继字节保持对齐。
+
 #### 端点保存的接收者
 
 复核上述 GpObjects.dll 10.1.0.3035 的构造入口 `0x746f6820`。

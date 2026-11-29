@@ -13543,6 +13543,55 @@ mod tests {
     }
 
     #[test]
+    fn gp_range_domain_preserves_object_endpoint_accepted_by_native_load() {
+        use crate::stream::variant_stream::VariantValue10_8;
+
+        for back_reference in [false, true] {
+            // 10.1 原生 Load 接受空 PropertySet，第二端点可为标量或同键回引。
+            let mut bytes = GP_RANGE_DOMAIN_CLASS_ID.to_vec();
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(3_u32.to_le_bytes());
+            bytes.extend(13_u16.to_le_bytes());
+            bytes.extend(PROPERTY_SET_CLASS_ID);
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(0_u32.to_le_bytes());
+            let second = if back_reference {
+                bytes.extend(13_u16.to_le_bytes());
+                bytes.extend(PROPERTY_SET_CLASS_ID);
+                bytes.extend(1_u32.to_le_bytes());
+                VariantValue10_1::BackReference {
+                    value_type: 13,
+                    class_id: PROPERTY_SET_CLASS_ID,
+                    key: 1,
+                }
+            } else {
+                bytes.extend(5_u16.to_le_bytes());
+                bytes.extend(11.5_f64.to_le_bytes());
+                VariantValue10_1::Scalar(VariantValue10_8::Raw8(11.5_f64.to_le_bytes()))
+            };
+            let end = bytes.len();
+            bytes.push(0xa5);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let slot = read_gp_topo_domain_slot_10_1(&mut reader, 4096, &mut refs, 0).unwrap();
+            let Some(GpTopoDomain10_1::Range { bounds, .. }) = slot.body.as_deref() else {
+                panic!("应读取范围域");
+            };
+            assert!(matches!(
+                &bounds[0], VariantValue10_1::Object { value_type: 13, body, .. }
+                    if matches!(body.as_ref(), PropertyValueObjectStream10_1::Object { key: 1, body, .. } if body.count == 0)
+            ));
+            assert_eq!(bounds[1], second);
+            assert_eq!(refs.registered_class(1), Some(PROPERTY_SET_CLASS_ID));
+            assert_eq!(reader.position(), end);
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+        }
+    }
+
+    #[test]
     fn gp_range_domain_reads_keyed_toolbox_record() {
         use crate::stream::variant_stream::VariantValue10_8;
 
