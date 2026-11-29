@@ -3931,6 +3931,8 @@ fn feature_bookmark_reads_model_parameter_versions() {
         let parameter = process.parameters[0].body.as_deref().unwrap();
         assert_eq!(parameter.base_version, version);
         assert_eq!(parameter.names, ["n", ""]);
+        assert_eq!(parameter.first_long, 13);
+        assert_eq!(parameter.second_long, 17);
         assert_eq!(parameter.dependencies, ["d"]);
         assert_eq!(parameter.guid, [8; 16]);
         assert_eq!(parameter.v2_long, (version >= 2).then_some(23));
@@ -4019,7 +4021,7 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
         MD_PROCESS_CLASS_ID,
     };
 
-    for version in [0_i16, 1, 2, 3, 4] {
+    for version in [-1_i16, 0, 1, 2, 3, 4] {
         let mut bytes = bookmark_header_10_1(&GP_DRAG_DROP_OBJECT_NAME_CLASS_ID, 17);
         bytes.extend(1_i16.to_le_bytes());
         bytes.extend(bookmark_entry_10_1(&MD_PROCESS_CLASS_ID, 18));
@@ -4060,6 +4062,7 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
         } else {
             bytes.extend([0; 16]);
         }
+        let parameter_count_offset = bytes.len();
         bytes.extend((-1_i32).to_le_bytes());
         if version >= 2 {
             bytes.extend([0; 16]);
@@ -4153,6 +4156,17 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
             assert_eq!(reader.position(), 0);
             assert!(refs.is_empty());
         }
+
+        // 原生参数循环拒绝空 IMdParameter，即便 LoadObject 成功。
+        bytes.splice(
+            parameter_count_offset..parameter_count_offset + 4,
+            1_i32.to_le_bytes().into_iter().chain([0; 16]),
+        );
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
     }
 }
 

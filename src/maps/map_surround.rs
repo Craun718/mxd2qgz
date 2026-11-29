@@ -2844,8 +2844,10 @@ pub struct MdParameter10_1 {
     pub version: i16,
     pub base_version: i16,
     pub names: [String; 2],
+    /// IGPParameter.Direction 原始枚举值，0 为输入，1 为输出。
     pub first_long: i32,
     pub data_type: BookmarkNameEntry10_1,
+    /// IGPParameter.ParameterType 原始枚举值。
     pub second_long: i32,
     pub raw_dependency_count: i32,
     pub dependencies: Vec<String>,
@@ -11949,6 +11951,8 @@ fn read_bookmark_name_slot_10_1(
                     | GP_VALUE_TABLE_CLASS_ID
                     | GP_SA_TOPO_FEATURES_CLASS_ID
                     | MD_VARIABLE_CLASS_ID
+                    | MD_PROCESS_CLASS_ID
+                    | MD_PARAMETER_CLASS_ID
             ) {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
@@ -13565,17 +13569,23 @@ mod tests {
         assert_eq!(variable.v2_short, Some(8));
         assert_eq!(reader.position(), reference.len());
 
-        // 反向伪装：名称头不能使登记的 MdVariable 实现 IName。
-        let mut refs = RefTable10_1::new();
-        let mut registered = MD_VARIABLE_CLASS_ID.to_vec();
-        registered.extend(5_u32.to_le_bytes());
-        read_object_entry_10_1(&mut Reader::new(&registered), &mut refs).unwrap();
+        // 名称头不能使登记的模型对象实现 IName。
         reference[name_start..name_start + 16]
             .copy_from_slice(&GP_COMPOSITE_DATA_TYPE_NAME_CLASS_ID);
-        let mut reader = Reader::new(&reference);
-        let error = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert_eq!(refs.registered_class(5), Some(MD_VARIABLE_CLASS_ID));
+        for class_id in [
+            MD_VARIABLE_CLASS_ID,
+            MD_PROCESS_CLASS_ID,
+            MD_PARAMETER_CLASS_ID,
+        ] {
+            let mut refs = RefTable10_1::new();
+            let mut registered = class_id.to_vec();
+            registered.extend(5_u32.to_le_bytes());
+            read_object_entry_10_1(&mut Reader::new(&registered), &mut refs).unwrap();
+            let mut reader = Reader::new(&reference);
+            let error = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Unsupported);
+            assert_eq!(refs.registered_class(5), Some(class_id));
+        }
     }
 
     #[test]

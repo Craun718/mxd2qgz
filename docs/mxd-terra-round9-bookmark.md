@@ -5579,6 +5579,43 @@ MdProcess 的内联流布局续查如下。地址仍为同摘要 MdObjects.dll�
 `0x7a137cc0`，以及 GeoProcessor.dll 的 GPEnvironmentManager
 主表 `0x71f7d0f0`。真实 MXD 与 ArcMap/QGIS 验收待查。
 
+##### 模型进程参数列表的双接口检查
+
+同版 MdObjects.dll 的参数循环在 `0x7a13c26a` 请求
+IMdParameter。即使 LoadObject 返回成功，也在
+`0x7a13c287 → 0x7a144eb3 → 0x7a1452d1` 对非空结果
+查询 `IGPParameter`（IID `40EF6D06-4E62-4B3D-98E6-85F7A0607730`）。
+MdParameter 的主 QI 在 `0x7a1379e7` 比对同一个 IID。
+两个指针中任一为空时，Load 都在 `0x7a13c3df`
+进入清理并返回 E_FAIL。现有读取器仅接受已确认的
+MdParameter 新对象及其登记类回引。拖放书签回归另外
+验证正数列表中的空对象会使外层游标与引用表回滚，
+以及原生有符号版本门接受 -1 且不读取后增槽。
+其他持久化实现及真实 MXD 仍待验证。
+
+接口名由同介质 `ESRI.ArcGIS.Geoprocessing.dll` 10.1.0.3035
+的 COM 互操作元数据确认。MdProcess 将参数交给
+`0x7a13dcd0` 后，在 `0x7a13dd3a → 0x7a135ef8`
+再次查询 IGPParameter，`0x7a13dd53` 调该接口的
++0x14，即 Direction getter。方向为 1 时，参数还会追加
+到进程 +0x84 的数组，否则追加到 +0x70 的数组。
+这些调用不接收原流，属于参数读取后的分类。
+
+MdParameter 的 IGPParameter 表 `0x7a15c2b4` 的 +0x14
+与 +0x1c 跳到 GeoprocessingLib.dll 10.1.0.3035 导出的
+`GPParameterBase::get_Direction`（`0x71d73350`）与
+`get_ParameterType`（`0x71d733b0`）。两者读取 getter
+接收者 +0x20 与 +0x28。基类 Load 的持久化视图相差
+0x0c，在 `0x71d74917` 与 `0x71d74992` 分别写入
++0x14、+0x1c，正对应两个 LONG。互操作程序集的
+esriGPParameterDirection 枚举定义 0 为 Input、1 为 Output。
+Rust 保留原有字段名和原始整数，回归用非枚举值验证读取后
+仍保留原值。ArcMap/QGIS 人工验收尚未进行。
+
+复查此前介质中同时显式包含两个 IID 的 DLL，仍为
+MdObjects、ModelBuilder 和 MdDialog。参见下文的请求与实现
+对照，其他运行期实现仍需独立证据。
+
 ##### 模型进程的工具名称槽
 
 对同摘要 MdObjects.dll 10.1.0.3035 的 Load 使用 objdump 复核。
@@ -6063,6 +6100,16 @@ Load 在 `0x7a14eefa` 使用的 IName 常量 `0x7a15bd64`，
 构造用例对调回引头和登记类，确认名称对象仍可回引，
 而伪装成名称的 MdVariable 会返回错误。实际 MXD 宿主
 及 ArcMap/QGIS 人工验收仍待验证。
+
+同版 MdProcess 的工具槽于 `0x7a13c017` 请求同一个
+IName IID。RTTI 主表 `0x7a15c978` 指向 QI
+`0x7a139ac0`，比对 `0x7a15cbdc`、`0x7a15cbfc`、
+`0x7a15cbec` 后，未命中分支在 `0x7a139b70`
+接到同一基类查询。MdParameter 的主表 `0x7a15c284`
+指向 `0x7a1379e0`，其显式比较的 12 个 IID 也不含
+IName，尾部在 `0x7a137b80` 接到 `0x7a152b90`。
+共享名称槽同样拒绝回引这两个登记类。构造回归覆盖
+伪装成数据类型名称的两种模型对象回引。
 
 ###### MdVariable 的递归变量回引
 
