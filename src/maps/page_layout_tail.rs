@@ -531,6 +531,17 @@ pub(crate) fn read_converter_option(
     })
 }
 
+#[derive(Debug)]
+struct UnknownPrepareResultClass([u8; 16]);
+
+impl std::fmt::Display for UnknownPrepareResultClass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "布局准备结果对象类尚未支持：{:02x?}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownPrepareResultClass {}
+
 fn read_prepare_results(
     r: &mut Reader<'_>,
     max: usize,
@@ -566,14 +577,16 @@ fn read_prepare_results(
                             MAP_CLASS_ID => {
                                 read_layout_map_body(r, max, refs, key)?;
                             }
-                            FEATURE_LAYER_CLASS_ID => {
-                                read_complete_layer_body_10_1(r, class_id, max, refs)?;
-                            }
-                            _ => {
-                                return Err(unsupported(&format!(
-                                    "布局准备结果对象类尚未支持：{entry:?}"
-                                )));
-                            }
+                            _ => match read_complete_layer_body_10_1(r, class_id, max, refs) {
+                                Ok(_) => {}
+                                Err(err) if err.kind() == ErrorKind::Unsupported => {
+                                    return Err(io::Error::new(
+                                        ErrorKind::Unsupported,
+                                        UnknownPrepareResultClass(class_id),
+                                    ));
+                                }
+                                Err(err) => return Err(err),
+                            },
                         }
                     }
                     Ok(entry)
@@ -883,9 +896,29 @@ fn read_extensions(
                     Err(err) => return Err(err),
                 }
             }
-            (OPTIMIZATION_EXTENSION, 1..) => extensions
-                .optimization
-                .push(read_extension(&mut body, max, refs)?),
+            (OPTIMIZATION_EXTENSION, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_extension(&mut trial_body, max, &mut trial_refs) {
+                    Ok(extension) => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions.optimization.push(extension);
+                    }
+                    Err(err)
+                        if err
+                            .get_ref()
+                            .is_some_and(|cause| cause.is::<UnknownPrepareResultClass>()) =>
+                    {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
             (PROPERTY_SET_CLASS_ID, 1..) => {
                 extensions
                     .property_sets

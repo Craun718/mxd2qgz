@@ -310,6 +310,8 @@
     - [x] 接入原生可写出的独立 Scalebar 无键布局扩展。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的原生默认记录)
     - [x] 接入原生可写出的 MarkerNorthArrow 无键布局扩展。[原生回归](docs/arcmap-10.1-legend-family.md#非空旧标记的重保存对照)
     - [ ] 补齐跨流布局中尚未支持的扩展对象体。[布局尾段](docs/mxd-page-layout-tail-20261118.md)
+    - [x] 保留含未知准备结果对象的布局优化扩展原始体。[解析边界](docs/mxd-page-layout-tail-20261118.md#布局优化扩展中的未知准备结果对象)
+    - [x] 复用完整图层分派读取布局准备结果中的已知图层。[原生取证](docs/mxd-page-layout-tail-20261118.md#准备结果中的其他图层)
     - [x] 对位 10.1 介质中布局扩展接口的直接查询与 PublishUI 的添加对象。[调用取证](docs/mxd-page-layout-tail-20261118.md#介质中布局扩展的调用者)
     - [x] 对位已实例化布局扩展的 Load 失败传播及成功后的流位置。[指令取证](docs/mxd-page-layout-tail-20261118.md#已实例化扩展的失败传播)
     - [x] 对位 PageLayout v11 非空槽的 PageIndex 接口和持久化入口。[原生取证](docs/mxd-page-layout-tail-20261118.md#pagelayout-v11-的-pageindex-接口)

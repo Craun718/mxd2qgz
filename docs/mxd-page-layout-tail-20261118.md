@@ -1015,3 +1015,26 @@ IPropertySet，v2–v5 的 GUID、旧整数按相应版本写入。
 
 Rust 回归使用各原生消费长度，检查旧字段、后继槽及拒绝版本时的
 回滚。样本为构造的持久化记录，ArcMap/QGIS 中的真实工程尚未人工验证。
+
+### 布局优化扩展中的未知准备结果对象
+
+CartoConverter.dll 10.1.0.3035 的 Load 在 `0x6ccc0e2a` 委派
+MappingCoreLib::LoadResults。准备结果读取入口 `0x79b6fa20`
+含 IUnknown 槽，外层 LayerLib 扩展头提供独立的体长。
+Rust 在准备结果的 IUnknown 槽遇到未支持的新对象类时，保留整条扩展的原始体和索引，
+丢弃读取该扩展时临时登记的对象键，并从声明体末尾继续。
+已知布局字段的截断和长度不符仍会返回错误。
+
+构造回归覆盖未知 IUnknown 对象、对象键回滚和后续布局字段。
+其他 IUnknown 实现的类体和真实 MXD 宿主仍待取证，
+ArcMap/QGIS 未做人工验收。
+
+#### 准备结果中的其他图层
+
+MappingCoreLib.dll 10.1.0.3035 的 PersistedPrepareResult::Load
+`0x79b6fa20` 对准备结果列表请求 IUnknown。结合 Africa 的
+FeatureLayer 实档，布局解析在 Map 分支之外复用普通图层完整体分派。
+只有能完整消费类体的图层才提交键。图层分派报告 Unsupported 时，
+保留整个有界优化扩展并撤销其临时键；截断与非法数据仍返回错误。
+构造 GroupLayer 核对图层键与后继布局槽的位置。真实优化扩展中
+其他图层类及 ArcMap/QGIS 人工验收尚未验证。

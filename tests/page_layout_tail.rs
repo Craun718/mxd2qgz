@@ -2028,6 +2028,69 @@ fn layout_optimization_extension_reads_prepare_result_versions_and_options() {
 }
 
 #[test]
+fn layout_preserves_optimization_with_unknown_prepare_result_object() {
+    let optimization_class = [
+        0x9f, 0xd8, 0x29, 0x6c, 0xba, 0xb7, 0xb0, 0x4f, 0xa8, 0x8d, 0xfe, 0xa7, 0x7a, 0x03, 0xba,
+        0x0e,
+    ];
+    let mut body = 1_u16.to_le_bytes().to_vec();
+    body.extend(1_u32.to_le_bytes());
+    body.extend(2_u16.to_le_bytes());
+    body.extend([0; 8 + 16]); // 两个 LONG 和空转换选项。
+    body.extend(1_u32.to_le_bytes());
+    body.extend([0x77; 16]);
+    body.extend(74_u32.to_le_bytes());
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend((body.len() as u64).to_le_bytes());
+    bytes.extend(optimization_class);
+    bytes.extend(&body);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.optimization_extensions.is_empty());
+    let [opaque] = tail.opaque_extensions.as_slice() else {
+        panic!("应保留一条有界扩展");
+    };
+    assert_eq!(
+        (opaque.index, opaque.class_id, &opaque.body),
+        (0, optimization_class, &body)
+    );
+    assert!(!refs.contains(74));
+    assert_eq!(reader.position(), bytes.len());
+
+    use mxd2qgz::layers::group_layer::GROUP_LAYER_CLASS_ID;
+    let body_start = offset + 4 + 24;
+    let class_start = body_start + body.len() - 20;
+    bytes[class_start..class_start + 16].copy_from_slice(&GROUP_LAYER_CLASS_ID);
+    let mut group = 1_u16.to_le_bytes().to_vec();
+    group.extend([2, 0, 0, 0, 0, 0]); // 空名称。
+    group.extend([0; 6 + 16 + 4]); // 标量和空子层集合。
+    let size = (body.len() + group.len()) as u64;
+    bytes[offset + 4..offset + 12].copy_from_slice(&size.to_le_bytes());
+    bytes.splice(body_start + body.len()..body_start + body.len(), group);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.opaque_extensions.is_empty());
+    assert!(matches!(
+        tail.optimization_extensions[0].prepare_results[0]
+            .objects
+            .as_slice(),
+        [ObjectEntry10_1::NewObject {
+            class_id: GROUP_LAYER_CLASS_ID,
+            key: 74
+        }]
+    ));
+    assert!(refs.contains(74));
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
 fn layout_prepare_results_read_new_maps_and_validate_legacy_map_key() {
     use mxd2qgz::maps::map_object::MAP_CLASS_ID;
 
