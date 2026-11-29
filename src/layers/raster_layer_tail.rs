@@ -884,11 +884,6 @@ pub(super) fn read_raster_layer_tail(
     if !(0..=17).contains(&version) {
         return Err(unsupported(&format!("尚未接入 v{version} 尾段")));
     }
-    if version == 12 && boundary == RasterLayerBoundary::Inline {
-        return Err(unsupported(
-            "v12 无对象体边界，且无法从已持久化的对象确定数据集打开结果，不能判定可选变换和包络槽",
-        ));
-    }
     let mut trial = reader.clone();
     let mut staged = table.clone();
     let doubles_bc_c4 = [trial.read_f64_le()?, trial.read_f64_le()?];
@@ -1045,6 +1040,12 @@ pub(super) fn read_raster_layer_tail(
         return Err(unsupported("v12 含尚未核对的子对象或 RasterIO 回调"));
     }
     // v12 由原生数据集打开结果选择是否读取这对槽，且其后没有其他字段。
+    if version == 12 && boundary == RasterLayerBoundary::Inline {
+        return Err(unsupported(&format!(
+            "v12 无对象体边界，可选变换和包络槽的候选起点为 0x{:x}，数据集打开结果未知",
+            trial.position()
+        )));
+    }
     // 父条目到界则省略，有剩余时两槽必须完整读取并恰好到界。
     let has_transform_pair = version >= 13
         || (version == 12 && boundary == RasterLayerBoundary::Bounded && trial.remaining() != 0);

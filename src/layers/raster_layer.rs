@@ -3254,6 +3254,12 @@ mod tests {
             let error = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::Unsupported);
             assert!(error.to_string().contains("数据集打开结果"));
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("候选起点为 0x{:x}", short.len())),
+                "{error}"
+            );
             assert_eq!(reader.position(), 0);
             assert!(refs.is_empty());
         }

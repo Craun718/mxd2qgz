@@ -411,7 +411,11 @@ fn read_sdk_map(path: &str) -> MapSuffix10_1 {
         .unwrap()
         .read_to_end(&mut bytes)
         .unwrap();
-    let mut r = Reader::new(&bytes);
+    read_sdk_map_bytes(&bytes)
+}
+
+fn read_sdk_map_bytes(bytes: &[u8]) -> MapSuffix10_1 {
+    let mut r = Reader::new(bytes);
     let mut refs = RefTable10_1::new();
     assert!(r.read_u32_le().unwrap() > 0);
     assert!(matches!(
@@ -637,15 +641,17 @@ fn inventory_all_compound_streams_including_later_maps() {
 #[ignore = "需要 10.1 Java SDK 安装介质提取文件"]
 fn sdk_conservation_raster_v12_has_a_bounded_tail() {
     use mxd2qgz::layers::composite_graphics::COMPOSITE_GRAPHICS_LAYER_CLASS_ID;
+    use mxd2qgz::layers::layer_list::LayerListStop;
     use mxd2qgz::objects::geodata_xform::COMPOSITE_XFORM_CLASS_ID;
 
     for (file, offset, end, xform_key, envelope_key, graphics_key) in [
         ("conservationGDB", 0xbee3, 0xeb7d, 648, 653, 654),
         ("conservationMDB", 0xd381, 0x1001b, 709, 714, 715),
     ] {
-        let map = read_sdk_map(&format!(
+        let path = format!(
             "temp/terra-round8-old/sdk-java/{file}.mxd.4896861F_D89C_46BA_ABEC_17591162B2B1"
-        ));
+        );
+        let map = read_sdk_map(&path);
         let entry = &map.layer_list.entries[9];
         assert_eq!(entry.offset, offset);
         assert_eq!(entry.prefix, Some((11408, 0)));
@@ -687,6 +693,45 @@ fn sdk_conservation_raster_v12_has_a_bounded_tail() {
                 key: graphics_key,
             }
         );
+
+        let mut document = cfb::open(&path).unwrap();
+        let mut maps = Vec::new();
+        document
+            .open_stream("/Maps")
+            .unwrap()
+            .read_to_end(&mut maps)
+            .unwrap();
+        let mut transform_header = COMPOSITE_XFORM_CLASS_ID.to_vec();
+        transform_header.extend(xform_key.to_le_bytes());
+        let [transform_offset] = maps[offset + 10..end]
+            .windows(transform_header.len())
+            .enumerate()
+            .filter_map(|(relative, bytes)| {
+                (bytes == transform_header).then_some(offset + 10 + relative)
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("应在有界栅格图层中定位唯一的变换对象头");
+        };
+        maps.splice(offset..offset + 10, 1_u16.to_le_bytes());
+        let inline_map = read_sdk_map_bytes(&maps);
+        assert_eq!(inline_map.layer_list.entries.len(), 10);
+        let note = inline_map.layer_list.entries[9]
+            .parse_note
+            .as_deref()
+            .unwrap();
+        assert!(note.contains("v12 无对象体边界"), "{note}");
+        assert!(
+            note.contains(&format!("候选起点为 0x{:x}", transform_offset - 8)),
+            "{note}"
+        );
+        assert!(matches!(
+            inline_map.layer_list.stop,
+            Some(LayerListStop::Flag1NewObjectBody { index: 9, offset: start, .. })
+                if start == offset
+        ));
+        assert!(inline_map.layer_list.active_index.is_none());
+        assert!(inline_map.base_graphics_layer.is_none());
     }
 }
 
