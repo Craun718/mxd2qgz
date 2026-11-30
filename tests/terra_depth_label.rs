@@ -833,7 +833,14 @@ fn fdo_container_and_globe_associated_object_read_reference_fdo_body() {
         let prefix =
             mxd2qgz::maps::map_object::read_map_prefix_object_stream_10_1(&mut map, 1 << 20, &refs)
                 .unwrap();
-        refs.register(prefix.spatial_reference_key.unwrap());
+        let mut sr_header =
+            mxd2qgz::objects::spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID.to_vec();
+        sr_header.extend(prefix.spatial_reference_key.unwrap().to_le_bytes());
+        mxd2qgz::storage::object_refs::read_object_entry_10_1(
+            &mut Reader::new(&sr_header),
+            &mut refs,
+        )
+        .unwrap();
         let parsed = read_label_engine_props_body_10_1(&mut reader, 1 << 20, &mut refs, 1).unwrap();
         let Some(LelpContainerBody10_1::Layer(body)) = parsed.container_body else {
             panic!("{:?}", parsed.stop);

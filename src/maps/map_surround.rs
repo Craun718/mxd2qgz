@@ -11237,14 +11237,14 @@ fn read_md_variable_body(
     let variable = (version >= 5)
         .then(|| {
             let entry = read_object_entry_10_1(reader, table)?;
-            let actual_class = match entry {
-                ObjectEntry10_1::Null => None,
-                ObjectEntry10_1::NewObject { class_id, .. } => Some(class_id),
-                ObjectEntry10_1::BackReference { class_id, key } => {
-                    Some(table.registered_class(key).unwrap_or(class_id))
+            let supported = match entry {
+                ObjectEntry10_1::Null => true,
+                ObjectEntry10_1::NewObject { class_id, .. } => class_id == MD_VARIABLE_CLASS_ID,
+                ObjectEntry10_1::BackReference { key, .. } => {
+                    table.registered_class(key) == Some(MD_VARIABLE_CLASS_ID)
                 }
             };
-            if actual_class.is_some_and(|class_id| class_id != MD_VARIABLE_CLASS_ID) {
+            if !supported {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
                     "MdVariable 的 IGPVariable 类尚未支持",
@@ -11337,8 +11337,8 @@ fn read_md_parameter_slot_10_1(
 ) -> io::Result<RuleSlot10_1<MdParameter10_1>> {
     let entry = read_object_entry_10_1(reader, table)?;
     let body = match entry {
-        ObjectEntry10_1::BackReference { class_id, key }
-            if table.registered_class(key).unwrap_or(class_id) == MD_PARAMETER_CLASS_ID =>
+        ObjectEntry10_1::BackReference { key, .. }
+            if table.registered_class(key) == Some(MD_PARAMETER_CLASS_ID) =>
         {
             None
         }
@@ -12219,9 +12219,14 @@ fn read_bookmark_name_slot_10_1(
     let name_offset = reader.position();
     Ok(match read_object_entry_10_1(reader, table)? {
         ObjectEntry10_1::Null => BookmarkNameEntry10_1::Null,
-        ObjectEntry10_1::BackReference { class_id, key } => {
+        ObjectEntry10_1::BackReference { key, .. } => {
             // ObjectStream 在原实例上查询接口，回引头里的 CLSID 不参与查询。
-            let class_id = table.registered_class(key).unwrap_or(class_id);
+            let class_id = table.registered_class(key).ok_or_else(|| {
+                io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("IName 槽 offset 0x{name_offset:x}: 回引键 {key} 缺少登记类"),
+                )
+            })?;
             if matches!(
                 class_id,
                 PROPERTY_SET_CLASS_ID
@@ -15106,6 +15111,49 @@ mod tests {
     }
 
     #[test]
+    fn md_parameter_reference_requires_a_registered_parameter_class() {
+        let key = 19_u32;
+        for registered in [
+            Some(MD_PARAMETER_CLASS_ID),
+            Some(MD_VARIABLE_CLASS_ID),
+            None,
+        ] {
+            let mut refs = RefTable10_1::new();
+            if let Some(class_id) = registered {
+                refs.register_new_class(key, class_id);
+            } else {
+                refs.register(key);
+            }
+            let before = refs.clone();
+            let wire_class = if registered == Some(MD_PARAMETER_CLASS_ID) {
+                MD_VARIABLE_CLASS_ID
+            } else {
+                MD_PARAMETER_CLASS_ID
+            };
+            let mut bytes = wire_class.to_vec();
+            bytes.extend(key.to_le_bytes());
+            bytes.push(0x7f);
+            let mut reader = Reader::new(&bytes);
+            let result = read_md_parameter_slot_10_1(&mut reader, 1024, &mut refs, 0);
+            if registered == Some(MD_PARAMETER_CLASS_ID) {
+                let slot = result.unwrap();
+                assert_eq!(
+                    slot.entry,
+                    ObjectEntry10_1::BackReference {
+                        class_id: wire_class,
+                        key
+                    }
+                );
+                assert!(slot.body.is_none());
+                assert_eq!(reader.read_bytes(1).unwrap(), [0x7f]);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+            }
+            assert_eq!(refs, before);
+        }
+    }
+
+    #[test]
     fn md_variable_reads_versioned_gp_value_slots() {
         for version in [3_u16, 6, 9, 10] {
             let mut bytes = MD_VARIABLE_CLASS_ID.to_vec();
@@ -15214,6 +15262,18 @@ mod tests {
                 let mut refs = RefTable10_1::new();
                 let error = read_gp_coded_value_slot(&mut reader, 4096, &mut refs, 0).unwrap_err();
                 assert_eq!(error.kind(), ErrorKind::Unsupported);
+                bytes[variable_offset + 16..variable_offset + 20]
+                    .copy_from_slice(&44_u32.to_le_bytes());
+                let mut refs = RefTable10_1::new();
+                refs.register(44);
+                let mut reader = Reader::new(&bytes);
+                read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+                let body_start = reader.position();
+                let before = refs.clone();
+                let error = read_md_variable_10_1(&mut reader, 4096, &mut refs, 0).unwrap_err();
+                assert!(error.to_string().contains("IGPVariable"));
+                assert_eq!(reader.position(), body_start);
+                assert_eq!(refs, before);
             }
         }
     }
@@ -15323,6 +15383,14 @@ mod tests {
             assert_eq!(error.kind(), ErrorKind::Unsupported);
             assert_eq!(refs.registered_class(5), Some(class_id));
         }
+        let mut refs = RefTable10_1::new();
+        refs.register(5);
+        let before = refs.clone();
+        let mut reader = Reader::new(&reference);
+        let error = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap_err();
+        assert!(error.to_string().contains("回引键 5 缺少登记类"));
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs, before);
     }
 
     #[test]

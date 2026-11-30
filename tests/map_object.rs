@@ -945,10 +945,9 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
     let mut bytes = sample_prefix_bytes("PROJCS[\"x\"]", b"");
     bytes.extend(0_i32.to_le_bytes()); // 图层列表计数 0
     bytes.extend((-1_i32).to_le_bytes()); // 活动索引
-    bytes.extend(object_header(
-        &PROJECTED_COORDINATE_SYSTEM_CLASS_ID,
-        SAMPLE_PCS_KEY,
-    ));
+    let graphics_offset = bytes.len();
+    bytes.extend(object_header(&[0x79; 16], 77));
+    let graphics_header = object_header(&COMPOSITE_GRAPHICS_LAYER_CLASS_ID, 77);
     bytes.extend(0_i32.to_le_bytes()); // MapSurround 计数 0
     for value in [1.5_f64, 2.5, 3.5, 4.5] {
         bytes.extend(value.to_le_bytes());
@@ -958,14 +957,26 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
     let envelope_offset = bytes.len();
     bytes.extend(object_header(&[0x88; 16], 75)); // IEnvelope 回引
     bytes.extend(1_i32.to_le_bytes()); // 书签计数 1
-    bytes.extend(object_header(&[0x77; 16], SAMPLE_PCS_KEY)); // 书签条目回引
+    let bookmark_offset = bytes.len();
+    bytes.extend(object_header(&[0x77; 16], 76)); // 书签条目回引
     bytes.extend(b"tail");
 
     let mut reader = Reader::new(&bytes);
     let mut table = RefTable10_1::new();
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&graphics_header),
+        &mut table,
+    )
+    .unwrap();
     let envelope_class = mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
     mxd2qgz::storage::object_refs::read_object_entry_10_1(
         &mut Reader::new(&object_header(&envelope_class, 75)),
+        &mut table,
+    )
+    .unwrap();
+    let bookmark_class = mxd2qgz::maps::map_surround::AOI_BOOKMARK_CLASS_ID;
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&object_header(&bookmark_class, 76)),
         &mut table,
     )
     .unwrap();
@@ -975,7 +986,7 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
     assert_eq!(suffix.remaining_bytes, 4);
     assert!(matches!(
         suffix.base_graphics_layer.unwrap().entry,
-        ObjectEntry10_1::BackReference { key, .. } if key == SAMPLE_PCS_KEY
+        ObjectEntry10_1::BackReference { key: 77, class_id } if class_id == [0x79; 16]
     ));
     assert!(matches!(
         suffix.envelope_object.unwrap().entry,
@@ -984,7 +995,7 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
     assert_eq!(suffix.bookmarks.len(), 1);
     assert!(matches!(
         suffix.bookmarks[0].entry,
-        ObjectEntry10_1::BackReference { key, .. } if key == SAMPLE_PCS_KEY
+        ObjectEntry10_1::BackReference { key: 76, class_id } if class_id == [0x77; 16]
     ));
     assert_eq!(suffix.extent.unwrap().xmin, 1.5);
 
@@ -992,7 +1003,13 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
     bytes[envelope_offset + 16..envelope_offset + 20]
         .copy_from_slice(&SAMPLE_PCS_KEY.to_le_bytes());
     let mut reader = Reader::new(&bytes);
-    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    let mut table = RefTable10_1::new();
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&graphics_header),
+        &mut table,
+    )
+    .unwrap();
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut table).unwrap();
     assert_eq!(reader.position(), envelope_offset);
     assert!(matches!(
         suffix.stop,
@@ -1002,6 +1019,47 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
         }
     ));
     assert!(suffix.bookmarks.is_empty());
+
+    bytes[envelope_offset..envelope_offset + 20]
+        .copy_from_slice(&object_header(&envelope_class, 75));
+    bytes[bookmark_offset..bookmark_offset + 20]
+        .copy_from_slice(&object_header(&bookmark_class, SAMPLE_PCS_KEY));
+    let mut table = RefTable10_1::new();
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&graphics_header),
+        &mut table,
+    )
+    .unwrap();
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&object_header(&envelope_class, 75)),
+        &mut table,
+    )
+    .unwrap();
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut table).unwrap();
+    assert_eq!(reader.position(), bookmark_offset);
+    assert!(matches!(
+        suffix.stop,
+        MapSuffixStop::BookmarkBody {
+            key: SAMPLE_PCS_KEY,
+            ..
+        }
+    ));
+
+    bytes[graphics_offset..graphics_offset + 20].copy_from_slice(&object_header(
+        &COMPOSITE_GRAPHICS_LAYER_CLASS_ID,
+        SAMPLE_PCS_KEY,
+    ));
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    assert_eq!(reader.position(), graphics_offset);
+    assert!(matches!(
+        suffix.stop,
+        MapSuffixStop::BaseGraphicsLayerBody {
+            key: SAMPLE_PCS_KEY,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -1031,7 +1089,8 @@ fn map_suffix_stops_at_each_unwired_new_object_slot() {
     assert_eq!(suffix.extent, None);
     assert_eq!(reader.position(), slot_offset + 20);
     assert_eq!(suffix.remaining_bytes, 16);
-    assert!(table.contains(1553));
+    assert!(!table.contains(1553));
+    assert!(table.contains(SAMPLE_PCS_KEY));
 
     // (b) MapSurround 条目新对象：计数后首条目即停止，WKSEnvelope 不读取。
     let mut bytes = sample_prefix_bytes("PROJCS[\"x\"]", b"");
@@ -1042,7 +1101,8 @@ fn map_suffix_stops_at_each_unwired_new_object_slot() {
     bytes.extend(object_header(&[0x66; 16], 5));
     bytes.extend([0x77; 8]);
     let mut reader = Reader::new(&bytes);
-    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    let mut refs = RefTable10_1::new();
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
     assert_eq!(
         suffix.stop,
         MapSuffixStop::MapSurroundBody {
@@ -1054,6 +1114,8 @@ fn map_suffix_stops_at_each_unwired_new_object_slot() {
     );
     assert_eq!(suffix.map_surround_count, Some(1));
     assert_eq!(suffix.extent, None);
+    assert!(!refs.contains(5));
+    assert!(refs.contains(SAMPLE_PCS_KEY));
 
     // (c) IEnvelope 槽位新对象：WKSEnvelope 已到达，书签计数不读取。
     let mut bytes = sample_prefix_bytes("PROJCS[\"x\"]", b"");
@@ -1092,23 +1154,33 @@ fn map_suffix_stops_at_each_unwired_new_object_slot() {
     bytes.extend(9_i32.to_le_bytes());
     bytes.extend(9_i32.to_le_bytes());
     bytes.extend([0_u8; 16]); // IEnvelope 空标记
-    bytes.extend(1_i32.to_le_bytes()); // 书签计数 1
+    bytes.extend(2_i32.to_le_bytes()); // 一条完整书签后跟未支持的对象
+    bytes.extend(object_header(
+        &mxd2qgz::maps::map_surround::AOI_BOOKMARK_CLASS_ID,
+        7,
+    ));
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend([0; 16]);
+    bytes.extend(encoded("保留"));
     let slot_offset = bytes.len();
     bytes.extend(object_header(&[0x3c; 16], 8));
     bytes.extend(b"tail");
     let mut reader = Reader::new(&bytes);
-    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    let mut refs = RefTable10_1::new();
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
     assert_eq!(
         suffix.stop,
         MapSuffixStop::BookmarkBody {
-            index: 0,
+            index: 1,
             offset: slot_offset,
             class_id: [0x3c; 16],
             key: 8,
         }
     );
     assert_eq!(suffix.extent.map(|e| e.ymin), Some(2.5));
-    assert_eq!(suffix.bookmark_count, Some(1));
+    assert_eq!(suffix.bookmark_count, Some(2));
+    assert!(refs.contains(7));
+    assert!(!refs.contains(8));
     assert_eq!(suffix.remaining_bytes, 4);
 }
 
@@ -1363,4 +1435,163 @@ fn map_spatial_reference_back_reference_uses_registered_class() {
     let mut reader = Reader::new(&reference);
     assert!(read_map_prefix_object_stream_10_1(&mut reader, 1024, &wrong_table).is_err());
     assert_eq!(reader.position(), 0);
+}
+
+#[test]
+fn map_surround_reference_validates_registered_class() {
+    use mxd2qgz::maps::map_surround::LEGEND_CLASS_ID;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    for (registered, wire) in [
+        (LEGEND_CLASS_ID, MAP_CLASS_ID),
+        (MAP_CLASS_ID, LEGEND_CLASS_ID),
+    ] {
+        let mut bytes = sample_prefix_bytes("PROJCS[\"x\"]", b"");
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend((-1_i32).to_le_bytes());
+        bytes.extend([0; 16]);
+        bytes.extend(1_i32.to_le_bytes());
+        let slot_offset = bytes.len();
+        bytes.extend(object_header(&wire, 75));
+        bytes.extend([0; 40 + 16 + 4]);
+
+        let mut table = RefTable10_1::new();
+        read_object_entry_10_1(
+            &mut Reader::new(&object_header(&registered, 75)),
+            &mut table,
+        )
+        .unwrap();
+        let mut reader = Reader::new(&bytes);
+        let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut table).unwrap();
+        if registered == LEGEND_CLASS_ID {
+            assert_eq!(suffix.stop, MapSuffixStop::AfterBookmarks);
+            assert_eq!(reader.position(), bytes.len());
+        } else {
+            assert!(matches!(
+                suffix.stop,
+                MapSuffixStop::MapSurroundBody { key: 75, .. }
+            ));
+            assert_eq!(reader.position(), slot_offset);
+        }
+        assert_eq!(
+            suffix.map_surrounds[0].entry,
+            ObjectEntry10_1::BackReference {
+                class_id: wire,
+                key: 75
+            }
+        );
+    }
+}
+
+#[test]
+fn map_basic_graphics_slot_reads_fdo_layer() {
+    use mxd2qgz::layers::fdo_graphics_layer::FDO_GRAPHICS_LAYER_CLASS_ID;
+    use std::io::Read;
+
+    let mut document = cfb::open("samples/测试底图.mxd").unwrap();
+    let mut original = Vec::new();
+    document
+        .open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut original)
+        .unwrap();
+    assert_eq!(&original[0x27a..0x28a], &FDO_GRAPHICS_LAYER_CLASS_ID);
+    let mut bytes = original[24..0x274].to_vec();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend((-1_i32).to_le_bytes());
+    let graphics_offset = bytes.len();
+    bytes.extend(&original[0x27a..0x2d22]);
+    bytes.extend([0; 4 + 40 + 16 + 4]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let suffix = read_map_suffix_10_1(&mut reader, 1 << 20, &mut refs).unwrap();
+    assert!(
+        suffix
+            .base_fdo_graphics_layer
+            .unwrap()
+            .completion()
+            .is_some()
+    );
+    assert_eq!(suffix.bookmark_count, Some(0));
+    assert_eq!(reader.position(), bytes.len());
+
+    let mut truncated = Reader::new(&bytes[..graphics_offset + 21]);
+    let mut refs = RefTable10_1::new();
+    let result = read_map_suffix_10_1(&mut truncated, 1 << 20, &mut refs).unwrap();
+    assert!(matches!(
+        result.stop,
+        MapSuffixStop::BaseGraphicsLayerBody { key: 31, .. }
+    ));
+    assert!(!refs.contains(31));
+    assert!(refs.contains(SAMPLE_PCS_KEY));
+    assert_eq!(truncated.position(), graphics_offset + 20);
+
+    let mut refs = RefTable10_1::new();
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&object_header(&FDO_GRAPHICS_LAYER_CLASS_ID, 77)),
+        &mut refs,
+    )
+    .unwrap();
+    bytes.splice(
+        graphics_offset..graphics_offset + (0x2d22 - 0x27a),
+        object_header(&MAP_CLASS_ID, 77),
+    );
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1 << 20, &mut refs).unwrap();
+    assert!(matches!(
+        suffix.base_graphics_layer.unwrap().entry,
+        ObjectEntry10_1::BackReference { key: 77, .. }
+    ));
+    assert_eq!(suffix.bookmark_count, Some(0));
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn basic_graphics_accepts_registered_graphics_sublayer_only() {
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    // FeatureLayer.dll 的 GraphicsSubLayer CLSID。
+    let class_id = [
+        0x7d, 0xd3, 0xa9, 0xd3, 0x3c, 0xec, 0xc7, 0x40, 0x87, 0xb6, 0x70, 0x57, 0xae, 0xb6, 0x05,
+        0xf2,
+    ];
+    let key = 77;
+    let mut bytes = sample_prefix_bytes("PROJCS[\"x\"]", b"");
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend((-1_i32).to_le_bytes());
+    let offset = bytes.len();
+    bytes.extend(object_header(&MAP_CLASS_ID, key));
+    bytes.extend([0; 4 + 40 + 16 + 4]);
+
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&object_header(&class_id, key)), &mut refs).unwrap();
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert_eq!(suffix.bookmark_count, Some(0));
+    assert_eq!(reader.position(), bytes.len());
+
+    let fdo_sublayer = mxd2qgz::layers::fdo_legacy::FDO_GRAPHICS_SUBLAYER_CLASS_ID;
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(
+        &mut Reader::new(&object_header(&fdo_sublayer, key)),
+        &mut refs,
+    )
+    .unwrap();
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert!(matches!(
+        suffix.stop,
+        MapSuffixStop::BaseGraphicsLayerBody { key: 77, .. }
+    ));
+    assert_eq!(reader.position(), offset);
+
+    bytes[offset..offset + 16].copy_from_slice(&class_id);
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    assert!(matches!(
+        suffix.stop,
+        MapSuffixStop::BaseGraphicsLayerBody { key: 77, .. }
+    ));
+    assert!(suffix.bookmark_count.is_none());
+    assert_eq!(reader.position(), offset + 20);
 }

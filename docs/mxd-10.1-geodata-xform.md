@@ -413,3 +413,54 @@ ProjectiveXform 键相同，共享键表也无法区分该例。
 `read_projective_with_empty_third_slot` 对应的三槽布局。新增合成测试覆盖空第三槽后
 非空控制点数组的整体拒绝、失败游标不推进及键表回滚，并保留两槽零点数/零标志后
 较短尾部的可读路径。真实旧档与 ArcMap 人工验证待补充。
+
+### GeometricXform 的无类回引
+
+RasterDB.dll 10.1.0.3035 的 GeometricXform Load 在 `0x7bfed651`
+请求 ITransformation，SystemCore 对已登记实例查询该接口。
+构造回归在已有错类和有效回引两种情况上增加仅登记键的输入，
+验证无法确认实例类时会回滚外层变换及对象键。ArcMap/QGIS 人工验收待进行。
+
+### ProjectiveXform 投影变换回引的分派
+
+RasterDB.dll 10.1.0.3035 的 Load `0x7c03bb70` 请求
+IProjectiveTransformation2D，SystemCore 按键查询登记实例。
+解析器在两槽和三槽布局中均可借登记类识别投影变换回引，
+回引头写明投影变换时仍须校验登记类。第三槽若也能解释为控制点字段，
+保留原有控制点解释。合成回归覆盖两个位置的
+异类回引头、错类键及截断事务。无界空第三槽歧义与人工验收待确认。
+
+控制点回归另令坐标 double 的低四字节与已登记投影变换键相同，
+验证两组控制点和宿主后继字节均可正常读取。
+
+### 几何集合回引的登记类
+
+RasterDB.dll 10.1.0.3035 的 ProjectiveXform Load（`0x7c03bb70`）
+请求几何集合接口。同版 SystemCore 按键找到对象后查询接口。
+共用几何集合读取器据此要求登记类。ProjectiveXform 构造回归覆盖
+已确认 MultiPoint、错类 Point 及仅登记键三种情况，检查外层回滚。
+ArcMap/QGIS 人工验收待进行。
+
+### 地理变换点回引的登记类
+
+RasterDB.dll 10.1.0.3035 的 LSRXform Load 在 `0x7c020855`
+请求 IPoint。同版 SystemCore 对键命中的已登记实例查询接口。
+共用点槽要求该键确认为 Point 类。LSRXform 构造回归覆盖有效、
+错类和仅登记键的回引，并核对失败时外层游标和键表回滚。
+ArcMap/QGIS 人工验收待进行。
+
+### Formosat2 多项式回引的登记类
+
+RasterDB.dll 10.1.0.3035 在 `0x7bfe0c4a` 请求 IPolynomialXform，
+SystemCore 在 `0x7ffd0063` 对键命中的实例查询该接口。
+Formosat2Xform 读取器要求确认 PolynomialXform 登记类。构造回归补充
+仅登记键时的外层游标与键回滚。ArcMap/QGIS 人工验收待进行。
+
+### 共用空间参考回引的登记类
+
+RasterDB.dll 10.1.0.3035 的 ProjectiveXform Load（`0x7c03bb70`）
+请求 ISpatialReference，与 Envelope 共用 Rust 槽读取器。
+SystemCore 同版在 `0x7ffd0063` 先按键定位实例，再查询接口。
+共用读取器要求登记类属于已支持的空间参考。Envelope v3 合成回归
+验证无类登记时游标与键表均回滚，既有测试覆盖合法注册和嵌套正文。
+ArcMap/QGIS 人工验收待进行。

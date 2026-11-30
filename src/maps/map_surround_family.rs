@@ -2677,8 +2677,8 @@ mod tests {
             }
         );
         assert_eq!(reader.position(), symbol_offset);
-        assert!(table.contains(30) && table.contains(41) && table.contains(42));
-        assert!(!table.contains(43));
+        assert!(table.contains(30));
+        assert!(!table.contains(41) && !table.contains(42) && !table.contains(43));
         assert!(suffix.extent.is_none());
         let Some(crate::maps::map_object::MapSurroundElement10_1::MarkerNorthArrow(arrow)) =
             &suffix.map_surround_parsed[0]

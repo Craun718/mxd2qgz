@@ -83,6 +83,13 @@ fn minimal_pcs_body(wkt: &str) -> Vec<u8> {
     bytes
 }
 
+fn register_pcs(table: &mut RefTable10_1, key: u32) {
+    let mut header = Vec::new();
+    push_entry_header(&mut header, &PROJECTED_COORDINATE_SYSTEM_CLASS_ID, key);
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut Reader::new(&header), table)
+        .unwrap();
+}
+
 #[test]
 fn polyline_class_id_constant_matches_documented_guid() {
     // 证据：{30707210-52D5-11D0-A8F2-00608C85EDE5}，esri.clsid.xml 声明
@@ -203,7 +210,7 @@ fn old_versions_skip_spatial_reference_segment() {
 fn back_reference_spatial_reference_keeps_registration_table() {
     // 20 字节回引条目（既有键 30 = 样本 Map 的 PCS 键形态）。
     let mut table = RefTable10_1::new();
-    table.register(30);
+    register_pcs(&mut table, 30);
     table.register(7);
     let record = record_bytes(3, &COORDS, &[0], &POINTS);
     let mut bytes = body_with(2, &record, &[]);
@@ -1267,7 +1274,7 @@ fn multi_patch_keeps_bounded_record_and_reads_spatial_reference_in_both_versions
         let end = bytes.len();
         bytes.extend(0x1234_u16.to_le_bytes());
         let mut refs = RefTable10_1::new();
-        refs.register(70);
+        register_pcs(&mut refs, 70);
 
         for cut in 0..end {
             let mut reader = Reader::new(&bytes[..cut]);

@@ -107,6 +107,12 @@ fn image_server_layer() -> (Vec<u8>, usize) {
     (bytes, sr_offset)
 }
 
+fn register_pcs(refs: &mut RefTable10_1) {
+    let mut header = PROJECTED_COORDINATE_SYSTEM_CLASS_ID.to_vec();
+    header.extend(30_u32.to_le_bytes());
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut Reader::new(&header), refs).unwrap();
+}
+
 #[test]
 fn variant_extensions_share_keys_and_end_before_extent() {
     use mxd2qgz::layers::image_server_layer::ImageServerLayerExtension10_1;
@@ -493,7 +499,7 @@ fn image_layer_fields_share_keys_and_read_the_field_default_as_an_afcore_variant
     let (bytes, _, _) = complete_layer_with_slots(18, Some(&fields), None, None);
     let mut reader = Reader::new(&bytes);
     let mut refs = RefTable10_1::new();
-    refs.register(30);
+    register_pcs(&mut refs);
     let body = read_image_server_layer_body_10_1(&mut reader, 4096, &mut refs).unwrap();
     assert!(body.stop.is_none());
     let result = body
@@ -563,7 +569,7 @@ fn image_layer_fields_share_keys_and_read_the_field_default_as_an_afcore_variant
     ] {
         let mut reader = Reader::new(bad);
         let mut refs = RefTable10_1::new();
-        refs.register(30);
+        register_pcs(&mut refs);
         let body = read_image_server_layer_body_10_1(&mut reader, 4096, &mut refs).unwrap();
         assert_eq!(body.stop.unwrap().offset, offset);
         assert_eq!(reader.position(), offset);
@@ -734,7 +740,7 @@ fn bounded_image_layer_uses_one_table_for_new_bodies_and_back_references() {
     list.extend([0x7f]);
     let mut reader = Reader::new(&list);
     let mut refs = RefTable10_1::new();
-    refs.register(30);
+    register_pcs(&mut refs);
 
     let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
     let entry = &list.entries[0];
@@ -797,7 +803,7 @@ fn failed_layer_prefix_rolls_back_keys_and_does_not_borrow_tail_bytes() {
     {
         let mut reader = Reader::new(bytes);
         let mut refs = RefTable10_1::new();
-        refs.register(30);
+        register_pcs(&mut refs);
         let original = refs.clone();
         assert!(read_image_server_layer_prefix_10_1(&mut reader, 4096, &mut refs).is_err());
         assert_eq!(reader.position(), 0);

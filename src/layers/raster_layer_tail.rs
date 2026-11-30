@@ -62,7 +62,7 @@ use crate::objects::dataset_name_more::{
     DatasetNameMoreBody10_1, DatasetNameMoreSlot10_1, MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID,
     MemoryRelationshipClassNameBody10_1, RELATIONSHIP_CLASS_NAME_CLASS_ID,
     RelationshipClassNameBody10_1, read_memory_relationship_class_name_body_10_1,
-    read_relationship_class_name_body_10_1, read_tabular_name_slot_10_1,
+    read_overlay_name_slot_10_1, read_relationship_class_name_body_10_1,
 };
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::envelope::{
@@ -336,6 +336,15 @@ fn read_related_name(
     if header == ObjectHeader::Null {
         return Err(invalid("RasterLayer 关联名称标志非零，但 IName 为空"));
     }
+    if let ObjectHeader::Object { key, .. } = header
+        && table.contains(key)
+        && !table.registered_class(key).is_some_and(|registered| {
+            is_supported_related_raster_name(registered)
+                || crate::objects::dataset_name_more::is_supported_generic_name(registered)
+        })
+    {
+        return Err(unsupported("RasterLayer 关联 IName 回引的登记类不受支持"));
+    }
     if let ObjectHeader::Object { class_id, key } = header
         && is_supported_related_raster_name(table.registered_class(key).unwrap_or(class_id))
     {
@@ -353,7 +362,7 @@ fn read_related_name(
         )
     {
         let mut stop = None;
-        let name = read_tabular_name_slot_10_1(reader, max_bytes, table, &mut stop)?;
+        let name = read_overlay_name_slot_10_1(reader, max_bytes, table, &mut stop)?;
         if let DatasetNameMoreSlot10_1::Body(body) = name
             && stop.is_none()
         {
@@ -457,15 +466,13 @@ pub(super) fn read_envelope_slot(
     table: &mut RefTable10_1,
 ) -> io::Result<RasterLayerEnvelopeSlot10_1> {
     let mut entry = read_object_entry_10_1(reader, table)?;
-    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
-        && let Some(registered) = table.registered_class(*key)
-    {
-        if registered != ENVELOPE_CLASS_ID {
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry {
+        if table.registered_class(*key) != Some(ENVELOPE_CLASS_ID) {
             return Err(unsupported(&format!(
                 "IEnvelope 回引键 {key} 的登记类不受支持"
             )));
         }
-        *class_id = registered;
+        *class_id = ENVELOPE_CLASS_ID;
     }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
@@ -921,12 +928,12 @@ pub(super) fn read_raster_layer_tail(
                 return Err(invalid("RasterLayer 关系名称列表含空对象"));
             }
             if let ObjectEntry10_1::BackReference { key, .. } = slot.entry
-                && t.registered_class(key).is_some_and(|class| {
-                    !matches!(
-                        class,
+                && !matches!(
+                    t.registered_class(key),
+                    Some(
                         RELATIONSHIP_CLASS_NAME_CLASS_ID | MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID
                     )
-                })
+                )
             {
                 return Err(unsupported("RasterLayer 关系名称列表回引的登记类不受支持"));
             }
@@ -975,10 +982,7 @@ pub(super) fn read_raster_layer_tail(
             || envelope_f0.as_ref().is_some_and(|slot| {
                 // 旧包络只写入持久化视图 +0xf0。回引按登记对象查询接口，不重读对象体。
                 match slot.entry {
-                    ObjectEntry10_1::Null => false,
-                    ObjectEntry10_1::BackReference { key, .. } => {
-                        staged.registered_class(key) != Some(ENVELOPE_CLASS_ID)
-                    }
+                    ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => false,
                     ObjectEntry10_1::NewObject { .. } => slot.body.as_ref().is_some_and(|body| {
                         // 新空间参考由 Geometry 的已知持久化读取器解析。回引须能确认接口类。
                         match body.spatial_reference {
@@ -1195,6 +1199,39 @@ fn read_raster_layer_end(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn related_name_accepts_workspace_body_and_registered_reference() {
+        use crate::objects::workspace_name::WORKSPACE_NAME_CLASS_ID;
+
+        let mut bytes = WORKSPACE_NAME_CLASS_ID.to_vec();
+        bytes.extend(73_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend([2, 0, 0, 0, 0, 0].repeat(3));
+        bytes.extend([0; 21]);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let slot = read_related_name(&mut reader, 1024, &mut refs).unwrap();
+        assert!(matches!(
+            slot.body,
+            Some(RasterLayerRelationshipBody10_1::TabularName(_))
+        ));
+        assert_eq!(reader.position(), bytes.len());
+
+        bytes.truncate(20);
+        bytes[..16].copy_from_slice(&ENVELOPE_CLASS_ID);
+        let mut reader = Reader::new(&bytes);
+        let slot = read_related_name(&mut reader, 1024, &mut refs).unwrap();
+        assert_eq!(
+            slot.entry,
+            ObjectEntry10_1::BackReference {
+                class_id: WORKSPACE_NAME_CLASS_ID,
+                key: 73
+            }
+        );
+        assert!(slot.body.is_none());
+        assert_eq!(reader.position(), bytes.len());
+    }
 
     #[test]
     fn legacy_raster_extension_budget_counts_headers_and_bodies() {

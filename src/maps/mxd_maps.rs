@@ -2919,6 +2919,8 @@ mod tests {
         let mut reader = Reader::new(&bytes[..body_end - 1]);
         read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
         assert!(refs.cached_envelope(key).is_none());
+        assert!(!refs.contains(key));
+        assert!(refs.contains(SAMPLE_PCS_KEY));
 
         let mut refs = RefTable10_1::new();
         let mut reader = Reader::new(&bytes);

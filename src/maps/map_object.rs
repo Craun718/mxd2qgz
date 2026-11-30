@@ -281,13 +281,10 @@ impl MapSuffixStop {
                 format!("旧表 IName 条目未读完（offset 0x{offset:x}）")
             }
             Self::BaseGraphicsLayerBody { offset, .. } => format!(
-                "基本图形层对象（offset 0x{offset:x}）为新对象：体无外部长度；\
-                 CompositeGraphicsLayer 已解析体前缀时游标停在其停止点，否则停在\
-                 对象头之后"
+                "基本图形层对象（offset 0x{offset:x}）回引类不匹配或新对象体未完整读取，停止"
             ),
             Self::MapSurroundBody { index, offset, .. } => format!(
-                "MapSurround 条目 {index}（offset 0x{offset:x}）为新对象且未被读取器\
-                 整体消费（类没有读取器，或 Legend 体内停止/解析失败），停止"
+                "MapSurround 条目 {index}（offset 0x{offset:x}）的回引类不匹配或新对象体未完整读取，停止"
             ),
             Self::EnvelopeObjectBody { offset, .. } => format!(
                 "IEnvelope 槽位对象（offset 0x{offset:x}）的回引类不匹配或新对象体未完整读取，停止"
@@ -300,8 +297,7 @@ impl MapSuffixStop {
                 format!("MapSurround 条目 {index} 的比例尺线体内停止：{reason:?}")
             }
             Self::BookmarkBody { index, offset, .. } => format!(
-                "书签条目 {index}（offset 0x{offset:x}）为新对象且未被读取器整体消费\
-                （类没有读取器或解析失败），停止"
+                "书签条目 {index}（offset 0x{offset:x}）的回引类不匹配或新对象体未完整读取，停止"
             ),
             Self::AfterIllumination => "照明属性槽已读；后续 Map 字段保留为未知".to_string(),
             Self::AfterIlluminationFields => {
@@ -394,6 +390,9 @@ pub struct MapSuffix10_1 {
     /// `None`，停止原因仍为
     /// [`MapSuffixStop::BaseGraphicsLayerBody`]）。
     pub base_graphics_layer_parsed: Option<CompositeGraphicsLayerPrefix10_1>,
+    /// 已完整读取的 FDO 基本图形层。
+    pub base_fdo_graphics_layer:
+        Option<Box<crate::layers::fdo_graphics_layer::FdoGraphicsLayerPrefix10_1>>,
     /// MapSurround 计数原始值（到达时；负数在读取时已拒绝）。
     pub map_surround_count: Option<i32>,
     /// 已消费的 MapSurround 条目（按流内顺序）。
@@ -1358,6 +1357,7 @@ pub(crate) fn read_map_with_suffix_10_1(
 
     let mut base_graphics_layer = None;
     let mut base_graphics_layer_parsed = None;
+    let mut base_fdo_graphics_layer = None;
     let mut map_surround_count = None;
     let mut map_surrounds = Vec::new();
     let mut map_surround_parsed = Vec::new();
@@ -1374,29 +1374,66 @@ pub(crate) fn read_map_with_suffix_10_1(
         // 2. 基本图形层对象（SaveObject(+0xf8)，请求 IID {34B2EF81-…}）。
         //    CompositeGraphicsLayer 对象体完整消费后才继续。该槽位没有外部
         //    长度；未知类或体内停止时将余下字节保留为未知尾部。
+        use crate::layers::fdo_graphics_layer::FDO_GRAPHICS_LAYER_CLASS_ID;
+        use crate::layers::layer_list::read_complete_layer_body_10_1;
+
+        let before_slot = trial.clone();
         let offset = trial.position();
-        let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
+        let mut staged = trial_table.clone();
+        let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
         if let ObjectEntry10_1::NewObject { class_id, .. } = entry {
             if class_id == COMPOSITE_GRAPHICS_LAYER_CLASS_ID {
-                base_graphics_layer_parsed = read_composite_graphics_layer_prefix_10_1(
-                    &mut trial,
-                    max_bytes,
-                    &mut trial_table,
-                )
-                .ok();
+                base_graphics_layer_parsed =
+                    read_composite_graphics_layer_prefix_10_1(&mut trial, max_bytes, &mut staged)
+                        .ok();
             }
         }
-        base_graphics_layer = Some(ObjectSlot10_1 { offset, entry });
-        if let ObjectEntry10_1::NewObject { class_id, key } = entry
-            && !base_graphics_layer_parsed
-                .as_ref()
-                .is_some_and(|body| body.stop == CompositeGraphicsLayerStop10_1::Completed)
+        if let ObjectEntry10_1::NewObject {
+            class_id: FDO_GRAPHICS_LAYER_CLASS_ID,
+            ..
+        } = entry
+            && let Ok(LayerBodyPrefix10_1::FdoGraphicsLayer(body)) = read_complete_layer_body_10_1(
+                &mut trial,
+                FDO_GRAPHICS_LAYER_CLASS_ID,
+                max_bytes,
+                &mut staged,
+            )
         {
+            base_fdo_graphics_layer = Some(body);
+        }
+        base_graphics_layer = Some(ObjectSlot10_1 { offset, entry });
+        let rejected = match entry {
+            ObjectEntry10_1::NewObject { class_id, key }
+                if base_fdo_graphics_layer.is_none()
+                    && !base_graphics_layer_parsed.as_ref().is_some_and(|body| {
+                        body.stop == CompositeGraphicsLayerStop10_1::Completed
+                    }) =>
+            {
+                Some((class_id, key))
+            }
+            ObjectEntry10_1::BackReference { class_id, key }
+                if !matches!(
+                    trial_table.registered_class(key),
+                    Some(
+                        COMPOSITE_GRAPHICS_LAYER_CLASS_ID
+                            | FDO_GRAPHICS_LAYER_CLASS_ID
+                            | super::layer_masking::GRAPHICS_SUB_LAYER_CLASS_ID
+                    )
+                ) =>
+            {
+                trial = before_slot;
+                Some((class_id, key))
+            }
+            _ => None,
+        };
+        if let Some((class_id, key)) = rejected {
             stop = Some(MapSuffixStop::BaseGraphicsLayerBody {
                 offset,
                 class_id,
                 key,
             });
+        } else {
+            trial_table = staged;
         }
     }
 
@@ -1411,32 +1448,47 @@ pub(crate) fn read_map_with_suffix_10_1(
         let count = read_loop_count(&mut trial, "MapSurround", max_bytes)?;
         map_surround_count = Some(count);
         for index in 0..usize::try_from(count).expect("计数已确认为非负") {
+            let before_slot = trial.clone();
             let offset = trial.position();
-            let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
+            let entry = crate::storage::object_refs::classify_object_header_10_1(
+                read_header_10_1(&mut trial)?,
+                &trial_table,
+            );
             let mut parsed_element = None;
             let mut fully_consumed = false;
             let mut family_stop = None;
             if let ObjectEntry10_1::NewObject { class_id, key } = entry
-                && let Ok((body, body_stop)) = read_map_surround_body_10_1(
-                    class_id,
-                    key,
-                    &mut trial,
-                    max_bytes,
-                    &mut trial_table,
-                )
+                && supports_map_surround_class(class_id)
             {
-                fully_consumed = body_stop.is_none();
-                match body_stop {
-                    Some(SurroundBodyStop10_1::Family(reason)) => family_stop = Some(reason),
-                    Some(SurroundBodyStop10_1::ScaleLine(reason)) => {
-                        stop = Some(MapSuffixStop::ScaleLineBody { index, reason })
+                let mut staged = trial_table.clone();
+                staged.register_new_class(key, class_id);
+                if let Ok((body, body_stop)) =
+                    read_map_surround_body_10_1(class_id, key, &mut trial, max_bytes, &mut staged)
+                {
+                    fully_consumed = body_stop.is_none();
+                    if fully_consumed {
+                        trial_table = staged;
                     }
-                    _ => {}
+                    match body_stop {
+                        Some(SurroundBodyStop10_1::Family(reason)) => family_stop = Some(reason),
+                        Some(SurroundBodyStop10_1::ScaleLine(reason)) => {
+                            stop = Some(MapSuffixStop::ScaleLineBody { index, reason })
+                        }
+                        _ => {}
+                    }
+                    parsed_element = Some(body);
                 }
-                parsed_element = Some(body);
             }
-            let new_object = match &entry {
+            let unresolved = match &entry {
                 ObjectEntry10_1::NewObject { class_id, key } => Some((*class_id, *key)),
+                ObjectEntry10_1::BackReference { class_id, key }
+                    if !trial_table
+                        .registered_class(*key)
+                        .is_some_and(supports_map_surround_class) =>
+                {
+                    trial = before_slot;
+                    Some((*class_id, *key))
+                }
                 _ => None,
             };
             map_surround_parsed.push(parsed_element);
@@ -1445,7 +1497,7 @@ pub(crate) fn read_map_with_suffix_10_1(
                 break;
             }
             if !fully_consumed {
-                if let Some((class_id, key)) = new_object {
+                if let Some((class_id, key)) = unresolved {
                     stop = Some(match family_stop {
                         // 族内读取器已定位的体内停止：透传原因（游标停在
                         // 其停止点）。
@@ -1494,7 +1546,8 @@ pub(crate) fn read_map_with_suffix_10_1(
         // 6. IEnvelope 槽：新对象按流内类分派，回引按已登记实例类校验。
         let before_slot = trial.clone();
         let offset = trial.position();
-        let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
+        let mut staged = trial_table.clone();
+        let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
         envelope_object = Some(ObjectSlot10_1 { offset, entry });
         match entry {
             ObjectEntry10_1::Null => {}
@@ -1511,8 +1564,7 @@ pub(crate) fn read_map_with_suffix_10_1(
             ObjectEntry10_1::NewObject { class_id, key } => {
                 if class_id == ENVELOPE_CLASS_ID {
                     envelope_object_parsed =
-                        read_keyed_envelope_body_10_1(&mut trial, max_bytes, &mut trial_table, key)
-                            .ok();
+                        read_keyed_envelope_body_10_1(&mut trial, max_bytes, &mut staged, key).ok();
                 }
                 if envelope_object_parsed.is_none() {
                     stop = Some(MapSuffixStop::EnvelopeObjectBody {
@@ -1523,6 +1575,9 @@ pub(crate) fn read_map_with_suffix_10_1(
                 }
             }
         }
+        if stop.is_none() {
+            trial_table = staged;
+        }
     }
 
     if stop.is_none() {
@@ -1532,33 +1587,63 @@ pub(crate) fn read_map_with_suffix_10_1(
         let count = read_loop_count(&mut trial, "书签", max_bytes)?;
         bookmark_count = Some(count);
         for index in 0..usize::try_from(count).expect("计数已确认为非负") {
+            let before_slot = trial.clone();
             let offset = trial.position();
-            let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
-            let mut parsed_element = None;
-            if let ObjectEntry10_1::NewObject { class_id, .. } = &entry {
-                if *class_id == AOI_BOOKMARK_CLASS_ID {
-                    if let Ok(body) =
-                        read_aoi_bookmark_10_1(&mut trial, max_bytes, &mut trial_table)
-                    {
-                        parsed_element = Some(BookmarkElement10_1::AoiBookmark(Box::new(body)));
-                    }
-                } else if *class_id == FEATURE_BOOKMARK_CLASS_ID {
-                    if let Ok(body) =
-                        read_feature_bookmark_10_1(&mut trial, max_bytes, &mut trial_table)
-                    {
-                        parsed_element = Some(BookmarkElement10_1::FeatureBookmark(Box::new(body)));
-                    }
+            let mut staged = None;
+            let entry = match read_header_10_1(&mut trial)? {
+                ObjectHeader::Null => ObjectEntry10_1::Null,
+                ObjectHeader::Object { class_id, key } if trial_table.contains(key) => {
+                    ObjectEntry10_1::BackReference { class_id, key }
                 }
+                ObjectHeader::Object { class_id, key } => {
+                    let mut refs = trial_table.clone();
+                    refs.register_new_class(key, class_id);
+                    staged = Some(refs);
+                    ObjectEntry10_1::NewObject { class_id, key }
+                }
+            };
+            let parsed_element = if let Some(refs) = staged.as_mut() {
+                match entry {
+                    ObjectEntry10_1::NewObject {
+                        class_id: AOI_BOOKMARK_CLASS_ID,
+                        ..
+                    } => read_aoi_bookmark_10_1(&mut trial, max_bytes, refs)
+                        .ok()
+                        .map(|body| BookmarkElement10_1::AoiBookmark(Box::new(body))),
+                    ObjectEntry10_1::NewObject {
+                        class_id: FEATURE_BOOKMARK_CLASS_ID,
+                        ..
+                    } => read_feature_bookmark_10_1(&mut trial, max_bytes, refs)
+                        .ok()
+                        .map(|body| BookmarkElement10_1::FeatureBookmark(Box::new(body))),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if parsed_element.is_some()
+                && let Some(refs) = staged
+            {
+                trial_table = refs;
             }
-            let new_object = match &entry {
+            let unresolved = match &entry {
                 ObjectEntry10_1::NewObject { class_id, key } => Some((*class_id, *key)),
+                ObjectEntry10_1::BackReference { class_id, key }
+                    if !matches!(
+                        trial_table.registered_class(*key),
+                        Some(AOI_BOOKMARK_CLASS_ID | FEATURE_BOOKMARK_CLASS_ID)
+                    ) =>
+                {
+                    trial = before_slot;
+                    Some((*class_id, *key))
+                }
                 _ => None,
             };
             let consumed = parsed_element.is_some();
             bookmark_parsed.push(parsed_element);
             bookmarks.push(ObjectSlot10_1 { offset, entry });
             if !consumed {
-                if let Some((class_id, key)) = new_object {
+                if let Some((class_id, key)) = unresolved {
                     stop = Some(MapSuffixStop::BookmarkBody {
                         index,
                         offset,
@@ -2273,6 +2358,7 @@ pub(crate) fn read_map_with_suffix_10_1(
         layer_list,
         base_graphics_layer,
         base_graphics_layer_parsed,
+        base_fdo_graphics_layer,
         map_surround_count,
         map_surrounds,
         map_surround_parsed,
