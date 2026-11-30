@@ -629,7 +629,7 @@ fn parse_frame(
         Err(error) => return Err(error),
     };
 
-    cache_map_extent_crs(&suffix, map_coordinates);
+    cache_map_envelope_crs(&suffix, map_coordinates);
     let (frame, end) = frame_from_body(
         maps,
         (prefix, map_crs, map_coordinates),
@@ -656,11 +656,23 @@ fn resolve_map_crs(
     Some(crs)
 }
 
-fn cache_map_extent_crs(suffix: &MapSuffix10_1, coordinates: &mut MapCoordinates) {
-    if let Some(reference) = suffix
-        .envelope_object_parsed
-        .as_ref()
-        .and_then(|body| body.spatial_reference.as_ref())
+fn cache_map_envelope_crs(suffix: &MapSuffix10_1, coordinates: &mut MapCoordinates) {
+    use crate::maps::map_object::MapGeometryBody10_1;
+
+    let clipping_envelope = match &suffix.post_illumination_geometry {
+        Some((_, Some(MapGeometryBody10_1::Envelope(body)))) => Some(body),
+        _ => None,
+    };
+    let tail = &suffix.post_border_tail;
+    for reference in [
+        suffix.envelope_object_parsed.as_ref(),
+        clipping_envelope,
+        tail.envelope_314_parsed.as_ref(),
+    ]
+    .into_iter()
+    .chain(tail.scale_envelope_bodies.iter().map(Option::as_ref))
+    .flatten()
+    .filter_map(|body| body.spatial_reference.as_ref())
     {
         cache_inline_envelope_crs(reference, coordinates);
     }
@@ -687,7 +699,7 @@ fn collect_nested_maps(
         && let Some(mut body) = slot.body.take()
     {
         resolve_map_crs(&body.0, coordinates);
-        cache_map_extent_crs(&body.1, coordinates);
+        cache_map_envelope_crs(&body.1, coordinates);
         collect_nested_maps(&mut body.1, maps, coordinates, stream_len);
         let len = stream_len - body.1.remaining_bytes - slot.offset;
         maps.insert(key, (body, len));
@@ -2566,6 +2578,48 @@ mod tests {
         let mut body = frame_body("新建数据框", "", "PROJCS[\"CGCS2000\"]");
         body.extend(suffix_chain());
         maps_stream(1, &body, tail)
+    }
+
+    #[test]
+    fn map_tail_envelopes_supply_crs_to_the_session() {
+        use crate::maps::map_object::{MapGeometryBody10_1, ObjectSlot10_1};
+        use crate::objects::envelope::{ENVELOPE_CLASS_ID, read_envelope_10_1};
+
+        let mut bytes = frame_body("地图", "", "PROJCS[\"Map CRS\"]");
+        bytes.extend(suffix_chain());
+        let mut suffix =
+            read_map_suffix_10_1(&mut Reader::new(&bytes), 1024, &mut RefTable10_1::new()).unwrap();
+        let make_envelope = |key: u32| {
+            let mut bytes = 3_u16.to_le_bytes().to_vec();
+            bytes.extend([0; 32 + 4]);
+            bytes.extend(PROJECTED_COORDINATE_SYSTEM_CLASS_ID);
+            bytes.extend(key.to_le_bytes());
+            bytes.extend(pcs_body(&format!("PROJCS[\"CRS {key}\"]")));
+            read_envelope_10_1(&mut Reader::new(&bytes), 1024, &mut RefTable10_1::new()).unwrap()
+        };
+        suffix.post_illumination_geometry = Some((
+            ObjectSlot10_1 {
+                offset: 0,
+                entry: ObjectEntry10_1::NewObject {
+                    class_id: ENVELOPE_CLASS_ID,
+                    key: 80,
+                },
+            },
+            Some(MapGeometryBody10_1::Envelope(make_envelope(91))),
+        ));
+        suffix.post_border_tail.envelope_314_parsed = Some(make_envelope(92));
+        suffix.post_border_tail.scale_envelope_bodies =
+            std::array::from_fn(|index| Some(make_envelope(93 + index as u32)));
+
+        let mut coordinates = MapCoordinates::new();
+        cache_map_envelope_crs(&suffix, &mut coordinates);
+        assert_eq!(coordinates.len(), 6);
+        for key in 91..=96 {
+            assert_eq!(
+                coordinates[&key].definition,
+                format!("PROJCS[\"CRS {key}\"]")
+            );
+        }
     }
 
     #[test]
