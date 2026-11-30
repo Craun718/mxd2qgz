@@ -280,3 +280,53 @@ fn ordinary_wms_group_reads_nested_layer_and_active_index() {
     assert!(refs.contains(41) && !refs.contains(42));
     assert_eq!(reader.position(), 26);
 }
+
+#[test]
+fn ordinary_wms_map_layer_v6_reaches_active_index() {
+    use mxd2qgz::layers::layer_list::LayerBodyPrefix10_1;
+
+    const WMS_MAP: [u8; 16] = [
+        0xc0, 0x56, 0x8a, 0xe3, 0xbd, 0xd5, 0x99, 0x48, 0xb0, 0x89, 0xc8, 0xed, 0x4e, 0x38, 0xb7,
+        0x7f,
+    ];
+    let empty = [2, 0, 0, 0, 0, 0];
+    let mut bytes = 1_i32.to_le_bytes().to_vec();
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(WMS_MAP);
+    bytes.extend(41_u32.to_le_bytes());
+    bytes.extend(6_u16.to_le_bytes());
+    bytes.extend([0; 16]);
+    bytes.extend(empty);
+    bytes.extend([0; 8 + 16 + 8 + 8 + 4 + 2]);
+    bytes.extend(empty);
+    bytes.extend([0; 32 + 4 + 16]);
+    bytes.extend(7_i32.to_le_bytes());
+    bytes.extend(8_i16.to_le_bytes());
+    bytes.extend(9_f64.to_le_bytes());
+    bytes.extend(10_i32.to_le_bytes());
+    bytes.extend(11_f64.to_le_bytes());
+    bytes.extend(12_i32.to_le_bytes());
+    let end = bytes.len();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(0xa5);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let Some(LayerBodyPrefix10_1::WmsMapLayer(layer)) = &list.entries[0].parsed else {
+        panic!("应读取 WMSMapLayer");
+    };
+    assert_eq!(layer.version, 6);
+    assert_eq!(layer.tail_v5, Some((8, 9.0, 10)));
+    assert_eq!(layer.tail_v6, Some((11.0, 12)));
+    assert_eq!(list.active_index, Some(0));
+    assert!(list.stop.is_none());
+    assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+
+    let mut reader = Reader::new(&bytes[..end - 1]);
+    let mut refs = RefTable10_1::new();
+    let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+    assert!(list.stop.is_some());
+    assert!(list.active_index.is_none());
+    assert_eq!(reader.position(), 26);
+}
