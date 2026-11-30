@@ -679,3 +679,15 @@ Map.dll 10.1.0.3035 的 Map::Load（`0x793ff4d0`）用
 CompositeGraphicsLayer。同版 SystemCore `0x7ffd0063` 用键定位实例
 再查询接口。Rust 支持已登记的 CompositeGraphicsLayer 回引，合成回归
 验证错类键停在槽起点。其他实现类与 ArcMap/QGIS 人工验收待验证。
+
+### 基本图形层槽中的 FDOGraphicsLayer
+
+核对 AnnoLayer.dll x86 10.1.0.3035（SHA-256
+`b487f3e0dc0e70dbc4b75f72eb6dcd8d5521eb422dbea6e3b2e201489a2d33a5`）。
+用 PE 数据和 objdump 复核 FDOGraphicsLayer 主 QI `0x6b18e8c0`。
+`0x6b18e9cf` 以 `0x6b1abf80` 比较 IID，与 Map.dll 导出
+`793ff4d0.c` 中 `DAT_79487fe0` 请求值相同（`34B2EF81-F4AC-11D1-A245-080009B6F22B`）。
+命中时 `0x6b18e9ea` 返回对象 +0x38，随后 AddRef 并返回 S_OK。
+因此 Map 基本图形层槽也可读取完整 FDOGraphicsLayer，并按该登记类接受回引。
+构造回归复用参考流中的 FDO 正文，核对父对象续读。
+真实该槽位的 FDO 宿主及 ArcMap/QGIS 人工验证待进行。

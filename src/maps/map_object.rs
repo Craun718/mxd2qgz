@@ -390,6 +390,9 @@ pub struct MapSuffix10_1 {
     /// `None`，停止原因仍为
     /// [`MapSuffixStop::BaseGraphicsLayerBody`]）。
     pub base_graphics_layer_parsed: Option<CompositeGraphicsLayerPrefix10_1>,
+    /// 已完整读取的 FDO 基本图形层。
+    pub base_fdo_graphics_layer:
+        Option<Box<crate::layers::fdo_graphics_layer::FdoGraphicsLayerPrefix10_1>>,
     /// MapSurround 计数原始值（到达时；负数在读取时已拒绝）。
     pub map_surround_count: Option<i32>,
     /// 已消费的 MapSurround 条目（按流内顺序）。
@@ -1354,6 +1357,7 @@ pub(crate) fn read_map_with_suffix_10_1(
 
     let mut base_graphics_layer = None;
     let mut base_graphics_layer_parsed = None;
+    let mut base_fdo_graphics_layer = None;
     let mut map_surround_count = None;
     let mut map_surrounds = Vec::new();
     let mut map_surround_parsed = Vec::new();
@@ -1370,6 +1374,9 @@ pub(crate) fn read_map_with_suffix_10_1(
         // 2. 基本图形层对象（SaveObject(+0xf8)，请求 IID {34B2EF81-…}）。
         //    CompositeGraphicsLayer 对象体完整消费后才继续。该槽位没有外部
         //    长度；未知类或体内停止时将余下字节保留为未知尾部。
+        use crate::layers::fdo_graphics_layer::FDO_GRAPHICS_LAYER_CLASS_ID;
+        use crate::layers::layer_list::read_complete_layer_body_10_1;
+
         let before_slot = trial.clone();
         let offset = trial.position();
         let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
@@ -1383,17 +1390,34 @@ pub(crate) fn read_map_with_suffix_10_1(
                 .ok();
             }
         }
+        if let ObjectEntry10_1::NewObject {
+            class_id: FDO_GRAPHICS_LAYER_CLASS_ID,
+            ..
+        } = entry
+            && let Ok(LayerBodyPrefix10_1::FdoGraphicsLayer(body)) = read_complete_layer_body_10_1(
+                &mut trial,
+                FDO_GRAPHICS_LAYER_CLASS_ID,
+                max_bytes,
+                &mut trial_table,
+            )
+        {
+            base_fdo_graphics_layer = Some(body);
+        }
         base_graphics_layer = Some(ObjectSlot10_1 { offset, entry });
         let rejected = match entry {
             ObjectEntry10_1::NewObject { class_id, key }
-                if !base_graphics_layer_parsed
-                    .as_ref()
-                    .is_some_and(|body| body.stop == CompositeGraphicsLayerStop10_1::Completed) =>
+                if base_fdo_graphics_layer.is_none()
+                    && !base_graphics_layer_parsed.as_ref().is_some_and(|body| {
+                        body.stop == CompositeGraphicsLayerStop10_1::Completed
+                    }) =>
             {
                 Some((class_id, key))
             }
             ObjectEntry10_1::BackReference { class_id, key }
-                if trial_table.registered_class(key) != Some(COMPOSITE_GRAPHICS_LAYER_CLASS_ID) =>
+                if !matches!(
+                    trial_table.registered_class(key),
+                    Some(COMPOSITE_GRAPHICS_LAYER_CLASS_ID | FDO_GRAPHICS_LAYER_CLASS_ID)
+                ) =>
             {
                 trial = before_slot;
                 Some((class_id, key))
@@ -2301,6 +2325,7 @@ pub(crate) fn read_map_with_suffix_10_1(
         layer_list,
         base_graphics_layer,
         base_graphics_layer_parsed,
+        base_fdo_graphics_layer,
         map_surround_count,
         map_surrounds,
         map_surround_parsed,

@@ -1468,3 +1468,55 @@ fn map_surround_reference_validates_registered_class() {
         );
     }
 }
+
+#[test]
+fn map_basic_graphics_slot_reads_fdo_layer() {
+    use mxd2qgz::layers::fdo_graphics_layer::FDO_GRAPHICS_LAYER_CLASS_ID;
+    use std::io::Read;
+
+    let mut document = cfb::open("samples/测试底图.mxd").unwrap();
+    let mut original = Vec::new();
+    document
+        .open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut original)
+        .unwrap();
+    assert_eq!(&original[0x27a..0x28a], &FDO_GRAPHICS_LAYER_CLASS_ID);
+    let mut bytes = original[24..0x274].to_vec();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend((-1_i32).to_le_bytes());
+    let graphics_offset = bytes.len();
+    bytes.extend(&original[0x27a..0x2d22]);
+    bytes.extend([0; 4 + 40 + 16 + 4]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let suffix = read_map_suffix_10_1(&mut reader, 1 << 20, &mut refs).unwrap();
+    assert!(
+        suffix
+            .base_fdo_graphics_layer
+            .unwrap()
+            .completion()
+            .is_some()
+    );
+    assert_eq!(suffix.bookmark_count, Some(0));
+    assert_eq!(reader.position(), bytes.len());
+
+    let mut refs = RefTable10_1::new();
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&object_header(&FDO_GRAPHICS_LAYER_CLASS_ID, 77)),
+        &mut refs,
+    )
+    .unwrap();
+    bytes.splice(
+        graphics_offset..graphics_offset + (0x2d22 - 0x27a),
+        object_header(&MAP_CLASS_ID, 77),
+    );
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1 << 20, &mut refs).unwrap();
+    assert!(matches!(
+        suffix.base_graphics_layer.unwrap().entry,
+        ObjectEntry10_1::BackReference { key: 77, .. }
+    ));
+    assert_eq!(suffix.bookmark_count, Some(0));
+    assert_eq!(reader.position(), bytes.len());
+}
