@@ -2973,11 +2973,11 @@ mod tests {
         read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
         assert!(!refs.register(61));
         let mut reader = Reader::new(&with_reference);
-        assert_eq!(
+        assert!(
             read_inline_raster_body_10_1(&mut reader, 4096, &mut refs)
                 .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
+                .to_string()
+                .contains("IEnvelope 回引键 61 的登记类不受支持")
         );
         assert_eq!(reader.position(), 0);
 

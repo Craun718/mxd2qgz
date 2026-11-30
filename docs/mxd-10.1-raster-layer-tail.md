@@ -2991,3 +2991,11 @@ IName 输出，随后在 `0x7c73c24f` 调用 Open。同版 SystemCore
 构造回归覆盖 WorkspaceName 新对象及异类磁盘头的同键回引。
 仅支持解析持久化对象体，普通 v12 的数据集状态仍须另行证明。
 真实宿主及 ArcMap/QGIS 人工验收待进行。
+
+### 栅格包络回引的登记类
+
+RasterLayer.dll 10.1.0.3035 的旧包络和可选尾部包络均请求
+IEnvelope。同版 SystemCore 在 `0x7ffd0063` 对已登记实例查询该接口。
+共用包络槽现在要求键表确认 Envelope 类。无界 v12 构造回归验证
+缺少登记类时在包络读取处拒绝并回滚图层，合法回引仍继续读取。
+ArcMap/QGIS 人工验收待进行。

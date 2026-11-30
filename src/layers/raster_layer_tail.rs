@@ -466,15 +466,13 @@ pub(super) fn read_envelope_slot(
     table: &mut RefTable10_1,
 ) -> io::Result<RasterLayerEnvelopeSlot10_1> {
     let mut entry = read_object_entry_10_1(reader, table)?;
-    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
-        && let Some(registered) = table.registered_class(*key)
-    {
-        if registered != ENVELOPE_CLASS_ID {
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry {
+        if table.registered_class(*key) != Some(ENVELOPE_CLASS_ID) {
             return Err(unsupported(&format!(
                 "IEnvelope 回引键 {key} 的登记类不受支持"
             )));
         }
-        *class_id = registered;
+        *class_id = ENVELOPE_CLASS_ID;
     }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,
@@ -984,10 +982,7 @@ pub(super) fn read_raster_layer_tail(
             || envelope_f0.as_ref().is_some_and(|slot| {
                 // 旧包络只写入持久化视图 +0xf0。回引按登记对象查询接口，不重读对象体。
                 match slot.entry {
-                    ObjectEntry10_1::Null => false,
-                    ObjectEntry10_1::BackReference { key, .. } => {
-                        staged.registered_class(key) != Some(ENVELOPE_CLASS_ID)
-                    }
+                    ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => false,
                     ObjectEntry10_1::NewObject { .. } => slot.body.as_ref().is_some_and(|body| {
                         // 新空间参考由 Geometry 的已知持久化读取器解析。回引须能确认接口类。
                         match body.spatial_reference {
