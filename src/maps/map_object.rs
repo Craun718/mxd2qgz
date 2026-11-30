@@ -2505,14 +2505,19 @@ fn read_illumination_slot(
     // 先读头和体，完整识别后才提交游标和新键；未知体不能安全跳过。
     let mut trial = reader.clone();
     let offset = trial.position();
-    let (entry, body) = match read_header_10_1(&mut trial)? {
-        ObjectHeader::Null => (ObjectEntry10_1::Null, None),
-        ObjectHeader::Object { class_id, key }
-            if class_id == ILLUMINATION_PROPS_CLASS_ID && table.contains(key) =>
+    let mut staged = table.clone();
+    let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
+    let body = match entry {
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { key, .. }
+            if staged.registered_class(key) == Some(ILLUMINATION_PROPS_CLASS_ID) =>
         {
-            (ObjectEntry10_1::BackReference { class_id, key }, None)
+            None
         }
-        ObjectHeader::Object { class_id, key } if class_id == ILLUMINATION_PROPS_CLASS_ID => {
+        ObjectEntry10_1::NewObject {
+            class_id: ILLUMINATION_PROPS_CLASS_ID,
+            ..
+        } => {
             let version = trial.read_u16_le()?;
             if version > 1 {
                 return Err(io::Error::new(
@@ -2526,21 +2531,18 @@ fn read_illumination_slot(
                 trial.read_f64_le()?,
             ];
             let value = trial.read_f64_le()?;
-            table.register(key);
-            (
-                ObjectEntry10_1::NewObject { class_id, key },
-                Some(IlluminationProps10_1 {
-                    version,
-                    point,
-                    value,
-                }),
-            )
+            Some(IlluminationProps10_1 {
+                version,
+                point,
+                value,
+            })
         }
         _ => {
             return Err(io::Error::new(ErrorKind::InvalidData, "未知的照明属性对象"));
         }
     };
     *reader = trial;
+    *table = staged;
     Ok(IlluminationSlot10_1 {
         object: ObjectSlot10_1 { offset, entry },
         body,
@@ -2762,5 +2764,52 @@ mod masking_tests {
             (42, 12)
         );
         assert_eq!(reader.position(), 16);
+    }
+}
+
+#[cfg(test)]
+mod illumination_tests {
+    use super::*;
+
+    #[test]
+    fn illumination_back_reference_uses_registered_class() {
+        let mut bytes = ILLUMINATION_PROPS_CLASS_ID.to_vec();
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0; 34]);
+        let mut table = RefTable10_1::new();
+        let mut truncated = Reader::new(&bytes[..bytes.len() - 1]);
+        assert!(read_illumination_slot(&mut truncated, &mut table).is_err());
+        assert_eq!(truncated.position(), 0);
+        assert!(!table.contains(1));
+
+        let mut reader = Reader::new(&bytes);
+        assert!(
+            read_illumination_slot(&mut reader, &mut table)
+                .unwrap()
+                .body
+                .is_some()
+        );
+        assert_eq!(reader.position(), bytes.len());
+
+        let mut reference = MAP_CLASS_ID.to_vec();
+        reference.extend(1_u32.to_le_bytes());
+        let mut reader = Reader::new(&reference);
+        let slot = read_illumination_slot(&mut reader, &mut table).unwrap();
+        assert_eq!(
+            slot.object.entry,
+            ObjectEntry10_1::BackReference {
+                class_id: MAP_CLASS_ID,
+                key: 1
+            }
+        );
+        assert!(slot.body.is_none());
+        assert_eq!(reader.position(), reference.len());
+
+        let mut table = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&reference), &mut table).unwrap();
+        let mut reader = Reader::new(&bytes);
+        assert!(read_illumination_slot(&mut reader, &mut table).is_err());
+        assert_eq!(reader.position(), 0);
+        assert_eq!(table.registered_class(1), Some(MAP_CLASS_ID));
     }
 }

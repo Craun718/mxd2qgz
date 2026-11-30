@@ -26,3 +26,12 @@
 验证：`cargo fmt --check`、完整 `cargo test` 和 `cargo test --test terra_integrate_map` 均通过；完整测试包含仓库默认配置下的忽略项，未额外运行介质依赖的忽略测试。`git diff --check -- src/maps/map_object.rs` 通过。
 
 主审接线：几何和边框空槽已按原生顺序接入普通 Map 后缀，成功时在 CLI 报出两槽；遇非空或截断停在相应槽起点。参考样本的 IBorder 也是 16 字节空标记，未知尾部因此从 `0x24ff4` 推进到 `0x25014`，更新了根解析、尾部保留和 CLI 核对。
+
+## 照明属性回引的登记类
+
+Map.dll 10.1.0.3035 的 `Map::Load`（`0x793ff4d0`）从 v4 起在
+`0x793ffe6e` 读取照明对象，请求 `DAT_79487e60`（IIlluminationProps）。
+参考流中的 IlluminationProps coclass 见 [Map 请求 IID 表](arcmap-10.1-map-object.md#mapsurround书签循环接口身份注记子图层簇修正与样本尾部2026-11-14-第五轮)。
+读取器登记完整的 IlluminationProps 实例类，并以键表校验回引，保留头部原值。
+合成测试覆盖两种 CLSID 与登记类不一致的方向，以及新对象体截断时的游标和键表回滚。
+本次未在 ArcMap 10.1 或 QGIS 中人工验证。
