@@ -281,9 +281,7 @@ impl MapSuffixStop {
                 format!("旧表 IName 条目未读完（offset 0x{offset:x}）")
             }
             Self::BaseGraphicsLayerBody { offset, .. } => format!(
-                "基本图形层对象（offset 0x{offset:x}）为新对象：体无外部长度；\
-                 CompositeGraphicsLayer 已解析体前缀时游标停在其停止点，否则停在\
-                 对象头之后"
+                "基本图形层对象（offset 0x{offset:x}）回引类不匹配或新对象体未完整读取，停止"
             ),
             Self::MapSurroundBody { index, offset, .. } => format!(
                 "MapSurround 条目 {index}（offset 0x{offset:x}）的回引类不匹配或新对象体未完整读取，停止"
@@ -1372,6 +1370,7 @@ pub(crate) fn read_map_with_suffix_10_1(
         // 2. 基本图形层对象（SaveObject(+0xf8)，请求 IID {34B2EF81-…}）。
         //    CompositeGraphicsLayer 对象体完整消费后才继续。该槽位没有外部
         //    长度；未知类或体内停止时将余下字节保留为未知尾部。
+        let before_slot = trial.clone();
         let offset = trial.position();
         let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
         if let ObjectEntry10_1::NewObject { class_id, .. } = entry {
@@ -1385,11 +1384,23 @@ pub(crate) fn read_map_with_suffix_10_1(
             }
         }
         base_graphics_layer = Some(ObjectSlot10_1 { offset, entry });
-        if let ObjectEntry10_1::NewObject { class_id, key } = entry
-            && !base_graphics_layer_parsed
-                .as_ref()
-                .is_some_and(|body| body.stop == CompositeGraphicsLayerStop10_1::Completed)
-        {
+        let rejected = match entry {
+            ObjectEntry10_1::NewObject { class_id, key }
+                if !base_graphics_layer_parsed
+                    .as_ref()
+                    .is_some_and(|body| body.stop == CompositeGraphicsLayerStop10_1::Completed) =>
+            {
+                Some((class_id, key))
+            }
+            ObjectEntry10_1::BackReference { class_id, key }
+                if trial_table.registered_class(key) != Some(COMPOSITE_GRAPHICS_LAYER_CLASS_ID) =>
+            {
+                trial = before_slot;
+                Some((class_id, key))
+            }
+            _ => None,
+        };
+        if let Some((class_id, key)) = rejected {
             stop = Some(MapSuffixStop::BaseGraphicsLayerBody {
                 offset,
                 class_id,

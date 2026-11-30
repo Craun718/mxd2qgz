@@ -671,3 +671,11 @@ Map.dll 10.1.0.3035 的 Map::Load（`0x793ff4d0`）为装饰物列表
 SystemCore 同版在 `0x7ffd0063` 按键取得对象实例，再查询该接口。
 Rust 以已支持的装饰物登记类校验回引。合成回归验证 Legend 回引能
 继续读取范围和书签，错类回引停在条目起点。ArcMap/QGIS 人工验收待进行。
+
+### Map 基本图形层回引
+
+Map.dll 10.1.0.3035 的 Map::Load（`0x793ff4d0`）用
+`DAT_79487fe0` 请求基本图形层接口。参考流该槽首次加载
+CompositeGraphicsLayer。同版 SystemCore `0x7ffd0063` 用键定位实例
+再查询接口。Rust 支持已登记的 CompositeGraphicsLayer 回引，合成回归
+验证错类键停在槽起点。其他实现类与 ArcMap/QGIS 人工验收待验证。
