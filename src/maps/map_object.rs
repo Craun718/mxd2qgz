@@ -1810,11 +1810,12 @@ pub(crate) fn read_map_with_suffix_10_1(
             let offset = candidate.position();
             if let Ok(entry) = read_object_entry_10_1(&mut candidate, &mut refs)
                 && let Ok(parsed) = match entry {
-                    ObjectEntry10_1::Null
-                    | ObjectEntry10_1::BackReference {
-                        class_id: ENVELOPE_CLASS_ID,
-                        ..
-                    } => Ok(None),
+                    ObjectEntry10_1::Null => Ok(None),
+                    ObjectEntry10_1::BackReference { key, .. }
+                        if refs.registered_class(key) == Some(ENVELOPE_CLASS_ID) =>
+                    {
+                        Ok(None)
+                    }
                     ObjectEntry10_1::NewObject {
                         class_id: ENVELOPE_CLASS_ID,
                         ..

@@ -971,3 +971,58 @@ fn border_tail_reads_new_layers_before_following_fields() {
         assert!(map.post_border_tail.layer_30c.is_none());
     }
 }
+
+#[test]
+fn border_tail_envelope_checks_the_registered_reference_class() {
+    use mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
+
+    let mut bytes = Vec::new();
+    cfb::open("samples/测试底图.mxd")
+        .unwrap()
+        .open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    let envelope_key = 60000_u32;
+    let mut envelope_header = ENVELOPE_CLASS_ID.to_vec();
+    envelope_header.extend(envelope_key.to_le_bytes());
+    let parse = |input: &[u8]| {
+        let mut reader = Reader::new(input);
+        let mut refs = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&envelope_header), &mut refs).unwrap();
+        reader.read_u32_le().unwrap();
+        let ObjectEntry10_1::NewObject { class_id, key } =
+            read_object_entry_10_1(&mut reader, &mut refs).unwrap()
+        else {
+            panic!("应读取根 Map");
+        };
+        let map = read_map_suffix_10_1(&mut reader, 4_000_000, &mut refs).unwrap();
+        (map, reader.position(), class_id, key)
+    };
+    let (original, _, map_class, map_key) = parse(&bytes);
+    let slot = original.post_border_tail.envelope_314.unwrap();
+    assert_eq!(slot.entry, ObjectEntry10_1::Null);
+    for (wire_class, key, accepted) in [
+        (map_class, envelope_key, true),
+        (ENVELOPE_CLASS_ID, map_key, false),
+    ] {
+        let mut input = bytes.clone();
+        let mut header = wire_class.to_vec();
+        header.extend(key.to_le_bytes());
+        input.splice(slot.offset..slot.offset + 16, header);
+        let (map, end, _, _) = parse(&input);
+        if accepted {
+            assert_eq!(
+                map.post_border_tail.envelope_314.unwrap().entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: wire_class,
+                    key
+                }
+            );
+            assert_eq!(map.post_border_tail.short_318.unwrap().0, slot.offset + 20);
+        } else {
+            assert!(map.post_border_tail.envelope_314.is_none());
+            assert_eq!(end, slot.offset);
+        }
+    }
+}
