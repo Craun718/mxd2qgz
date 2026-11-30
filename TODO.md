@@ -1054,6 +1054,7 @@
       - [x] 将 Map 主包络中内联定义的坐标系接入会话模型缓存。[模型回归](docs/mxd-open-spatial-20261116.md#复用-map-主包络内联坐标系)
       - [x] 将 Map 后缀包络槽中内联定义的坐标系接入会话模型缓存。[模型回归](docs/mxd-open-spatial-20261116.md#复用-map-后缀包络内联坐标系)
       - [x] 按登记实例类校验 Map 主包络回引。[原生依据与回归](docs/mxd-open-spatial-20261116.md#map-主包络回引校验)
+      - [x] 按登记实例类校验 Map 书签列表回引。[原生依据与回归](docs/mxd-terra-round9-bookmark.md#map-书签列表回引校验)
       - [x] 接入普通 ILayer 槽中的 InternetTiledLayer 与 WMTSLayer，覆盖独立图层、组图层和三维关联图层。[接口及对象体证据](docs/mxd-10.1-raster-layer-tail.md#瓦片图层的独立-ilayer-宿主)
       - [x] 校验两类 3D 图形容器的 IEnvelope 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)
       - [x] 校验 GlobeGraphicsLayer 元素附加槽的 IGeometry 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)

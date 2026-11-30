@@ -300,8 +300,7 @@ impl MapSuffixStop {
                 format!("MapSurround 条目 {index} 的比例尺线体内停止：{reason:?}")
             }
             Self::BookmarkBody { index, offset, .. } => format!(
-                "书签条目 {index}（offset 0x{offset:x}）为新对象且未被读取器整体消费\
-                （类没有读取器或解析失败），停止"
+                "书签条目 {index}（offset 0x{offset:x}）的回引类不匹配或新对象体未完整读取，停止"
             ),
             Self::AfterIllumination => "照明属性槽已读；后续 Map 字段保留为未知".to_string(),
             Self::AfterIlluminationFields => {
@@ -1532,6 +1531,7 @@ pub(crate) fn read_map_with_suffix_10_1(
         let count = read_loop_count(&mut trial, "书签", max_bytes)?;
         bookmark_count = Some(count);
         for index in 0..usize::try_from(count).expect("计数已确认为非负") {
+            let before_slot = trial.clone();
             let offset = trial.position();
             let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
             let mut parsed_element = None;
@@ -1550,15 +1550,24 @@ pub(crate) fn read_map_with_suffix_10_1(
                     }
                 }
             }
-            let new_object = match &entry {
+            let unresolved = match &entry {
                 ObjectEntry10_1::NewObject { class_id, key } => Some((*class_id, *key)),
+                ObjectEntry10_1::BackReference { class_id, key }
+                    if !matches!(
+                        trial_table.registered_class(*key),
+                        Some(AOI_BOOKMARK_CLASS_ID | FEATURE_BOOKMARK_CLASS_ID)
+                    ) =>
+                {
+                    trial = before_slot;
+                    Some((*class_id, *key))
+                }
                 _ => None,
             };
             let consumed = parsed_element.is_some();
             bookmark_parsed.push(parsed_element);
             bookmarks.push(ObjectSlot10_1 { offset, entry });
             if !consumed {
-                if let Some((class_id, key)) = new_object {
+                if let Some((class_id, key)) = unresolved {
                     stop = Some(MapSuffixStop::BookmarkBody {
                         index,
                         offset,

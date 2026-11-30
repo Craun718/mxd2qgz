@@ -958,7 +958,8 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
     let envelope_offset = bytes.len();
     bytes.extend(object_header(&[0x88; 16], 75)); // IEnvelope 回引
     bytes.extend(1_i32.to_le_bytes()); // 书签计数 1
-    bytes.extend(object_header(&[0x77; 16], SAMPLE_PCS_KEY)); // 书签条目回引
+    let bookmark_offset = bytes.len();
+    bytes.extend(object_header(&[0x77; 16], 76)); // 书签条目回引
     bytes.extend(b"tail");
 
     let mut reader = Reader::new(&bytes);
@@ -966,6 +967,12 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
     let envelope_class = mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
     mxd2qgz::storage::object_refs::read_object_entry_10_1(
         &mut Reader::new(&object_header(&envelope_class, 75)),
+        &mut table,
+    )
+    .unwrap();
+    let bookmark_class = mxd2qgz::maps::map_surround::AOI_BOOKMARK_CLASS_ID;
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&object_header(&bookmark_class, 76)),
         &mut table,
     )
     .unwrap();
@@ -984,7 +991,7 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
     assert_eq!(suffix.bookmarks.len(), 1);
     assert!(matches!(
         suffix.bookmarks[0].entry,
-        ObjectEntry10_1::BackReference { key, .. } if key == SAMPLE_PCS_KEY
+        ObjectEntry10_1::BackReference { key: 76, class_id } if class_id == [0x77; 16]
     ));
     assert_eq!(suffix.extent.unwrap().xmin, 1.5);
 
@@ -1002,6 +1009,27 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
         }
     ));
     assert!(suffix.bookmarks.is_empty());
+
+    bytes[envelope_offset..envelope_offset + 20]
+        .copy_from_slice(&object_header(&envelope_class, 75));
+    bytes[bookmark_offset..bookmark_offset + 20]
+        .copy_from_slice(&object_header(&bookmark_class, SAMPLE_PCS_KEY));
+    let mut table = RefTable10_1::new();
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&object_header(&envelope_class, 75)),
+        &mut table,
+    )
+    .unwrap();
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut table).unwrap();
+    assert_eq!(reader.position(), bookmark_offset);
+    assert!(matches!(
+        suffix.stop,
+        MapSuffixStop::BookmarkBody {
+            key: SAMPLE_PCS_KEY,
+            ..
+        }
+    ));
 }
 
 #[test]
