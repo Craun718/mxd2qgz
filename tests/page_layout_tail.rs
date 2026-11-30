@@ -3242,6 +3242,43 @@ fn page_layout_v11_reads_bounded_page_index_and_rolls_back_short_regions() {
     object.extend([0; 48]);
     object.extend(19_u32.to_le_bytes());
 
+    let baseline = layout_tail(11, 0);
+    let extension_offset = baseline.len() - 12;
+    let mut extension = baseline[..extension_offset].to_vec();
+    extension.extend(1_u32.to_le_bytes());
+    extension.extend(((object.len() - 20) as u64).to_le_bytes());
+    extension.extend(class);
+    extension.extend(&object[20..]);
+    extension.extend(&baseline[extension_offset + 4..]);
+
+    let mut reader = Reader::new(&extension);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [(0, index)] = tail.page_index_extensions.as_slice() else {
+        panic!("应读取无键 PageIndex 扩展");
+    };
+    assert_eq!(index.loaded_index_modes(), [0x9393_9393, 19]);
+    assert!(refs.contains(74) && refs.contains(75));
+    assert!(!refs.contains(73));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), extension.len());
+
+    // 未知列表项出现在内联地图框和 Map 之后，整条扩展的子键都应回滚。
+    let body_offset = extension_offset + 28;
+    let first_object = body_offset + raw_offset - 20 + 32 + 4;
+    extension[first_object..first_object + 16].fill(0x81);
+    let mut reader = Reader::new(&extension);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.page_index_extensions.is_empty());
+    assert_eq!(
+        tail.opaque_extensions[0].body,
+        extension[body_offset..body_offset + object.len() - 20]
+    );
+    assert!(!refs.contains(74) && !refs.contains(75) && !refs.contains(76));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), extension.len());
+
     let mut bytes = layout_tail(11, 0);
     let offset = bytes.len() - 8;
     bytes.truncate(offset);

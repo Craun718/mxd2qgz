@@ -1463,3 +1463,11 @@ LayerLib.dll 10.1.0.3035 的扩展读取器 `0x786c22e0` 按 CLSID 创建实例�
 `0x793ff4d0` 对应的正文读取器。外层没有对象键，内部对象使用布局共享键表。
 构造文档验证完整 Map v0 及后续布局字段，并通过 `parse` 核对扩展计数。
 真实宿主与 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展中的无键 PageIndex
+
+LayerLib.dll 10.1.0.3035 的 LoadExtensions（`0x786c22e0`）
+按 CLSID 实例化并调用 IPersistStream::Load。布局扩展可复用
+PageLayout.dll 同版 PageIndex Load（`0x7b6bdbe0`）对应读取器。
+构造回归将同一 PageIndex 正文作为无键扩展读取，检查内联地图框、
+Map 键登记及后继布局槽。真实扩展宿主与 ArcMap/QGIS 人工验收待进行。

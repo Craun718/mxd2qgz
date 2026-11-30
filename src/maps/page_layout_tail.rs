@@ -387,6 +387,7 @@ pub struct PageLayoutTail10_1 {
     pub version_9_shorts: Option<[u16; 2]>,
     pub marker_north_arrow_extensions: Vec<LayoutMarkerNorthArrowExtension10_1>,
     pub legend_format_extensions: Vec<LayoutLegendFormatExtension10_1>,
+    pub page_index_extensions: Vec<(usize, PageIndex10_1)>,
     pub map_extensions: Vec<LayoutMapExtension10_1>,
     pub map_frame_extensions: Vec<(usize, super::map_frame::MapFrame10_1<()>)>,
     pub bookmark_extensions: Vec<LayoutBookmarkExtension10_1>,
@@ -931,6 +932,7 @@ fn read_optimization_app_extension(
 struct LayoutExtensions10_1 {
     marker_north_arrows: Vec<LayoutMarkerNorthArrowExtension10_1>,
     legend_formats: Vec<LayoutLegendFormatExtension10_1>,
+    page_indexes: Vec<(usize, PageIndex10_1)>,
     maps: Vec<LayoutMapExtension10_1>,
     map_frames: Vec<(usize, super::map_frame::MapFrame10_1<()>)>,
     bookmarks: Vec<LayoutBookmarkExtension10_1>,
@@ -994,6 +996,25 @@ fn read_extensions(
                         class_id,
                         body: body.read_bytes(size)?.to_vec(),
                     }),
+                }
+            }
+            (PAGE_INDEX, 1..) => {
+                let mut trial = body.clone();
+                let mut staged = refs.clone();
+                match read_page_index(&mut trial, &mut staged, max, body_offset, is_root_map) {
+                    Ok(page_index) => {
+                        body = trial;
+                        *refs = staged;
+                        extensions.page_indexes.push((index, page_index));
+                    }
+                    Err(error) if error.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(error) => return Err(error),
                 }
             }
             (MAP_CLASS_ID, 1..) => {
@@ -1686,6 +1707,7 @@ pub fn read_page_layout_tail_10_1(
         version_9_shorts,
         marker_north_arrow_extensions: extensions.marker_north_arrows,
         legend_format_extensions: extensions.legend_formats,
+        page_index_extensions: extensions.page_indexes,
         map_extensions: extensions.maps,
         map_frame_extensions: extensions.map_frames,
         bookmark_extensions: extensions.bookmarks,
