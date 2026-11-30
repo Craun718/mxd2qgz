@@ -71,6 +71,17 @@ fn version_three_body(sr_segment: &[u8], tail: &[u8]) -> Vec<u8> {
     bytes
 }
 
+fn register_map_pcs(table: &mut RefTable10_1) {
+    let mut header = Vec::new();
+    push_entry_header(
+        &mut header,
+        &PROJECTED_COORDINATE_SYSTEM_CLASS_ID,
+        MAP_PCS_KEY,
+    );
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut Reader::new(&header), table)
+        .unwrap();
+}
+
 #[test]
 fn envelope_class_id_constant_matches_documented_guid() {
     // 证据：{30707212-52D5-11D0-A8F2-00608C85EDE5}，Geometry.dll 10.1.0.3035
@@ -93,7 +104,7 @@ fn reads_version_three_with_back_reference_to_registered_map_pcs() {
     // 样本最常见形态：键 30（Map 的 PCS）已在本会话登记，嵌套段是 20 字节
     // 回引头（16 字节类标识 + 4 字节既有键），其后没有对象体。
     let mut table = RefTable10_1::new();
-    table.register(MAP_PCS_KEY);
+    register_map_pcs(&mut table);
     table.register(7); // 另一个无关键，用于核对登记表不被意外修改。
     let mut sr_segment = Vec::new();
     push_entry_header(
@@ -302,7 +313,7 @@ fn reads_z_and_m_appended_pairs_for_all_bit_combinations() {
     // 段顺序综合：版本 3 时 Z/M 段在嵌套空间参考条目之前；int32=0xc0 的
     // 完整布局 + 对已登记键 30 的回引。
     let mut table = RefTable10_1::new();
-    table.register(MAP_PCS_KEY);
+    register_map_pcs(&mut table);
     let mut bytes = envelope_prefix(3, &COORDS);
     push_attribute_flags(&mut bytes, 0xc0);
     push_pair(&mut bytes, &Z_PAIR);
@@ -380,7 +391,7 @@ fn back_reference_classification_depends_on_table_state() {
     let bytes = version_three_body(&sr_segment, b"");
 
     let mut table = RefTable10_1::new();
-    table.register(MAP_PCS_KEY);
+    register_map_pcs(&mut table);
     let mut reader = Reader::new(&bytes);
     let parsed = read_envelope_10_1(&mut reader, 1024, &mut table).unwrap();
     assert!(matches!(
@@ -443,7 +454,7 @@ fn rejects_every_truncated_prefix_without_advancing_or_touching_table() {
 
     for end in 0..body_end {
         let mut table = RefTable10_1::new();
-        table.register(MAP_PCS_KEY);
+        register_map_pcs(&mut table);
         let mut reader = Reader::new(&full[..end]);
         let first = read_envelope_10_1(&mut reader, 1024, &mut table)
             .err()
@@ -558,7 +569,7 @@ fn reads_envelope_header_then_body_in_full_chain() {
     );
     bytes.extend(b"tail");
     let mut table = RefTable10_1::new();
-    table.register(MAP_PCS_KEY);
+    register_map_pcs(&mut table);
     let mut reader = Reader::new(&bytes);
     let header = read_header_10_1(&mut reader).unwrap();
     let ObjectHeader::Object { class_id, key } = header else {
@@ -592,4 +603,19 @@ fn reads_envelope_header_then_body_in_full_chain() {
         }
         other_header => panic!("PCS 对象头不应为 Null：{other_header:?}"),
     }
+}
+
+#[test]
+fn envelope_rejects_spatial_reference_key_without_class() {
+    let mut sr = Vec::new();
+    push_entry_header(&mut sr, &PROJECTED_COORDINATE_SYSTEM_CLASS_ID, MAP_PCS_KEY);
+    let bytes = version_three_body(&sr, b"tail");
+    let mut table = RefTable10_1::new();
+    table.register(MAP_PCS_KEY);
+    let before = table.clone();
+    let mut reader = Reader::new(&bytes);
+    let error = read_envelope_10_1(&mut reader, 1024, &mut table).unwrap_err();
+    assert!(error.to_string().contains("登记类不受支持"));
+    assert_eq!(reader.position(), 0);
+    assert_eq!(table, before);
 }

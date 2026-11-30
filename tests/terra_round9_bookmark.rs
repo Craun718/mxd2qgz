@@ -1038,7 +1038,10 @@ fn xy_event_bookmark_reads_nested_table_fields_and_spatial_reference() {
     bytes.extend(7_u32.to_le_bytes());
     bytes.extend(encoded_char(b'B'));
     let mut refs = RefTable10_1::new();
-    refs.register(7);
+    let mut sr_header = PROJECTED_COORDINATE_SYSTEM_CLASS_ID.to_vec();
+    sr_header.extend(7_u32.to_le_bytes());
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut Reader::new(&sr_header), &mut refs)
+        .unwrap();
     let before = refs.clone();
     let mut reader = Reader::new(&bytes);
     let parsed = read_feature_bookmark_10_1(&mut reader, 4096, &mut refs).unwrap();

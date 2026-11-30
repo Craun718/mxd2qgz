@@ -455,3 +455,12 @@ RasterDB.dll 10.1.0.3035 在 `0x7bfe0c4a` 请求 IPolynomialXform，
 SystemCore 在 `0x7ffd0063` 对键命中的实例查询该接口。
 Formosat2Xform 读取器要求确认 PolynomialXform 登记类。构造回归补充
 仅登记键时的外层游标与键回滚。ArcMap/QGIS 人工验收待进行。
+
+### 共用空间参考回引的登记类
+
+RasterDB.dll 10.1.0.3035 的 ProjectiveXform Load（`0x7c03bb70`）
+请求 ISpatialReference，与 Envelope 共用 Rust 槽读取器。
+SystemCore 同版在 `0x7ffd0063` 先按键定位实例，再查询接口。
+共用读取器要求登记类属于已支持的空间参考。Envelope v3 合成回归
+验证无类登记时游标与键表均回滚，既有测试覆盖合法注册和嵌套正文。
+ArcMap/QGIS 人工验收待进行。

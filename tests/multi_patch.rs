@@ -76,6 +76,12 @@ fn read_body(
     Ok(body)
 }
 
+fn register_pcs(refs: &mut RefTable10_1) {
+    let mut header = PROJECTED_COORDINATE_SYSTEM_CLASS_ID.to_vec();
+    header.extend(71_u32.to_le_bytes());
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut Reader::new(&header), refs).unwrap();
+}
+
 #[test]
 fn multi_patch_decodes_classic_and_general_records_without_consuming_following_field() {
     let classic = mesh_core(0x1f);
@@ -94,7 +100,7 @@ fn multi_patch_decodes_classic_and_general_records_without_consuming_following_f
         bytes.extend(0x1234_u16.to_le_bytes());
         let mut reader = Reader::new(&bytes);
         let mut refs = RefTable10_1::new();
-        refs.register(71);
+        register_pcs(&mut refs);
         let body = read_body(&mut reader, 1024, &mut refs).unwrap();
         assert_eq!(body.record_bytes, record);
         assert!(matches!(
@@ -148,7 +154,7 @@ fn multi_patch_decodes_legacy_and_flagged_zlib_wrappers() {
         let packed = packed_record(tag, &record);
         let bytes = object_body(version, &packed);
         let mut refs = RefTable10_1::new();
-        refs.register(71);
+        register_pcs(&mut refs);
         let mut reader = Reader::new(&bytes);
         let body = read_body(&mut reader, 1024, &mut refs).unwrap();
         assert_eq!(body.record_bytes, packed);
@@ -185,7 +191,7 @@ fn multi_patch_invalid_records_preserve_reader_and_reference_table() {
         let bytes = object_body(2, &invalid);
         let mut reader = Reader::new(&bytes);
         let mut refs = RefTable10_1::new();
-        refs.register(71);
+        register_pcs(&mut refs);
         assert!(read_body(&mut reader, 1024, &mut refs).is_err());
         assert_eq!(reader.position(), 0);
         assert_eq!(refs.len(), 1);
@@ -205,7 +211,7 @@ fn legacy_measure_flags_decode_normals_and_uv_while_preserving_raw_values() {
     }
     let bytes = object_body(2, &record);
     let mut refs = RefTable10_1::new();
-    refs.register(71);
+    register_pcs(&mut refs);
     let body = read_body(&mut Reader::new(&bytes), 1024, &mut refs).unwrap();
     let Some(MultiPatchRecord10_1::Mesh(mesh)) = body.record else {
         panic!("缺少面片");
@@ -226,7 +232,7 @@ fn old_general_shape_tags_keep_the_versioned_material_header() {
             record[..4].copy_from_slice(&raw_kind.to_le_bytes());
             let body_bytes = object_body(version, &record);
             let mut refs = RefTable10_1::new();
-            refs.register(71);
+            register_pcs(&mut refs);
             let body = read_body(&mut Reader::new(&body_bytes), 4096, &mut refs).unwrap();
             let Some(MultiPatchRecord10_1::Mesh(mesh)) = body.record else {
                 panic!("缺少旧式面片");
@@ -281,7 +287,7 @@ fn reads_material_commands_from_normal_geometry_dispatch() {
         }
         let body_bytes = with_materials(version, &[&commands, &[6]]);
         let mut refs = RefTable10_1::new();
-        refs.register(71);
+        register_pcs(&mut refs);
         let body = read_body(&mut Reader::new(&body_bytes), 4096, &mut refs).unwrap();
         let Some(MultiPatchRecord10_1::Mesh(mesh)) = body.record else {
             panic!("缺少通用面片");
@@ -340,7 +346,7 @@ fn unknown_or_short_command_does_not_consume_following_material() {
 
     let bytes = with_materials(2, &[&[6, 88, 73], &[1, 4], &[6]]);
     let mut refs = RefTable10_1::new();
-    refs.register(71);
+    register_pcs(&mut refs);
     let body = read_body(&mut Reader::new(&bytes), 4096, &mut refs).unwrap();
     let Some(MultiPatchRecord10_1::Mesh(mesh)) = body.record else {
         panic!("缺少通用面片");
@@ -374,7 +380,7 @@ fn legacy_material_attributes_leave_the_next_opcode_and_material_intact() {
 
     let bytes = with_materials(1, &[&[3, 40, 1, 11, 22, 33], &[4, 9], &[6]]);
     let mut refs = RefTable10_1::new();
-    refs.register(71);
+    register_pcs(&mut refs);
     let mut reader = Reader::new(&bytes);
     let body = read_body(&mut reader, 4096, &mut refs).unwrap();
     let Some(MultiPatchRecord10_1::Mesh(mesh)) = body.record else {

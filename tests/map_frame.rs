@@ -345,7 +345,10 @@ fn map_frame_reads_measured_and_index_grids_with_a_shared_calibrated_border() {
     let mut reader = Reader::new(&bytes);
     let mut refs = RefTable10_1::new();
     refs.register(42);
-    refs.register(77);
+    let mut sr_header = UNKNOWN_COORDINATE_SYSTEM_CLASS_ID.to_vec();
+    sr_header.extend(77_u32.to_le_bytes());
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut Reader::new(&sr_header), &mut refs)
+        .unwrap();
     let original = refs.clone();
     let frame = read_page_layout_map_frame_10_1(&mut reader, 4096, &mut refs).unwrap();
     assert!(refs.contains(52));
