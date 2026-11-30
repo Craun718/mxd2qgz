@@ -689,6 +689,11 @@ pub fn read_layer_list_10_1(
                 )
             );
             let completed = completed
+                || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::FeatureLayer(body))
+                if matches!(body.stop, crate::layers::feature_layer::FeatureLayerStop10_1::Successor(
+                    crate::layers::feature_layer_tail::SuccessorStop10_1::TailCompleted
+                )));
+            let completed = completed
                 || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::GroupLayer(body))
                     if body.stop == crate::layers::group_layer::GroupLayerStop10_1::Complete);
             let completed = completed

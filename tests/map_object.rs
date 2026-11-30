@@ -1243,3 +1243,69 @@ fn ordinary_raster_entries_in_reference_map_leave_the_map_suffix_at_its_boundary
     assert_eq!(reader.read_u32_le().unwrap(), 1);
     assert!(reader.remaining() == 0);
 }
+
+#[test]
+fn ordinary_feature_entries_in_reference_map_reach_the_map_tail() {
+    use mxd2qgz::layers::feature_layer::FeatureLayerStop10_1;
+    use mxd2qgz::layers::feature_layer_tail::SuccessorStop10_1;
+    use mxd2qgz::maps::map_object::MapSuffixStop;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+    use std::io::Read;
+
+    let mut maps = Vec::new();
+    cfb::open("samples/测试底图.mxd")
+        .unwrap()
+        .open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut maps)
+        .unwrap();
+    let parse = |maps: &[u8]| {
+        let mut reader = Reader::new(maps);
+        let mut refs = RefTable10_1::new();
+        assert_eq!(reader.read_u32_le().unwrap(), 1);
+        read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+        let suffix = read_map_suffix_10_1(&mut reader, 1 << 20, &mut refs).unwrap();
+        (suffix, reader.position())
+    };
+
+    let (original, original_end) = parse(&maps);
+    let offsets: Vec<_> = original
+        .layer_list
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let Some(LayerBodyPrefix10_1::FeatureLayer(body)) = &entry.parsed else {
+                return None;
+            };
+            (entry.flag == 2
+                && entry.body.as_ref().is_some_and(|body| body.len == 0)
+                && matches!(
+                    body.stop,
+                    FeatureLayerStop10_1::Successor(SuccessorStop10_1::TailCompleted)
+                ))
+            .then_some(entry.offset)
+        })
+        .collect();
+    assert!(!offsets.is_empty());
+    for &offset in offsets.iter().rev() {
+        maps[offset..offset + 2].copy_from_slice(&1_u16.to_le_bytes());
+        maps.drain(offset + 2..offset + 10);
+    }
+
+    let (ordinary, end) = parse(&maps);
+    assert_eq!(
+        ordinary.stop,
+        MapSuffixStop::Complete,
+        "{:?}",
+        ordinary.layer_list.stop
+    );
+    assert_eq!(
+        ordinary.layer_list.active_index,
+        original.layer_list.active_index
+    );
+    assert_eq!(
+        ordinary.layer_list.entries.len(),
+        original.layer_list.entries.len()
+    );
+    assert_eq!(end, original_end - offsets.len() * 8);
+}
