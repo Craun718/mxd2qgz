@@ -1379,15 +1379,13 @@ pub(crate) fn read_map_with_suffix_10_1(
 
         let before_slot = trial.clone();
         let offset = trial.position();
-        let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
+        let mut staged = trial_table.clone();
+        let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
         if let ObjectEntry10_1::NewObject { class_id, .. } = entry {
             if class_id == COMPOSITE_GRAPHICS_LAYER_CLASS_ID {
-                base_graphics_layer_parsed = read_composite_graphics_layer_prefix_10_1(
-                    &mut trial,
-                    max_bytes,
-                    &mut trial_table,
-                )
-                .ok();
+                base_graphics_layer_parsed =
+                    read_composite_graphics_layer_prefix_10_1(&mut trial, max_bytes, &mut staged)
+                        .ok();
             }
         }
         if let ObjectEntry10_1::NewObject {
@@ -1398,7 +1396,7 @@ pub(crate) fn read_map_with_suffix_10_1(
                 &mut trial,
                 FDO_GRAPHICS_LAYER_CLASS_ID,
                 max_bytes,
-                &mut trial_table,
+                &mut staged,
             )
         {
             base_fdo_graphics_layer = Some(body);
@@ -1434,6 +1432,8 @@ pub(crate) fn read_map_with_suffix_10_1(
                 class_id,
                 key,
             });
+        } else {
+            trial_table = staged;
         }
     }
 

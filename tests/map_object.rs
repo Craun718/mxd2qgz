@@ -1089,7 +1089,8 @@ fn map_suffix_stops_at_each_unwired_new_object_slot() {
     assert_eq!(suffix.extent, None);
     assert_eq!(reader.position(), slot_offset + 20);
     assert_eq!(suffix.remaining_bytes, 16);
-    assert!(table.contains(1553));
+    assert!(!table.contains(1553));
+    assert!(table.contains(SAMPLE_PCS_KEY));
 
     // (b) MapSurround 条目新对象：计数后首条目即停止，WKSEnvelope 不读取。
     let mut bytes = sample_prefix_bytes("PROJCS[\"x\"]", b"");
@@ -1500,6 +1501,17 @@ fn map_basic_graphics_slot_reads_fdo_layer() {
     );
     assert_eq!(suffix.bookmark_count, Some(0));
     assert_eq!(reader.position(), bytes.len());
+
+    let mut truncated = Reader::new(&bytes[..graphics_offset + 21]);
+    let mut refs = RefTable10_1::new();
+    let result = read_map_suffix_10_1(&mut truncated, 1 << 20, &mut refs).unwrap();
+    assert!(matches!(
+        result.stop,
+        MapSuffixStop::BaseGraphicsLayerBody { key: 31, .. }
+    ));
+    assert!(!refs.contains(31));
+    assert!(refs.contains(SAMPLE_PCS_KEY));
+    assert_eq!(truncated.position(), graphics_offset + 20);
 
     let mut refs = RefTable10_1::new();
     mxd2qgz::storage::object_refs::read_object_entry_10_1(

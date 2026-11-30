@@ -1060,6 +1060,7 @@
       - [x] 接入 Map 基本图形层槽的 FDOGraphicsLayer 实现。[接口指令及回归](docs/arcmap-10.1-map-object.md#基本图形层槽中的-fdographicslayer)
       - [x] 接受 Map 基本图形层槽对已登记 GraphicsSubLayer 的回引。[接口指令及回归](docs/arcmap-10.1-map-object.md#基本图形层槽中的-graphicssublayer-回引)
       - [x] 核实 FDOGraphicsSubLayer 对 Map 基本图形层请求的接口查询结果。[指令证据](docs/arcmap-10.1-map-object.md#fdographicssublayer-的基本图形层接口查询)
+      - [x] 回滚未完整读取的 Map 基本图形层对象键。[边界回归](docs/arcmap-10.1-map-object.md#基本图形层对象键的提交边界)
       - [x] 接入普通 ILayer 槽中的 InternetTiledLayer 与 WMTSLayer，覆盖独立图层、组图层和三维关联图层。[接口及对象体证据](docs/mxd-10.1-raster-layer-tail.md#瓦片图层的独立-ilayer-宿主)
       - [x] 校验两类 3D 图形容器的 IEnvelope 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)
       - [x] 校验 GlobeGraphicsLayer 元素附加槽的 IGeometry 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)
