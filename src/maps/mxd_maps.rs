@@ -294,7 +294,7 @@ pub fn parse_mxd_streams_10_1_with_limits(
                             let crs = resolve_map_crs(&prefix, &mut map_coordinates);
                             let (frame, _) = frame_from_body(
                                 maps,
-                                (prefix, crs),
+                                (prefix, crs, &map_coordinates),
                                 &suffix,
                                 index,
                                 root.count,
@@ -629,7 +629,14 @@ fn parse_frame(
         Err(error) => return Err(error),
     };
 
-    let (frame, end) = frame_from_body(maps, (prefix, map_crs), &suffix, index, count, diagnostics);
+    let (frame, end) = frame_from_body(
+        maps,
+        (prefix, map_crs, map_coordinates),
+        &suffix,
+        index,
+        count,
+        diagnostics,
+    );
     Ok((frame, Some(suffix), end))
 }
 
@@ -677,14 +684,12 @@ fn collect_nested_maps(
 
 fn frame_from_body(
     maps: &[u8],
-    (prefix, map_crs): (MapPrefix10_1, Option<CoordinateSystem>),
+    (prefix, map_crs, map_coordinates): (MapPrefix10_1, Option<CoordinateSystem>, &MapCoordinates),
     suffix: &MapSuffix10_1,
     index: i32,
     count: i32,
     diagnostics: &mut Vec<String>,
 ) -> (DataFrame, Option<usize>) {
-    let map_crs_key = prefix.spatial_reference_key;
-
     // —— 图层列表诊断、体前缀模型填充与未知体保留 ——
     let list = &suffix.layer_list;
     diagnostics.push(format!(
@@ -714,13 +719,7 @@ fn frame_from_body(
                 }
                 feature_layer_successor_note(prefix, entry.index, diagnostics);
                 let source = feature_layer_source(prefix, entry.index, diagnostics);
-                let crs = feature_layer_crs(
-                    prefix,
-                    map_crs_key,
-                    map_crs.as_ref(),
-                    entry.index,
-                    diagnostics,
-                );
+                let crs = feature_layer_crs(prefix, map_coordinates, entry.index, diagnostics);
                 Some(LayerNode::Layer(Layer {
                     name: prefix.name.clone(),
                     visible,
@@ -731,17 +730,10 @@ fn frame_from_body(
                     unknown_fields: Vec::new(),
                 }))
             }
-            Some(LayerBodyPrefix10_1::TemporalFeatureLayer(_)) => {
-                entry.parsed.as_ref().and_then(|body| {
-                    body_prefix_node(
-                        body,
-                        entry.index,
-                        map_crs_key,
-                        map_crs.as_ref(),
-                        diagnostics,
-                    )
-                })
-            }
+            Some(LayerBodyPrefix10_1::TemporalFeatureLayer(_)) => entry
+                .parsed
+                .as_ref()
+                .and_then(|body| body_prefix_node(body, entry.index, map_coordinates, diagnostics)),
             Some(LayerBodyPrefix10_1::FdoGraphicsLayer(prefix)) => {
                 // FDO 注记图层：以关联要素图层（ILayer 槽）的名称/可见性/数
                 // 源构造节点；委派注记图层只进诊断（第六轮）。
@@ -771,8 +763,7 @@ fn frame_from_body(
                         let source = feature_layer_source(associated, entry.index, diagnostics);
                         let crs = feature_layer_crs(
                             associated,
-                            map_crs_key,
-                            map_crs.as_ref(),
+                            map_coordinates,
                             entry.index,
                             diagnostics,
                         );
@@ -872,13 +863,9 @@ fn frame_from_body(
                             parsed,
                             ..
                         } => {
-                            if let Some(node) = body_prefix_node(
-                                parsed,
-                                entry.index,
-                                map_crs_key,
-                                map_crs.as_ref(),
-                                diagnostics,
-                            ) {
+                            if let Some(node) =
+                                body_prefix_node(parsed, entry.index, map_coordinates, diagnostics)
+                            {
                                 group_children.push(node);
                             }
                         }
@@ -886,13 +873,9 @@ fn frame_from_body(
                             parsed: Some(parsed),
                             ..
                         } => {
-                            if let Some(node) = body_prefix_node(
-                                parsed,
-                                entry.index,
-                                map_crs_key,
-                                map_crs.as_ref(),
-                                diagnostics,
-                            ) {
+                            if let Some(node) =
+                                body_prefix_node(parsed, entry.index, map_coordinates, diagnostics)
+                            {
                                 group_children.push(node);
                             }
                         }
@@ -923,13 +906,9 @@ fn frame_from_body(
                 ));
                 None
             }
-            Some(prefix @ LayerBodyPrefix10_1::ProcessLayer(_)) => body_prefix_node(
-                prefix,
-                entry.index,
-                map_crs_key,
-                map_crs.as_ref(),
-                diagnostics,
-            ),
+            Some(prefix @ LayerBodyPrefix10_1::ProcessLayer(_)) => {
+                body_prefix_node(prefix, entry.index, map_coordinates, diagnostics)
+            }
             Some(LayerBodyPrefix10_1::Graphics3d(layer)) => {
                 diagnostics.push(format!(
                     "条目 {}：三维图形层 {:?}，已读取 {} 个元素",
@@ -987,13 +966,9 @@ fn frame_from_body(
                 LayerBodyPrefix10_1::CadAnnotationLayer(_)
                 | LayerBodyPrefix10_1::CoverageAnnotationLayer(_),
             ) => None,
-            Some(prefix @ LayerBodyPrefix10_1::CadFeatureLayer(_)) => body_prefix_node(
-                prefix,
-                entry.index,
-                map_crs_key,
-                map_crs.as_ref(),
-                diagnostics,
-            ),
+            Some(prefix @ LayerBodyPrefix10_1::CadFeatureLayer(_)) => {
+                body_prefix_node(prefix, entry.index, map_coordinates, diagnostics)
+            }
             None => None,
         };
         // 回引条目：键命中先前已解析条目时复用同对象节点（原生同一图层对象
@@ -1458,8 +1433,7 @@ fn map_spatial_reference_to_model(
 /// 用 FeatureLayer 数据集范围缓存中的空间参考作为已序列化的图层 CRS 线索。
 fn feature_layer_crs(
     layer: &crate::layers::feature_layer::FeatureLayerPrefix10_1,
-    map_crs_key: Option<u32>,
-    map_crs: Option<&CoordinateSystem>,
+    map_coordinates: &MapCoordinates,
     entry_index: usize,
     diagnostics: &mut Vec<String>,
 ) -> Option<CoordinateSystem> {
@@ -1487,13 +1461,12 @@ fn feature_layer_crs(
         }
         Some(EnvelopeSlot10_1::Null) | None => return None,
     };
-    envelope_reference_to_model(reference, map_crs_key, map_crs, entry_index, diagnostics)
+    envelope_reference_to_model(reference, map_coordinates, entry_index, diagnostics)
 }
 
 fn envelope_reference_to_model(
     reference: Option<&crate::objects::envelope::SpatialReferenceEntry10_1>,
-    map_crs_key: Option<u32>,
-    map_crs: Option<&CoordinateSystem>,
+    map_coordinates: &MapCoordinates,
     entry_index: usize,
     diagnostics: &mut Vec<String>,
 ) -> Option<CoordinateSystem> {
@@ -1507,22 +1480,21 @@ fn envelope_reference_to_model(
             &crate::maps::map_object::MapSpatialReference10_1::Geographic(body.clone()),
         ),
         Some(SpatialReferenceEntry10_1::BackReference { class_id, key }) => {
-            let expected_class_id = map_crs.map(|crs| {
+            let crs = map_coordinates.get(key);
+            let expected_class_id = crs.map(|crs| {
                 if crs.projected.is_some() {
                     crate::objects::spatial_reference::PROJECTED_COORDINATE_SYSTEM_CLASS_ID
                 } else {
                     crate::objects::spatial_reference_slots::GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID
                 }
             });
-            if map_crs_key == Some(*key) && expected_class_id == Some(*class_id) {
-                return map_crs.cloned();
+            if expected_class_id == Some(*class_id) {
+                return crs.cloned();
             }
             diagnostics.push(format!(
-                "条目 {}：+0x1f4 Envelope 空间参考回引键 {key}/类标识 {} 与 Map CRS 键 {:?}/类标识 {:?} 不匹配；图层 CRS 留空",
+                "条目 {}：+0x1f4 Envelope 空间参考回引键 {key}/类标识 {} 与会话中的坐标系不匹配；图层 CRS 留空",
                 entry_index + 1,
                 crate::storage::class_id_hex(class_id),
-                map_crs_key,
-                expected_class_id.map(|id| crate::storage::class_id_hex(&id))
             ));
             None
         }
@@ -2004,8 +1976,7 @@ fn feature_layer_source(
 fn feature_prefix_node(
     fl: &crate::layers::feature_layer::FeatureLayerPrefix10_1,
     entry_index: usize,
-    map_crs_key: Option<u32>,
-    map_crs: Option<&CoordinateSystem>,
+    map_coordinates: &MapCoordinates,
     diagnostics: &mut Vec<String>,
 ) -> Option<LayerNode> {
     let (visible, note) = variant_bool_to_model(fl.visibility_raw, "可见性");
@@ -2013,7 +1984,7 @@ fn feature_prefix_node(
         diagnostics.push(note);
     }
     let source = feature_layer_source(fl, entry_index, diagnostics);
-    let crs = feature_layer_crs(fl, map_crs_key, map_crs, entry_index, diagnostics);
+    let crs = feature_layer_crs(fl, map_coordinates, entry_index, diagnostics);
     Some(LayerNode::Layer(Layer {
         name: fl.name.clone(),
         visible,
@@ -2028,20 +1999,18 @@ fn feature_prefix_node(
 fn body_prefix_node(
     prefix: &LayerBodyPrefix10_1,
     entry_index: usize,
-    map_crs_key: Option<u32>,
-    map_crs: Option<&CoordinateSystem>,
+    map_coordinates: &MapCoordinates,
     diagnostics: &mut Vec<String>,
 ) -> Option<LayerNode> {
     match prefix {
         LayerBodyPrefix10_1::TemporalFeatureLayer(layer) => feature_prefix_node(
             &layer.prefix.feature,
             entry_index,
-            map_crs_key,
-            map_crs,
+            map_coordinates,
             diagnostics,
         ),
         LayerBodyPrefix10_1::FeatureLayer(fl) => {
-            feature_prefix_node(fl, entry_index, map_crs_key, map_crs, diagnostics)
+            feature_prefix_node(fl, entry_index, map_coordinates, diagnostics)
         }
         LayerBodyPrefix10_1::FdoGraphicsLayer(fdo) => match &fdo.associated_layer {
             AssociatedLayer10_1::FeatureLayer(associated) => {
@@ -2050,8 +2019,7 @@ fn body_prefix_node(
                     diagnostics.push(note);
                 }
                 let source = feature_layer_source(associated, entry_index, diagnostics);
-                let crs =
-                    feature_layer_crs(associated, map_crs_key, map_crs, entry_index, diagnostics);
+                let crs = feature_layer_crs(associated, map_coordinates, entry_index, diagnostics);
                 Some(LayerNode::Layer(Layer {
                     name: associated.name.clone(),
                     visible,
@@ -2085,7 +2053,7 @@ fn body_prefix_node(
                         ..
                     } => {
                         if let Some(node) =
-                            body_prefix_node(parsed, entry_index, map_crs_key, map_crs, diagnostics)
+                            body_prefix_node(parsed, entry_index, map_coordinates, diagnostics)
                         {
                             children.push(node);
                         }
@@ -2095,7 +2063,7 @@ fn body_prefix_node(
                         ..
                     } => {
                         if let Some(node) =
-                            body_prefix_node(parsed, entry_index, map_crs_key, map_crs, diagnostics)
+                            body_prefix_node(parsed, entry_index, map_coordinates, diagnostics)
                         {
                             children.push(node);
                         }
@@ -2152,7 +2120,7 @@ fn body_prefix_node(
             if let Some(note) = note {
                 diagnostics.push(note);
             }
-            let crs = feature_layer_crs(base, map_crs_key, map_crs, entry_index, diagnostics);
+            let crs = feature_layer_crs(base, map_coordinates, entry_index, diagnostics);
             Some(LayerNode::Layer(Layer {
                 name: base.name.clone(),
                 visible,
@@ -2668,7 +2636,7 @@ mod tests {
     }
 
     #[test]
-    fn envelope_crs_back_reference_requires_exact_map_object_key() {
+    fn envelope_crs_back_reference_requires_matching_key_and_class() {
         let map_crs = CoordinateSystem {
             definition: "GEOGCS[\"Map CRS\"]".to_string(),
             projected: None,
@@ -2679,20 +2647,15 @@ mod tests {
                 crate::objects::spatial_reference_slots::GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID,
             key: SAMPLE_PCS_KEY,
         };
+        let map_coordinates = MapCoordinates::from([(SAMPLE_PCS_KEY, map_crs.clone())]);
         let mut diagnostics = Vec::new();
-        let matched = envelope_reference_to_model(
-            Some(&reference),
-            Some(SAMPLE_PCS_KEY),
-            Some(&map_crs),
-            0,
-            &mut diagnostics,
-        );
+        let matched =
+            envelope_reference_to_model(Some(&reference), &map_coordinates, 0, &mut diagnostics);
         assert_eq!(matched, Some(map_crs.clone()));
 
         let mismatched = envelope_reference_to_model(
             Some(&reference),
-            Some(SAMPLE_PCS_KEY + 1),
-            Some(&map_crs),
+            &MapCoordinates::from([(SAMPLE_PCS_KEY + 1, map_crs.clone())]),
             0,
             &mut diagnostics,
         );
@@ -2705,13 +2668,7 @@ mod tests {
             key: SAMPLE_PCS_KEY,
         };
         assert_eq!(
-            envelope_reference_to_model(
-                Some(&wrong_class),
-                Some(SAMPLE_PCS_KEY),
-                Some(&map_crs),
-                0,
-                &mut diagnostics,
-            ),
+            envelope_reference_to_model(Some(&wrong_class), &map_coordinates, 0, &mut diagnostics,),
             None
         );
     }
@@ -2731,8 +2688,13 @@ mod tests {
             body: body.clone(),
         };
         let mut diagnostics = Vec::new();
-        let crs =
-            envelope_reference_to_model(Some(&reference), None, None, 0, &mut diagnostics).unwrap();
+        let crs = envelope_reference_to_model(
+            Some(&reference),
+            &MapCoordinates::new(),
+            0,
+            &mut diagnostics,
+        )
+        .unwrap();
         assert_eq!(crs.definition, body.wkt);
         assert_eq!(
             crs.projected.unwrap().precision_doubles,
@@ -2747,8 +2709,7 @@ mod tests {
         assert_eq!(
             envelope_reference_to_model(
                 Some(&SpatialReferenceEntry10_1::Null),
-                None,
-                Some(&map_crs),
+                &MapCoordinates::from([(SAMPLE_PCS_KEY, map_crs)]),
                 0,
                 &mut diagnostics,
             ),
@@ -2830,6 +2791,54 @@ mod tests {
             panic!("首节点应保留 FDO 关联要素图层前缀");
         };
         assert!(layer.crs.is_none());
+    }
+
+    #[test]
+    fn layer_envelope_can_reference_a_different_data_frame_crs() {
+        let mut first = frame_body("", "", "PROJCS[\"Earlier CRS\"]");
+        first[..2].copy_from_slice(&0_u16.to_le_bytes());
+        let header = 2 + 2 * encoded("").len();
+        let earlier_key = 50_000_u32;
+        first[header + 16..header + 20].copy_from_slice(&earlier_key.to_le_bytes());
+        first.extend([0; 12]);
+        first.extend(&suffix_chain()[8..]);
+        first.extend([0; 18 + 32]);
+        let mut stream = maps_stream(2, &first, &[]);
+        stream[20..24].copy_from_slice(&50_001_u32.to_le_bytes());
+
+        let mut document = cfb::open("samples/测试底图.mxd").unwrap();
+        let mut sample = Vec::new();
+        std::io::Read::read_to_end(&mut document.open_stream("/Maps").unwrap(), &mut sample)
+            .unwrap();
+        let slot = 0x122b + 20 + 2 + 32 + 4;
+        assert_eq!(
+            u16::from_le_bytes(sample[0x123f..0x1241].try_into().unwrap()),
+            3
+        );
+        assert_eq!(
+            &sample[slot..slot + 16],
+            &PROJECTED_COORDINATE_SYSTEM_CLASS_ID
+        );
+        let mut reader = Reader::new(&sample).reposition_to(slot + 20);
+        crate::objects::spatial_reference::read_projected_coordinate_system_10_1(
+            &mut reader,
+            MAX_FIELD_BYTES,
+        )
+        .unwrap();
+        let end = reader.position();
+        sample[slot + 16..slot + 20].copy_from_slice(&earlier_key.to_le_bytes());
+        sample.drain(slot + 20..end);
+        stream.extend(&sample[4..]);
+
+        let report = parse_maps_10_1(&stream).unwrap();
+        let frames = &report.map.frames;
+        assert_eq!(frames.len(), 2);
+        let LayerNode::Layer(layer) = &frames[1].children[0] else {
+            panic!("首节点应为 FDO 关联要素图层");
+        };
+        assert!(frames[0].crs.is_some());
+        assert_ne!(frames[0].crs, frames[1].crs);
+        assert_eq!(layer.crs, frames[0].crs, "{:#?}", report.diagnostics);
     }
 
     #[test]
