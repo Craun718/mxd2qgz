@@ -832,9 +832,13 @@ pub(crate) fn read_geodata_xform_slot_with_depth(
     depth: usize,
 ) -> io::Result<GeodataXformSlot10_1> {
     let mut entry = read_object_entry_10_1(r, table)?;
-    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
-        && let Some(registered) = table.registered_class(*key)
-    {
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry {
+        let registered = table.registered_class(*key).ok_or_else(|| {
+            io::Error::new(
+                ErrorKind::Unsupported,
+                format!("IGeodataXform 回引键 {key} 缺少登记类"),
+            )
+        })?;
         if xform_layout(registered).is_none() {
             return Err(unsupported_xform(registered));
         }

@@ -1471,3 +1471,37 @@ fn unbounded_projective_two_slot_zero_tail_remains_readable() {
     assert_eq!(reader.read_bytes(1).unwrap(), [0x5a]);
     assert!(refs.contains(80));
 }
+
+#[test]
+fn geodata_xform_back_reference_requires_registered_class() {
+    let mut bytes = Vec::new();
+    header(&mut bytes, IDENTITY_XFORM_CLASS_ID, 75);
+    let mut refs = RefTable10_1::new();
+    refs.register(75);
+    let saved = refs.clone();
+    let mut reader = Reader::new(&bytes);
+    let error = read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("IGeodataXform 回引键 75 缺少登记类")
+    );
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs, saved);
+
+    let mut refs = RefTable10_1::new();
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut Reader::new(&bytes), &mut refs)
+        .unwrap();
+    bytes[..16].fill(0x81);
+    let mut reader = Reader::new(&bytes);
+    let slot = read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs).unwrap();
+    assert_eq!(
+        slot.entry,
+        ObjectEntry10_1::BackReference {
+            class_id: IDENTITY_XFORM_CLASS_ID,
+            key: 75
+        }
+    );
+    assert!(slot.body.is_none());
+    assert_eq!(reader.position(), bytes.len());
+}
