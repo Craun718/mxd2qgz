@@ -1396,3 +1396,98 @@ ScaleLine 持久化表 `0x7948c858` 和 SteppedScaleLine 表
 构造回归检查无键扩展的完整消费、后继布局槽、截短回滚与未知
 线符号的原始扩展保留。原生扩展写出、真实布局宿主及 ArcMap/QGIS
 人工验收仍待验证。
+
+### 布局装饰扩展中的完整内联 Map
+
+Map.dll 10.1.0.3035 的共用 Load `0x794413d0` 请求 IMap，
+Save `0x79441510` 写同一接口指针。该槽现可复用 Map::Load
+（`0x793ff4d0`）对应的读取器，完整读完时保留对象体和键。
+内联分支沿用布局图形对象的递归限额。扩展有界时，仍可保留
+无法完整读取的内联对象所在扩展，随后继续读取布局槽。
+MapTitle 回归在原生扩展中插入完整合成 Map；原有短体回归
+继续验证原字节保留和键回滚。真实布局宿主及 ArcMap/QGIS 人工打开待验证。
+
+### 布局装饰的 IMap 回引校验
+
+Map.dll 10.1.0.3035 的 MapSurround 共用 Load（`0x794413d0`）
+请求 IMap。同版 SystemCore 在 `0x7ffd0063` 按键找到实例，再查询
+所请求的接口。共用读取器据此要求回引键属于已确认的 Map，
+同时保留流内类标识。合成测试验证登记为 Map 时可接受不同的
+回引头 CLSID，以及登记为其他类时拒绝并回滚。ArcMap 和 QGIS
+人工验收待进行。
+
+### 布局扩展中的图例
+
+LayerLib.dll 10.1.0.3035 的扩展读取按 CLSID 创建实例后调用
+IPersistStream::Load。Legend 复用 Map.dll 同版的 Load（`0x793da250`）
+对应读取器。扩展本身无键，内部对象沿用布局键表。
+合成回归验证空图例体、未知图例项导致的原字节保留与键回滚，
+以及后继布局槽。真实扩展宿主和 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展中的书签
+
+LayerLib.dll 10.1.0.3035 的扩展读取器 `0x786c22e0` 按 CLSID 创建
+实例并通过 IPersistStream 加载。AOIBookmark 和 FeatureBookmark
+分别复用 Map.dll 同版的 Load `0x793a2cd0` 和 `0x793b5c50` 对应读取器。
+合成布局验证两类无键书签、未知名称子对象的原字节保留及键回滚、
+后继布局槽和扩展顺序。真实宿主与 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展中的无键地图框
+
+LayerLib.dll 10.1.0.3035 的扩展读取器 `0x786c22e0` 按 CLSID 创建实例，
+再调用 IPersistStream::Load。MapFrame 复用 MapElements.dll 同版
+`0x79570a20` 对应的正文读取路径，外层扩展没有对象键。地图框的
+IMap 槽及子对象继续使用共享键表。构造回归检查已确认根 Map 回引、
+绝对偏移、无虚构地图框键及未知根键时的原字节保留和后继槽。
+真实扩展宿主及 ArcMap/QGIS 人工验收待进行。
+
+### 布局几何扩展中的未知子对象
+
+LayerLib.dll 10.1.0.3035 的 LoadExtensions（`0x786c22e0`）
+提供声明体长。Rust 用该范围封装几何扩展；遇到尚未支持的子对象时，
+保留原始记录并继续读取。截断及其他格式错误沿用失败传播。
+构造 Envelope v3 含未知空间参考类，验证回滚子键和续读后继布局槽。
+真实宿主与 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展的 CLI 诊断
+
+`parse map.mxd` 现在按类报告读取成功的 Legend、AOIBookmark、
+FeatureBookmark 和 MapFrame 布局扩展。合成复合文档通过 CLI 入口
+验证四类计数，同时校验有界未知扩展仍报告原索引和长度。
+ArcMap 10.1 和 QGIS 人工验收待进行。
+
+### 布局扩展中的无键 Map
+
+LayerLib.dll 10.1.0.3035 的扩展读取器 `0x786c22e0` 按 CLSID 创建实例，
+并调用 IPersistStream::Load。Map 扩展复用 Map.dll 同版
+`0x793ff4d0` 对应的正文读取器。外层没有对象键，内部对象使用布局共享键表。
+构造文档验证完整 Map v0 及后续布局字段，并通过 `parse` 核对扩展计数。
+真实宿主与 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展中的无键 PageIndex
+
+LayerLib.dll 10.1.0.3035 的 LoadExtensions（`0x786c22e0`）
+按 CLSID 实例化并调用 IPersistStream::Load。布局扩展可复用
+PageLayout.dll 同版 PageIndex Load（`0x7b6bdbe0`）对应读取器。
+构造回归将同一 PageIndex 正文作为无键扩展读取，检查内联地图框、
+Map 键登记及后继布局槽。真实扩展宿主与 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展中的无键 Page
+
+LayerLib.dll 10.1.0.3035 的 LoadExtensions（`0x786c22e0`）按
+CLSID 实例化后调用 IPersistStream::Load。Page 复用同版
+PageLayout.dll 中 `0x7b6b11a0` 委派到 `0x7b6aaee0` 对应的正文读取器。
+构造输入验证纸张编号、未知颜色时原字节保留、回滚子键和后继槽。
+真实扩展宿主与 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展中的标尺与捕捉设置
+
+LayerLib.dll 10.1.0.3035 的 LoadExtensions（`0x786c22e0`）按
+CLSID 实例化后调用 IPersistStream::Load。三类扩展复用同版
+PageLayout.dll 的 RulerSettings（`0x7b6f7530`）、SnapGrid
+（`0x7b6fac00`）和 SnapGuides（`0x7b6fb590`）对应正文读取器。
+构造布局逐项核对三类设置值、原始顺序与后继槽。
+真实扩展宿主与 ArcMap/QGIS 人工验收待进行。
+
+`parse` 分别报告三类设置扩展的成功读取数量。合成复合文档的 CLI
+回归同时核对三类计数及未知扩展诊断。

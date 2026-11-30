@@ -23,8 +23,8 @@ pub const LOCATOR_RECTANGLE_CLASS_ID: [u8; 16] = [
 ];
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct MapFrame10_1 {
-    pub prefix: PageLayoutMapFramePrefix10_1,
+pub struct MapFrame10_1<K = u32> {
+    pub prefix: PageLayoutMapFramePrefix10_1<K>,
     /// IMap 槽中首次定义的完整 Map。
     pub embedded_map: Option<
         Box<(
@@ -89,14 +89,14 @@ pub struct FrameGeometrySlot10_1 {
 }
 
 // 调用者持有试读游标和事务键表；本函数失败时不承诺内部游标。
-pub(super) fn read_map_frame_tail(
+pub(super) fn read_map_frame_tail<K>(
     r: &mut Reader<'_>,
     limit: usize,
     refs: &mut RefTable10_1,
-    prefix: PageLayoutMapFramePrefix10_1,
+    prefix: PageLayoutMapFramePrefix10_1<K>,
     region_offset: usize,
     is_root_map: &impl Fn(u32) -> bool,
-) -> io::Result<MapFrame10_1> {
+) -> io::Result<MapFrame10_1<K>> {
     let version = prefix.version as i16;
     let extent_settings = if version < 4 {
         let mode_bits = r.read_u32_le()?;

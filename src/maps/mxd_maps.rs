@@ -417,8 +417,41 @@ pub fn parse_mxd_streams_10_1_with_limits(
                             tail.end_offset,
                             tail.anchors.len()
                         ));
+                        use crate::maps::page_layout_tail::LayoutSnapSettings10_1;
+                        let mut snap_counts = [0; 3];
+                        for (_, settings) in &tail.snap_settings_extensions {
+                            let index = match settings {
+                                LayoutSnapSettings10_1::Ruler(_) => 0,
+                                LayoutSnapSettings10_1::Grid(_) => 1,
+                                LayoutSnapSettings10_1::Guides(_) => 2,
+                            };
+                            snap_counts[index] += 1;
+                        }
+                        let aoi_bookmarks = tail
+                            .bookmark_extensions
+                            .iter()
+                            .filter(|entry| {
+                                matches!(
+                                    entry.body,
+                                    crate::maps::map_object::BookmarkElement10_1::AoiBookmark(_)
+                                )
+                            })
+                            .count();
                         for (name, count) in [
                             ("MarkerNorthArrow", tail.marker_north_arrow_extensions.len()),
+                            ("Legend", tail.legend_extensions.len()),
+                            ("Map", tail.map_extensions.len()),
+                            ("MapFrame", tail.map_frame_extensions.len()),
+                            ("Page", tail.page_extensions.len()),
+                            ("RulerSettings", snap_counts[0]),
+                            ("SnapGrid", snap_counts[1]),
+                            ("SnapGuides", snap_counts[2]),
+                            ("PageIndex", tail.page_index_extensions.len()),
+                            ("AOIBookmark", aoi_bookmarks),
+                            (
+                                "FeatureBookmark",
+                                tail.bookmark_extensions.len() - aoi_bookmarks,
+                            ),
                             ("LegendFormat", tail.legend_format_extensions.len()),
                             ("MapTitle", tail.map_title_extensions.len()),
                             ("ScaleText", tail.scale_text_extensions.len()),

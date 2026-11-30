@@ -1817,6 +1817,32 @@ fn layout_reads_native_map_title_extension() {
     assert_eq!(reader.position(), bytes.len());
     assert_eq!(refs.len(), 1);
     assert!(refs.contains(9));
+
+    // Map v0，空名称、空空间参考及各空槽；末尾照明仍是内联定长字段。
+    let mut map_body = 0_u16.to_le_bytes().to_vec();
+    map_body.extend([2, 0, 0, 0, 0, 0].repeat(2));
+    map_body.extend([0; 16 + 12 + 16 + 4 + 40 + 16 + 4 + 18 + 32]);
+    bytes.splice(map_offset + 20..map_offset + 20, map_body.iter().copied());
+    let size = 82 + map_body.len() as u64;
+    bytes[offset + 4..offset + 12].copy_from_slice(&size.to_le_bytes());
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [entry] = tail.map_title_extensions.as_slice() else {
+        panic!("完整内联 Map 应保留在 MapTitle 扩展中");
+    };
+    let (key, map) = entry.body.common.embedded_map.as_ref().unwrap();
+    assert_eq!(*key, 22);
+    assert_eq!(map.0.version, 0);
+    assert_eq!(
+        map.1.stop,
+        mxd2qgz::maps::map_object::MapSuffixStop::Complete
+    );
+    assert!(refs.contains(22));
+    assert!(tail.opaque_extensions.is_empty());
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
 }
 
 #[test]
@@ -2687,11 +2713,39 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
         0x9f, 0xd8, 0x29, 0x6c, 0xba, 0xb7, 0xb0, 0x4f, 0xa8, 0x8d, 0xfe, 0xa7, 0x7a, 0x03, 0xba,
         0x0e,
     ];
+    use mxd2qgz::maps::map_surround::{
+        AOI_BOOKMARK_CLASS_ID, FEATURE_BOOKMARK_CLASS_ID, LEGEND_CLASS_ID,
+    };
+    use mxd2qgz::maps::page_layout_prefix::MAP_FRAME_CLASS_ID;
+    let empty = [2, 0, 0, 0, 0, 0];
+    let mut aoi = vec![0; 2 + 16];
+    aoi.extend(empty);
+    let mut feature = vec![0; 2 + 4 + 16];
+    feature.extend(empty);
+    let mut legend = vec![2, 0, 1, 0];
+    legend.extend(empty);
+    legend.extend([0; 32]);
+    legend.extend(empty);
+    legend.extend([0; 12]);
+    let mut frame = vec![4, 0];
+    frame.extend([0; 16 + 8]);
+    frame.extend([2, 0, 3, 0]);
+    frame.extend([0; 16 + 4 + 2 + 2]);
+    frame.extend(empty.repeat(2));
+    frame.extend([0; 4 + 16 + 32 + 2 + 16]);
+    let mut map = vec![0; 2];
+    map.extend(empty.repeat(2));
+    map.extend([0; 16 + 12 + 16 + 4 + 40 + 16 + 4 + 18 + 32]);
+    let snap_class = |id| {
+        [
+            id, 0x81, 0xe0, 0x31, 0x02, 0xcb, 0xd1, 0x11, 0x87, 0x6c, 0, 0, 0xf8, 0x75, 0x17, 0x20,
+        ]
+    };
     let unknown_class = [0x93; 16];
     let baseline = layout_tail(11, 0);
     let extensions_offset = baseline.len() - 12;
     let mut bytes = baseline[..extensions_offset].to_vec();
-    bytes.extend(4_u32.to_le_bytes());
+    bytes.extend(12_u32.to_le_bytes());
     for (class_id, body) in [
         (unknown_class, &[0xaa, 0xbb, 0xcc][..]),
         (optimization_class, &[][..]),
@@ -2700,6 +2754,14 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
             optimization_class,
             &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff][..],
         ),
+        (AOI_BOOKMARK_CLASS_ID, aoi.as_slice()),
+        (FEATURE_BOOKMARK_CLASS_ID, feature.as_slice()),
+        (LEGEND_CLASS_ID, legend.as_slice()),
+        (MAP_FRAME_CLASS_ID, frame.as_slice()),
+        (mxd2qgz::maps::map_object::MAP_CLASS_ID, map.as_slice()),
+        (snap_class(0xac), &[0; 10]),
+        (snap_class(0xad), &[0; 20]),
+        (snap_class(0xae), &[0; 12]),
     ] {
         bytes.extend((body.len() as u64).to_le_bytes());
         bytes.extend(class_id);
@@ -2712,6 +2774,13 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
     let mut reader = Reader::new(&bytes);
     let mut refs = RefTable10_1::new();
     let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert_eq!(tail.map_extensions.len(), 1);
+    assert_eq!(tail.map_extensions[0].index, 8);
+    assert_eq!(tail.map_extensions[0].prefix.version, 0);
+    assert_eq!(
+        tail.map_extensions[0].suffix.stop,
+        mxd2qgz::maps::map_object::MapSuffixStop::Complete
+    );
     assert_eq!(tail.opaque_extensions.len(), 2);
     assert_eq!(tail.opaque_extensions[0].index, 0);
     assert_eq!(tail.opaque_extensions[0].class_id, unknown_class);
@@ -2757,6 +2826,21 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
         stdout.contains("已解析扩展 MapOptimizationLayoutExtension × 2"),
         "{stdout}"
     );
+    for class in [
+        "AOIBookmark",
+        "FeatureBookmark",
+        "Legend",
+        "MapFrame",
+        "Map",
+        "RulerSettings",
+        "SnapGrid",
+        "SnapGuides",
+    ] {
+        assert!(
+            stdout.contains(&format!("已解析扩展 {class} × 1")),
+            "{stdout}"
+        );
+    }
     for (index, class, length) in [(0, unknown_class, 3), (1, optimization_class, 0)] {
         let class = mxd2qgz::storage::class_id_hex(&class);
         assert!(
@@ -3169,6 +3253,43 @@ fn page_layout_v11_reads_bounded_page_index_and_rolls_back_short_regions() {
     object.extend([0; 48]);
     object.extend(19_u32.to_le_bytes());
 
+    let baseline = layout_tail(11, 0);
+    let extension_offset = baseline.len() - 12;
+    let mut extension = baseline[..extension_offset].to_vec();
+    extension.extend(1_u32.to_le_bytes());
+    extension.extend(((object.len() - 20) as u64).to_le_bytes());
+    extension.extend(class);
+    extension.extend(&object[20..]);
+    extension.extend(&baseline[extension_offset + 4..]);
+
+    let mut reader = Reader::new(&extension);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [(0, index)] = tail.page_index_extensions.as_slice() else {
+        panic!("应读取无键 PageIndex 扩展");
+    };
+    assert_eq!(index.loaded_index_modes(), [0x9393_9393, 19]);
+    assert!(refs.contains(74) && refs.contains(75));
+    assert!(!refs.contains(73));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), extension.len());
+
+    // 未知列表项出现在内联地图框和 Map 之后，整条扩展的子键都应回滚。
+    let body_offset = extension_offset + 28;
+    let first_object = body_offset + raw_offset - 20 + 32 + 4;
+    extension[first_object..first_object + 16].fill(0x81);
+    let mut reader = Reader::new(&extension);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.page_index_extensions.is_empty());
+    assert_eq!(
+        tail.opaque_extensions[0].body,
+        extension[body_offset..body_offset + object.len() - 20]
+    );
+    assert!(!refs.contains(74) && !refs.contains(75) && !refs.contains(76));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), extension.len());
+
     let mut bytes = layout_tail(11, 0);
     let offset = bytes.len() - 8;
     bytes.truncate(offset);
@@ -3410,4 +3531,256 @@ fn layout_last_prepare_result_layer_uses_extension_boundary() {
         assert_eq!(refs.contains(75), version == 1);
         assert_eq!(reader.position(), bytes.len());
     }
+}
+
+#[test]
+fn layout_reads_legend_extension_and_rolls_back_unknown_item() {
+    use mxd2qgz::maps::map_surround::LEGEND_CLASS_ID;
+
+    let mut legend = 2_u16.to_le_bytes().to_vec();
+    legend.extend(1_u16.to_le_bytes());
+    let empty = [2, 0, 0, 0, 0, 0];
+    legend.extend(empty);
+    legend.extend([0; 32]);
+    legend.extend(empty);
+    legend.extend([0; 8]);
+    for unknown_item in [false, true] {
+        let mut body = legend.clone();
+        body.extend(u32::from(unknown_item).to_le_bytes());
+        if unknown_item {
+            body.extend([0x81; 16]);
+            body.extend(111_u32.to_le_bytes());
+            body.push(0xab);
+        }
+        let baseline = layout_tail(11, 0);
+        let offset = baseline.len() - 12;
+        let mut bytes = baseline[..offset].to_vec();
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(LEGEND_CLASS_ID);
+        bytes.extend(&body);
+        bytes.extend(&baseline[offset + 4..]);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let tail =
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+        if unknown_item {
+            assert!(tail.legend_extensions.is_empty());
+            assert_eq!(tail.opaque_extensions[0].body, body);
+        } else {
+            assert_eq!(tail.legend_extensions[0].body.version, 2);
+            assert!(tail.opaque_extensions.is_empty());
+        }
+        assert!(!refs.contains(111));
+        assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+        assert_eq!(reader.position(), bytes.len());
+    }
+}
+
+#[test]
+fn layout_reads_bookmark_extensions_with_unknown_child_fallback() {
+    use mxd2qgz::maps::map_object::BookmarkElement10_1;
+    use mxd2qgz::maps::map_surround::{AOI_BOOKMARK_CLASS_ID, FEATURE_BOOKMARK_CLASS_ID};
+
+    let name = [4, 0, 0, 0, b'A', 0, 0, 0];
+    let mut aoi = 1_u16.to_le_bytes().to_vec();
+    aoi.extend([0; 16]);
+    aoi.extend(name);
+    let mut feature = 1_u16.to_le_bytes().to_vec();
+    feature.extend(42_i32.to_le_bytes());
+    feature.extend([0; 16]);
+    feature.extend(name);
+    let mut unknown = feature[..6].to_vec();
+    unknown.extend([0x81; 16]);
+    unknown.extend(113_u32.to_le_bytes());
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(3_u32.to_le_bytes());
+    for (class_id, body) in [
+        (AOI_BOOKMARK_CLASS_ID, aoi),
+        (FEATURE_BOOKMARK_CLASS_ID, unknown.clone()),
+        (FEATURE_BOOKMARK_CLASS_ID, feature),
+    ] {
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(class_id);
+        bytes.extend(body);
+    }
+    bytes.extend(&baseline[offset + 4..]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [aoi, feature] = tail.bookmark_extensions.as_slice() else {
+        panic!("应读取两条已知书签扩展");
+    };
+    assert_eq!((aoi.index, feature.index), (0, 2));
+    assert!(matches!(&aoi.body, BookmarkElement10_1::AoiBookmark(value) if value.name == "A"));
+    assert!(
+        matches!(&feature.body, BookmarkElement10_1::FeatureBookmark(value) if value.raw_int32 == 42)
+    );
+    assert_eq!(tail.opaque_extensions[0].body, unknown);
+    assert!(!refs.contains(113));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn unkeyed_map_frame_extension_reuses_session_map() {
+    use mxd2qgz::maps::map_object::MAP_CLASS_ID;
+    use mxd2qgz::maps::page_layout_prefix::MAP_FRAME_CLASS_ID;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    let mut root = MAP_CLASS_ID.to_vec();
+    root.extend(77_u32.to_le_bytes());
+    let mut frame = 4_u16.to_le_bytes().to_vec();
+    frame.extend(&root);
+    frame.extend([0; 8]);
+    frame.extend(2_u16.to_le_bytes());
+    frame.extend(3_u16.to_le_bytes());
+    frame.extend([0; 16 + 4 + 2 + 2]);
+    frame.extend([2, 0, 0, 0, 0, 0].repeat(2));
+    frame.extend([0; 4 + 16 + 32 + 2 + 16]);
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend((frame.len() as u64).to_le_bytes());
+    bytes.extend(MAP_FRAME_CLASS_ID);
+    let body_offset = bytes.len();
+    bytes.extend(&frame);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&root), &mut refs).unwrap();
+    let mut reader = Reader::new(&bytes);
+    let tail =
+        read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |key| key == 77).unwrap();
+    let [(0, parsed)] = tail.map_frame_extensions.as_slice() else {
+        panic!("应读取无键地图框");
+    };
+    assert_eq!(parsed.prefix.map_offset, body_offset + 2);
+    assert!(matches!(
+        parsed.prefix.map,
+        ObjectEntry10_1::BackReference { key: 77, .. }
+    ));
+    assert_eq!(refs.len(), 2);
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&root), &mut refs).unwrap();
+    let mut reader = Reader::new(&bytes);
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.map_frame_extensions.is_empty());
+    assert_eq!(tail.opaque_extensions[0].body, frame);
+    assert_eq!(refs.len(), 2);
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn layout_preserves_envelope_with_unknown_spatial_reference() {
+    use mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
+
+    let mut envelope = 3_u16.to_le_bytes().to_vec();
+    envelope.extend([0; 32 + 4]);
+    envelope.extend([0x81; 16]);
+    envelope.extend(114_u32.to_le_bytes());
+    envelope.push(0x7f);
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend((envelope.len() as u64).to_le_bytes());
+    bytes.extend(ENVELOPE_CLASS_ID);
+    bytes.extend(&envelope);
+    bytes.extend(&baseline[offset + 4..]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.envelope_extensions.is_empty());
+    assert_eq!(tail.opaque_extensions[0].body, envelope);
+    assert!(!refs.contains(114));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn unkeyed_page_extension_preserves_unknown_color_and_continues() {
+    let class_id = [
+        0x6f, 0xd7, 0x94, 0xdd, 0x6d, 0x83, 0xd0, 0x11, 0x87, 0xec, 0x08, 0x00, 0x09, 0xec, 0x73,
+        0x2a,
+    ];
+    let mut page = 1_u16.to_le_bytes().to_vec();
+    page.extend(55_u32.to_le_bytes());
+    page.extend([0; 4 + 2 + 4 + 16 + 32 + 4]);
+    let mut unknown = page.clone();
+    unknown.extend([0x81; 16]);
+    unknown.extend(115_u32.to_le_bytes());
+    unknown.extend([0; 32]);
+    page.extend([0; 48]);
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    for body in [&unknown, &page] {
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(class_id);
+        bytes.extend(body);
+    }
+    bytes.extend(&baseline[offset + 4..]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [(1, page)] = tail.page_extensions.as_slice() else {
+        panic!("应读取第二条页面扩展");
+    };
+    assert_eq!(page.paper_id, 55);
+    assert_eq!(tail.opaque_extensions[0].body, unknown);
+    assert!(!refs.contains(115));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn layout_reads_unkeyed_ruler_grid_and_guides() {
+    use mxd2qgz::maps::page_layout_tail::LayoutSnapSettings10_1;
+
+    let mut ruler = vec![1, 0];
+    ruler.extend(2.5_f64.to_le_bytes());
+    let mut grid = vec![1, 0, 7, 0];
+    grid.extend(3.0_f64.to_le_bytes());
+    grid.extend(4.0_f64.to_le_bytes());
+    let mut guides = vec![1, 0, 1, 0, 0, 0];
+    guides.extend(5.0_f64.to_le_bytes());
+    guides.extend([0; 6]);
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(3_u32.to_le_bytes());
+    for (id, body) in [(0xac, ruler), (0xad, grid), (0xae, guides)] {
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend([
+            id, 0x81, 0xe0, 0x31, 0x02, 0xcb, 0xd1, 0x11, 0x87, 0x6c, 0, 0, 0xf8, 0x75, 0x17, 0x20,
+        ]);
+        bytes.extend(body);
+    }
+    bytes.extend(&baseline[offset + 4..]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [
+        (0, LayoutSnapSettings10_1::Ruler(ruler)),
+        (1, LayoutSnapSettings10_1::Grid(grid)),
+        (2, LayoutSnapSettings10_1::Guides(guides)),
+    ] = tail.snap_settings_extensions.as_slice()
+    else {
+        panic!("应读取三条设置扩展");
+    };
+    assert_eq!(ruler.interval, 2.5);
+    assert_eq!(grid.spacing, [3.0, 4.0]);
+    assert_eq!(guides.positions, [5.0]);
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
 }

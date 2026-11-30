@@ -1,8 +1,12 @@
 //! PageLayout.dll 10.1.0.3035 的元素列表后字段（Load 0x7b6e4e30）。
 use super::map_decor::read_map_decor_slot_10_1;
 use super::map_object::{
-    MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSuffixStop, read_map_with_suffix_10_1,
-    scalebar_subclass_kind,
+    BookmarkElement10_1, MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSuffixStop,
+    read_map_with_suffix_10_1, scalebar_subclass_kind,
+};
+use super::map_surround::{
+    AOI_BOOKMARK_CLASS_ID, FEATURE_BOOKMARK_CLASS_ID, LEGEND_CLASS_ID, LegendPrefix10_1,
+    LegendStop10_1, read_aoi_bookmark_10_1, read_feature_bookmark_10_1, read_legend_prefix_10_1,
 };
 use super::map_surround_family::{
     ALTERNATING_SCALEBAR_CLASS_ID, DOUBLE_ALTERNATING_SCALEBAR_CLASS_ID, HOLLOW_SCALEBAR_CLASS_ID,
@@ -223,6 +227,32 @@ pub struct LayoutMapTitleExtension10_1 {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum LayoutSnapSettings10_1 {
+    Ruler(RulerSettings10_1),
+    Grid(SnapGrid10_1),
+    Guides(SnapGuides10_1),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutMapExtension10_1 {
+    pub index: usize,
+    pub prefix: MapPrefix10_1,
+    pub suffix: MapSuffix10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutBookmarkExtension10_1 {
+    pub index: usize,
+    pub body: BookmarkElement10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutLegendExtension10_1 {
+    pub index: usize,
+    pub body: LegendPrefix10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutLegendFormatExtension10_1 {
     pub index: usize,
     pub body: LegendFormatBody10_1<()>,
@@ -364,6 +394,13 @@ pub struct PageLayoutTail10_1 {
     pub version_9_shorts: Option<[u16; 2]>,
     pub marker_north_arrow_extensions: Vec<LayoutMarkerNorthArrowExtension10_1>,
     pub legend_format_extensions: Vec<LayoutLegendFormatExtension10_1>,
+    pub snap_settings_extensions: Vec<(usize, LayoutSnapSettings10_1)>,
+    pub page_extensions: Vec<(usize, Page10_1)>,
+    pub page_index_extensions: Vec<(usize, PageIndex10_1)>,
+    pub map_extensions: Vec<LayoutMapExtension10_1>,
+    pub map_frame_extensions: Vec<(usize, super::map_frame::MapFrame10_1<()>)>,
+    pub bookmark_extensions: Vec<LayoutBookmarkExtension10_1>,
+    pub legend_extensions: Vec<LayoutLegendExtension10_1>,
     pub map_title_extensions: Vec<LayoutMapTitleExtension10_1>,
     pub scale_text_extensions: Vec<LayoutScaleTextExtension10_1>,
     pub scale_line_extensions: Vec<LayoutScaleLineExtension10_1>,
@@ -482,6 +519,21 @@ fn read_page(r: &mut Reader<'_>, refs: &mut RefTable10_1, max: usize) -> io::Res
     })
 }
 
+fn read_ruler(r: &mut Reader<'_>) -> io::Result<RulerSettings10_1> {
+    Ok(RulerSettings10_1 {
+        version: read_version(r, 1, "RulerSettings")?,
+        interval: r.read_f64_le()?,
+    })
+}
+
+fn read_snap_grid(r: &mut Reader<'_>) -> io::Result<SnapGrid10_1> {
+    Ok(SnapGrid10_1 {
+        version: read_version(r, 1, "SnapGrid")?,
+        raw_short: r.read_u16_le()?,
+        spacing: doubles(r)?,
+    })
+}
+
 fn read_guides(r: &mut Reader<'_>, max: usize) -> io::Result<SnapGuides10_1> {
     let version = read_version(r, 1, "SnapGuides")?;
     let n = count(r, 8, max)?;
@@ -509,10 +561,12 @@ fn read_layout_map_body(
     r: &mut Reader<'_>,
     max: usize,
     refs: &mut RefTable10_1,
-    key: u32,
+    key: Option<u32>,
 ) -> io::Result<(MapPrefix10_1, MapSuffix10_1)> {
     refs.with_nested_graphics(|refs| {
-        refs.mark_map(key);
+        if let Some(key) = key {
+            refs.mark_map(key);
+        }
         let body = read_map_with_suffix_10_1(r, max, refs)?;
         if body.1.stop != MapSuffixStop::Complete {
             return Err(unsupported(&body.1.stop.describe()));
@@ -647,7 +701,7 @@ fn read_prepare_results(
                     if let ObjectEntry10_1::NewObject { class_id, key } = entry {
                         match class_id {
                             MAP_CLASS_ID => {
-                                read_layout_map_body(r, max, refs, key)?;
+                                read_layout_map_body(r, max, refs, Some(key))?;
                             }
                             _ => {
                                 let body = if last_result_reaches_boundary
@@ -687,7 +741,7 @@ fn read_prepare_results(
                         ObjectEntry10_1::NewObject {
                             class_id: MAP_CLASS_ID,
                             key,
-                        } => Some(Box::new(read_layout_map_body(r, max, refs, key)?)),
+                        } => Some(Box::new(read_layout_map_body(r, max, refs, Some(key))?)),
                         _ => return Err(unsupported(&format!("布局准备结果 IMap 槽：{entry:?}"))),
                     };
                     Ok(LayoutSlot10_1 { entry, body })
@@ -902,6 +956,13 @@ fn read_optimization_app_extension(
 struct LayoutExtensions10_1 {
     marker_north_arrows: Vec<LayoutMarkerNorthArrowExtension10_1>,
     legend_formats: Vec<LayoutLegendFormatExtension10_1>,
+    snap_settings: Vec<(usize, LayoutSnapSettings10_1)>,
+    pages: Vec<(usize, Page10_1)>,
+    page_indexes: Vec<(usize, PageIndex10_1)>,
+    maps: Vec<LayoutMapExtension10_1>,
+    map_frames: Vec<(usize, super::map_frame::MapFrame10_1<()>)>,
+    bookmarks: Vec<LayoutBookmarkExtension10_1>,
+    legends: Vec<LayoutLegendExtension10_1>,
     map_titles: Vec<LayoutMapTitleExtension10_1>,
     scale_texts: Vec<LayoutScaleTextExtension10_1>,
     scale_lines: Vec<LayoutScaleLineExtension10_1>,
@@ -924,6 +985,7 @@ fn read_extensions(
     r: &mut Reader<'_>,
     max: usize,
     refs: &mut RefTable10_1,
+    is_root_map: &impl Fn(u32) -> bool,
 ) -> io::Result<LayoutExtensions10_1> {
     const HEADER_SIZE: usize = 24;
     let n = (r.read_u32_le()? as i32).max(0) as usize;
@@ -940,6 +1002,7 @@ fn read_extensions(
             .ok_or_else(|| invalid("PageLayout 扩展体累计长度超过限额"))?;
         budget -= size;
         let class_id: [u8; 16] = r.read_bytes(16)?.try_into().unwrap();
+        let body_offset = r.position();
         let mut body = r.read_region(size)?;
         match (class_id, size) {
             (MARKER_NORTH_ARROW_CLASS_ID, 1..) => {
@@ -952,6 +1015,145 @@ fn read_extensions(
                         extensions
                             .marker_north_arrows
                             .push(LayoutMarkerNorthArrowExtension10_1 { index, body: arrow });
+                    }
+                    Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
+                    _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    }),
+                }
+            }
+            (RULER | GRID | GUIDES, 1..) => {
+                let settings = match class_id {
+                    RULER => LayoutSnapSettings10_1::Ruler(read_ruler(&mut body)?),
+                    GRID => LayoutSnapSettings10_1::Grid(read_snap_grid(&mut body)?),
+                    _ => LayoutSnapSettings10_1::Guides(read_guides(&mut body, max)?),
+                };
+                extensions.snap_settings.push((index, settings));
+            }
+            (PAGE, 1..) => {
+                let mut trial = body.clone();
+                let mut staged = refs.clone();
+                match read_page(&mut trial, &mut staged, max) {
+                    Ok(page) => {
+                        body = trial;
+                        *refs = staged;
+                        extensions.pages.push((index, page));
+                    }
+                    Err(error) if error.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            (PAGE_INDEX, 1..) => {
+                let mut trial = body.clone();
+                let mut staged = refs.clone();
+                match read_page_index(&mut trial, &mut staged, max, body_offset, is_root_map) {
+                    Ok(page_index) => {
+                        body = trial;
+                        *refs = staged;
+                        extensions.page_indexes.push((index, page_index));
+                    }
+                    Err(error) if error.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            (MAP_CLASS_ID, 1..) => {
+                let mut trial = body.clone();
+                let mut staged = refs.clone();
+                match read_layout_map_body(&mut trial, max, &mut staged, None) {
+                    Ok((prefix, suffix)) => {
+                        body = trial;
+                        *refs = staged;
+                        extensions.maps.push(LayoutMapExtension10_1 {
+                            index,
+                            prefix,
+                            suffix,
+                        });
+                    }
+                    Err(error) if error.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            (super::page_layout_prefix::MAP_FRAME_CLASS_ID, 1..) => {
+                let mut trial = body.clone();
+                let mut staged = refs.clone();
+                match staged.with_nested_graphics(|refs| {
+                    super::page_layout_prefix::read_unkeyed_map_frame(
+                        &mut trial,
+                        body_offset,
+                        max,
+                        refs,
+                        is_root_map,
+                    )
+                }) {
+                    Ok(frame) => {
+                        body = trial;
+                        *refs = staged;
+                        extensions.map_frames.push((index, frame));
+                    }
+                    Err(error) if error.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            (AOI_BOOKMARK_CLASS_ID | FEATURE_BOOKMARK_CLASS_ID, 1..) => {
+                let parsed = if class_id == AOI_BOOKMARK_CLASS_ID {
+                    read_aoi_bookmark_10_1(&mut body, max, refs)
+                        .map(|value| BookmarkElement10_1::AoiBookmark(Box::new(value)))
+                } else {
+                    read_feature_bookmark_10_1(&mut body, max, refs)
+                        .map(|value| BookmarkElement10_1::FeatureBookmark(Box::new(value)))
+                };
+                match parsed {
+                    Ok(bookmark) => extensions.bookmarks.push(LayoutBookmarkExtension10_1 {
+                        index,
+                        body: bookmark,
+                    }),
+                    Err(error) if error.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            (LEGEND_CLASS_ID, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_legend_prefix_10_1(&mut trial_body, max, &mut trial_refs) {
+                    Ok(legend) if legend.stop == LegendStop10_1::Completed => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions.legends.push(LayoutLegendExtension10_1 {
+                            index,
+                            body: legend,
+                        });
                     }
                     Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
                     _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
@@ -1171,34 +1373,47 @@ fn read_extensions(
                 | POLYGON_CLASS_ID
                 | POLYLINE_CLASS_ID,
                 1..,
-            ) => {
-                match read_geometry_body_10_1(&class_id, &mut body, max, refs) {
-                    Ok(geometry) => extensions.geometries.push(LayoutGeometryExtension10_1 {
+            ) => match read_geometry_body_10_1(&class_id, &mut body, max, refs) {
+                Ok(geometry) => extensions.geometries.push(LayoutGeometryExtension10_1 {
+                    index,
+                    body: geometry,
+                }),
+                Err(err) if err.kind() == ErrorKind::Unsupported => {
+                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
                         index,
-                        body: geometry,
-                    }),
-                    Err(err)
-                        if class_id == GEOMETRY_BAG_CLASS_ID
-                            && err.kind() == ErrorKind::Unsupported =>
-                    {
-                        // 几何集合读取失败时已回滚全部子对象键。
-                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
-                            index,
-                            class_id,
-                            body: body.read_bytes(size)?.to_vec(),
-                        });
-                    }
-                    Err(err) => return Err(err),
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    });
                 }
-            }
-            (POINT_CLASS_ID, 1..) => extensions.points.push(LayoutPointExtension10_1 {
-                index,
-                body: read_point_body_10_1(&mut body, max, refs)?,
-            }),
-            (ENVELOPE_CLASS_ID, 1..) => extensions.envelopes.push(LayoutEnvelopeExtension10_1 {
-                index,
-                body: read_envelope_10_1(&mut body, max, refs)?,
-            }),
+                Err(err) => return Err(err),
+            },
+            (POINT_CLASS_ID, 1..) => match read_point_body_10_1(&mut body, max, refs) {
+                Ok(point) => extensions
+                    .points
+                    .push(LayoutPointExtension10_1 { index, body: point }),
+                Err(err) if err.kind() == ErrorKind::Unsupported => {
+                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    });
+                }
+                Err(err) => return Err(err),
+            },
+            (ENVELOPE_CLASS_ID, 1..) => match read_envelope_10_1(&mut body, max, refs) {
+                Ok(envelope) => extensions.envelopes.push(LayoutEnvelopeExtension10_1 {
+                    index,
+                    body: envelope,
+                }),
+                Err(err) if err.kind() == ErrorKind::Unsupported => {
+                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    });
+                }
+                Err(err) => return Err(err),
+            },
             (GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, 1..) => {
                 extensions
                     .coordinate_systems
@@ -1408,19 +1623,8 @@ pub fn read_page_layout_tail_10_1(
     let mut r = reader.clone();
     let mut t = refs.clone();
     let page = read_slot(&mut r, &mut t, PAGE, "Page", |r, t| read_page(r, t, max))?;
-    let ruler = read_slot(&mut r, &mut t, RULER, "RulerSettings", |r, _| {
-        Ok(RulerSettings10_1 {
-            version: read_version(r, 1, "RulerSettings")?,
-            interval: r.read_f64_le()?,
-        })
-    })?;
-    let grid = read_slot(&mut r, &mut t, GRID, "SnapGrid", |r, _| {
-        Ok(SnapGrid10_1 {
-            version: read_version(r, 1, "SnapGrid")?,
-            raw_short: r.read_u16_le()?,
-            spacing: doubles(r)?,
-        })
-    })?;
+    let ruler = read_slot(&mut r, &mut t, RULER, "RulerSettings", |r, _| read_ruler(r))?;
+    let grid = read_slot(&mut r, &mut t, GRID, "SnapGrid", |r, _| read_snap_grid(r))?;
     let guides = [
         read_slot(&mut r, &mut t, GUIDES, "SnapGuides", |r, _| {
             read_guides(r, max)
@@ -1449,7 +1653,12 @@ pub fn read_page_layout_tail_10_1(
         ObjectEntry10_1::NewObject {
             class_id: MAP_CLASS_ID,
             key,
-        } => Some(Box::new(read_layout_map_body(&mut r, max, &mut t, key)?)),
+        } => Some(Box::new(read_layout_map_body(
+            &mut r,
+            max,
+            &mut t,
+            Some(key),
+        )?)),
         _ => return Err(unsupported("PageLayout 的 IMap 槽没有已确认的实现类")),
     };
     let raw_shorts = [
@@ -1476,7 +1685,7 @@ pub fn read_page_layout_tail_10_1(
         None
     };
     let extensions = if version >= 10 {
-        read_extensions(&mut r, max, &mut t)?
+        read_extensions(&mut r, max, &mut t, &is_root_map)?
     } else {
         LayoutExtensions10_1::default()
     };
@@ -1540,6 +1749,13 @@ pub fn read_page_layout_tail_10_1(
         version_9_shorts,
         marker_north_arrow_extensions: extensions.marker_north_arrows,
         legend_format_extensions: extensions.legend_formats,
+        snap_settings_extensions: extensions.snap_settings,
+        page_extensions: extensions.pages,
+        page_index_extensions: extensions.page_indexes,
+        map_extensions: extensions.maps,
+        map_frame_extensions: extensions.map_frames,
+        bookmark_extensions: extensions.bookmarks,
+        legend_extensions: extensions.legends,
         map_title_extensions: extensions.map_titles,
         scale_text_extensions: extensions.scale_texts,
         scale_line_extensions: extensions.scale_lines,

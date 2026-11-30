@@ -942,9 +942,6 @@ fn map_suffix_reads_chain_to_bookmark_loop_and_fills_extent() {
 
 #[test]
 fn map_suffix_shared_table_resolves_slot_back_references() {
-    // 基本图形层、IEnvelope 与书签条目写成对前缀 PCS 键 30 的回引（样本中
-    // Envelope 对 Map 空间参考的回引同构）：经共享登记表分类为回引，链路
-    // 继续到书签循环之后。
     let mut bytes = sample_prefix_bytes("PROJCS[\"x\"]", b"");
     bytes.extend(0_i32.to_le_bytes()); // 图层列表计数 0
     bytes.extend((-1_i32).to_le_bytes()); // 活动索引
@@ -958,13 +955,20 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
     }
     bytes.extend(9_i32.to_le_bytes());
     bytes.extend(9_i32.to_le_bytes());
-    bytes.extend(object_header(&[0x88; 16], SAMPLE_PCS_KEY)); // IEnvelope 回引
+    let envelope_offset = bytes.len();
+    bytes.extend(object_header(&[0x88; 16], 75)); // IEnvelope 回引
     bytes.extend(1_i32.to_le_bytes()); // 书签计数 1
     bytes.extend(object_header(&[0x77; 16], SAMPLE_PCS_KEY)); // 书签条目回引
     bytes.extend(b"tail");
 
     let mut reader = Reader::new(&bytes);
     let mut table = RefTable10_1::new();
+    let envelope_class = mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&object_header(&envelope_class, 75)),
+        &mut table,
+    )
+    .unwrap();
     let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut table).unwrap();
 
     assert_eq!(suffix.stop, MapSuffixStop::AfterBookmarks);
@@ -975,7 +979,7 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
     ));
     assert!(matches!(
         suffix.envelope_object.unwrap().entry,
-        ObjectEntry10_1::BackReference { key, .. } if key == SAMPLE_PCS_KEY
+        ObjectEntry10_1::BackReference { key: 75, class_id } if class_id == [0x88; 16]
     ));
     assert_eq!(suffix.bookmarks.len(), 1);
     assert!(matches!(
@@ -983,6 +987,21 @@ fn map_suffix_shared_table_resolves_slot_back_references() {
         ObjectEntry10_1::BackReference { key, .. } if key == SAMPLE_PCS_KEY
     ));
     assert_eq!(suffix.extent.unwrap().xmin, 1.5);
+
+    bytes[envelope_offset..envelope_offset + 16].copy_from_slice(&envelope_class);
+    bytes[envelope_offset + 16..envelope_offset + 20]
+        .copy_from_slice(&SAMPLE_PCS_KEY.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    assert_eq!(reader.position(), envelope_offset);
+    assert!(matches!(
+        suffix.stop,
+        MapSuffixStop::EnvelopeObjectBody {
+            key: SAMPLE_PCS_KEY,
+            ..
+        }
+    ));
+    assert!(suffix.bookmarks.is_empty());
 }
 
 #[test]

@@ -2058,7 +2058,7 @@ mod tests {
     ) -> io::Result<T> {
         let mut table = RefTable10_1::default();
         // 共同前缀的关联地图槽是键 30 回引（登记先于持久化）：预登记。
-        table.register(30);
+        table.register_new_class(30, crate::maps::map_object::MAP_CLASS_ID);
         let mut reader = Reader::new(data);
         reader.read_bytes(20).unwrap();
         read(&mut reader, 4096, &mut table, 5)
@@ -2444,7 +2444,7 @@ mod tests {
 
         let mut reader = Reader::new(&data[..data.len() - 1]);
         let mut table = RefTable10_1::new();
-        table.register(30);
+        table.register_new_class(30, crate::maps::map_object::MAP_CLASS_ID);
         assert!(read_scale_text_body_10_1(&mut reader, 4096, &mut table, 9).is_err());
         assert_eq!(reader.position(), 0);
         assert!(!table.contains(22));
@@ -2462,7 +2462,7 @@ mod tests {
         );
         let mut reader = Reader::new(&data);
         let mut table = RefTable10_1::new();
-        table.register(30);
+        table.register_new_class(30, crate::maps::map_object::MAP_CLASS_ID);
         let body = read_scale_text_body_10_1(&mut reader, 4096, &mut table, 9).unwrap();
         assert!(matches!(
             body.stop,
@@ -2538,7 +2538,7 @@ mod tests {
             data.push(0xa5);
 
             let mut table = RefTable10_1::new();
-            table.register(30);
+            table.register_new_class(30, crate::maps::map_object::MAP_CLASS_ID);
             let mut reader = Reader::new(&data[..end - 1]);
             assert!(read_scale_text_body_10_1(&mut reader, 4096, &mut table, 9).is_err());
             assert_eq!(reader.position(), 0);
@@ -2663,7 +2663,7 @@ mod tests {
         data.extend([0u8; 64]); // 确保错误继续时能观察是否读取后续字段。
 
         let mut table = RefTable10_1::new();
-        table.register(30); // 共同前缀中的地图回引。
+        table.register_new_class(30, crate::maps::map_object::MAP_CLASS_ID); // 共同前缀中的地图回引。
         let mut reader = Reader::new(&data);
         let suffix = read_map_suffix_10_1(&mut reader, 4096, &mut table).unwrap();
         assert_eq!(
@@ -2710,7 +2710,7 @@ mod tests {
             data.extend([0x77u8; 16]);
             data.extend(51u32.to_le_bytes());
             let mut table = RefTable10_1::new();
-            table.register(30);
+            table.register_new_class(30, crate::maps::map_object::MAP_CLASS_ID);
             let mut reader = Reader::new(&data);
             reader.read_bytes(20).unwrap();
             let body = read_marker_north_arrow_body_10_1(&mut reader, 4096, &mut table, 9).unwrap();
@@ -2750,7 +2750,7 @@ mod tests {
             data.extend(0_i32.to_le_bytes());
             let stop_offset = data.len();
             let mut refs = RefTable10_1::new();
-            refs.register(30);
+            refs.register_new_class(30, crate::maps::map_object::MAP_CLASS_ID);
             let class_id = if is_back_reference {
                 let mut header = SIMPLE_LINE_SYMBOL_CLASS_ID.to_vec();
                 header.extend(50_u32.to_le_bytes());
@@ -2795,7 +2795,7 @@ mod tests {
         data.splice(symbol_start..symbol_start, 42_i32.to_le_bytes());
 
         let mut refs = RefTable10_1::new();
-        refs.register(30);
+        refs.register_new_class(30, crate::maps::map_object::MAP_CLASS_ID);
         let mut reader = Reader::new(&data[20..symbol_start + 3]);
         assert!(read_marker_north_arrow_body_10_1(&mut reader, 4096, &mut refs, 9).is_err());
         assert_eq!(reader.position(), 0);
@@ -3338,7 +3338,7 @@ mod tests {
 
     fn scale_table() -> RefTable10_1 {
         let mut table = RefTable10_1::new();
-        table.register(30);
+        table.register_new_class(30, crate::maps::map_object::MAP_CLASS_ID);
         table
     }
 

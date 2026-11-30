@@ -290,8 +290,7 @@ impl MapSuffixStop {
                  整体消费（类没有读取器，或 Legend 体内停止/解析失败），停止"
             ),
             Self::EnvelopeObjectBody { offset, .. } => format!(
-                "IEnvelope 槽位对象（offset 0x{offset:x}）为新对象且未被 Envelope 读取\
-                 器整体消费（非 Envelope 类或解析失败）：体无外部长度，停止"
+                "IEnvelope 槽位对象（offset 0x{offset:x}）的回引类不匹配或新对象体未完整读取，停止"
             ),
             Self::MapSurroundFamilyBody { index, reason, .. } => format!(
                 "MapSurround 条目 {index}（族装饰物）体在停止点停止：{}；游标停在其停止点",
@@ -1492,35 +1491,36 @@ pub(crate) fn read_map_with_suffix_10_1(
     }
 
     if stop.is_none() {
-        // 6. IEnvelope 槽位对象（请求 IID {1B077914-…}；样本为空标记，消费
-        //    长度见函数文档）。类标识为 Envelope 时用其读取器整体消费对象
-        //    体（Envelope 全部版本分支已闭合）：读取成功则后缀继续到书签
-        //    循环；其余类或解析失败在该槽位停止。
+        // 6. IEnvelope 槽：新对象按流内类分派，回引按已登记实例类校验。
+        let before_slot = trial.clone();
         let offset = trial.position();
         let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
-        let mut envelope_consumed = false;
-        if let ObjectEntry10_1::NewObject { class_id, key } = entry {
-            if class_id == ENVELOPE_CLASS_ID {
-                match read_keyed_envelope_body_10_1(&mut trial, max_bytes, &mut trial_table, key) {
-                    Ok(parsed) => {
-                        envelope_object_parsed = Some(parsed);
-                        envelope_consumed = true;
-                    }
-                    Err(_) => {
-                        // 解析失败（截断、嵌套 SR 非 PCS 等）：在该槽位停止，
-                        // 失败细节由调用者用 Envelope 读取器重放诊断。
-                    }
-                }
-            }
-        }
         envelope_object = Some(ObjectSlot10_1 { offset, entry });
-        if !envelope_consumed {
-            if let ObjectEntry10_1::NewObject { class_id, key } = entry {
+        match entry {
+            ObjectEntry10_1::Null => {}
+            ObjectEntry10_1::BackReference { key, .. }
+                if trial_table.registered_class(key) == Some(ENVELOPE_CLASS_ID) => {}
+            ObjectEntry10_1::BackReference { class_id, key } => {
+                trial = before_slot;
                 stop = Some(MapSuffixStop::EnvelopeObjectBody {
                     offset,
                     class_id,
                     key,
                 });
+            }
+            ObjectEntry10_1::NewObject { class_id, key } => {
+                if class_id == ENVELOPE_CLASS_ID {
+                    envelope_object_parsed =
+                        read_keyed_envelope_body_10_1(&mut trial, max_bytes, &mut trial_table, key)
+                            .ok();
+                }
+                if envelope_object_parsed.is_none() {
+                    stop = Some(MapSuffixStop::EnvelopeObjectBody {
+                        offset,
+                        class_id,
+                        key,
+                    });
+                }
             }
         }
     }
