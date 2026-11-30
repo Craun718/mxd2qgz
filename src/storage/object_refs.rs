@@ -37,6 +37,7 @@ pub struct DatasetSource10_1 {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RefTable10_1 {
     seen: HashMap<u32, (u32, Option<[u8; 16]>)>,
+    envelopes: HashMap<u32, EnvelopeSnapshot>,
     map_keys: HashSet<u32>,
     page_element_keys: HashSet<u32>,
     workspace_paths: HashMap<u32, Arc<str>>,
@@ -58,7 +59,35 @@ pub struct RefTable10_1 {
     raster_info_variant_depth: usize,
 }
 
+// 试读副本共享同一已解析实例；包络含浮点值，按快照身份比较。
+#[derive(Debug, Clone)]
+struct EnvelopeSnapshot(Arc<crate::objects::envelope::Envelope10_1>);
+
+impl PartialEq for EnvelopeSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for EnvelopeSnapshot {}
+
 impl RefTable10_1 {
+    pub(crate) fn cache_envelope(
+        &mut self,
+        key: u32,
+        body: &crate::objects::envelope::Envelope10_1,
+    ) {
+        self.envelopes
+            .insert(key, EnvelopeSnapshot(Arc::new(body.clone())));
+    }
+
+    pub(crate) fn cached_envelope(
+        &self,
+        key: u32,
+    ) -> Option<Arc<crate::objects::envelope::Envelope10_1>> {
+        self.envelopes.get(&key).map(|body| Arc::clone(&body.0))
+    }
+
     /// 空登记表。
     pub fn new() -> Self {
         Self::default()

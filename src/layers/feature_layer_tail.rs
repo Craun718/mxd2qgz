@@ -1505,6 +1505,8 @@ pub struct FeatureLayerSuccessor10_1 {
     pub int32_1f0: Option<i32>,
     /// ㉘ 持久化的数据集范围缓存（版本 >0xe）；SQL 查询图层加载时也用它恢复数据源范围。
     pub envelope_2: Option<EnvelopeSlot10_1>,
+    /// 该槽回引的已解析包络体。
+    pub envelope_2_referenced_body: Option<std::sync::Arc<crate::objects::envelope::Envelope10_1>>,
     /// ㉙ IUID 槽分类（版本 >0x10；第十轮起 UID 新对象整体解析）。
     pub uid: Option<UidSlot10_1>,
     /// ㉚ String → obj+0x28c（版本 ≥0x12），语义未定。
@@ -1966,6 +1968,7 @@ pub fn read_feature_layer_successor_10_1(
     let mut short_12e = None;
     let mut int32_1f0 = None;
     let mut envelope_2 = None;
+    let mut envelope_2_referenced_body = None;
     let mut uid = None;
     let mut string_28c = None;
     let mut short_1d8 = None;
@@ -2528,10 +2531,14 @@ pub fn read_feature_layer_successor_10_1(
             let pre_slot_table = staged_table.clone();
             match read_object_entry_10_1(&mut trial, &mut staged_table)? {
                 ObjectEntry10_1::Null => envelope_2 = Some(EnvelopeSlot10_1::Null),
-                ObjectEntry10_1::BackReference { class_id, key } => {
+                ObjectEntry10_1::BackReference { class_id, key }
+                    if staged_table.registered_class(key)
+                        == Some(crate::objects::envelope::ENVELOPE_CLASS_ID) =>
+                {
+                    envelope_2_referenced_body = staged_table.cached_envelope(key);
                     envelope_2 = Some(EnvelopeSlot10_1::BackReference { class_id, key });
                 }
-                ObjectEntry10_1::NewObject { class_id, key: _ }
+                ObjectEntry10_1::NewObject { class_id, key }
                     if class_id == crate::objects::envelope::ENVELOPE_CLASS_ID =>
                 {
                     let body = crate::objects::envelope::read_envelope_10_1(
@@ -2539,9 +2546,11 @@ pub fn read_feature_layer_successor_10_1(
                         max_bytes,
                         &mut staged_table,
                     )?;
+                    staged_table.cache_envelope(key, &body);
                     envelope_2 = Some(EnvelopeSlot10_1::Envelope(Box::new(body)));
                 }
-                ObjectEntry10_1::NewObject { class_id, key } => {
+                ObjectEntry10_1::NewObject { class_id, key }
+                | ObjectEntry10_1::BackReference { class_id, key } => {
                     stop = Some(SuccessorStop10_1::EnvelopeUnsupported {
                         class_id,
                         key,
@@ -2939,6 +2948,7 @@ pub fn read_feature_layer_successor_10_1(
         short_12e,
         int32_1f0,
         envelope_2,
+        envelope_2_referenced_body,
         uid,
         string_28c,
         short_1d8,

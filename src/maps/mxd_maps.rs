@@ -1465,12 +1465,19 @@ fn feature_layer_crs(
 ) -> Option<CoordinateSystem> {
     use crate::layers::annotate_props::EnvelopeSlot10_1;
 
-    let envelope = layer
-        .successor
-        .as_ref()
-        .and_then(|s| s.cached_dataset_extent());
+    let successor = layer.successor.as_ref()?;
+    let envelope = successor.cached_dataset_extent();
     let reference = match envelope {
         Some(EnvelopeSlot10_1::Envelope(body)) => body.spatial_reference.as_ref(),
+        Some(EnvelopeSlot10_1::BackReference { .. })
+            if successor.envelope_2_referenced_body.is_some() =>
+        {
+            successor
+                .envelope_2_referenced_body
+                .as_ref()?
+                .spatial_reference
+                .as_ref()
+        }
         Some(EnvelopeSlot10_1::BackReference { key, .. }) => {
             diagnostics.push(format!(
                 "条目 {}：+0x1f4 Envelope 本身为回引（键 {key}），没有该 Envelope 的已解析体；不推断图层 CRS",
@@ -2747,6 +2754,43 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn feature_layer_crs_is_restored_from_an_earlier_envelope() {
+        use crate::objects::envelope::{ENVELOPE_CLASS_ID, read_envelope_10_1};
+
+        let mut document = cfb::open("samples/测试底图.mxd").unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut document.open_stream("/Maps").unwrap(), &mut bytes)
+            .unwrap();
+        let slot = 0x122b;
+        assert_eq!(&bytes[slot..slot + 16], &ENVELOPE_CLASS_ID);
+        let mut reader = Reader::new(&bytes).reposition_to(slot + 20);
+        read_envelope_10_1(&mut reader, 1 << 20, &mut RefTable10_1::new()).unwrap();
+        let end = reader.position();
+
+        // 将 FeatureLayer 的范围槽改为回引先前 LELP 的包络（键 74）。
+        bytes[slot..slot + 16].copy_from_slice(&MAP_CLASS_ID);
+        bytes[slot + 16..slot + 20].copy_from_slice(&74_u32.to_le_bytes());
+        bytes.drain(slot + 20..end);
+        let report = parse_maps_10_1(&bytes).unwrap();
+        let frame = &report.map.frames[0];
+        let LayerNode::Layer(layer) = &frame.children[0] else {
+            panic!("首节点应为 FDO 关联要素图层");
+        };
+        assert!(layer.crs.is_some());
+        assert_eq!(layer.crs, frame.crs);
+
+        // 同一位置回引 Map 空间参考实例，即使头部声称为 Envelope，也须停在该槽。
+        bytes[slot..slot + 16].copy_from_slice(&ENVELOPE_CLASS_ID);
+        bytes[slot + 16..slot + 20].copy_from_slice(&30_u32.to_le_bytes());
+        let report = parse_maps_10_1(&bytes).unwrap();
+        let frame = &report.map.frames[0];
+        let LayerNode::Layer(layer) = &frame.children[0] else {
+            panic!("首节点应保留 FDO 关联要素图层前缀");
+        };
+        assert!(layer.crs.is_none());
     }
 
     #[test]
