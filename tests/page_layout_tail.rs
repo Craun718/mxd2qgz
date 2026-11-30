@@ -2733,11 +2733,14 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
     frame.extend([0; 16 + 4 + 2 + 2]);
     frame.extend(empty.repeat(2));
     frame.extend([0; 4 + 16 + 32 + 2 + 16]);
+    let mut map = vec![0; 2];
+    map.extend(empty.repeat(2));
+    map.extend([0; 16 + 12 + 16 + 4 + 40 + 16 + 4 + 18 + 32]);
     let unknown_class = [0x93; 16];
     let baseline = layout_tail(11, 0);
     let extensions_offset = baseline.len() - 12;
     let mut bytes = baseline[..extensions_offset].to_vec();
-    bytes.extend(8_u32.to_le_bytes());
+    bytes.extend(9_u32.to_le_bytes());
     for (class_id, body) in [
         (unknown_class, &[0xaa, 0xbb, 0xcc][..]),
         (optimization_class, &[][..]),
@@ -2750,6 +2753,7 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
         (FEATURE_BOOKMARK_CLASS_ID, feature.as_slice()),
         (LEGEND_CLASS_ID, legend.as_slice()),
         (MAP_FRAME_CLASS_ID, frame.as_slice()),
+        (mxd2qgz::maps::map_object::MAP_CLASS_ID, map.as_slice()),
     ] {
         bytes.extend((body.len() as u64).to_le_bytes());
         bytes.extend(class_id);
@@ -2762,6 +2766,13 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
     let mut reader = Reader::new(&bytes);
     let mut refs = RefTable10_1::new();
     let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert_eq!(tail.map_extensions.len(), 1);
+    assert_eq!(tail.map_extensions[0].index, 8);
+    assert_eq!(tail.map_extensions[0].prefix.version, 0);
+    assert_eq!(
+        tail.map_extensions[0].suffix.stop,
+        mxd2qgz::maps::map_object::MapSuffixStop::Complete
+    );
     assert_eq!(tail.opaque_extensions.len(), 2);
     assert_eq!(tail.opaque_extensions[0].index, 0);
     assert_eq!(tail.opaque_extensions[0].class_id, unknown_class);
@@ -2807,7 +2818,13 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
         stdout.contains("已解析扩展 MapOptimizationLayoutExtension × 2"),
         "{stdout}"
     );
-    for class in ["AOIBookmark", "FeatureBookmark", "Legend", "MapFrame"] {
+    for class in [
+        "AOIBookmark",
+        "FeatureBookmark",
+        "Legend",
+        "MapFrame",
+        "Map",
+    ] {
         assert!(
             stdout.contains(&format!("已解析扩展 {class} × 1")),
             "{stdout}"

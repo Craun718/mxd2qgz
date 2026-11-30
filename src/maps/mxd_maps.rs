@@ -430,6 +430,7 @@ pub fn parse_mxd_streams_10_1_with_limits(
                         for (name, count) in [
                             ("MarkerNorthArrow", tail.marker_north_arrow_extensions.len()),
                             ("Legend", tail.legend_extensions.len()),
+                            ("Map", tail.map_extensions.len()),
                             ("MapFrame", tail.map_frame_extensions.len()),
                             ("AOIBookmark", aoi_bookmarks),
                             (

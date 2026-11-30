@@ -1455,3 +1455,11 @@ LayerLib.dll 10.1.0.3035 的 LoadExtensions（`0x786c22e0`）
 FeatureBookmark 和 MapFrame 布局扩展。合成复合文档通过 CLI 入口
 验证四类计数，同时校验有界未知扩展仍报告原索引和长度。
 ArcMap 10.1 和 QGIS 人工验收待进行。
+
+### 布局扩展中的无键 Map
+
+LayerLib.dll 10.1.0.3035 的扩展读取器 `0x786c22e0` 按 CLSID 创建实例，
+并调用 IPersistStream::Load。Map 扩展复用 Map.dll 同版
+`0x793ff4d0` 对应的正文读取器。外层没有对象键，内部对象使用布局共享键表。
+构造文档验证完整 Map v0 及后续布局字段，并通过 `parse` 核对扩展计数。
+真实宿主与 ArcMap/QGIS 人工验收待进行。
