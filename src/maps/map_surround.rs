@@ -3549,7 +3549,10 @@ pub fn read_map_surround_common_prefix_10_1(
     let mut embedded_map = None;
     let map_entry = match read_object_entry_10_1(&mut trial, &mut trial_table)? {
         ObjectEntry10_1::Null => None,
-        ObjectEntry10_1::BackReference { class_id, key } => {
+        ObjectEntry10_1::BackReference { class_id, key }
+            if trial_table.contains_map(key)
+                || trial_table.registered_class(key) == Some(super::map_object::MAP_CLASS_ID) =>
+        {
             Some(MapBackReference10_1 { class_id, key })
         }
         ObjectEntry10_1::NewObject {
@@ -3575,6 +3578,14 @@ pub fn read_map_surround_common_prefix_10_1(
             }
             embedded_map = Some((key, Box::new(body)));
             None
+        }
+        ObjectEntry10_1::BackReference { key, .. } => {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!(
+                    "MapSurround 关联地图槽 offset 0x{map_offset:x}: 回引键 {key} 未登记为 Map"
+                ),
+            ));
         }
         ObjectEntry10_1::NewObject { class_id, key } => {
             return Err(io::Error::new(

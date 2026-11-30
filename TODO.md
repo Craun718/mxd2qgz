@@ -326,6 +326,7 @@
     - [x] 在 `parse` 输出已解析的布局扩展数量及原样保留扩展的索引、类标识和体长。
     - [ ] 补齐跨流布局中尚未支持的扩展对象体。[布局尾段](docs/mxd-page-layout-tail-20261118.md)
       - [x] 读取布局装饰扩展中完整的内联 Map 对象。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局装饰扩展中的完整内联-map)
+      - [x] 按会话登记校验布局装饰的 IMap 回引。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局装饰的-imap-回引校验)
     - [x] 接入 Hollow、Alternating、DoubleAlternating 和 SingleDivision 无键填充比例尺布局扩展。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的填充比例尺)
     - [x] 接入 ScaleLine 和 SteppedScaleLine 无键线式比例尺布局扩展。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的线式比例尺)
     - [x] 按 IPersistStream 分派读取有界无键 ScaleText 布局扩展。[读侧取证](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-scaletext)

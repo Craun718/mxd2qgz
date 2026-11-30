@@ -67,12 +67,22 @@ fn common_prefix_bytes(version: u16, name: &str, map_key: Option<u32>) -> Vec<u8
     bytes
 }
 
-/// 预登记键的登记表（模拟「Map 先于装饰物持久化」的会话状态）。
+/// 构造已登记普通键的会话。
 fn table_with_keys(keys: &[u32]) -> RefTable10_1 {
     let mut table = RefTable10_1::new();
     for key in keys {
         table.register(*key);
     }
+    table
+}
+
+/// 模拟 Map 先于装饰物持久化。
+fn table_with_map_and_keys(map_key: u32, keys: &[u32]) -> RefTable10_1 {
+    let mut table = table_with_keys(keys);
+    let mut header = Vec::new();
+    push_entry_header(&mut header, &MAP_CLASS_ID, map_key);
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(&mut Reader::new(&header), &mut table)
+        .unwrap();
     table
 }
 
@@ -276,7 +286,7 @@ fn common_prefix_version_gates() {
     let prefix = read_map_surround_common_prefix_10_1(
         &mut Reader::new(&bytes),
         usize::MAX,
-        &mut table_with_keys(&[9]),
+        &mut table_with_map_and_keys(9, &[]),
     )
     .unwrap();
     assert_eq!(prefix.extra_short, Some(0));
@@ -294,7 +304,7 @@ fn common_prefix_version_gates() {
     let prefix = read_map_surround_common_prefix_10_1(
         &mut Reader::new(&bytes),
         usize::MAX,
-        &mut table_with_keys(&[9]),
+        &mut table_with_map_and_keys(9, &[]),
     )
     .unwrap();
     assert_eq!(prefix.extra_short, Some(0x1234));
@@ -321,6 +331,36 @@ fn common_prefix_signed_version_preserves_successor() {
         assert_eq!(prefix.raw_envelope.is_some(), has_tail);
         assert_eq!(reader.read_bytes(1).unwrap(), &[0xac]);
     }
+}
+
+#[test]
+fn common_prefix_validates_map_back_reference_from_the_session() {
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    let other_class = [0x81; 16];
+    let mut bytes = common_prefix_bytes(1, "", Some(9));
+    let offset = bytes.len() - 20;
+    bytes[offset..offset + 16].copy_from_slice(&other_class);
+    let mut table = table_with_map_and_keys(9, &[]);
+    let mut reader = Reader::new(&bytes);
+    let prefix = read_map_surround_common_prefix_10_1(&mut reader, 4096, &mut table).unwrap();
+    assert_eq!(
+        prefix.map_entry,
+        Some(MapBackReference10_1 {
+            class_id: other_class,
+            key: 9
+        })
+    );
+    assert_eq!(reader.position(), bytes.len());
+
+    let mut table = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&bytes[offset..]), &mut table).unwrap();
+    bytes[offset..offset + 16].copy_from_slice(&MAP_CLASS_ID);
+    let mut reader = Reader::new(&bytes);
+    let saved = table.clone();
+    assert!(read_map_surround_common_prefix_10_1(&mut reader, 4096, &mut table).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(table, saved);
 }
 
 #[test]
@@ -360,7 +400,7 @@ fn legend_reads_full_version_five_body() {
     bytes.extend(4.5_f64.to_le_bytes());
 
     let mut reader = Reader::new(&bytes);
-    let mut table = table_with_keys(&[9, 10]);
+    let mut table = table_with_map_and_keys(9, &[10]);
     let legend = read_legend_prefix_10_1(&mut reader, usize::MAX, &mut table).unwrap();
     assert_eq!(legend.version, 5);
     assert_eq!(legend.stop, LegendStop10_1::Completed);
@@ -467,7 +507,7 @@ fn legend_stops_at_new_format_object_and_commits_key() {
     bytes.extend(string_bytes("停止点之后保留为剩余"));
 
     let mut reader = Reader::new(&bytes);
-    let mut table = table_with_keys(&[9]);
+    let mut table = table_with_map_and_keys(9, &[]);
     let legend = read_legend_prefix_10_1(&mut reader, usize::MAX, &mut table).unwrap();
     assert_eq!(
         legend.stop,
@@ -524,7 +564,7 @@ fn legend_consumes_legend_format_body_when_class_matches() {
     bytes.extend(4.5_f64.to_le_bytes());
 
     let mut reader = Reader::new(&bytes);
-    let mut table = table_with_keys(&[9]);
+    let mut table = table_with_map_and_keys(9, &[]);
     let legend = read_legend_prefix_10_1(&mut reader, usize::MAX, &mut table).unwrap();
     assert_eq!(legend.stop, LegendStop10_1::Completed);
     let LegendFormatEntry10_1::Body(body) = &legend.legend_format else {
@@ -554,7 +594,7 @@ fn legend_stops_at_new_item_object() {
     bytes.extend(string_bytes("条目体之后"));
 
     let mut reader = Reader::new(&bytes);
-    let mut table = table_with_keys(&[9, 10]);
+    let mut table = table_with_map_and_keys(9, &[10]);
     let legend = read_legend_prefix_10_1(&mut reader, usize::MAX, &mut table).unwrap();
     let item_offset = bytes.len() - 20 - string_bytes("条目体之后").len();
     assert_eq!(
@@ -626,7 +666,7 @@ fn legend_truncation_scan_keeps_cursor_and_table() {
 
     for cut in 0..bytes.len() {
         let mut reader = Reader::new(&bytes[..cut]);
-        let mut table = table_with_keys(&[9, 10]);
+        let mut table = table_with_map_and_keys(9, &[10]);
         assert!(
             read_legend_prefix_10_1(&mut reader, usize::MAX, &mut table).is_err(),
             "截断到 {cut} 字节应失败"
@@ -638,13 +678,13 @@ fn legend_truncation_scan_keeps_cursor_and_table() {
     let first = read_legend_prefix_10_1(
         &mut Reader::new(&bytes),
         usize::MAX,
-        &mut table_with_keys(&[9, 10]),
+        &mut table_with_map_and_keys(9, &[10]),
     )
     .unwrap();
     let second = read_legend_prefix_10_1(
         &mut Reader::new(&bytes),
         usize::MAX,
-        &mut table_with_keys(&[9, 10]),
+        &mut table_with_map_and_keys(9, &[10]),
     )
     .unwrap();
     assert_eq!(first, second);
@@ -733,7 +773,7 @@ fn legend_parses_horizontal_legend_item_entry() {
     bytes.extend(4.5_f64.to_le_bytes());
 
     let mut reader = Reader::new(&bytes);
-    let mut table = table_with_keys(&[9]);
+    let mut table = table_with_map_and_keys(9, &[]);
     let legend = read_legend_prefix_10_1(&mut reader, usize::MAX, &mut table).unwrap();
     assert_eq!(legend.stop, LegendStop10_1::Completed);
     assert_eq!(legend.item_count, 1);
@@ -781,7 +821,7 @@ fn legend_horizontal_legend_item_internal_stop_propagates() {
     push_entry_header(&mut bytes, &unknown, 30); // ILayer 槽：未知类
     bytes.extend(string_bytes("不可达"));
     let mut reader = Reader::new(&bytes);
-    let mut table = table_with_keys(&[9]);
+    let mut table = table_with_map_and_keys(9, &[]);
     let legend = read_legend_prefix_10_1(&mut reader, usize::MAX, &mut table).unwrap();
     let LegendStop10_1::LegendItemBodyIncomplete { index, reason } = &legend.stop else {
         panic!("应为 LegendItemBodyIncomplete：{:?}", legend.stop);
