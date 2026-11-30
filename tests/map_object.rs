@@ -1151,23 +1151,33 @@ fn map_suffix_stops_at_each_unwired_new_object_slot() {
     bytes.extend(9_i32.to_le_bytes());
     bytes.extend(9_i32.to_le_bytes());
     bytes.extend([0_u8; 16]); // IEnvelope 空标记
-    bytes.extend(1_i32.to_le_bytes()); // 书签计数 1
+    bytes.extend(2_i32.to_le_bytes()); // 一条完整书签后跟未支持的对象
+    bytes.extend(object_header(
+        &mxd2qgz::maps::map_surround::AOI_BOOKMARK_CLASS_ID,
+        7,
+    ));
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend([0; 16]);
+    bytes.extend(encoded("保留"));
     let slot_offset = bytes.len();
     bytes.extend(object_header(&[0x3c; 16], 8));
     bytes.extend(b"tail");
     let mut reader = Reader::new(&bytes);
-    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    let mut refs = RefTable10_1::new();
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
     assert_eq!(
         suffix.stop,
         MapSuffixStop::BookmarkBody {
-            index: 0,
+            index: 1,
             offset: slot_offset,
             class_id: [0x3c; 16],
             key: 8,
         }
     );
     assert_eq!(suffix.extent.map(|e| e.ymin), Some(2.5));
-    assert_eq!(suffix.bookmark_count, Some(1));
+    assert_eq!(suffix.bookmark_count, Some(2));
+    assert!(refs.contains(7));
+    assert!(!refs.contains(8));
     assert_eq!(suffix.remaining_bytes, 4);
 }
 

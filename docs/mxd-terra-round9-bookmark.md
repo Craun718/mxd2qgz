@@ -7772,3 +7772,10 @@ Map.dll 10.1.0.3035 的 Map::Load（`0x793ff4d0`）在书签循环
 请求 ISpatialBookmark。同版 SystemCore 在 `0x7ffd0063` 依据对象键
 取得实例并查询接口。读取器以已登记书签类校验回引。合成测试
 验证合法回引续读，错类回引停在条目起点。ArcMap/QGIS 人工验收待进行。
+
+### Map 书签条目键提交边界
+
+沿用 Map.dll 10.1.0.3035 的书签循环与 ObjectStream 键规则。Rust
+在新对象体试读前暂存登记，正文完整后提交。回归用完整 AOIBookmark
+后接未知书签，验证保留前一条的键、回滚失败条目键并保留停止位置。
+ArcMap/QGIS 人工验收待进行。

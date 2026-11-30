@@ -1056,6 +1056,7 @@
       - [x] 按登记实例类校验 Map 主包络回引。[原生依据与回归](docs/mxd-open-spatial-20261116.md#map-主包络回引校验)
       - [x] 回滚未完整读取的 Map 主包络对象键。[边界回归](docs/mxd-open-spatial-20261116.md#map-主包络键提交边界)
       - [x] 按登记实例类校验 Map 书签列表回引。[原生依据与回归](docs/mxd-terra-round9-bookmark.md#map-书签列表回引校验)
+      - [x] 按完整书签条目提交 Map 书签列表的对象键。[边界回归](docs/mxd-terra-round9-bookmark.md#map-书签条目键提交边界)
       - [x] 按登记实例类校验 Map 装饰物列表回引。[原生依据与回归](docs/arcmap-10.1-map-object.md#map-装饰物列表回引)
       - [x] 按登记实例类校验 Map 基本图形层回引。[原生依据与回归](docs/arcmap-10.1-map-object.md#map-基本图形层回引)
       - [x] 接入 Map 基本图形层槽的 FDOGraphicsLayer 实现。[接口指令及回归](docs/arcmap-10.1-map-object.md#基本图形层槽中的-fdographicslayer)

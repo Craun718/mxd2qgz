@@ -1583,22 +1583,42 @@ pub(crate) fn read_map_with_suffix_10_1(
         for index in 0..usize::try_from(count).expect("计数已确认为非负") {
             let before_slot = trial.clone();
             let offset = trial.position();
-            let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
-            let mut parsed_element = None;
-            if let ObjectEntry10_1::NewObject { class_id, .. } = &entry {
-                if *class_id == AOI_BOOKMARK_CLASS_ID {
-                    if let Ok(body) =
-                        read_aoi_bookmark_10_1(&mut trial, max_bytes, &mut trial_table)
-                    {
-                        parsed_element = Some(BookmarkElement10_1::AoiBookmark(Box::new(body)));
-                    }
-                } else if *class_id == FEATURE_BOOKMARK_CLASS_ID {
-                    if let Ok(body) =
-                        read_feature_bookmark_10_1(&mut trial, max_bytes, &mut trial_table)
-                    {
-                        parsed_element = Some(BookmarkElement10_1::FeatureBookmark(Box::new(body)));
-                    }
+            let mut staged = None;
+            let entry = match read_header_10_1(&mut trial)? {
+                ObjectHeader::Null => ObjectEntry10_1::Null,
+                ObjectHeader::Object { class_id, key } if trial_table.contains(key) => {
+                    ObjectEntry10_1::BackReference { class_id, key }
                 }
+                ObjectHeader::Object { class_id, key } => {
+                    let mut refs = trial_table.clone();
+                    refs.register_new_class(key, class_id);
+                    staged = Some(refs);
+                    ObjectEntry10_1::NewObject { class_id, key }
+                }
+            };
+            let parsed_element = if let Some(refs) = staged.as_mut() {
+                match entry {
+                    ObjectEntry10_1::NewObject {
+                        class_id: AOI_BOOKMARK_CLASS_ID,
+                        ..
+                    } => read_aoi_bookmark_10_1(&mut trial, max_bytes, refs)
+                        .ok()
+                        .map(|body| BookmarkElement10_1::AoiBookmark(Box::new(body))),
+                    ObjectEntry10_1::NewObject {
+                        class_id: FEATURE_BOOKMARK_CLASS_ID,
+                        ..
+                    } => read_feature_bookmark_10_1(&mut trial, max_bytes, refs)
+                        .ok()
+                        .map(|body| BookmarkElement10_1::FeatureBookmark(Box::new(body))),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if parsed_element.is_some()
+                && let Some(refs) = staged
+            {
+                trial_table = refs;
             }
             let unresolved = match &entry {
                 ObjectEntry10_1::NewObject { class_id, key } => Some((*class_id, *key)),
