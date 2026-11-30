@@ -701,3 +701,15 @@ CompositeGraphicsLayer。同版 SystemCore `0x7ffd0063` 用键定位实例
 请求相同。命中时指令 `0x6f70e705` 返回对象 +0x2c，再 AddRef 并返回 S_OK。
 已有原生研究未找到此类的独立对象流持久化入口。构造回归覆盖已登记键
 续读及首次出现时停止。真实回引宿主和 ArcMap/QGIS 人工验收待确认。
+
+### FDOGraphicsSubLayer 的基本图形层接口查询
+
+复用上节已核对摘要的 AnnoLayer.dll 10.1.0.3035。主虚表
+`0x6b1ac764` 指向 `0x6b1a1890`，其接口比较未命中
+Map 需要的 `34B2EF81-F4AC-11D1-A245-080009B6F22B`。
+`0x6b1a1a4a` 调用 `0x6b1a3e90`，再经 `0x6b1a3ee4`
+调用 `0x6b1a3b00`，两级均未匹配该 IID，最终在
+`0x6b1a3bec` 清空输出并返回 `0x80004002`。
+`0x6b18ce49` 的同 IID 常量用于对传入对象发起虚调用查询。
+合成回归验证即使已登记 FDOGraphicsSubLayer，基本图形层槽仍停在
+该回引起点。目标软件运行及人工验收待进行。

@@ -1545,6 +1545,21 @@ fn basic_graphics_accepts_registered_graphics_sublayer_only() {
     assert_eq!(suffix.bookmark_count, Some(0));
     assert_eq!(reader.position(), bytes.len());
 
+    let fdo_sublayer = mxd2qgz::layers::fdo_legacy::FDO_GRAPHICS_SUBLAYER_CLASS_ID;
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(
+        &mut Reader::new(&object_header(&fdo_sublayer, key)),
+        &mut refs,
+    )
+    .unwrap();
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert!(matches!(
+        suffix.stop,
+        MapSuffixStop::BaseGraphicsLayerBody { key: 77, .. }
+    ));
+    assert_eq!(reader.position(), offset);
+
     bytes[offset..offset + 16].copy_from_slice(&class_id);
     let mut reader = Reader::new(&bytes);
     let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
