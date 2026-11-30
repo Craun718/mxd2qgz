@@ -695,16 +695,14 @@ fn read_formosat2_xform(
         .map(|_| read_double_array_slot(r, table))
         .collect::<io::Result<_>>()?;
     let mut entry = read_object_entry_10_1(r, table)?;
-    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
-        && let Some(registered) = table.registered_class(*key)
-    {
-        if registered != POLYNOMIAL_XFORM_CLASS_ID {
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry {
+        if table.registered_class(*key) != Some(POLYNOMIAL_XFORM_CLASS_ID) {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,
                 format!("Formosat2Xform IPolynomialXform 回引键 {key} 的登记类不受支持"),
             ));
         }
-        *class_id = registered;
+        *class_id = POLYNOMIAL_XFORM_CLASS_ID;
     }
     let body = match entry {
         ObjectEntry10_1::Null | ObjectEntry10_1::BackReference { .. } => None,

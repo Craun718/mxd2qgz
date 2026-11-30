@@ -448,3 +448,10 @@ RasterDB.dll 10.1.0.3035 的 LSRXform Load 在 `0x7c020855`
 共用点槽要求该键确认为 Point 类。LSRXform 构造回归覆盖有效、
 错类和仅登记键的回引，并核对失败时外层游标和键表回滚。
 ArcMap/QGIS 人工验收待进行。
+
+### Formosat2 多项式回引的登记类
+
+RasterDB.dll 10.1.0.3035 在 `0x7bfe0c4a` 请求 IPolynomialXform，
+SystemCore 在 `0x7ffd0063` 对键命中的实例查询该接口。
+Formosat2Xform 读取器要求确认 PolynomialXform 登记类。构造回归补充
+仅登记键时的外层游标与键回滚。ArcMap/QGIS 人工验收待进行。

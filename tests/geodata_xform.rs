@@ -348,20 +348,28 @@ fn formosat2_reads_fourteen_arrays_then_polynomial_and_raster() {
     let mut reference = Vec::new();
     header(&mut reference, IDENTITY_XFORM_CLASS_ID, 116);
     bytes.splice(polynomial_start..polynomial_end, reference);
-    for registered in [POLYNOMIAL_XFORM_CLASS_ID, IDENTITY_XFORM_CLASS_ID] {
-        let mut existing = Vec::new();
-        header(&mut existing, registered, 116);
+    for registered in [
+        Some(POLYNOMIAL_XFORM_CLASS_ID),
+        Some(IDENTITY_XFORM_CLASS_ID),
+        None,
+    ] {
         let mut refs = RefTable10_1::new();
         refs.register(70);
-        mxd2qgz::storage::object_refs::read_object_entry_10_1(
-            &mut Reader::new(&existing),
-            &mut refs,
-        )
-        .unwrap();
+        if let Some(registered) = registered {
+            let mut existing = Vec::new();
+            header(&mut existing, registered, 116);
+            mxd2qgz::storage::object_refs::read_object_entry_10_1(
+                &mut Reader::new(&existing),
+                &mut refs,
+            )
+            .unwrap();
+        } else {
+            refs.register(116);
+        }
         let before = refs.clone();
         let mut reader = Reader::new(&bytes);
         let result = read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs);
-        if registered == POLYNOMIAL_XFORM_CLASS_ID {
+        if registered == Some(POLYNOMIAL_XFORM_CLASS_ID) {
             let GeodataXformBody10_1::Formosat2(body) = *result.unwrap().body.unwrap() else {
                 panic!("预期 Formosat2Xform");
             };
