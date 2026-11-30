@@ -705,6 +705,9 @@ pub fn read_layer_list_10_1(
             let completed = completed
                 || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::RasterLayer(body))
                     if body.tail.is_some());
+            let completed = completed
+                || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::BasemapLayer(body))
+                    if body.stop == crate::layers::basemap_layer::BasemapStop10_1::Complete);
             if !completed {
                 stop = Some(LayerListStop::Flag1NewObjectBody {
                     index,
@@ -937,6 +940,7 @@ fn read_entry(
                     | crate::maps::layer_masking::WMS_GROUP_LAYER_CLASS_ID
                     | crate::maps::layer_masking::WMS_MAP_LAYER_CLASS_ID
                     | crate::layers::image_server_layer::IMAGE_SERVER_LAYER_CLASS_ID
+                    | crate::layers::basemap_layer::BASEMAP_LAYER_CLASS_ID
             ) && bound.is_none()
             {
                 read_complete_layer_body_10_1(trial, *class_id, max_bytes, trial_table).map(Some)

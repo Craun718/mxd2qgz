@@ -13,3 +13,11 @@ Load 读取 short 版本，原生有符号 `>11` 拒绝；依次读 AfCore Strin
 Africa `/Maps` 顶层 ExtraSafe 图层头在 `0x202`，标记 3、有界体长度 25585；BasemapLayer 对象键 40，体从 `0x220` 开始。按上述 Load 顺序和样本字节：版本 11 在 `0x220..0x222`，String `Basemap` 在 `0x222..0x236`，两个 short 在 `0x236..0x23a`，两个 double 在 `0x23a..0x24a`，short 在 `0x24a..0x24c`，16 字节 GUID 在 `0x24c..0x25c`。版本 11 不读旧版第三 short；下一个对象槽从 `0x25c` 开始。未知标量和 GUID 均不赋业务含义。
 
 未走完两个前置 LoadObject 与 `LoadResults`，故尚未证明子层计数字节位置，也未证明键 42 的首次登记或从 Basemap 到 Legend 的回引。不能通过扫描候选 GUID 或预登记键跳过这些对象。最小后续工作是定位两个请求 IID 的实际实现并解析其体，再分析 MappingCoreLib 10.1 的 `LoadResults`，从真实对象流上下文到达计数并逐项按 ExtraSafe 边界读取；最后才可核实键 42。未新增 Rust 读取器或接入共享入口。
+
+### Map 普通列表中的 BasemapLayer
+
+使用相同的 10.1 BasemapLayer 对象体读取器处理 Map 标志 1 条目，
+仅在图层正文完整时继续。将介质 Africa.mxd 的首条底图记录在内存中
+改为标志 1 并移除 ExtraSafe 长度头后，活动索引、嵌套键和 Map 停点
+与原始记录一致，偏移相差八字节。原始介质工程的外层为 ExtraSafe，
+真实普通条目和 ArcMap/QGIS 人工验收仍待验证。
