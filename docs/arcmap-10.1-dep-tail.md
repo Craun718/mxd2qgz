@@ -3220,3 +3220,12 @@ GraphicsLayer3D 和 GlobeGraphicsLayer 两个入口读取 WMSLayer
 v5，核对 v3 short、v5 尾段、登记类和容器结束位置。关联正文
 末字段截断时，两类容器均回滚游标及引用表。真实三维工程中的
 对应组合仍待验证。
+
+### Map 普通图层列表中的 WMSLayer
+
+Map 的标志 1 条目使用普通 LoadObject，无 ExtraSafe 长度。
+WMSLayer.dll 10.1.0.3035 的读取入口 `0x80d6f8c0` 按版本门
+读取字符串、short 和 v5 定宽尾段。该正文可独立定界，Map
+列表因此在正文完整消费后继续读下一项。回归覆盖同键回引、
+活动图层索引、后继字节和截断时停在对象头之后。该组合尚无
+真实 MXD 与 ArcMap/QGIS 人工验收。

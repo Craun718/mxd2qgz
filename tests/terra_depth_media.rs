@@ -167,3 +167,63 @@ fn basemap_embedded_map_uses_shared_reference_table() {
     );
     assert_eq!(r.position(), 0x15bd);
 }
+
+#[test]
+fn ordinary_wms_layer_list_reads_reference_and_active_index() {
+    use mxd2qgz::layers::layer_list::LayerBodyPrefix10_1;
+
+    const WMS_LAYER_CLASS_ID: [u8; 16] = [
+        0xf6, 0xa8, 0x0d, 0x5b, 0x43, 0x5e, 0xae, 0x40, 0x98, 0x71, 0x56, 0xba, 0x33, 0x93, 0x6f,
+        0x30,
+    ];
+
+    let empty = [2, 0, 0, 0, 0, 0];
+    let mut bytes = 2_i32.to_le_bytes().to_vec();
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(WMS_LAYER_CLASS_ID);
+    bytes.extend(41_u32.to_le_bytes());
+    bytes.extend(5_i16.to_le_bytes());
+    bytes.extend(empty.repeat(2));
+    bytes.extend([0; 6]);
+    bytes.extend(empty);
+    bytes.extend(7_i16.to_le_bytes());
+    bytes.extend(empty);
+    bytes.extend(8_i16.to_le_bytes());
+    bytes.extend(9_f64.to_le_bytes());
+    bytes.extend(10_i32.to_le_bytes());
+    let body_end = bytes.len();
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(WMS_LAYER_CLASS_ID);
+    bytes.extend(41_u32.to_le_bytes());
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.push(0xa5);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let [definition, reference] = list.entries.as_slice() else {
+        panic!("应读取图层定义和回引");
+    };
+    assert!(
+        matches!(&definition.parsed, Some(LayerBodyPrefix10_1::WmsLayer(layer))
+        if layer.tail_v5 == Some((8, 9.0, 10)))
+    );
+    assert_eq!(reference.offset, body_end);
+    assert!(matches!(
+        reference.object,
+        mxd2qgz::layers::layer_list::LayerEntryObject::Entry(ObjectEntry10_1::BackReference {
+            key: 41,
+            ..
+        })
+    ));
+    assert_eq!(list.active_index, Some(1));
+    assert!(list.stop.is_none());
+    assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+
+    let mut reader = Reader::new(&bytes[..body_end - 1]);
+    let mut refs = RefTable10_1::new();
+    let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+    assert!(list.stop.is_some());
+    assert!(list.active_index.is_none());
+    assert_eq!(reader.position(), 4 + 2 + 20);
+}
