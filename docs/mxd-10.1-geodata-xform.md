@@ -440,3 +440,11 @@ RasterDB.dll 10.1.0.3035 的 ProjectiveXform Load（`0x7c03bb70`）
 共用几何集合读取器据此要求登记类。ProjectiveXform 构造回归覆盖
 已确认 MultiPoint、错类 Point 及仅登记键三种情况，检查外层回滚。
 ArcMap/QGIS 人工验收待进行。
+
+### 地理变换点回引的登记类
+
+RasterDB.dll 10.1.0.3035 的 LSRXform Load 在 `0x7c020855`
+请求 IPoint。同版 SystemCore 对键命中的已登记实例查询接口。
+共用点槽要求该键确认为 Point 类。LSRXform 构造回归覆盖有效、
+错类和仅登记键的回引，并核对失败时外层游标和键表回滚。
+ArcMap/QGIS 人工验收待进行。
