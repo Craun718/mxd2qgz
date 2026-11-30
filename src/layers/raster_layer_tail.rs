@@ -921,12 +921,12 @@ pub(super) fn read_raster_layer_tail(
                 return Err(invalid("RasterLayer 关系名称列表含空对象"));
             }
             if let ObjectEntry10_1::BackReference { key, .. } = slot.entry
-                && t.registered_class(key).is_some_and(|class| {
-                    !matches!(
-                        class,
+                && !matches!(
+                    t.registered_class(key),
+                    Some(
                         RELATIONSHIP_CLASS_NAME_CLASS_ID | MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID
                     )
-                })
+                )
             {
                 return Err(unsupported("RasterLayer 关系名称列表回引的登记类不受支持"));
             }

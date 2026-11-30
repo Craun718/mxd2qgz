@@ -2655,6 +2655,21 @@ mod tests {
             Some(RELATIONSHIP_CLASS_NAME_CLASS_ID)
         );
 
+        let entry_offset = empty_relationship_count_at + 4;
+        with_empty_slots.drain(entry_offset + 20..entry_offset + relationship.len());
+        let mut refs = RefTable10_1::new();
+        refs.register(71);
+        let saved = refs.clone();
+        let mut reader = Reader::new(&with_empty_slots);
+        let error = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("关系名称列表回引的登记类不受支持")
+        );
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs, saved);
+
         use crate::maps::standalone_table::{OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID};
 
         use super::super::image_server_layer_tail::IMAGE_SERVER_NAME_CLASS_ID;
