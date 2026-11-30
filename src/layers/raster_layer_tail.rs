@@ -62,7 +62,7 @@ use crate::objects::dataset_name_more::{
     DatasetNameMoreBody10_1, DatasetNameMoreSlot10_1, MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID,
     MemoryRelationshipClassNameBody10_1, RELATIONSHIP_CLASS_NAME_CLASS_ID,
     RelationshipClassNameBody10_1, read_memory_relationship_class_name_body_10_1,
-    read_relationship_class_name_body_10_1, read_tabular_name_slot_10_1,
+    read_overlay_name_slot_10_1, read_relationship_class_name_body_10_1,
 };
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::envelope::{
@@ -340,8 +340,7 @@ fn read_related_name(
         && table.contains(key)
         && !table.registered_class(key).is_some_and(|registered| {
             is_supported_related_raster_name(registered)
-                || crate::objects::dataset_name_more::is_tabular_name(registered)
-                || registered == MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID
+                || crate::objects::dataset_name_more::is_supported_generic_name(registered)
         })
     {
         return Err(unsupported("RasterLayer 关联 IName 回引的登记类不受支持"));
@@ -363,7 +362,7 @@ fn read_related_name(
         )
     {
         let mut stop = None;
-        let name = read_tabular_name_slot_10_1(reader, max_bytes, table, &mut stop)?;
+        let name = read_overlay_name_slot_10_1(reader, max_bytes, table, &mut stop)?;
         if let DatasetNameMoreSlot10_1::Body(body) = name
             && stop.is_none()
         {
@@ -1205,6 +1204,39 @@ fn read_raster_layer_end(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn related_name_accepts_workspace_body_and_registered_reference() {
+        use crate::objects::workspace_name::WORKSPACE_NAME_CLASS_ID;
+
+        let mut bytes = WORKSPACE_NAME_CLASS_ID.to_vec();
+        bytes.extend(73_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend([2, 0, 0, 0, 0, 0].repeat(3));
+        bytes.extend([0; 21]);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let slot = read_related_name(&mut reader, 1024, &mut refs).unwrap();
+        assert!(matches!(
+            slot.body,
+            Some(RasterLayerRelationshipBody10_1::TabularName(_))
+        ));
+        assert_eq!(reader.position(), bytes.len());
+
+        bytes.truncate(20);
+        bytes[..16].copy_from_slice(&ENVELOPE_CLASS_ID);
+        let mut reader = Reader::new(&bytes);
+        let slot = read_related_name(&mut reader, 1024, &mut refs).unwrap();
+        assert_eq!(
+            slot.entry,
+            ObjectEntry10_1::BackReference {
+                class_id: WORKSPACE_NAME_CLASS_ID,
+                key: 73
+            }
+        );
+        assert!(slot.body.is_none());
+        assert_eq!(reader.position(), bytes.len());
+    }
 
     #[test]
     fn legacy_raster_extension_budget_counts_headers_and_bodies() {

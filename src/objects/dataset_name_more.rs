@@ -1682,7 +1682,7 @@ pub(crate) fn read_tabular_name_slot_10_1(
     read_name_slot_with_depth_10_1(reader, max_bytes, table, stop_out, 0, is_tabular_name)
 }
 
-pub(crate) fn is_tabular_name(class_id: [u8; 16]) -> bool {
+fn is_tabular_name(class_id: [u8; 16]) -> bool {
     matches!(
         class_id,
         FEATURE_CLASS_NAME_CLASS_ID
@@ -1813,58 +1813,68 @@ pub(crate) fn read_overlay_name_slot_10_1(
     table: &mut RefTable10_1,
     stop_out: &mut Option<DatasetNameMoreStop10_1>,
 ) -> io::Result<DatasetNameMoreSlot10_1> {
-    read_name_slot_with_depth_10_1(reader, max_bytes, table, stop_out, 0, |class_id| {
-        is_tabular_name(class_id)
-            || is_overlay_gp_name(class_id)
-            || matches!(
-                class_id,
-                RASTER_DATASET_NAME_CLASS_ID
-                    | RASTER_DATASET_NAME83_CLASS_ID
-                    | FGDB_RASTER_DATASET_NAME_CLASS_ID
-                    | NETCDF_RASTER_DATASET_NAME_CLASS_ID
-                    | CACHE_RASTER_DATASET_NAME_CLASS_ID
-                    | INTERNET_TILED_LAYER_NAME_CLASS_ID
-                    | FUNCTION_RASTER_DATASET_NAME_CLASS_ID
-                    | RASTER_TYPE_NAME_CLASS_ID
-                    | WCS_CONNECTION_NAME_CLASS_ID
-                    | IMAGE_SERVER_NAME_CLASS_ID
-                    | IS_RASTER_DATASET_NAME_CLASS_ID
-                    | AIS_IMAGE_SERVICE_NAME_CLASS_ID
-                    | ACCESS_RASTER_DATASET_NAME_CLASS_ID
-                    | SDE_RASTER_DATASET_NAME_CLASS_ID
-                    | MOSAIC_DATASET_NAME_CLASS_ID
-                    | RASTER_BAND_COLLECTION_NAME_CLASS_ID
-                    | WCS_COVERAGE_NAME_CLASS_ID
-                    | WMS_CONNECTION_NAME_CLASS_ID
-                    | WMTS_CONNECTION_NAME_CLASS_ID
-                    | WORKSPACE_NAME_CLASS_ID
-                    | LOCATOR_NAME_CLASS_ID
-                    | LOCATOR_WORKSPACE_NAME_CLASS_ID
-                    | SHORTCUT_NAME_CLASS_ID
-                    | FILE_NAME_CLASS_ID
-                    | AGS_SERVER_OBJECT_NAME
-                    | AGS_SERVER_CONNECTION_NAME
-                    | FEATURE_DATASET_NAME_CLASS_ID
-                    | TOPOLOGY_NAME_CLASS_ID
-                    | CADASTRAL_FABRIC_NAME_CLASS_ID
-                    | ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID
-                    | COVERAGE_NAME_CLASS_ID
-                    | TIN_NAME_CLASS_ID
-                    | TERRAIN_NAME_CLASS_ID
-                    | LAS_DATASET_NAME_CLASS_ID
-                    | REPRESENTATION_CLASS_NAME_CLASS_ID
-                    | NETWORK_DATASET_NAME_CLASS_ID
-                    | GEOMETRIC_NETWORK_NAME_CLASS_ID
-                    | MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID
-                    | CAD_DRAWING_NAME_CLASS_ID
-                    | SCHEMATIC_DATASET_NAME_CLASS_ID
-                    | SCHEMATIC_DIAGRAM_NAME_CLASS_ID
-                    | SCHEMATIC_FOLDER_NAME_CLASS_ID
-                    | SCHEMATIC_WORKSPACE_NAME_CLASS_ID
-                    | IMS_SERVICE_NAME_CLASS_ID
-                    | IMS_METADATA_SERVICE_NAME_CLASS_ID
-            )
-    })
+    read_name_slot_with_depth_10_1(
+        reader,
+        max_bytes,
+        table,
+        stop_out,
+        0,
+        is_supported_generic_name,
+    )
+}
+
+/// 共用 IName 槽中已有持久化体读取器的类。
+pub(crate) fn is_supported_generic_name(class_id: [u8; 16]) -> bool {
+    is_tabular_name(class_id)
+        || is_overlay_gp_name(class_id)
+        || matches!(
+            class_id,
+            RASTER_DATASET_NAME_CLASS_ID
+                | RASTER_DATASET_NAME83_CLASS_ID
+                | FGDB_RASTER_DATASET_NAME_CLASS_ID
+                | NETCDF_RASTER_DATASET_NAME_CLASS_ID
+                | CACHE_RASTER_DATASET_NAME_CLASS_ID
+                | INTERNET_TILED_LAYER_NAME_CLASS_ID
+                | FUNCTION_RASTER_DATASET_NAME_CLASS_ID
+                | RASTER_TYPE_NAME_CLASS_ID
+                | WCS_CONNECTION_NAME_CLASS_ID
+                | IMAGE_SERVER_NAME_CLASS_ID
+                | IS_RASTER_DATASET_NAME_CLASS_ID
+                | AIS_IMAGE_SERVICE_NAME_CLASS_ID
+                | ACCESS_RASTER_DATASET_NAME_CLASS_ID
+                | SDE_RASTER_DATASET_NAME_CLASS_ID
+                | MOSAIC_DATASET_NAME_CLASS_ID
+                | RASTER_BAND_COLLECTION_NAME_CLASS_ID
+                | WCS_COVERAGE_NAME_CLASS_ID
+                | WMS_CONNECTION_NAME_CLASS_ID
+                | WMTS_CONNECTION_NAME_CLASS_ID
+                | WORKSPACE_NAME_CLASS_ID
+                | LOCATOR_NAME_CLASS_ID
+                | LOCATOR_WORKSPACE_NAME_CLASS_ID
+                | SHORTCUT_NAME_CLASS_ID
+                | FILE_NAME_CLASS_ID
+                | AGS_SERVER_OBJECT_NAME
+                | AGS_SERVER_CONNECTION_NAME
+                | FEATURE_DATASET_NAME_CLASS_ID
+                | TOPOLOGY_NAME_CLASS_ID
+                | CADASTRAL_FABRIC_NAME_CLASS_ID
+                | ROUTE_MEASURE_LOCATOR_NAME_CLASS_ID
+                | COVERAGE_NAME_CLASS_ID
+                | TIN_NAME_CLASS_ID
+                | TERRAIN_NAME_CLASS_ID
+                | LAS_DATASET_NAME_CLASS_ID
+                | REPRESENTATION_CLASS_NAME_CLASS_ID
+                | NETWORK_DATASET_NAME_CLASS_ID
+                | GEOMETRIC_NETWORK_NAME_CLASS_ID
+                | MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID
+                | CAD_DRAWING_NAME_CLASS_ID
+                | SCHEMATIC_DATASET_NAME_CLASS_ID
+                | SCHEMATIC_DIAGRAM_NAME_CLASS_ID
+                | SCHEMATIC_FOLDER_NAME_CLASS_ID
+                | SCHEMATIC_WORKSPACE_NAME_CLASS_ID
+                | IMS_SERVICE_NAME_CLASS_ID
+                | IMS_METADATA_SERVICE_NAME_CLASS_ID
+        )
 }
 
 /// 两个端点槽请求 IName，共用已有表名称和要素类名称读取器。

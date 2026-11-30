@@ -2982,3 +2982,12 @@ IName 输出，随后在 `0x7c73c24f` 调用 Open。同版 SystemCore
 覆盖已支持的栅格名称、表类名称及关系名称。
 无界 v12 构造输入校验合法名称键继续读取，以及错类或仅登记键时
 事务回滚。ArcMap/QGIS 人工验收待进行。
+
+### 关联 IName 的共用名称分派
+
+沿用上述 RasterLayer.dll 10.1.0.3035 的 IName 请求及 Open 调用。
+该槽复用已有的共用 IName 对象类分派与登记类校验。WorkspaceName 的
+接口和 Load 依据见 [格网记录](mxd-page-layout-grid-20261118.md)。
+构造回归覆盖 WorkspaceName 新对象及异类磁盘头的同键回引。
+仅支持解析持久化对象体，普通 v12 的数据集状态仍须另行证明。
+真实宿主及 ArcMap/QGIS 人工验收待进行。
