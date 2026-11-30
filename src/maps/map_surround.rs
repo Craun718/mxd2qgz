@@ -11237,14 +11237,14 @@ fn read_md_variable_body(
     let variable = (version >= 5)
         .then(|| {
             let entry = read_object_entry_10_1(reader, table)?;
-            let actual_class = match entry {
-                ObjectEntry10_1::Null => None,
-                ObjectEntry10_1::NewObject { class_id, .. } => Some(class_id),
-                ObjectEntry10_1::BackReference { class_id, key } => {
-                    Some(table.registered_class(key).unwrap_or(class_id))
+            let supported = match entry {
+                ObjectEntry10_1::Null => true,
+                ObjectEntry10_1::NewObject { class_id, .. } => class_id == MD_VARIABLE_CLASS_ID,
+                ObjectEntry10_1::BackReference { key, .. } => {
+                    table.registered_class(key) == Some(MD_VARIABLE_CLASS_ID)
                 }
             };
-            if actual_class.is_some_and(|class_id| class_id != MD_VARIABLE_CLASS_ID) {
+            if !supported {
                 return Err(io::Error::new(
                     ErrorKind::Unsupported,
                     "MdVariable 的 IGPVariable 类尚未支持",
@@ -15219,6 +15219,18 @@ mod tests {
                 let mut refs = RefTable10_1::new();
                 let error = read_gp_coded_value_slot(&mut reader, 4096, &mut refs, 0).unwrap_err();
                 assert_eq!(error.kind(), ErrorKind::Unsupported);
+                bytes[variable_offset + 16..variable_offset + 20]
+                    .copy_from_slice(&44_u32.to_le_bytes());
+                let mut refs = RefTable10_1::new();
+                refs.register(44);
+                let mut reader = Reader::new(&bytes);
+                read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+                let body_start = reader.position();
+                let before = refs.clone();
+                let error = read_md_variable_10_1(&mut reader, 4096, &mut refs, 0).unwrap_err();
+                assert!(error.to_string().contains("IGPVariable"));
+                assert_eq!(reader.position(), body_start);
+                assert_eq!(refs, before);
             }
         }
     }

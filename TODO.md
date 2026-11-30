@@ -1559,6 +1559,7 @@
       - [x] 核对 MdVariable 名称打开无结果时继续读取后继版本字段的原生分支。[指令取证](docs/mxd-terra-round9-bookmark.md#mdvariable-对名称打开错误的处理)
       - [ ] 核实 MdVariable 的非空 IName 槽中其余名称实现。[原生取证](docs/mxd-terra-round9-bookmark.md#mdvariable-的-iname-写侧与样本边界)
       - [x] 拒绝 MdVariable 共用名称槽中缺少登记类的回引。[原生接口与回归](docs/mxd-terra-round9-bookmark.md#mdvariable-名称槽的无类回引)
+      - [x] 拒绝 MdVariable 的 IGPVariable 递归槽中缺少登记类的回引。[原生接口与回归](docs/mxd-terra-round9-bookmark.md#mdvariable-的递归变量回引)
       - [x] 对位 MdProcess 工具名称槽的 IName 读取及运行期接口查询，回归覆盖非空 GPToolName。[原生取证](docs/mxd-terra-round9-bookmark.md#模型进程的工具名称槽)
       - [x] 区分 10.1 介质中 IMdParameter 的直接 IID 请求方与持久化实现。[原生取证](docs/mxd-terra-round9-bookmark.md#模型进程参数接口的-101-介质筛查)
       - [x] 核对 10.1 介质中 IGPEnvironmentManager 的直接实现与创建路径。[原生取证](docs/mxd-terra-round9-bookmark.md#环境管理器接口的-101-介质筛查)
