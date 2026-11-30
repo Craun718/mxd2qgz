@@ -1471,3 +1471,11 @@ LayerLib.dll 10.1.0.3035 的 LoadExtensions（`0x786c22e0`）
 PageLayout.dll 同版 PageIndex Load（`0x7b6bdbe0`）对应读取器。
 构造回归将同一 PageIndex 正文作为无键扩展读取，检查内联地图框、
 Map 键登记及后继布局槽。真实扩展宿主与 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展中的无键 Page
+
+LayerLib.dll 10.1.0.3035 的 LoadExtensions（`0x786c22e0`）按
+CLSID 实例化后调用 IPersistStream::Load。Page 复用同版
+PageLayout.dll 中 `0x7b6b11a0` 委派到 `0x7b6aaee0` 对应的正文读取器。
+构造输入验证纸张编号、未知颜色时原字节保留、回滚子键和后继槽。
+真实扩展宿主与 ArcMap/QGIS 人工验收待进行。

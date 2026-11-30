@@ -432,6 +432,7 @@ pub fn parse_mxd_streams_10_1_with_limits(
                             ("Legend", tail.legend_extensions.len()),
                             ("Map", tail.map_extensions.len()),
                             ("MapFrame", tail.map_frame_extensions.len()),
+                            ("Page", tail.page_extensions.len()),
                             ("PageIndex", tail.page_index_extensions.len()),
                             ("AOIBookmark", aoi_bookmarks),
                             (

@@ -3694,3 +3694,40 @@ fn layout_preserves_envelope_with_unknown_spatial_reference() {
     assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
     assert_eq!(reader.position(), bytes.len());
 }
+
+#[test]
+fn unkeyed_page_extension_preserves_unknown_color_and_continues() {
+    let class_id = [
+        0x6f, 0xd7, 0x94, 0xdd, 0x6d, 0x83, 0xd0, 0x11, 0x87, 0xec, 0x08, 0x00, 0x09, 0xec, 0x73,
+        0x2a,
+    ];
+    let mut page = 1_u16.to_le_bytes().to_vec();
+    page.extend(55_u32.to_le_bytes());
+    page.extend([0; 4 + 2 + 4 + 16 + 32 + 4]);
+    let mut unknown = page.clone();
+    unknown.extend([0x81; 16]);
+    unknown.extend(115_u32.to_le_bytes());
+    unknown.extend([0; 32]);
+    page.extend([0; 48]);
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    for body in [&unknown, &page] {
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(class_id);
+        bytes.extend(body);
+    }
+    bytes.extend(&baseline[offset + 4..]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [(1, page)] = tail.page_extensions.as_slice() else {
+        panic!("应读取第二条页面扩展");
+    };
+    assert_eq!(page.paper_id, 55);
+    assert_eq!(tail.opaque_extensions[0].body, unknown);
+    assert!(!refs.contains(115));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+}
