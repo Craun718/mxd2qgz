@@ -69,7 +69,8 @@ fn complete_standalone_table_and_back_reference_reach_illumination() {
     bytes.extend(0_u32.to_le_bytes());
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(STANDALONE_TABLE_CLASS_ID);
+    let reference_offset = bytes.len();
+    bytes.extend([0x81; 16]);
     bytes.extend(50000_u32.to_le_bytes());
     let illumination_offset = bytes.len();
     bytes.extend(tail);
@@ -81,10 +82,21 @@ fn complete_standalone_table_and_back_reference_reach_illumination() {
     assert!(map.standalone_tables[0].1.is_some());
     assert!(matches!(
         map.standalone_tables[1].0.entry,
-        ObjectEntry10_1::BackReference { key: 50000, .. }
+        ObjectEntry10_1::BackReference { key: 50000, class_id } if class_id == [0x81; 16]
     ));
     assert_eq!(map.illumination.unwrap().object.offset, illumination_offset);
     assert!(refs.contains(50000));
+
+    let root_key = <[u8; 4]>::try_from(&bytes[20..24]).unwrap();
+    bytes[reference_offset..reference_offset + 16].copy_from_slice(&STANDALONE_TABLE_CLASS_ID);
+    bytes[reference_offset + 16..reference_offset + 20].copy_from_slice(&root_key);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1_after_root_prefix(&mut reader, &mut refs);
+    let map = read_map_suffix_10_1(&mut reader, 4_000_000, &mut refs).unwrap();
+    assert_eq!(map.standalone_tables.len(), 1);
+    assert_eq!(reader.position(), reference_offset);
+    assert!(map.illumination.is_none());
 }
 
 fn read_object_entry_10_1_after_root_prefix(reader: &mut Reader<'_>, refs: &mut RefTable10_1) {

@@ -256,3 +256,12 @@ ArcMap 10.1 与 QGIS 人工验收未进行。
 同一合成表用例在 TimeLayerTrackExtension 的有效 LongArray 后
 放入未知 ITimeWindow。读取保留表的前序键，在扩展长度字段前停止，
 试读扩展期间遇到的数组键和未知对象键均回滚。真实宿主待验证。
+
+## Map 独立表列表回引
+
+Map.dll 10.1.0.3035 的 `Map::Load`（`0x793ff4d0`）在 v11 起的
+独立表计数循环请求 `IStandaloneTable`（`DAT_79488300`）。
+见 [Map 请求 IID 表](arcmap-10.1-map-object.md#mapsurround书签循环接口身份注记子图层簇修正与样本尾部2026-11-14-第五轮)。
+读取器按键上实际登记的 StandaloneTable 类校验回引，保留流中的原始对象头。
+合成测试覆盖头部 CLSID 不同但登记类正确时继续读取照明，以及头部 CLSID
+匹配但键指向 Map 时停在该条目起点。本次未在 ArcMap 10.1 或 QGIS 中人工验证。

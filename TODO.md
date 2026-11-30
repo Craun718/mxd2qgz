@@ -1028,6 +1028,7 @@
       - [x] 按实际登记类校验 Map 的 IOverposterProperties 回引。[原生布局与回归](docs/mxd-terra-nextpass-tail.md#ioverposterproperties-回引的登记类)
       - [x] 按实际登记类校验 Map v19–v22 的 IAnnotateMap 回引。[原生布局与回归](docs/mxd-terra-round9-old.md#旧版-iannotatemap-回引的登记类)
       - [x] 按实际登记类校验 Map 裁剪 IGeometry 槽的回引。[原生布局与回归](docs/mxd-terra-depth-maptail.md#裁剪几何回引的登记类)
+      - [x] 按实际登记类校验 Map v11 起独立表列表中的 IStandaloneTable 回引。[原生布局与回归](docs/mxd-terra-round9-table.md#map-独立表列表回引)
       - [x] 接入普通 ILayer 槽中的 InternetTiledLayer 与 WMTSLayer，覆盖独立图层、组图层和三维关联图层。[接口及对象体证据](docs/mxd-10.1-raster-layer-tail.md#瓦片图层的独立-ilayer-宿主)
       - [x] 校验两类 3D 图形容器的 IEnvelope 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)
       - [x] 校验 GlobeGraphicsLayer 元素附加槽的 IGeometry 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)

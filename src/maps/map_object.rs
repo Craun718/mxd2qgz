@@ -1582,10 +1582,11 @@ pub(crate) fn read_map_with_suffix_10_1(
             };
             let body = match entry {
                 ObjectEntry10_1::Null => None,
-                ObjectEntry10_1::BackReference {
-                    class_id: STANDALONE_TABLE_CLASS_ID,
-                    ..
-                } => None,
+                ObjectEntry10_1::BackReference { key, .. }
+                    if staged.registered_class(key) == Some(STANDALONE_TABLE_CLASS_ID) =>
+                {
+                    None
+                }
                 ObjectEntry10_1::NewObject {
                     class_id: STANDALONE_TABLE_CLASS_ID,
                     ..
