@@ -10972,7 +10972,18 @@ fn read_gp_container_child(
         {
             None
         }
-        _ => read_gp_data_element_child_entry(reader, max_bytes, table, depth, entry)?
+        _ => read_gp_data_element_child_entry(reader, max_bytes, table, depth, entry)
+            .map_err(|error| match entry {
+                ObjectEntry10_1::NewObject { class_id, key }
+                | ObjectEntry10_1::BackReference { class_id, key } => io::Error::new(
+                    error.kind(),
+                    format!(
+                        "类 {}，键 {key}: {error}",
+                        crate::storage::class_id_hex(&class_id)
+                    ),
+                ),
+                ObjectEntry10_1::Null => error,
+            })?
             .body
             .map(|body| Box::new(GpContainerChild10_1::DataElement(body))),
     };
@@ -10985,8 +10996,13 @@ fn read_gp_parameter_schema_slot_10_1(
     table: &mut RefTable10_1,
     depth: usize,
 ) -> io::Result<RuleSlot10_1<GpParameterSchema10_1>> {
-    let entry = read_object_entry_10_1(reader, table)?;
-    read_gp_parameter_schema_entry(reader, max_bytes, table, depth, entry)
+    let mut trial = reader.clone();
+    let mut staged = table.clone();
+    let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
+    let schema = read_gp_parameter_schema_entry(&mut trial, max_bytes, &mut staged, depth, entry)?;
+    *reader = trial;
+    *table = staged;
+    Ok(schema)
 }
 
 fn read_gp_parameter_schema_entry(
@@ -11043,8 +11059,19 @@ fn read_gp_parameter_schema_entry(
                     ));
                 }
                 let mut children = Vec::new();
-                for _ in 0..raw_child_count {
-                    children.push(read_gp_container_child(reader, max_bytes, table, depth)?);
+                for index in 0..raw_child_count {
+                    let offset = reader.position();
+                    let child = read_gp_container_child(reader, max_bytes, table, depth).map_err(
+                        |error| {
+                            io::Error::new(
+                                error.kind(),
+                                format!(
+                                    "GPContainerSchema 子项[{index}] offset 0x{offset:x}: {error}"
+                                ),
+                            )
+                        },
+                    )?;
+                    children.push(child);
                 }
                 GpParameterSchema10_1::Container {
                     version,
@@ -13203,6 +13230,40 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn gp_container_schema_reports_unknown_child_and_rolls_back() {
+        let mut bytes = GP_CONTAINER_SCHEMA_CLASS_ID.to_vec();
+        bytes.extend(40_u32.to_le_bytes());
+        bytes.extend([1, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0]);
+        bytes.extend(NUMERIC_FORMAT_CLASS_ID);
+        bytes.extend(41_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend([0; 22]);
+        let offset = bytes.len();
+        bytes.extend([0x81; 16]);
+        bytes.extend(42_u32.to_le_bytes());
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        refs.register(7);
+        let error =
+            read_gp_parameter_schema_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("子项[1] offset 0x{offset:x}"))
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("类 81818181818181818181818181818181，键 42")
+        );
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs.len(), 1);
+        assert!(refs.contains(7));
     }
 
     #[test]

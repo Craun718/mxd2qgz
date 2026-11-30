@@ -1474,6 +1474,7 @@
       - [x] 接入 GPContainerSchema 子列表中的 VarArray 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-vararray-和-varstrarray)
       - [x] 接入 GPContainerSchema 子列表中的 VarStrArray 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-vararray-和-varstrarray)
       - [ ] 核实并接入 GPContainerSchema 子列表中的其他 IPersistStream 实现。[取证](docs/mxd-terra-round9-bookmark.md#容器模式保存边界)
+      - [x] 定位 GPContainerSchema 未支持子项并回滚模式槽的试读对象键。
       - [x] 接入 GPContainerSchema 的 NumericFormat 子项与同键回引。[原生写出与回归](docs/mxd-terra-round9-bookmark.md#容器模式写入-numericformat)
       - [x] 接入 GPContainerSchema 的 PercentageFormat 子项与同键回引。[原生写出与回归](docs/mxd-terra-round9-bookmark.md#容器模式写入-percentageformat)
       - [x] 接入 GPContainerSchema 的 FractionFormat 子项与同键回引。[原生写出与回归](docs/mxd-terra-round9-bookmark.md#容器模式写入-fractionformat)
