@@ -466,7 +466,7 @@ fn read_projective_xform(
 ) -> io::Result<ProjectiveXform10_1> {
     let reference = read_spatial_reference_entry_10_1(r, max, table)?;
     let (geometry, transformation) =
-        if !has_empty_third_slot && projective_transformation_follows(r) {
+        if !has_empty_third_slot && projective_transformation_follows(r, table, false) {
             // Save 写的是投影变换成员，只有 Load 所需的布局另含几何集合。
             let geometry = GeometryCollectionSlot10_1 {
                 entry: ObjectEntry10_1::Null,
@@ -502,7 +502,7 @@ fn read_projective_xform(
                         "ProjectiveXform 无界宿主的空第三槽与零点数及零标志重合",
                     ));
                 }
-                projective_transformation_follows(r)
+                projective_transformation_follows(r, table, true)
                     .then(|| read_projective_transformation_reference(r, table))
                     .transpose()?
             };
@@ -529,10 +529,28 @@ fn read_projective_xform(
     })
 }
 
-fn projective_transformation_follows(r: &Reader<'_>) -> bool {
-    r.clone()
-        .read_bytes(16)
-        .is_ok_and(|bytes| bytes == PROJECTIVE_TRANSFORMATION_2D_CLASS_ID)
+fn projective_transformation_follows(r: &Reader<'_>, table: &RefTable10_1, optional: bool) -> bool {
+    use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
+
+    matches!(
+        read_header_10_1(&mut r.clone()),
+        Ok(ObjectHeader::Object { class_id, key })
+            if class_id == PROJECTIVE_TRANSFORMATION_2D_CLASS_ID
+                || (table.registered_class(key) == Some(PROJECTIVE_TRANSFORMATION_2D_CLASS_ID)
+                    && (!optional || !projective_points_can_follow(r)))
+    )
+}
+
+fn projective_points_can_follow(r: &Reader<'_>) -> bool {
+    let mut probe = r.clone();
+    let Ok(count) = long(&mut probe) else {
+        return false;
+    };
+    let Ok(flag) = long(&mut probe) else {
+        return false;
+    };
+    // 可选槽与合法控制点正文重合时，保留已有不含第三槽的解释。
+    flag == 0 || usize::try_from(count).is_ok_and(|count| count <= probe.remaining() / 32)
 }
 
 fn read_projective_transformation_reference(
@@ -541,16 +559,16 @@ fn read_projective_transformation_reference(
 ) -> io::Result<ObjectEntry10_1> {
     let entry = read_object_entry_10_1(r, table)?;
     if let ObjectEntry10_1::BackReference { key, .. } = entry {
-        if table
-            .registered_class(key)
-            .is_some_and(|class| class != PROJECTIVE_TRANSFORMATION_2D_CLASS_ID)
-        {
+        if table.registered_class(key) != Some(PROJECTIVE_TRANSFORMATION_2D_CLASS_ID) {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,
                 format!("ProjectiveTransformation2D 回引键 {key} 的登记类不受支持"),
             ));
         }
-        return Ok(entry);
+        return Ok(ObjectEntry10_1::BackReference {
+            class_id: PROJECTIVE_TRANSFORMATION_2D_CLASS_ID,
+            key,
+        });
     }
     // Geometry.dll 的 ProjectiveTransformation2D Load 返回 E_NOTIMPL。
     Err(io::Error::new(

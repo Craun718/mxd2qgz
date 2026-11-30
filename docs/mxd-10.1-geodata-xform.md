@@ -420,3 +420,12 @@ RasterDB.dll 10.1.0.3035 的 GeometricXform Load 在 `0x7bfed651`
 请求 ITransformation，SystemCore 对已登记实例查询该接口。
 构造回归在已有错类和有效回引两种情况上增加仅登记键的输入，
 验证无法确认实例类时会回滚外层变换及对象键。ArcMap/QGIS 人工验收待进行。
+
+### ProjectiveXform 投影变换回引的分派
+
+RasterDB.dll 10.1.0.3035 的 Load `0x7c03bb70` 请求
+IProjectiveTransformation2D，SystemCore 按键查询登记实例。
+解析器在两槽和三槽布局中均可借登记类识别投影变换回引，
+回引头写明投影变换时仍须校验登记类。第三槽若也能解释为控制点字段，
+保留原有控制点解释。合成回归覆盖两个位置的
+异类回引头、错类键及截断事务。无界空第三槽歧义与人工验收待确认。

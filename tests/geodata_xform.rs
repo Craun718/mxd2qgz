@@ -1264,7 +1264,7 @@ fn projective_xform_reads_explicit_projection_references_in_both_positions() {
     use mxd2qgz::objects::geodata_xform::{
         PROJECTIVE_TRANSFORMATION_2D_CLASS_ID, PROJECTIVE_XFORM_CLASS_ID,
     };
-    use mxd2qgz::objects::geometry::MULTIPOINT_CLASS_ID;
+    use mxd2qgz::objects::geometry::{MULTIPOINT_CLASS_ID, POINT_CLASS_ID};
 
     for (geometry_present, empty_transform) in [(false, true), (false, false), (true, false)] {
         let mut bytes = Vec::new();
@@ -1278,10 +1278,11 @@ fn projective_xform_reads_explicit_projection_references_in_both_positions() {
             bytes.extend(0_u32.to_le_bytes());
             bytes.extend([0; 16]);
         }
+        let transform_offset = bytes.len();
         if empty_transform {
             bytes.extend([0; 16]);
         } else {
-            header(&mut bytes, PROJECTIVE_TRANSFORMATION_2D_CLASS_ID, 75);
+            header(&mut bytes, POINT_CLASS_ID, 75);
         }
         bytes.extend(1_i32.to_le_bytes());
         bytes.extend(1_i32.to_le_bytes());
@@ -1291,7 +1292,13 @@ fn projective_xform_reads_explicit_projection_references_in_both_positions() {
         let end = bytes.len();
         bytes.push(0xa5);
         let mut refs = RefTable10_1::new();
-        refs.register(75);
+        let mut definition = Vec::new();
+        header(&mut definition, PROJECTIVE_TRANSFORMATION_2D_CLASS_ID, 75);
+        mxd2qgz::storage::object_refs::read_object_entry_10_1(
+            &mut Reader::new(&definition),
+            &mut refs,
+        )
+        .unwrap();
         let mut reader = Reader::new(&bytes);
         let slot = read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs).unwrap();
         let GeodataXformBody10_1::Projective(body) = *slot.body.unwrap() else {
@@ -1313,6 +1320,9 @@ fn projective_xform_reads_explicit_projection_references_in_both_positions() {
         assert_eq!(refs.contains(81), geometry_present);
 
         if !empty_transform {
+            let mut wrong_bytes = bytes.clone();
+            wrong_bytes[transform_offset..transform_offset + 16]
+                .copy_from_slice(&PROJECTIVE_TRANSFORMATION_2D_CLASS_ID);
             let mut wrong_header = Vec::new();
             header(&mut wrong_header, MULTIPOINT_CLASS_ID, 75);
             let mut wrong_refs = RefTable10_1::new();
@@ -1322,14 +1332,14 @@ fn projective_xform_reads_explicit_projection_references_in_both_positions() {
             )
             .unwrap();
             let before = wrong_refs.clone();
-            let mut wrong_reader = Reader::new(&bytes);
+            let mut wrong_reader = Reader::new(&wrong_bytes);
             assert!(
                 read_geodata_xform_slot_10_1(&mut wrong_reader, 4096, &mut wrong_refs).is_err()
             );
             assert_eq!(wrong_reader.position(), 0);
             assert_eq!(wrong_refs, before);
 
-            let mut reader = Reader::new(&bytes);
+            let mut reader = Reader::new(&wrong_bytes);
             let mut refs = RefTable10_1::new();
             let error = read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
@@ -1340,7 +1350,11 @@ fn projective_xform_reads_explicit_projection_references_in_both_positions() {
         for cut in 0..end {
             let mut reader = Reader::new(&bytes[..cut]);
             let mut refs = RefTable10_1::new();
-            refs.register(75);
+            mxd2qgz::storage::object_refs::read_object_entry_10_1(
+                &mut Reader::new(&definition),
+                &mut refs,
+            )
+            .unwrap();
             assert!(
                 read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs).is_err(),
                 "{cut}"
