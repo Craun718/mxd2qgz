@@ -1817,6 +1817,32 @@ fn layout_reads_native_map_title_extension() {
     assert_eq!(reader.position(), bytes.len());
     assert_eq!(refs.len(), 1);
     assert!(refs.contains(9));
+
+    // Map v0，空名称、空空间参考及各空槽；末尾照明仍是内联定长字段。
+    let mut map_body = 0_u16.to_le_bytes().to_vec();
+    map_body.extend([2, 0, 0, 0, 0, 0].repeat(2));
+    map_body.extend([0; 16 + 12 + 16 + 4 + 40 + 16 + 4 + 18 + 32]);
+    bytes.splice(map_offset + 20..map_offset + 20, map_body.iter().copied());
+    let size = 82 + map_body.len() as u64;
+    bytes[offset + 4..offset + 12].copy_from_slice(&size.to_le_bytes());
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [entry] = tail.map_title_extensions.as_slice() else {
+        panic!("完整内联 Map 应保留在 MapTitle 扩展中");
+    };
+    let (key, map) = entry.body.common.embedded_map.as_ref().unwrap();
+    assert_eq!(*key, 22);
+    assert_eq!(map.0.version, 0);
+    assert_eq!(
+        map.1.stop,
+        mxd2qgz::maps::map_object::MapSuffixStop::Complete
+    );
+    assert!(refs.contains(22));
+    assert!(tail.opaque_extensions.is_empty());
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
 }
 
 #[test]

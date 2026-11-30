@@ -358,6 +358,14 @@ pub struct MapSurroundCommonPrefix10_1 {
     /// 接口 setter 调用及 Save 对应对象指针的写出共同确认；回引目标类标识
     /// 仍原样保留。
     pub map_entry: Option<MapBackReference10_1>,
+    /// 本槽新建并完整读取的 Map，包括其原始对象键。
+    pub embedded_map: Option<(
+        u32,
+        Box<(
+            super::map_object::MapPrefix10_1,
+            super::map_object::MapSuffix10_1,
+        )>,
+    )>,
     /// 版本 ≥2 的 FixedAspectRatio 原始 int16 位模式（持久化接口 `this−0x8c`）。
     pub extra_short: Option<u16>,
     /// 版本 ≥3 的 WKSEnvelope 原始字节。Save 取 FitToBounds 更新的 `this−0x84`，Load 读入
@@ -3516,8 +3524,7 @@ pub struct LegendPrefix10_1 {
 /// 起点约定：调用者已确认这是某个 MapSurround 族对象体的共同前缀起点
 /// （各类 Load 先调 `0x794413d0`；独立暴露供研究性读取与测试）。字段序、
 /// 版本门与证据见模块文档。`max_bytes` 约束名称字符串；`table` 为跨流共享
-/// 键登记表（第 3 段 IMap 槽的分类依赖它；新对象在本读取器中报不支持
-/// 错误，因此本函数自身不引入新键，trial/commit 语义仍完整保留）。
+/// 键登记表。内联 Map 及后续前缀字段完整读取后才提交。
 pub fn read_map_surround_common_prefix_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -3537,21 +3544,44 @@ pub fn read_map_surround_common_prefix_10_1(
     //    Load 通过关联 MapSurround 接口子对象的 +0x10 虚函数设置该 IMap；
     //    Save（Map.dll 0x79441510）从其对象指针成员调用 SaveObject。两侧
     //    的 this 调整方式不同，不把伪代码参数偏移误当成相同绝对偏移。
-    //    登记先于持久化使该槽在真实流中恒为回引；空标记与回引之外的新对象
-    //    （整棵 Map 体，无外部长度）不可跳过，报不支持。
+    //    新对象递归读取；其体没有外部长度，只有完整消费才继续。
     let map_offset = trial.position();
+    let mut embedded_map = None;
     let map_entry = match read_object_entry_10_1(&mut trial, &mut trial_table)? {
         ObjectEntry10_1::Null => None,
         ObjectEntry10_1::BackReference { class_id, key } => {
             Some(MapBackReference10_1 { class_id, key })
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: super::map_object::MAP_CLASS_ID,
+            key,
+        } => {
+            let body = trial_table
+                .with_nested_graphics(|refs| {
+                    refs.mark_map(key);
+                    super::map_object::read_map_with_suffix_10_1(&mut trial, max_bytes, refs)
+                })
+                .map_err(|error| {
+                    io::Error::new(
+                        ErrorKind::Unsupported,
+                        format!("内联 Map 键 {key} 未能读取：{error}"),
+                    )
+                })?;
+            if body.1.stop != super::map_object::MapSuffixStop::Complete {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    body.1.stop.describe(),
+                ));
+            }
+            embedded_map = Some((key, Box::new(body)));
+            None
         }
         ObjectEntry10_1::NewObject { class_id, key } => {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,
                 format!(
                     "MapSurround 共同前缀关联地图槽 offset 0x{map_offset:x}: 类标识 {}（键 \
-                     {key}）为新对象；该槽应为对已持久化 Map 的键回引（或空标记），新对象\
-                     体为整棵 Map 树且无外部长度字段，无法读取或跳过",
+                     {key}）为新对象；该新对象类不受支持，且无外部长度字段，无法读取或跳过",
                     class_id_hex(&class_id)
                 ),
             ));
@@ -3578,6 +3608,7 @@ pub fn read_map_surround_common_prefix_10_1(
         version,
         name,
         map_entry,
+        embedded_map,
         extra_short,
         raw_envelope,
     };
