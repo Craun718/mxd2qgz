@@ -2420,18 +2420,23 @@ fn read_post_illumination_geometry_10_1(
     let offset = trial.position();
     let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
     let parsed = match entry {
-        ObjectEntry10_1::Null
-        | ObjectEntry10_1::BackReference {
-            class_id:
-                ENVELOPE_CLASS_ID
-                | POINT_CLASS_ID
-                | MULTIPOINT_CLASS_ID
-                | POLYLINE_CLASS_ID
-                | POLYGON_CLASS_ID
-                | GEOMETRY_BAG_CLASS_ID
-                | MULTIPATCH_CLASS_ID,
-            ..
-        } => None,
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { key, .. }
+            if matches!(
+                staged.registered_class(key),
+                Some(
+                    ENVELOPE_CLASS_ID
+                        | POINT_CLASS_ID
+                        | MULTIPOINT_CLASS_ID
+                        | POLYLINE_CLASS_ID
+                        | POLYGON_CLASS_ID
+                        | GEOMETRY_BAG_CLASS_ID
+                        | MULTIPATCH_CLASS_ID
+                )
+            ) =>
+        {
+            None
+        }
         ObjectEntry10_1::NewObject {
             class_id: ENVELOPE_CLASS_ID,
             ..

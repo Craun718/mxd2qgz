@@ -237,11 +237,11 @@ fn nonempty_map_geometry_reaches_border_and_preserves_unknown_slots() {
     patch.extend(2_u16.to_le_bytes());
     patch.extend(4_u32.to_le_bytes());
     patch.extend([0; 4 + 16]);
-    let backref = header(POINT_CLASS_ID);
+    let backref = header([0x81; 16]);
     for (slot_bytes, class_id, is_reference) in [
         (&point, POINT_CLASS_ID, false),
         (&envelope, ENVELOPE_CLASS_ID, false),
-        (&backref, POINT_CLASS_ID, true),
+        (&backref, [0x81; 16], true),
         (&bag, GEOMETRY_BAG_CLASS_ID, false),
         (&patch, MULTIPATCH_CLASS_ID, false),
     ] {
@@ -250,7 +250,7 @@ fn nonempty_map_geometry_reaches_border_and_preserves_unknown_slots() {
         let mut reader = Reader::new(&input);
         let mut refs = RefTable10_1::new();
         if is_reference {
-            refs.register(KEY);
+            read_object_entry_10_1(&mut Reader::new(&header(POINT_CLASS_ID)), &mut refs).unwrap();
         }
         assert_eq!(reader.read_u32_le().unwrap(), 1);
         read_object_entry_10_1(&mut reader, &mut refs).unwrap();
@@ -297,6 +297,17 @@ fn nonempty_map_geometry_reaches_border_and_preserves_unknown_slots() {
         assert_eq!(map.stop, MapSuffixStop::Complete);
         assert_eq!(reader.position(), 0x25569 + slot_bytes.len() - 16);
     }
+
+    let mut wrong = bytes.clone();
+    wrong.splice(GEOMETRY..GEOMETRY + 16, header(POINT_CLASS_ID));
+    let mut reader = Reader::new(&wrong);
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&header([0x81; 16])), &mut refs).unwrap();
+    reader.read_u32_le().unwrap();
+    read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+    let map = read_map_suffix_10_1(&mut reader, 4_000_000, &mut refs).unwrap();
+    assert!(map.post_illumination_geometry.is_none());
+    assert_eq!(reader.position(), GEOMETRY);
 
     let unknown = header([0x41; 16]);
     for invalid in [&unknown, &point[..point.len() - 1]] {
