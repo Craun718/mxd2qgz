@@ -765,6 +765,22 @@ Load 在 `0x71367c5d` 查询 IName 回填前者，在
 静态取证将常规写侧候选约束到这两个成员；其他注册类
 仍可通过 IUnknown 读取入口出现，需实档或运行证据确定实例。
 
+###### IUnknown 槽的公开实现闭合
+
+Geocoding.dll 的 v2 IUnknown 入口只继续查询 IWorkspaceName、IName、
+IAGSServerConnectionName、IAGSServerConnection 和 IAGSServerObjectName。
+10.1 Desktop 类型库中，前三者与 IAGSServerObjectName 的可持久化实现已有
+读取器：WorkspaceName/FileName 走共享 IName 分派，PropertySet 与 UID 是
+通用 IUnknown 实现，AGSClient 的 AGSServerConnectionName 和
+AGSServerObjectName 各有独立读取体。AGSServerConnection 的 QI 回退链没有
+IPersistStream，证实不能作为普通新对象出现，读取器保留停止点。
+
+构造书签已覆盖 PropertySet、UID、AGSConnectionName、对应同键回引以及
+AGSServerConnection 的负例。Save 只从名称成员或连接名称成员写对象，二者
+均在上述清单内。由此，内置可持久化实现已闭合；运行期注册的其他
+IUnknown 实现仍无法由类型库清单证明，本地 246 份文件也未检出
+LocatorWorkspaceName 实档，ArcMap/QGIS 人工验收待补。
+
 在同一批 246 份文件、3,447 条流中搜索完整 CLSID，
 未命中 LocatorWorkspaceName。该结果只覆盖本地明文标识。
 ArcMap/QGIS 人工验收尚未执行。
@@ -951,6 +967,60 @@ Variant 直接转交给 Save。
 正常 setter 路径。读取器继续保留合法输入中的原始 Variant，
 其他来源的对象值仍需实际流或写方证据。
 未在 ArcMap 中验证。
+
+#### 对象端点的原生读入与重存
+
+隔离 32 位 Wine 配置同版 GpObjects.dll、GdbCore.dll 和
+SystemCore.dll 的原生工厂。向新的 ObjectStream 送入构造的
+GPRangeDomain v1，两个端点分别是 VT_UNKNOWN 的空 PropertySet
+对象（键 1）和 VT_R8 的 11.5。Load 返回 S_OK，准确停在
+哨兵 `0xa5` 前。使用独立原生 ObjectStream 重存也返回 S_OK，
+输出 40 字节，端点分别变成 VT_I2 的 0 和 VT_R8 的 11.5。
+这与 Load 先读对象而后由内部范围域做数值转换的静态路径相符。
+
+Rust 回归按原输入保留 PropertySet 端点和键，并核对第二端点
+与流位置。探针输入为构造记录，真实 MXD 中的对象端点类分布及
+ArcMap/QGIS 人工验收仍待验证。
+
+同一原生探针将第二端点替换成首个 PropertySet 的同键回引，
+两次 Variant 仍按 VT_UNKNOWN 表示。Load 返回 S_OK，消费 76
+字节，下一字节为哨兵。重存得到 34 字节，两个端点均为 VT_I2
+的 0。Rust 回归确认首端点定义对象键，第二端点只消费对象头并
+保留回引，后继字节保持对齐。
+
+#### UID 对象端点
+
+沿用 GpObjects.dll 10.1.0.3035（SHA-256
+`c9da22687b40e070d7178538846f707c04d26474d2fa835acb01ceaa46d2f896`）
+及上述同版 GdbCore、SystemCore 原生探针。构造 GPRangeDomain v1，
+依次写入 VT_UNKNOWN 的默认 UID（键 1）与该 UID 的同键回引。
+原生 Load `0x746f7020` 返回 S_OK，后继哨兵为 `0xa5`。
+Save `0x746f71e0` 经新 ObjectStream 写出 34 字节，两个端点
+均为 VT_I2 的 0。Rust 回归按输入保留 UID 和回引，并核对
+子对象登记及流尾。真实宿主、其余 Variant 类与 ArcMap/QGIS
+人工验收仍待验证。
+
+#### Point 对象端点
+
+沿用上述 GpObjects、GdbCore、SystemCore 10.1.0.3035 原生探针，
+加入同版 Geometry.dll（SHA-256
+`c57d154f207ee249adc69136574cf274771370ff93a15eb0be5682ce828f0d47`）
+写出的默认 Point v2。第一个 VT_UNKNOWN 端点定义 Point 键 1，
+第二个 VT_UNKNOWN 端点引用同一键。Load `0x746f7020` 返回
+S_OK，后继哨兵为 `0xa5`。Save `0x746f71e0` 通过新的
+ObjectStream 写出 34 字节，两个端点均为 VT_I2 的 0。
+Rust 回归保留原始 Point 类型、子对象键及第二端点回引。
+真实 MXD 宿主及 ArcMap/QGIS 人工打开尚未验证。
+
+#### GPRangeDomain 的有符号版本门
+
+同摘要 GpObjects.dll 10.1.0.3035 在 Load 的
+`0x746f70b0/0x746f70b6` 对 short 执行有符号 CMP 1 / JLE。
+在同一 Point 端点探针中，将版本分别改成 `0x8000`、0 和 2。
+前两者仍读取 Point 及后继同键回引，Load 返回 S_OK，哨兵
+保持可读，重存仍为 34 字节。版本 2 返回 `0x80004005`。
+Rust 回归覆盖这三个额外值，确认保留输入版本、旧版本端点
+边界及超限时未登记端点。真实旧档及人工打开仍待验证。
 
 #### 端点保存的接收者
 
@@ -5028,7 +5098,7 @@ IArray IID `AAFB54D9-AAF8-11D2-87F3-0000F8751720`
 `0x7dc07ec9` 将对象交给 SaveObject。SDC 内部还存在
 SDCNetworkAttributeParameterArray，但其 RTTI 与 IArray
 查询调用本身无法证明实际写入的类标识。SystemCore 的
-通用 Array 也尚无 IPersistStream 证据。
+通用 SystemCore Array 的 IPersistStream 查询结果见[容器探针](#容器模式写入通用-array-时的空槽)。
 
 同模块 SDCNetworkAttributeParameter 的 CLSID
 `86A33BB7-BC66-4DCD-84DE-CC4731307002` 由 GetClassID
@@ -5141,6 +5211,145 @@ Operator 导出在 `0x7108e6c7` 显式设置 VT_BSTR。
 以上往返路径允许保留 Variant 本身，但没有给出某个对象
 CLSID 实际进入配置的证据。仍需样本或运行取证。
 
+##### Constant 和 Function 的操作数类型门
+
+复核 `GdbNetwork.dll` 10.1.0.3035 的接口表及 OLEAUT32
+导入表。Constant 的配置接口表 `0x71194524` 在 +0x0c
+指向 `0x71003ed0`，其转换分支在 `0x71003f6e` 调
+VariantChangeType（OLEAUT32 序号 12）。Constant 还有独立的
+值设置槽，表 `0x7119455c` 的 +0x0c 指向 `0x71004490`，
+在 `0x710044ab` 直接调用 VariantCopy（序号 10）复制
+传入值，中间没有 VARTYPE 或 CLSID 检查。配置导出可以
+直接复制该成员，因此标量归一化不能作为流格式的限制。
+
+Function 的两个操作数设置函数 `0x7108e9f0` 和
+`0x7108ead0` 均只接受 VARTYPE 2–5 和 8（I2、I4、R4、
+R8、BSTR），通过检查后于 `0x7108ea1e` 和
+`0x7108eafe` 调 VariantCopy。配置导入则绕过这些设置
+函数，分别于 `0x7108e8b4` 和 `0x7108e98b` 直接将
+属性集的值读入 Setup 接口指针 +0x14 和 +0x34。
+两种入口的类型门不同，共享 Variant 解析仍需保留
+原值和对象键。这里确认的是原生入口的约束，尚无证据
+确定真实 MXD 中通过这些路径保存的对象实例。
+
+##### GlobalTurnDelay 的类别对象值
+
+对介质中的 `GdbNetwork.dll` 用 `winedump` 校验 PE 版本资源
+（FileVersion 与 ProductVersion 均为 10.1.0.3035，映像基址
+`0x70f80000`），再用 `objdump` 对照指令、导入表和 UTF-16 常量。
+GlobalTurnDelay 导出方法在 `0x7109192d` 取得 Setup 接口指针
++0x64 的类别对象成员，随后在 `0x71091966` 调 `0x71094900`
+做内存流往返。成功分支在 `0x710919ce` 调 AfCore
+`Variant::Variant(IUnknown*)`，并以
+`NetworkGlobalTurnDelayCategories` 为键传入属性集。这是可进入
+配置的非空 `VT_UNKNOWN` 写入路径。
+
+往返辅助函数先查询 IPersistStream，失败时尝试 IID
+`67a4d651-69e0-11d2-8500-0000f875b9c6`，两个接口皆不可用时
+返回 `E_INVALIDARG`。成功时在 `0x710949ed` 创建内存
+ObjectStream，在 `0x71094a30` 调 SaveObject，复位后在
+`0x71094a8b` 调 LoadObject 请求 IUnknown。属性集中保存的是
+该往返产生的对象。
+
+导入侧在 `0x71091f85` 读取同名属性，`0x71091fbc` 要求
+`VT_UNKNOWN`，`0x71092026` 再走内存流往返。随后
+`0x710920bd` 调 `0x71094680`，查询
+`d8bbd13a-5865-4414-9729-7624ef09cd1e` 并更新 Setup 接口
++0x64 的成员。该 IID 在 RTTI 标识为
+`NetworkGlobalTurnDelayCategories` 的主 QI `0x7115ad40`
+中匹配。该类的 IPersistStream 表为 `0x711a3b30`，
+GetClassID `0x7115a900` 返回
+`776aecf6-277b-4e25-9cca-45edf7cc9dc7`。
+
+| 对象 | Load / Save | 流布局 |
+| --- | --- | --- |
+| NetworkGlobalTurnDelayCategories | `0x7115a960` / `0x7115aa30` | 有符号 i16 版本（Load 接受 ≤1，Save 写 1）、有符号 i32 数量、正数时逐条读子对象 |
+| NetworkGlobalTurnDelayCategory | `0x710907b0` / `0x71090870` | i16 版本 1、f64、四个 i32（通过 AfStreamRead 的 long 重载） |
+
+子项的 XML 写入 `0x71090430` 使用完整对象 +0x1c 的
+接口视图。对照初始化指令 `0x71184930–0x711849ba` 为
+五个键分配的字符串，以及二进制 Load 的成员地址，可定名
+五个标量。类别值的枚举范围仍保留原始有符号整数。
+
+| 流内顺序 | 完整对象偏移 | XML 键 | 二进制读取 |
+| --- | --- | --- | --- |
+| 1 | +0x38 | Seconds | `0x710907f1` |
+| 2 | +0x28 | AngleCategory | `0x7109080e` |
+| 3 | +0x2c | FromRoadCategory | `0x71090820` |
+| 4 | +0x30 | ToRoadCategory | `0x71090832` |
+| 5 | +0x34 | CrossRoadCategory | `0x71090844` |
+
+用 `winedump` 核对同介质的
+`ESRI.ArcGIS.Geodatabase.dll` 版本资源为 10.1.0.3035。
+`ilspycmd` 导出的 `INetworkGlobalTurnDelayCategory` IID
+与原生类别接口一致。其参数类型与枚举值如下。
+
+| 类型 | 枚举值 |
+| --- | --- |
+| `esriNetworkTurnAngleCategory` | 0 Straight、1 Reverse、2 Right、3 Left |
+| `esriNetworkRoadCategory` | 0 None、1 Local、2 Secondary、4 Primary、6 Major、7 Any |
+
+原生 Initialize `0x710902b0` 限制转角为 0–3，
+驶入与驶出道路均只允许 1、2、4。交叉道路通过
+`0x710903b8` 跳转表和 `0x710903c0` 索引表允许
+0、1、2、4、6、7。相比之下，二进制 Load
+`0x710907b0` 通过版本门后直接读取四个 LONG，仅检查
+各次读取的 HRESULT。共享 Variant 读取器保留这些位置的
+任意 i32，和原生二进制 Load 一致。
+
+集合在 `0x7115a9fc` 和 `0x7115aaa8` 调主表的读写子项
+方法。子项分别经 `0x7115a53b` 的 LoadObject 和 `0x7115a4a7`
+的 SaveObject 读写。LoadObject 请求 IUnknown，然后
+`0x7115a55b` 查询子项 IID
+`a67bf724-a607-4820-b8e4-7017a398066c`。此 IID 命中 RTTI
+标识为 `NetworkGlobalTurnDelayCategory` 的主 QI
+`0x710901c0`。其 IPersistStream 表 `0x71199ac4` 的
+GetClassID 转到 `0x71090770`，返回
+`615c84ce-a6c5-4ada-ad2e-a478350c009b`。共享 Variant 分派已接入这两个类。构造 PropertySet 复用
+同一对象表，验证子项同键回引及集合边界。对逐字节截断、空子项、
+未知子项类及子项未来版本，Variant 读取回滚游标和引用表。
+尚未在真实 MXD 中验证，也未进行 ArcMap / QGIS 人工检查。
+Constant 和 Function 操作数中的实际对象实例仍待宿主取证。
+
+DENetworkDataset v1–v4 的构造回归也将这个非空 VT_UNKNOWN
+放入求值器记录的配置 IPropertySet。测试走 IDataElement 和
+IGPValue 两条入口，核对属性名、集合子项、键登记、对象终点与
+截断错误。字节布局沿用上述 GdbNetwork.dll 10.1.0.3035 写侧
+证据，目前仍缺真实求值器宿主。
+
+
+同一轮补齐下列配置键的常量地址。表中的地址为导出方法引用
+键名的指令地址。
+
+| 求值器 | 补充配置键 |
+| --- | --- |
+| Field | PreLogic `0x71081b09`、Language `0x71081b9c` |
+| Script | PreLogic `0x71097359`、Language `0x710973ec` |
+| GlobalTurnDelay | UseCustomRoadCategoryRanges `0x7109178f`、CustomPrimaryRoadCategoryMaxValue `0x71091804`、CustomSecondaryRoadCategoryMaxValue `0x71091877`、DefaultSeconds `0x710918e3` |
+| Function | Arg2ParameterNameOrConstantValue `0x7108e75f` |
+| EdgeTraffic | TimeNeutralAttributeName `0x71080096` |
+
+##### 配置导出的标量分支
+
+对介质 PE 的 GdbNetwork.dll 用 `winedump` 复核文件与产品版本
+10.1.0.3035，SHA-256 为
+`36b1fcd7ea5951aea6c53e03855993a2fcbb2b78c3e8b068642a890c44a0995c`。
+以下调用点和 Variant 标签来自 `objdump`，构造参数类型用 PE
+导入表校验。
+
+| 求值器 | 写入配置属性的类型 | 指令锚点 |
+| --- | --- | --- |
+| Field | Version 为 VT_I2（1 或 2），Expression、PreLogic、Language 为 VT_BSTR | `0x710819b1`、`0x710819e8`；三处字符串分配为 `0x71081a61`、`0x71081ae9`、`0x71081b7c` |
+| Script | 同 Field | Version 分支汇合于 `0x7109723d`；三处字符串分配为 `0x710972b1`、`0x71097339`、`0x710973cc` |
+| EdgeTraffic | Version 为 short 1，其余三个属性名均为 VT_BSTR | `0x7107fee3`；字符串分配为 `0x7107ff66`、`0x7107ffee`、`0x71080076` |
+| GlobalTurnDelay | Version 为 short 1，自定义开关为 VT_BOOL，四项角度及范围为 long 构造，默认秒数为 double 构造 | `0x71091623`、`0x71091771`；long 构造为 `0x71091692`、`0x710916ff`、`0x710917eb`、`0x71091858`，double 构造为 `0x710918ca` |
+
+Field 与 Script 在配置版本小于 2 时跳过 Language。
+这三种纯标量导出入口中没有对象值构造；GlobalTurnDelay 的
+非空对象构造已由上节的类别集合路径覆盖。Constant 与 Function
+继续保留未限定的 Variant 路径，实际对象 CLSID 和真实 MXD 宿主
+仍待取证。
+
 本地宿主筛查按 Windows 磁盘字节序查找 DENetworkDataset、
 SDCNetworkAttribute、SDCNetworkAttributeParameterArray、
 NetworkConstantEvaluator 和 NetworkFunctionEvaluator 的完整
@@ -5219,6 +5428,21 @@ ArcMap/QGIS 人工验收仍待核对。
 回引案例对位，分别位于这些外层变量的多值槽。外层探针在补读对应前置定义后均读过该列表。
 样本里的这批带键候选未发现额外类型名称类。
 无键工具箱父记录及 ArcMap/QGIS 人工验收仍待核对。
+
+##### 非空 IName 清单闭合边界
+
+GPMultiValue::Load 在类型槽请求 IName，随后调用 `IName::Open` 并只保留
+DataType 接口查询成功的成员；Save 则从内部 DataType 取 FullName 并保存。
+因此该槽可出现的磁盘类由 DataType 工厂的 FullName 产物决定。已核对的
+19 个 Desktop 类型库公开工厂均返回现有分派中的 GPDataTypeName 或其已接入
+派生类；10.1 原生 `GPDataType::get_FullName` 使用实例 `+0x2c` 的工厂
+CLSID 经 `IGPDataTypeFactory` 取 IName，未发现另一组公开 IName 持久化类。
+
+对 246 份本地文件的 3,447 条流扫描得到 60 个 GPMultiValue 候选，类型槽
+只有 59 个 GPDataTypeName 和 1 个 GPCompositeDataTypeName，均已有读取器；
+15 个带键起点的完整试读也未出现额外类。第三方或运行期注册的工厂仍可能
+返回未公开名称，这不是静态清单可覆盖的范围。由此，公开可确认的非空
+IName 实现已闭合，ArcMap 运行取证与人工验收仍待补。
 
 #### GPGraphDataTableTypeName
 
@@ -5417,6 +5641,77 @@ MdProcess 的内联流布局续查如下。地址仍为同摘要 MdObjects.dll�
 `0x7a137cc0`，以及 GeoProcessor.dll 的 GPEnvironmentManager
 主表 `0x71f7d0f0`。真实 MXD 与 ArcMap/QGIS 验收待查。
 
+##### 模型进程参数列表的双接口检查
+
+同版 MdObjects.dll 的参数循环在 `0x7a13c26a` 请求
+IMdParameter。即使 LoadObject 返回成功，也在
+`0x7a13c287 → 0x7a144eb3 → 0x7a1452d1` 对非空结果
+查询 `IGPParameter`（IID `40EF6D06-4E62-4B3D-98E6-85F7A0607730`）。
+MdParameter 的主 QI 在 `0x7a1379e7` 比对同一个 IID。
+两个指针中任一为空时，Load 都在 `0x7a13c3df`
+进入清理并返回 E_FAIL。现有读取器仅接受已确认的
+MdParameter 新对象及其登记类回引。拖放书签回归另外
+验证正数列表中的空对象会使外层游标与引用表回滚，
+以及原生有符号版本门接受 -1 且不读取后增槽。
+其他持久化实现及真实 MXD 仍待验证。
+
+接口名由同介质 `ESRI.ArcGIS.Geoprocessing.dll` 10.1.0.3035
+的 COM 互操作元数据确认。MdProcess 将参数交给
+`0x7a13dcd0` 后，在 `0x7a13dd3a → 0x7a135ef8`
+再次查询 IGPParameter，`0x7a13dd53` 调该接口的
++0x14，即 Direction getter。方向为 1 时，参数还会追加
+到进程 +0x84 的数组，否则追加到 +0x70 的数组。
+这些调用不接收原流，属于参数读取后的分类。
+
+MdParameter 的 IGPParameter 表 `0x7a15c2b4` 的 +0x14
+与 +0x1c 跳到 GeoprocessingLib.dll 10.1.0.3035 导出的
+`GPParameterBase::get_Direction`（`0x71d73350`）与
+`get_ParameterType`（`0x71d733b0`）。两者读取 getter
+接收者 +0x20 与 +0x28。基类 Load 的持久化视图相差
+0x0c，在 `0x71d74917` 与 `0x71d74992` 分别写入
++0x14、+0x1c，正对应两个 LONG。互操作程序集的
+esriGPParameterDirection 枚举定义 0 为 Input、1 为 Output。
+Rust 保留原有字段名和原始整数，回归用非枚举值验证读取后
+仍保留原值。ArcMap/QGIS 人工验收尚未进行。
+
+复查此前介质中同时显式包含两个 IID 的 DLL，仍为
+MdObjects、ModelBuilder 和 MdDialog。参见下文的请求与实现
+对照，其他运行期实现仍需独立证据。
+
+##### 模型进程的工具名称槽
+
+对同摘要 MdObjects.dll 10.1.0.3035 的 Load 使用 objdump 复核。
+`0x7a13c023` 从输入流加载 IName，之后通过
+`0x7a144ef0 → 0x7a1455c0` 查询
+IGPToolName（`3CABEAAF-91A8-4C02-AA2F-95C9E01D1682`，
+类型库 hreftype `0x5dc`）。查询成功时 `0x7a13c06d`
+从该接口取对象，再经 `0x7a144f20 → 0x7a145670` 查询
+IDatasetName，`0x7a13c0a8` 从其 +0x20 槽取工作空间名称。
+该支路通过 CRT `_wfullpath`（`0x7a13c101`）处理路径。
+
+无论 IGPToolName 查询结果如何，原 IName 非空时
+`0x7a13c1b7` 都调用 Open，再由
+`0x7a144f50 → 0x7a145720` 查询 IGPTool
+（`252C58FD-4042-4628-A9D0-DE54C158BA55`，类型库
+hreftype `0x708`）。这些运行期调用未收到原输入流。
+参数计数的流读取从 `0x7a13c22e` 恢复。Save 在
+`0x7a13c891` 通过 AfCore SaveObject 写出名称对象。
+因此磁盘槽继续按 IName 分派，IGPToolName 用于路径处理，
+不能把查询失败当成磁盘名称无效。
+
+构造回归经拖放名称进入 MdProcess v4 的非空 GPToolName，
+检查后继参数计数、值列表、书签标题及逐字节截断回滚。
+其他 IName 类在该槽的原生写出、真实宿主及 ArcMap/QGIS
+人工验收仍待验证。
+
+进一步核对原生汇合点。`0x7a13c1b7` 调用 Open 后未检查
+HRESULT，直接尝试将输出查询为 IGPTool。其后 `0x7a13c1dd`
+的安装调用失败，或 +0x3c 未取得工具时，`0x7a13c206 →
+0x7a144f80 → 0x7a1455c0` 再对原始名称查询 IGPToolName。
+随后仍读取参数计数。构造回归使用 GPDataTypeName 验证 MdProcess
+v3 的共享 IName 分派、后继参数计数和单值槽。该组合缺原生写出
+实档，目标软件的 Open 输出仍未验证。
+
 ##### 模型进程的消息列表
 
 FeatureDataElements.dll 10.1.0.3035 的 SHA-256 为
@@ -5435,6 +5730,80 @@ LONG 和一个 AfCore BSTR。原生仅在 v1 将类型值 51 映射为
 200，读取器保留流中值。构造拖放书签覆盖非空列表、版本化旧
 字段、消息回引与截断回滚。非空模型参数、环境管理器及真实
 MXD 和 ArcMap/QGIS 验收仍待验证。
+
+###### 消息列表接口的 10.1 介质筛查
+
+对同批 1,077 个 DLL 搜索 IGPMessages IID
+`0696AA9D-C26B-4A3E-89B7-3763EA11F16C`，46 个模块命中。
+用 PE 节地址和 objdump 复核直接引用。唯一确认的实现分支是
+FeatureDataElements.dll 的 GPMessages QI `0x6f62d799`，
+匹配后返回对象 +0x28。该类已接入 MdProcess 基类读取器。
+
+除 MdObjects 的基类 Load `0x7a1286b4` 外，还确认两个
+读取方。GpServerFunctions.dll 的 `0x74bf5aa9` 将
+`0x74c80374` 处的 IID 传给 LoadObject（导入槽 `0x74c7f0ec`），
+模块 SHA-256 `7e8e7aa6062ac6fb175f3fcdafaf5976a57e2f6fd84929d909a7e86d90e89fc5`。
+NetworkAnalystClient.dll 的 `0x7b01fb84` 同样调用 LoadObject
+（`0x7b03e100`），使用 `0x7b0444f8` 处的 IID，
+模块 SHA-256 `d5ead46a198c7b78b107ae50da26004729c4156afa8a7dca436d5f97e8c15d79`。
+上述两处将 IID 用作读侧约束。
+
+此次证据覆盖直接 IID 引用。间接接口表、第三方类以及消息列表内
+IGPMessage 的其他实现仍需独立核查。真实宿主和 ArcMap/QGIS
+人工验收尚未执行。
+
+###### 消息列表中的嵌套 GPMessages
+
+对同批 1,077 个 DLL 检索 IGPMessage IID，40 个模块命中。
+其中同摘要 10.1.0.3035 FeatureDataElements.dll 在
+GPMessage QI `0x6f62ccd7` 和 GPMessages QI `0x6f62d767`
+都比较该 IID（常量 `0x6f661e60`）。后者匹配后返回对象 +0x24；
+它同时在下一分支提供 IGPMessages。列表的 Load 在
+`0x6f62eb54` 按 IGPMessage 加载每个成员，Save 在
+`0x6f62ec78` 调 AfCore SaveObject 写出成员。
+
+读取器现支持该成员槽中的 GPMessages 新对象和同键回引。
+嵌套列表复用宿主对象键表，且受既有深度上限约束。构造回归经
+MdProcess v4 验证新列表、跨层消息回引、列表回引、后继字段及
+逐字节截断回滚。真实 MXD 及 ArcMap/QGIS 人工验收仍待验证。
+
+在 32 位 Wine 中调用上述 10.1.0.3035 FeatureDataElements.dll
+的类工厂创建两份 GPMessages，外层取 IPersistStream，内层取
+IGPMessage，并通过 QI 取得其 IPersistStream。隔离环境中两份
+对象的数组成员均为空。按 Load `0x6f62eb60` 确认的偏移，
+用同版 SystemCore.dll 工厂创建原生 IArray 并填入两份
+IPersistStream 视图的 +0x10。用 IArray 的 +0x14 槽将同一个
+内层接口追加两次，再调用原生 ObjectStream 保存。创建、追加和
+保存均返回 S_OK。
+
+输出 72 字节。外层键 0、v3、计数 2，首个子项以键 1 写出
+v3 和零计数，第二个子项以同键回引。原生字节回归验证两个列表
+的版本、计数、回引与精确流尾。探针直接初始化了内部数组，
+真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 消息列表中的空成员
+
+复用同摘要 FeatureDataElements.dll 10.1.0.3035 和上述隔离
+32 位 Wine 探针。用原生 SystemCore IArray 初始化持久化视图
++0x10；将 v3、计数 1、16 字节空对象标记的 22 字节体传给
+GPMessages Load `0x6f62eaa0`。Load 返回 S_OK，IArray 的
+计数仍为 1。反汇编中，`0x6f62eb6d` 将 LoadObject 输出直接
+传给数组追加槽，`0x6f62eb74` 的空指针判断仅控制 Release。
+
+原生 ObjectStream 重存得到 42 字节，包含对象头、键 0、
+v3、计数 1 和原样空标记。回归核对 Rust 保留一个空成员及其后继
+字节。探针直接初始化内部数组，真实 MXD 宿主和 ArcMap/QGIS
+人工验收仍待验证。
+
+###### 消息列表的负版本读取
+
+同摘要 FeatureDataElements.dll 10.1.0.3035 的 Load 在
+`0x6f62eaf3` 按有符号 short 拒绝大于 3 的值，
+`0x6f62eb00` 在版本 ≤2 时读取旧 LONG。复用上述隔离探针，
+加载版本 -1、旧 LONG -7、计数 1、空成员及后继字节 `0xa5`。
+Load 返回 S_OK，读后立即取得 `0xa5`，数组计数为 1。
+重存写出 v3 和空成员，旧 LONG 不再输出。Rust 回归验证
+原始版本、旧 LONG 及后继字节。真实旧 MXD 和人工验收待验证。
 
 ##### MdParameter 的内联读取入口
 
@@ -5473,6 +5842,23 @@ GeoProcessor.dll 10.1.0.3035 的 SHA-256 为
 
 MdParameter 的接口对象仍需逐个定名和核对持久化边界。
 本节仅完成静态取证，尚未接入解析器，也未进行 ArcMap 人工验证。
+
+##### 模型进程参数接口的 10.1 介质筛查
+
+从已有 10.1 原生探针目录中解析 DLL 链接，对 1,077 个不同文件
+检索 IMdParameter IID `9411CD59-50B7-4852-8DFF-A0C33F622216`
+的小端字节，再用 PE 节地址和 objdump 区分接口请求与实现。
+
+| 10.1.0.3035 模块 | 命中及用途 |
+| --- | --- |
+| ModelBuilder.dll | `0x100704f8` 由 `0x1005d733` 作为参数传给 `0x1005d743` 的外部对象 QI。SHA-256 `773816b0a1a55a9014b500065d71dcb013e4c7210d15efae52ab896b75b4e1a9`。 |
+| MdDialog.dll | `0x10033a2c` 由 `0x10026f23` 传给 `0x10026f33` 的外部对象 QI。SHA-256 `abea55a88d2832061916945fd280f33cd31d614a5f2de5ef1d0472ec56bbefe6`。 |
+| MdObjects.dll | `0x7a15ba7c` 的直接引用均用于查询其他对象。`0x7a15c430` 用于 MdProcess Load 的参数槽请求、其他对象查询，以及 MdParameter QI 在 `0x7a137a8f` 起的实现分支。模块摘要见上文。 |
+
+本批介质直接 IID 引用中，只确认了已接入的 MdParameter 持久化实现。
+扫描对间接接口表、外部注册类和未纳入的模块没有覆盖保证。
+该证据用于收窄参数槽候选，未扩大到同一进程内的其他接口槽。
+真实 MXD 与 ArcMap/QGIS 人工验收仍待验证。
 
 ##### MdVariable 的持久化入口
 
@@ -5577,6 +5963,12 @@ IGPValue 列表与 ILongArray 共用既有分派，IGPVariable
 值列表计数为零。该局部读取实证覆盖了非空 IName 和嵌套值，
 工具箱顶层及外层 GPParameterBase v8 仍待验证。
 样本来自 Desktop 10.8，ArcMap 10.1 与 QGIS 人工验收未执行。
+
+同一条记录可用按需回归复核。令环境变量
+`MXD2QGZ_SPATIAL_STATISTICS_TBX` 指向本地提取文件，然后运行
+`cargo test --lib toolbox_spatial_statistics_md_variable_name_reaches_its_body_end -- --ignored`。
+用例检查变量版本、IName 类型、UID 登记和正文终点。
+
 
 ##### MdVariable v10 实档分派筛查
 
@@ -5689,6 +6081,175 @@ Rust 读完对象并停在 `0xa55a`。
 超出 10.1 原生上限。该结论覆盖本轮样本，完整工具箱入口、
 其他名称实现和 ArcMap/QGIS 人工验收仍待核对。
 
+##### MdVariable 的 IName 写侧与样本边界
+
+复核同版 MdObjects.dll 10.1.0.3035 的 MdVariable::Save
+`0x7a14f270` 原始指令。低版本的 `+0x34` 兼容路径和
+`+0x54` 直接路径均用于第一 IGPValue 槽。第二槽从
+`+0x58` 成员选取名称，并在 `0x7a14f566` 调用 AfCore SaveObject。
+
+`0x7a152090` 和 `0x7a152140` 分别向该成员查询
+IDocumentVersionSupport（`0x7a15d45c`）和
+IDocumentVersionSupportGEN（`0x7a15d44c`）。
+`0x7a14f43d` 和 `0x7a14f3f3` 调相应接口的 `+0x0c`，
+随后 `0x7a14f3f5` 比较输出 WORD。非零时，
+`0x7a14f422` 直接调用原成员的 `+0x18` 取名称。
+转换路径分别在 `0x7a14f477` 和 `0x7a14f4a9` 调用
+`+0x10`。GEN 的输出为 VARIANT，`0x7a14f4ab`
+检查类型 13（VT_UNKNOWN），`0x7a126560` 保存中间指针。
+两条转换路径汇合后，`0x7a151fe0` 请求
+`172A93A9-AFC1-432D-8F04-54B7309BA432`（常量地址
+`0x7a15d47c`），`0x7a14f528` 调查询结果的 `+0x18`
+取得最终名称。
+
+前文 374 处工具箱 MdVariable v10 候选中，361 处可由空表或补读
+前置定义完成。已识别的非空名称为 GPDataTypeName 和
+GPMultiValueTypeName。另有 13 处遇到 10.8 Field v3，
+属于已标注的跨版本边界。当前证据覆盖写侧分支和样本中的名称类。
+替代对象来源、完整工具箱宿主派发及其他运行时名称类仍待核实。
+读取器遇到未知类时继续停在对象头并回滚。ArcMap/QGIS 人工验收待验证。
+
+构造回归在 MdVariable v3、v6、v9 和 v10 的 IName 槽中
+放入实档已见的 GPMultiValueTypeName，并按同版 GpObjects.dll
+Load `0x746f0d00` 的 IGPName 子槽布局嵌入 GPDataTypeName。
+测试经共用 IGPValue 入口核对两层名称键、后继版本字段和截短错误。
+该测试覆盖读取，其他运行时名称类仍待取证。
+
+MdVariable 正文读取事务从对象头之后开始。后继字段截断时，
+回滚正文游标及读入的两层名称键，保留调用者此前登记的宿主键。
+外层对象头仍由 IGPValue 槽的调用者处理。
+
+###### MdVariable 名称打开后的类型回退
+
+对同摘要 MdObjects.dll 的 10.1.0.3035 指令及导入表复核。
+`0x7a14ef40` 通过 `0x7a151d40 → 0x7a151fe0` 对
+IName::Open 的输出查询 `172A93A9-AFC1-432D-8F04-54B7309BA432`
+并更新 +0x58。成员为空且第一 IGPValue 非空时，`0x7a14ef6d`
+调用该值的 +0x0c，仍以 +0x58 为输出。若成员仍空，
+`0x7a14ef76` 调用 `0x7a151c40`，后者以
+`33292DAC-A6C4-40E3-89FA-F20FC4EC6EB9` 创建对象，调用
+ole32 OleRun（导入槽 `0x7a15a354`），再查询同一 IID。
+10.1 的 esri.clsid.xml 将该 CLSID 标为 GPStringType。
+这条回退发生在名称槽读取之后，且这几个调用均未收到原流。
+GPStringType 是运行期补入的类型对象，不能据此把它加入磁盘 IName 分派。
+
+构造回归经 MdVariable v2 名称槽检验已支持的 GPCompositeDataTypeName
+正文、同键回引和后继 short 的边界。尚无该类在 MdVariable 槽中的
+原生写出或真实宿主证据，其他名称实现与 ArcMap/QGIS 人工验收待查。
+
+###### MdVariable 对名称打开错误的处理
+
+以 `winedump` 和 `objdump` 复核 MdObjects.dll 10.1.0.3035，
+SHA-256 `4184aa3908adf816e82c33b76d5835516c84c0393c01a8e06b1cfe3b9dce3099`。
+`0x7a14eefa` 的 LoadObject 在 `0x7a14ef05` 检查负 HRESULT。
+成功读取名称后，`0x7a14ef36` 调用 IName::Open，其后直接用
+输出指针进入 `0x7a14ef40` 的类型查询，未检查 Open 的返回码。
+输出为空且两次回退也未提供类型时，`0x7a14ef81` 跳到
+`0x7a14efae`，仍按版本门读取后继 short。
+
+同版 GpObjects.dll 的 GPMultiValue 在 `0x746ef45f` 调用 Open 后，
+于 `0x746ef463` 把负 HRESULT 送到退出路径。这一区别把
+MdVariable 的磁盘名称加载错误与名称所指对象的运行时打开失败
+区分开。Rust 的 MdVariable 名称槽继续按磁盘对象体和后继版本字段
+定界。实际 Open 输出、其他名称类及目标软件运行仍待验证。
+
+###### GPStringType 回退后的保存名称
+
+对 GpObjects.dll 10.1.0.3035（SHA-256
+`c9da22687b40e070d7178538846f707c04d26474d2fa835acb01ceaa46d2f896`）
+用 RTTI 和 objdump 定位 GPStringType。主 QI `0x747031f0`
+在 `0x7470323d` 查询与 MdVariable 回退相同的数据类型 IID，
+并在 `0x74703257` 返回完整对象 +0x10。该表
+`0x747b5418` 的 +0x18 经 `0x7478abf2` 跳到
+DECoreLib 的 GPDataType::get_FullName。
+
+构造指令 `0x74703047` 读字符串指针 `0x747fbb14`，
+`0x74703094–0x747030a9` 将工厂 CLSID
+`E41CFD44-5741-4F2B-8ACE-1A49E146D329` 写入完整对象
++0x3c（类型接口 +0x2c）。10.1 esri.clsid.xml 将该类
+标为 GPDataTypeFactory。该工厂的 IGPDataTypeFactory 表
+`0x747ac9c0` 在 +0x14 进入 `0x746acf20`，根据输入
+类型名在 `0x747fe430` 的 28 字节条目表中查找。
+与构造器共用字符串指针的条目 `0x747fe4a0` 在 +0x0c
+引用 `0x747acad8`，即 GPDataTypeName CLSID
+`960CB02A-8CAF-442B-ACF7-6B6256FC19F9`。
+`0x746acf86 → 0x746aca56 → 0x746ba169` 将此条目中的
+CLSID 传给 AfCreateInstance。
+
+继续核对该类型是否进入兼容转换。GPStringType 主 QI
+`0x747031f0` 比对的四个 IID 常量分别位于
+`0x747aa780`、`0x747a74bc`、`0x747b5384`、
+`0x747a745c`。未命中时在 `0x747032d6` 委派给
+`0x74786fe0`，它只比对 `0x747a422c`、`0x747a42cc`、
+`0x747bd098`，其余返回 E_NOINTERFACE。七个 IID
+均非 IDocumentVersionSupport 或 IDocumentVersionSupportGEN。
+MdVariable Save `0x7a14f37f` 将支持标记初始化为 -1，
+两项 QI 均返回空时跳过 `0x7a14f3f3` 与
+`0x7a14f43d`，保留该标记，故 `0x7a14f422` 直接
+调用 GPStringType 的 FullName。对于通过工厂成功创建名称的
+这一路径，写侧名称类为现有读取器支持的 GPDataTypeName。
+能提供兼容接口的其他类型及真实 MXD 宿主仍待验证。
+
+###### MdVariable 的名称槽拒绝回引自身
+
+MdObjects.dll 10.1.0.3035 的 RTTI 主表 `0x7a15d15c`
+指向 QI `0x7a14cc40`。未匹配时经 `0x7a14ce1c`
+委派到 `0x7a127de0`，最后在 `0x7a127f02` 进入
+`0x7a152b90`。这些分支比对的 IID 均不匹配
+Load 在 `0x7a14eefa` 使用的 IName 常量 `0x7a15bd64`，
+最终分支在 `0x7a152c82` 返回 E_NOINTERFACE。
+共享名称槽按登记的对象类拒绝 MdVariable 回引。
+构造用例对调回引头和登记类，确认名称对象仍可回引，
+而伪装成名称的 MdVariable 会返回错误。实际 MXD 宿主
+及 ArcMap/QGIS 人工验收仍待验证。
+
+同版 MdProcess 的工具槽于 `0x7a13c017` 请求同一个
+IName IID。RTTI 主表 `0x7a15c978` 指向 QI
+`0x7a139ac0`，比对 `0x7a15cbdc`、`0x7a15cbfc`、
+`0x7a15cbec` 后，未命中分支在 `0x7a139b70`
+接到同一基类查询。MdParameter 的主表 `0x7a15c284`
+指向 `0x7a1379e0`，其显式比较的 12 个 IID 也不含
+IName，尾部在 `0x7a137b80` 接到 `0x7a152b90`。
+共享名称槽同样拒绝回引这两个登记类。构造回归覆盖
+伪装成数据类型名称的两种模型对象回引。
+
+###### MdVariable 的递归变量回引
+
+同版 MdObjects.dll 的 Load 在 `0x7a14f122` 检查版本
+至少为 5，随后在 `0x7a14f12c` 压入 IGPVariable IID
+`91290e84-b518-43e3-8e7a-9ee8e0cef5c9`，于
+`0x7a14f13a` 调 LoadObject。MdVariable 主 QI 在
+`0x7a14ccb9` 比对同一常量，匹配时返回完整对象 +0x4c。
+SystemCore 对回引按键取得原实例，再在该实例上查询接口。
+Rust 对递归槽回引优先校验登记的类。构造 v6、v9、v10
+验证错写回引头时仍能读取实际 MdVariable 键，且外层能接续
+读取后继字段。将同槽改为回引实际 GPBoolean 键时返回错误。
+真实 MXD 宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+###### MdVariable 的 XML 类型来源
+
+用 objdump 核对同摘要 MdObjects.dll 10.1.0.3035。构造指令
+`0x7a14c97d` 在对象 +0x20 安装表 `0x7a15d240`；该表 +0x0c、
++0x10 指向 `0x7a14fc30`、`0x7a14ff30`。序列化入口在
+`0x7a14fc51` 使用导入的 `c_xml_ns_esri`，并用 `0x7a15a4a0`
+处的 UTF-16 字符串 `MdVariable` 设置 XML 类型名。
+
+XML 写侧在 `0x7a14fd13` 调当前类型接口 +0x18 获取名称，
+`0x7a152231` 查询 IGPDataTypeName
+`DF228952-8E0A-408E-9873-CE8341EF7D57`。只有查询得到非空接口，
+才在 `0x7a14fd53` 调字段写入助手。XML 读侧先释放旧类型引用，
+在 `0x7a14ffd7` 以同一字段描述地址 `0x7a167868` 取对象，
+再通过 `0x7a144fb0 → 0x7a1457d0` 查询 IName。非空时
+`0x7a150008` 调用 Open，`0x7a15000f` 复用 MXD Load 的
+类型查询助手 `0x7a151d40` 更新成员。该成员相对 XML 接收者
+为 +0x50，相对持久化接收者（完整对象 +0x18）为 +0x58，
+两者均为完整对象 +0x70。
+
+这条路径表明 XML 导入也能设置随后被二进制 Save 使用的类型。
+IGPDataTypeName 查询发生在 XML 写侧。MXD Load 仍请求 IName，
+因此没有据此收紧 Rust 分派。XML 导入后实档中的名称类及
+ArcMap/QGIS 人工验收仍待验证。
+
 ##### GPEnvironmentManager
 
 同摘要 GeoProcessor.dll 中，+0x14 表 `0x71f7d13c` 的
@@ -5706,6 +6267,30 @@ v7 起读两个 short，仅 v7 另读一个 short，接着 v7 及
 边界和截断回滚。列表使用已支持的 IUnknown 子集，
 尚未接入 GPEnvironment 专用类体，也未做真实 MXD 或
 ArcMap/QGIS 人工验收。
+
+###### 环境管理器接口的 10.1 介质筛查
+
+沿用参数接口的 1,077 个 DLL 候选集，检索
+`91C2EDF4-6E2C-43F5-B526-E1A94F6615AA` 的小端字节，
+在 15 个模块中命中。按 PE 地址用 objdump 核对直接引用。
+GeoProcessor.dll 的 `0x71f52187–0x71f521b6` 是实现分支，
+匹配后返回 GPEnvironmentManager 对象 +0x28。MdObjects.dll
+在 `0x7a12ca22` 和 `0x7a13c303` 把 IID 传给 AfCore LoadObject；
+这两处是读取方。GridManager、TitusUI 和 ToolboxExt 请求同一
+CLSID `2AAF2B97-8381-469B-A2A7-FBD19AE43688`，三个常量地址
+分别为 `0x752b0214`、`0x10108b90`、`0x1014d64c`。
+创建包装的调用点分别是 `0x751dc282`、`0x10067573`、
+`0x10005291`。其余十个命中模块的直接引用把 IID 传给对象 QI。
+
+在本批直接引用中仅确认已有读取器支持的 GPEnvironmentManager
+持久化实现。间接接口表、外部注册模块和真实 MXD 的实际类分布
+仍待核实，ArcMap/QGIS 人工验收未执行。
+
+MdProcess 的构造回归用已登记的 GPEnvironmentManager 键和
+GPEnvironment 头读取回引，再读到外层书签标题。将登记类和
+头部类对调后，环境槽报告不支持，外层游标与引用表一并回滚。
+这与上文原生请求 IGPEnvironmentManager 的接口约束一致。
+真实工程中的环境管理器回引仍待验证。
 
 ##### GPEnvironment
 
@@ -6699,3 +7284,484 @@ ObjectStream 引用表、带保留区 Variant 和 Envelope 读取器。回归
 后继字节以及每个版本的逐字节截断回滚。测试字节按本轮原生
 读写布局构造，不等同真实 MXD 宿主验证；本地历史候选仍未检出
 FeatureBookmark，ArcMap 10.1 与 QGIS 人工验收尚未执行。
+
+###### 容器模式写入 LongArray
+
+沿用 10.1.0.3035 GpObjects.dll 的 GPContainerSchema Save
+`0x746a3750`、AdditionalChildren setter `0x746a3120` 和
+SystemCore 原生 ObjectStream。32 位 Wine 中，从 SystemCore
+工厂创建 LongArray `{98BFB808-E91F-11D2-9F81-00C04F8ECE27}`，
+用其 IPersistStream 加载构造的 v1 数组 `[42, -7]`，
+再把同一实例两次追加到 AdditionalChildren。Load、setter
+和 Save 均返回 S_OK。原生输出 86 字节，模式键为 0，
+第一个子项以键 1 写出 14 字节数组正文，第二项为同键回引。
+
+Rust 复用 LongArray 正文读取器。回归使用原生输出检查两个
+有符号值、回引、后继字节及截断。真实 MXD 宿主、其他子类和
+ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 DoubleArray
+
+沿用 10.1.0.3035 GpObjects.dll 的 GPContainerSchema Save
+`0x746a3750`、AdditionalChildren setter `0x746a3120` 和
+SystemCore 原生 ObjectStream。在 32 位 Wine 中从 SystemCore
+工厂创建 DoubleArray `{60C06CA7-E09E-11D2-9F7B-00C04F8ECE27}`，
+通过 IPersistStream 加载构造的 v1 数组 `[1.25, -2.5]`，再将同一
+实例追加两次。Load、setter 和 Save 均返回 S_OK。原生输出为
+94 字节，容器键为 0，第一个子项以键 1 写出 22 字节正文，第二个
+子项使用同键回引。
+
+Rust 复用 DoubleArray 正文读取器。回归按原生输出重建字节，核对
+数组值、回引、后继字节和截断。其他子类、真实 MXD 宿主以及
+ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 Envelope
+
+沿用 10.1.0.3035 GpObjects.dll 的 GPContainerSchema Save
+`0x746a3750`、AdditionalChildren setter `0x746a3120` 和
+SystemCore 原生 ObjectStream。在 32 位 Wine 中从同版 Geometry.dll
+（SHA-256 `c57d154f207ee249adc69136574cf274771370ff93a15eb0be5682ce828f0d47`）
+工厂创建 Envelope `{30707212-52D5-11D0-A8F2-00608C85EDE5}`，
+用 Load `0x71869b60` 读取 v1 四坐标 `[1, 2, 7, 9]`，再将同一实例
+加入 AdditionalChildren 两次。Load、setter 和 Save 均返回 S_OK。
+
+原生输出为 126 字节。Envelope Save `0x71869da0` 以键 1 写出 v3
+的 54 字节正文，属性标志为 0，空间参考为空。第二项复用同一对象键。
+Rust 复用 Envelope 正文读取器及宿主键表。回归覆盖坐标、回引、后继
+字节和逐字节截断。容器中其余持久化类和真实 MXD 宿主仍待验证，
+ArcMap/QGIS 人工验收尚未执行。
+
+###### 容器模式写入 Point
+
+复用同版 GpObjects.dll 的 AdditionalChildren setter
+`0x746a3120`、Save `0x746a3750` 和 SystemCore ObjectStream。
+在 32 位 Wine 中从上述同摘要 Geometry.dll 10.1.0.3035
+的类工厂创建默认 Point `00A5CB41-52DA-11D0-A8F2-00608C85EDE5`，
+同一实例加入数组两次。工厂、setter 和 Save 均返回 S_OK。
+
+输出共 114 字节，第一项为键 1 的 Point v2，含长度 20 的
+点记录和空空间参考，第二项仅写同键对象头。Rust 复用
+Point 对象体读取器和宿主引用表。回归使用原生输出的字节，
+核对后继字节和逐字节截断。真实 MXD 宿主与 ArcMap/QGIS
+人工验收仍待验证。
+
+使用同一探针的保存输出做原生回读。进程内登记 GPContainerSchema、
+Array 和 Point 的类工厂，在 114 字节记录后追加 `0xa5`，
+以新建的 SystemCore ObjectStream 从起点请求 IGPContainerSchema。
+原生 Load 和 AdditionalChildren getter `0x746a30e0` 均返回
+S_OK。数组计数为 2，两项返回相同的非空接口指针，底层流
+下一字节为 `0xa5`。这验证了 Point 的原生读取边界和回引。
+
+GpObjects 在 `0x746a36e5` 调 LoadObject，请求
+`0x747a426c` 的 IPersistStream IID，随后在
+`0x746a3700` 追加所得接口，无额外的 IDataElement 查询。
+因此 Point 可以通过实际子槽回读。其余 IPersistStream 类
+和实际文档中的子项分布仍需验证。
+
+###### 容器模式写入 Multipoint
+
+沿用 Point 的同版 DLL 和 32 位 Wine 内存流探针，把子项换为
+Geometry.dll 的 Multipoint `00A5CB40-52DA-11D0-A8F2-00608C85EDE5`。
+同一实例加入两次，原生保存共 134 字节。键 1 的第一项为
+v2，含长度 40 的形状记录、零点计数和空空间参考；第二项
+仅写同键对象头。换用新的 ObjectStream 回读返回 S_OK，
+AdditionalChildren 返回两个相同的非空接口指针，底层流
+下一字节为 `0xa5`。
+
+Rust 复用 Multipoint 正文读取器及宿主引用表，回归覆盖原生
+输出、同键回引、后继字节和逐字节截断。真实 MXD 宿主与
+ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 Polyline 和 Polygon
+
+同一 32 位 Wine 探针改用 Geometry.dll 10.1.0.3035 的
+Polyline `30707210-52D5-11D0-A8F2-00608C85EDE5` 和
+Polygon `00A5CB42-52DA-11D0-A8F2-00608C85EDE5`。
+每次均把同一个默认实例加入 AdditionalChildren 两次。
+原生分别写出 138 字节，首项为键 1 的 v2 对象，形状记录
+长 44 字节，部件和点计数均为零，空间参考为空。次项写同键
+对象头。新建 ObjectStream 回读均返回 S_OK，两个数组项
+指向同一对象，底层流后继字节仍为 `0xa5`。
+
+Rust 复用对应几何体读取器。回归覆盖两类原生对象的边界、
+同键回引及逐字节截断。真实 MXD 宿主与 ArcMap/QGIS 人工
+验收仍待验证。
+
+###### 容器模式写入 GeometryBag
+
+用同版 Geometry.dll 10.1.0.3035 与 32 位 Wine 创建默认
+GeometryBag `10B5F5C0-3781-11D2-BCC5-0000F875BCCE`，
+将同一实例加入 AdditionalChildren 两次。原生写出 111 字节。
+首项为键 1 的 v1 对象，成员计数为零，缓存几何和空间参考均为空，
+末尾标志为 0。次项复用同一键。独立 ObjectStream 回读返回
+S_OK，两个数组项得到同一非空接口，后继字节仍为 `0xa5`。
+
+Rust 通过带键几何体读取器接入；测试覆盖原生输出、回引和
+逐字节截断。真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式回读 MultiPatch
+
+在同一 32 位 Wine 探针中，构造 234 字节记录：容器键 0、
+MultiPatch 键 1 的 v2 三角带（140 字节形状记录、三个 XYZ 点、
+空空间参考），及同类同键回引。注册容器、Array 与 Geometry.dll
+10.1.0.3035 的 MultiPatch 工厂。原生 ObjectStream Load 与
+AdditionalChildren getter 均返回 S_OK，数组两项指向同一
+非空接口，后继字节为 `0xa5`。
+
+Rust 复用带键几何读取器，测试覆盖这份构造记录的原生读取
+边界、回引与逐字节截断。默认 MultiPatch 的原生 Save 探针
+在 Geometry.dll 模块偏移 `+0x10078a` 触发空地址读取，
+与[布局保存探针](mxd-page-layout-tail-20261118.md#multipatch-探针的失败位置)
+一致。因此本次证据覆盖读取，原生保存记录及真实 MXD 人工验收仍待补。
+
+MultiPatch 的两个构造路径在 `0x718fb036`、`0x718fb650`
+调用 `0x718fc3f0` 初始化 +0x188。该函数在 `0x718fc41b`
+创建 SystemCore 的 Compression 类
+`523C0660-35CC-40FF-B0DF-AA400F598752`，启动实例后
+在 `0x718fc448` 查询 `FEE4D81C-25D9-4389-A20C-16821EC90719`。
+任一步失败会留下空成员。先前的回读日志也曾报告该类未注册。
+
+在同一 Wine 探针中，于创建 MultiPatch 前从 SystemCore 原生
+工厂登记 Compression。默认 MultiPatch 随后可成功保存。
+完整输出 137 字节，首项为 v2，形状区间 43 字节，包含
+带长度的 zlib 包装；次项仍为同键。独立 ObjectStream 回读
+得到同一实例和后继字节 `0xa5`。Rust 回归同时验证构造三角带
+和这份原生压缩记录。真实 MXD 宿主和人工验收仍待验证。
+
+###### 容器模式写入 UnknownCoordinateSystem
+
+同一 32 位 Wine 探针使用 Geometry.dll 10.1.0.3035 的
+UnknownCoordinateSystem `B286C06B-0879-11D2-AACA-00C04FA33C20`，
+把默认实例加入 AdditionalChildren 两次。原生保存 194 字节，
+首项为键 1 的 v3，含四个字符串、精度标志和十个 double；
+次项只写同键头。独立 ObjectStream 回读返回 S_OK，数组
+两项指向同一非空接口，底层流保留后继字节 `0xa5`。
+
+Rust 复用空间参考的正文读取器。回归覆盖原生记录、后继字节、
+同键回引和逐字节截断。投影和地理坐标系在此宿主中的取证、
+真实 MXD 以及 ArcMap/QGIS 人工验收仍待补充。
+
+###### 容器模式写入地理与投影坐标系
+
+沿用同版 Geometry.dll 与 32 位 Wine 内存流探针，分别把默认
+GeographicCoordinateSystem 和 ProjectedCoordinateSystem 实例
+加入 AdditionalChildren 两次。原生 Save 和独立 ObjectStream
+Load 均返回 S_OK，记录长分别为 193 和 177 字节。每条记录的
+首个子项为键 1，第二个子项仅写回引头。回读得到同一非空对象，
+并保留后继字节 `0xa5`。
+
+Rust 复用已有空间参考对象体读取器，回归覆盖两条原生记录、
+同键回引和逐字节截断。探针使用默认实例，真实 MXD 中携带
+实际坐标系定义的容器及 ArcMap/QGIS 人工验收仍待核对。
+
+###### 容器模式的跨子项坐标系回引
+
+用同版原生输出的 UnknownCoordinateSystem 作首项（键 1），
+插入 Envelope v3（键 2），其空间参考槽回引键 1；
+最后再以同一个键作为第三个容器子项。对这份 272 字节的
+构造记录运行 32 位 Wine 原生 ObjectStream Load。
+返回 S_OK，AdditionalChildren 计数为 3，首尾项返回同一
+非空接口，底层流下一字节为 `0xa5`。Rust 回归核对
+Envelope 的范围和嵌套坐标系回引、最后一个子项的回引及
+精确终点。真实 MXD 宿主和人工验收仍待验证。
+
+###### 容器模式写入 Time
+
+用 SystemCore.dll 10.1.0.3035 的工厂创建默认 Time
+`E1721810-8210-45B1-8590-FC4C911FBA20`，在同一 32 位
+Wine 探针中把该实例加入 AdditionalChildren 两次。原生
+ObjectStream 写出 94 字节，首项为键 1 的 Time v1、类型 2，
+次项仅写同键头。重新建立 ObjectStream 回读，返回 S_OK，
+数组两项为同一非空接口，下一字节为 `0xa5`。
+
+Rust 复用 Time 对象体读取器，回归覆盖原生输出、同键回引和
+逐字节截断。真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 TimeExtent
+
+在同一 32 位 Wine 探针中用 SystemCore.dll 10.1.0.3035 的
+工厂创建默认 TimeExtent `5DC783DE-283A-4963-AB53-25A05C5D76CC`，
+将同一实例加入 AdditionalChildren 两次。原生写出 123 字节，
+首项为键 1、版本 2、三个空对象槽及尾字节 1，次项为同键头。
+独立 ObjectStream 回读返回 S_OK，两项返回同一接口指针，
+后继字节为 `0xa5`。
+
+Rust 复用共用 TimeExtent 对象体读取器，检测到未完成的内嵌槽
+时返回错误，避免把未知体当作下一子项。回归核对原生默认记录、
+同键回引和逐字节截断。非空时间端点的容器原生记录及真实 MXD
+人工验收仍待验证。
+
+###### 容器模式的跨子项时间回引
+
+用同版原生 Time 输出构造 173 字节容器记录。首项为 Time
+键 1，第二项为 TimeExtent v2 键 2，其起点和终点均回引
+键 1，第三项再复用同一个 Time 键。SystemCore.dll
+10.1.0.3035 的原生 ObjectStream Load 返回 S_OK，
+AdditionalChildren 计数为 3，首尾对象同一，流的后继
+字节为 `0xa5`。Rust 回归核对两个端点回引、第三项与
+对象体终点。真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 TimeReference
+
+同版 SystemCore.dll 10.1.0.3035 的 TimeReference
+`EFB2E7DB-78F4-4E24-B01F-4F9C7AB800C5` 默认实例在
+AdditionalChildren 中出现两次。32 位 Wine 中的原生保存
+与独立 ObjectStream 回读均返回 S_OK。94 字节记录的首项为
+键 1、版本 1、空时区槽、两个值为 -1 的 short；次项为同键头。
+回读所得两项为同一非空接口，底层流保留后继字节 `0xa5`。
+
+Rust 接入共用 TimeReference 读取器，遇未知时区时拒绝继续
+读取容器。回归验证原生记录、回引、后继边界、逐字节截断
+及未知时区。真实 MXD 宿主与 ArcMap/QGIS 人工验收仍待查。
+
+###### 容器模式写入 TimeZoneInfo
+
+同版 SystemCore.dll 10.1.0.3035 的 TimeZoneInfo
+`78FAD5F1-60FA-458A-8D93-630DA920448D` 默认实例在
+AdditionalChildren 中出现两次。32 位 Wine 原生保存
+得到 270 字节，首项为键 1、版本 2，正文长 198 字节，
+包含三个空字符串及全零后续字段。第二项仅写同键头。
+独立 ObjectStream 回读返回 S_OK，两项指向同一非空接口，
+保留后继字节 `0xa5`。
+
+Rust 复用 TimeZoneInfo 正文读取器，回归验证原生记录、
+同键回引、后继边界与逐字节截断。真实 MXD 和人工验收仍待验证。
+
+###### 容器模式的跨子项时区回引
+
+用同版原生 TimeZoneInfo 输出构造 316 字节记录。首项为时区
+键 1，第二项为 TimeReference v1 键 2，其时区槽回引键 1，
+最后一项再次回引键 1。SystemCore.dll 10.1.0.3035 的
+原生 ObjectStream Load 返回 S_OK，AdditionalChildren
+计数为 3，首尾项返回同一非空接口，后继字节为 `0xa5`。
+Rust 回归验证 TimeReference 的内嵌回引、第三项和精确边界。
+真实 MXD 与 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入通用 Array 时的空槽
+
+在同版 32 位 Wine 探针中，从 SystemCore.dll 10.1.0.3035
+实例化通用 Array `8F2B6061-AB00-11D2-87F4-00F8751720`。
+用 IArray 加入一个空成员，再将同一 Array 实例两次传入
+外层 GPContainerSchema 的 AdditionalChildren。对该实例
+查询 IPersistStream 返回 E_NOINTERFACE。原生容器保存返回
+S_OK，64 字节记录保留计数 2，两个子项均为 16 字节空对象头。
+重新用 ObjectStream 回读，原生返回 S_OK，数组保留两个
+空槽，底层后继字节仍为 `0xa5`。Rust 回归验证两项均为空、
+不登记子项键、保留后继字节，并拒绝截断的第二个空槽。
+
+该证据覆盖通用 Array 类经容器保存的路径。其他实现 IArray
+的可持久化类仍须按其自身 CLSID 与正文核对。
+
+###### 容器模式写入 PropertySetArray
+
+在同版 32 位 Wine 探针中，从 SystemCore.dll 10.1.0.3035
+工厂创建 PropertySetArray `C94BBD8A-EC33-4921-8EC3-6AD4B33232C3`。
+同一默认实例两次加入 AdditionalChildren。原生保存得到
+78 字节，首项为键 1、版本 1、元素计数为零，第二项为同键头。
+从独立 ObjectStream 回读返回 S_OK，两项取得同一对象，
+底层后继字节为 `0xa5`。
+
+Rust 复用已确认的共享对象体分派和同一引用表，回归验证原生
+记录、回引及逐字节截断。非空数组的容器原生记录与真实 MXD
+人工验收仍待验证。
+
+###### 容器模式的跨子项属性集回引
+
+在同一 32 位 Wine 环境构造 124 字节记录。首项为键 1 的
+PropertySet v1，第二项为键 2 的 PropertySetArray v1，
+其唯一成员回引键 1，第三项再次复用键 1。用
+SystemCore.dll 10.1.0.3035 的 ObjectStream 原生回读，
+得到 S_OK、三个容器子项、相同的首尾接口及后继字节 `0xa5`。
+Rust 回归确认属性集数组成员与第三项回引同一个键，并核对
+容器终点。
+
+在同一探针中，把原生回读所得的容器实例交给新建的
+ObjectStream 保存，输出流独立且引用表从空开始。Save
+返回 S_OK，写出 124 字节，与构造输入逐字节一致。
+两处回引头均保留键 1，说明原生写侧也在外层容器和内嵌
+属性集数组之间共享引用表。真实 MXD 人工验收仍待验证。
+
+###### 容器模式写入 VarArray 和 VarStrArray
+
+用同版 SystemCore.dll 10.1.0.3035 工厂分别创建 VarArray
+`762F0474-ECA2-475B-99F4-26678D79436E` 与 VarStrArray
+`485708E7-6EBD-415F-AA56-7CD1782AECD1`。在各自的原生
+容器探针中加入同一默认实例两次。两个输出均为 78 字节，
+首项键 1、版本 1、计数 0，次项仅写同键头。独立 ObjectStream
+均成功回读，两项返回同一接口并保留后继字节 `0xa5`。
+
+Rust 沿用共享对象体分派。回归覆盖两类原生输出、同键回引和
+逐字节截断。非空数组的容器原生输出和真实 MXD 人工验收仍待验证。
+
+###### 容器模式的非空 VarArray
+
+沿用同版 SystemCore.dll 10.1.0.3035 的原生探针，构造
+160 字节记录。首项是键 1 的 PropertySet，第二项是键 2 的
+VarArray v1，数组成员依次为带 14 字节保留区的 VT_I4（42）
+和 VT_UNKNOWN（回引键 1）。第三项也回引键 1。
+原生 ObjectStream 读入返回 S_OK，首尾接口相同，底层
+后继字节为 `0xa5`。由新的独立 ObjectStream 重存，
+返回 S_OK 并逐字节复现输入的 160 字节。
+
+Rust 回归核对两个 Variant 值、第三项回引与精确边界。
+非空 VarStrArray 和真实 MXD 人工验收仍待核对。
+
+###### 容器模式的非空 VarStrArray
+
+在同版 SystemCore.dll 10.1.0.3035 原生探针中，构造
+88 字节记录，首项为键 1 的 VarStrArray v1。唯一字符串
+为「中文」，长度 6 字节并计入 UTF-16 终止零。第二项
+回引键 1。原生 Load 返回 S_OK，两个子项返回同一接口，
+底层流保留 `0xa5`。把所得对象交给新的 ObjectStream
+保存，返回 S_OK，88 字节与输入逐字节一致。Rust 回归核对
+UTF-16 字符串、同键回引和精确终点。真实 MXD 人工验收待查。
+
+###### 容器模式写入 NumericFormat
+
+用 `winedump` 核对 GpObjects.dll 和 SystemCore.dll 均为
+10.1.0.3035。SHA-256 分别为
+`c9da22687b40e070d7178538846f707c04d26474d2fa835acb01ceaa46d2f896` 和
+`f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a`。
+沿用 UID 内存流探针，通过 SystemCore 类工厂取得 NumericFormat
+的持久化接口，将同一实例两次加入 AdditionalChildren。GpObjects
+setter `0x746a3120` 和原生 ObjectStream 保存均成功。
+
+输出 96 字节。容器键 0 后为两个子项，首项键 1 携带 NumericFormat
+v1 的 24 字节正文（四个 LONG 为 0、6、1、12，三个 short 均为 0），
+次项仅含同类同键的回引头。Rust 的容器子槽复用 SystemCore
+Load `0x7ffce4b0` 对应的现有读取器，回归覆盖正文、回引、
+尾部哨兵和截断错误。该记录来自 DLL 内存流，真实 MXD 宿主、
+原生读取及 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 PercentageFormat
+
+沿用上述同摘要 10.1.0.3035 DLL 和内存流探针，将同一个
+PercentageFormat（`7E4F471B-8E54-11D2-AAD8-000000000000`）
+实例两次加入 AdditionalChildren。setter 与保存均返回 S_OK。
+原生输出 100 字节，首个子项键 1 的正文从 v2 和零值
+AdjustPercentage 开始，随后复用 24 字节的 NumericFormat 核心；
+第二项是同键回引。SystemCore Load `0x7ffd11b0` 和 Save
+`0x7ffd1230` 对应这段布局。
+
+Rust 复用 PercentageFormat 读取器，回归以原生字节验证内嵌
+核心、回引、后继哨兵和截断。原生回读、真实 MXD 宿主及
+ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 FractionFormat
+
+沿用上述同摘要 GpObjects.dll 和 SystemCore.dll 10.1.0.3035
+探针，将同一个 FractionFormat 实例两次加入 AdditionalChildren。
+setter 和原生 ObjectStream 保存均返回 S_OK。写出 82 字节，
+首个子项为键 1、v1、FractionOption 0、FractionFactor 1，
+第二项为同键回引。正文 10 字节，与 SystemCore Load
+`0x7ffc68a0` 和 Save `0x7ffc6920` 对应。
+
+Rust 复用 FractionFormat 读取器，回归检查字段、回引、后继字节
+和截断。原生回读、真实 MXD 宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 RateFormat
+
+沿用同摘要 GpObjects.dll 和 SystemCore.dll 10.1.0.3035
+在 Wine 中把同一 RateFormat 实例两次加入 AdditionalChildren。
+setter 和保存均返回 S_OK。原生输出 112 字节，首项键 1 的
+v2 正文为 40 字节，含 RateFactor 1000、空 RateString
+及内嵌 NumericFormat v1。第二项为同键回引。它符合 SystemCore
+Load `0x7ffd6a10` 和 Save `0x7ffd6a90` 的对象布局。
+
+Rust 复用 RateFormat 读取器，回归覆盖核心字段、后继哨兵和
+截断错误。原生回读、真实 MXD 宿主及 ArcMap/QGIS 人工验收
+仍待验证。
+
+###### 容器模式写入其余五种数字格式
+
+使用上文同摘要的 GpObjects.dll 与 SystemCore.dll 10.1.0.3035，
+通过同一个 Wine 内存流探针分别将各格式的默认实例两次加入容器。
+五次 setter 和 Save 均返回 S_OK，首项均登记键 1，次项均为
+同类同键回引。格式体长度与 SystemCore 的对应入口如下。
+
+| 格式 | Load / Save | 正文版本 / 字节 |
+| --- | --- | --- |
+| CurrencyFormat | `0x7ffbbbc0 / 0x7ffbbc00` | 1 / 2 |
+| LatLonFormat | `0x7ffca1e0 / 0x7ffca2c0` | 4 / 36 |
+| AngleFormat | `0x7ffb33a0 / 0x7ffb3430` | 3 / 30 |
+| ScientificFormat | `0x7ffda430 / 0x7ffda4a0` | 2 / 6 |
+| CustomNumberFormat | `0x7ffbc4d0 / 0x7ffbc520` | 1 / 8 |
+
+容器分派复用已有数字格式类表和对象体读取器。回归以原生字节
+核对各格式的分派、回引、后继边界和截断。至此九类已知数字格式
+均可从该容器槽读取。原生回读、真实 MXD 与 ArcMap/QGIS 人工
+验收仍待验证。
+
+###### 容器模式回读九种数字格式
+
+在 32 位 Wine 中，用同摘要的 10.1.0.3035 GpObjects.dll 和
+SystemCore.dll，沿用 UID 回读探针。每次仅更换数字格式 CLSID，
+进程内登记容器、Array 和当前格式的类工厂。保存完成后将底流复位，
+创建独立 ObjectStream，通过读取槽请求 IGPContainerSchema，再用
+容器 getter 取回 AdditionalChildren。
+
+九次原生 Save 和 Load 均返回 S_OK。每个数组均含两项，两次取项
+得到相同的非空 IUnknown 接口指针。读取终点与上一轮保存长度相同。
+
+| 格式 | 消费字节 |
+| --- | ---: |
+| NumericFormat | 96 |
+| CurrencyFormat | 74 |
+| PercentageFormat | 100 |
+| FractionFormat | 82 |
+| LatLonFormat | 108 |
+| AngleFormat | 102 |
+| ScientificFormat | 78 |
+| RateFormat | 112 |
+| CustomNumberFormat | 80 |
+
+这九类的容器边界与同键回引已获得原生保存和回读证据。探针限于
+默认实例和内存流，真实 MXD 宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式回读 RgbColor
+
+用 32 位 Wine 和上述 10.1.0.3035 GpObjects.dll、SystemCore.dll，
+另从同版 DisplayCore.dll 的工厂取得 RgbColor，模块 SHA-256
+为 `9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`。
+默认实例与经 IPersistStream::Load 初始化的实例均可加入容器，
+两次探针的 ObjectStream Save 均返回 E_FAIL，失败原因未定位。
+
+独立的读取探针构造 83 字节容器，首项键 1 为 RgbColor，其
+11 字节正文含双版本 1、packed RGB 分支和两个尾字节，
+次项为同键回引。DisplayCore Load 主链为 `0x6eb3d8b0 →
+0x6eb35310`。原生 Load 返回 S_OK，两个数组子项取得同一非空
+接口，读取终点为 83，后继字节为 `0xa5`。Rust 复用现有颜色体
+读取器并回归验证正文、回引、终点和截断。真实 MXD 宿主与
+ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式回读 HSV、HLS 和灰度颜色
+
+沿用上述 DisplayCore.dll、GpObjects.dll 和 SystemCore.dll
+10.1.0.3035 的 Wine 加载探针。分别用 HsvColor、HlsColor、
+GrayColor 的 CLSID 替换 RgbColor，并保留 11 字节正文和同键
+回引布局。三种类均经 DisplayCore `0x6eb3d8b0 → 0x6eb35310`
+读取 packed RGB 分支。原生 Load 均返回 S_OK，数组各有两项，
+两次取项得到同一非空接口，流均消费 83 字节并保留后继 `0xa5`。
+
+Rust 复用共享颜色读取器并核对实际类、原始 RGB 值、回引、
+边界和截断错误。探针使用构造输入，这三类的容器原生写出、
+真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式回读 CmykColor
+
+在同版 10.1.0.3035 DisplayCore、GpObjects 和 SystemCore 的
+Wine 探针中，构造首项为 CmykColor v4、次项为同键回引的
+容器。十字节颜色正文采用无字符串分支，并包含 packed CMYK
+与两个尾字节。原生加载返回 S_OK，数组两项返回同一非空接口，
+流消费 82 字节并保留后继哨兵 `0xa5`。
+
+Rust 复用共享颜色读取器，回归检查颜色值、回引及截断。至此
+容器支持五种已确认的 DisplayCore 颜色类。本次使用构造输入，
+原生写出、真实 MXD 宿主与人工验收仍待验证。
+
+###### 容器模式未知子项的诊断
+
+原生 Load 在 AdditionalChildren 循环中读取普通对象，无独立子体
+长度。Rust 遇到未知类时报告子项零基索引、偏移、类标识和对象键。
+从模式槽开始的试读统一回滚。构造回归首先读入 NumericFormat，
+随后遇到未知子项，核对先前登记的宿主键仍可用且本次试读键未提交。

@@ -1599,6 +1599,45 @@ mod tests {
     }
 
     #[test]
+    fn inline_raster_v12_accepts_mosaic_dataset_name_without_path() {
+        use super::super::raster_dataset_name::MOSAIC_DATASET_NAME_CLASS_ID;
+
+        let mut standard_prefix = body_prefix(12, 1);
+        dataset_name(&mut standard_prefix, 60);
+        let standard = raster_with_empty_slots(12, false);
+
+        let mut bytes = body_prefix(12, 1);
+        bytes.extend(MOSAIC_DATASET_NAME_CLASS_ID);
+        bytes.extend(60_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        let name_start = bytes.len();
+        bytes.extend(encoded_string(""));
+        bytes.extend(encoded_string("A"));
+        bytes.extend([0; 16]); // 空 IWorkspaceName。
+        bytes.extend(&standard[standard_prefix.len()..]);
+        let end = bytes.len();
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let raster = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
+        let tail = raster.tail.unwrap();
+        assert!(tail.geodata_xform_v13.is_none());
+        assert!(tail.envelope_v13.is_none());
+        assert!(refs.raster_name_opens_without_result(60));
+        assert_eq!(reader.position(), end);
+        assert_eq!(reader.read_bytes(1).unwrap(), [0xa5]);
+
+        bytes.splice(name_start..name_start + 6, encoded_string("mosaic.gdb"));
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let error = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+
+    #[test]
     fn inline_raster_v12_ends_without_transform_after_known_open_failure() {
         use super::super::raster_dataset_name::RASTER_TYPE_NAME_CLASS_ID;
         use crate::layers::layer_list::{
@@ -3126,16 +3165,107 @@ mod tests {
     }
 
     #[test]
+    fn basemap_formal_sublayer_passes_boundary_to_raster_v12() {
+        use crate::layers::basemap_layer::{BasemapStop10_1, read_basemap_prefix_10_1};
+        use crate::layers::layer_list::{LayerBodyPrefix10_1, RASTER_LAYER_CLASS_ID};
+
+        use crate::layers::wcs_layer::WCS_LAYER_CLASS_ID;
+
+        for (wrapper, pair) in [(false, false), (false, true), (true, false), (true, true)] {
+            let class = if wrapper {
+                WCS_LAYER_CLASS_ID
+            } else {
+                RASTER_LAYER_CLASS_ID
+            };
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(encoded_string(""));
+            bytes.extend([0; 6 + 18]);
+            bytes.extend(2_u32.to_le_bytes());
+            let slot_offset = bytes.len();
+            let mut object = class.to_vec();
+            object.extend(77_u32.to_le_bytes());
+            if wrapper {
+                object.extend(1_i32.to_le_bytes());
+                for text in ["覆盖", "地址", "标识"] {
+                    object.extend(encoded_string(text));
+                }
+                object.extend(RASTER_LAYER_CLASS_ID);
+                object.extend(78_u32.to_le_bytes());
+            }
+            object.extend(raster_with_empty_slots(12, pair));
+            let size = object.len() as u32;
+            bytes.extend((size - 1).to_le_bytes());
+            bytes.extend(size.to_le_bytes());
+            bytes.extend(object);
+            bytes.extend(20_u32.to_le_bytes());
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend(class);
+            bytes.extend(77_u32.to_le_bytes());
+            let end = bytes.len();
+            bytes.push(0xa5);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let body = read_basemap_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert_eq!(body.stop, BasemapStop10_1::Complete);
+            let raster = match body.sublayer_bodies[0].1.as_ref() {
+                LayerBodyPrefix10_1::RasterLayer(raster) if !wrapper => raster,
+                LayerBodyPrefix10_1::WcsLayer(wcs) if wrapper => {
+                    assert_eq!(refs.registered_class(78), Some(RASTER_LAYER_CLASS_ID));
+                    wcs.raster.body.as_deref().unwrap()
+                }
+                _ => panic!("应读取对应的栅格子图层"),
+            };
+            assert_eq!(
+                raster.tail.as_ref().unwrap().geodata_xform_v13.is_some(),
+                pair
+            );
+            assert!(matches!(
+                body.sublayers[1],
+                ObjectEntry10_1::BackReference { key: 77, .. }
+            ));
+            assert_eq!(refs.registered_class(77), Some(class));
+            assert_eq!(reader.position(), end);
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+
+            bytes[slot_offset + 4..slot_offset + 8].copy_from_slice(&(size - 1).to_le_bytes());
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let body = read_basemap_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
+            assert!(matches!(
+                body.stop,
+                BasemapStop10_1::NewObject { key: 77, .. }
+            ));
+            assert_eq!(reader.position(), slot_offset);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
     fn raster_v12_uses_only_a_declared_boundary_to_choose_its_optional_slots() {
-        for pair in [false, true] {
-            let bytes = raster_with_empty_slots(12, pair);
+        // 同一段零字节既可能是两个可选槽，也可能属于父对象。
+        let short = raster_with_empty_slots(12, false);
+        let bytes = raster_with_empty_slots(12, true);
+        assert!(bytes.starts_with(&short));
+        assert_eq!(&bytes[short.len()..], &[0; 32]);
+        {
             let mut reader = Reader::new(&bytes);
             let mut refs = RefTable10_1::new();
             let error = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::Unsupported);
             assert!(error.to_string().contains("数据集打开结果"));
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("候选起点为 0x{:x}", short.len())),
+                "{error}"
+            );
             assert_eq!(reader.position(), 0);
             assert!(refs.is_empty());
+        }
+        for (end, pair) in [(short.len(), false), (bytes.len(), true)] {
+            let mut reader = Reader::new(&bytes[..end]);
+            let mut refs = RefTable10_1::new();
             let parsed =
                 read_complete_bounded_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap();
             assert_eq!(parsed.tail.unwrap().geodata_xform_v13.is_some(), pair);
@@ -3490,8 +3620,26 @@ mod tests {
         };
         use crate::layers::layer_list::{LayerBodyPrefix10_1, RASTER_LAYER_CLASS_ID};
 
-        for (pair, truncated) in [(false, false), (true, false), (true, true)] {
-            let mut object = RASTER_LAYER_CLASS_ID.to_vec();
+        use crate::layers::wcs_layer::WCS_LAYER_CLASS_ID;
+
+        for (wrapper, pair, truncated) in [
+            (false, false, false),
+            (false, true, false),
+            (false, true, true),
+            (true, false, false),
+            (true, true, false),
+            (true, true, true),
+        ] {
+            let mut object = Vec::new();
+            if wrapper {
+                object.extend(WCS_LAYER_CLASS_ID);
+                object.extend(56_u32.to_le_bytes());
+                object.extend(1_i32.to_le_bytes());
+                for text in ["覆盖", "地址", "标识"] {
+                    object.extend(encoded_string(text));
+                }
+            }
+            object.extend(RASTER_LAYER_CLASS_ID);
             object.extend(55_u32.to_le_bytes());
             object.extend(raster_with_empty_slots(12, pair));
             if truncated {
@@ -3528,8 +3676,13 @@ mod tests {
             assert_eq!(height.double_24, 17.5);
             assert_eq!(height.double_14, Some(8.0));
             let layer = height.layer.unwrap().body.unwrap();
-            let LayerBodyPrefix10_1::RasterLayer(raster) = *layer else {
-                panic!("应读取高程栅格");
+            let raster = match layer.as_ref() {
+                LayerBodyPrefix10_1::RasterLayer(raster) if !wrapper => raster,
+                LayerBodyPrefix10_1::WcsLayer(wcs) if wrapper => {
+                    assert_eq!(refs.registered_class(56), Some(WCS_LAYER_CLASS_ID));
+                    wcs.raster.body.as_deref().unwrap()
+                }
+                _ => panic!("应读取高程栅格"),
             };
             assert_eq!(
                 raster.tail.as_ref().unwrap().geodata_xform_v13.is_some(),

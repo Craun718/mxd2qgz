@@ -2,10 +2,17 @@
 use super::map_decor::read_map_decor_slot_10_1;
 use super::map_object::{
     MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSuffixStop, read_map_with_suffix_10_1,
+    scalebar_subclass_kind,
 };
 use super::map_surround_family::{
-    MARKER_NORTH_ARROW_CLASS_ID, MarkerNorthArrowBody10_1, SCALEBAR_CLASS_ID, ScalebarBody10_1,
-    read_marker_north_arrow_body, read_scalebar_body,
+    ALTERNATING_SCALEBAR_CLASS_ID, DOUBLE_ALTERNATING_SCALEBAR_CLASS_ID, HOLLOW_SCALEBAR_CLASS_ID,
+    LEGEND_FORMAT_CLASS_ID, LegendFormatBody10_1, MAP_TITLE_CLASS_ID, MARKER_NORTH_ARROW_CLASS_ID,
+    MapTitleBody10_1, MarkerNorthArrowBody10_1, SCALE_LINE_CLASS_ID, SCALE_TEXT_CLASS_ID,
+    SCALEBAR_CLASS_ID, SINGLE_DIVISION_SCALEBAR_CLASS_ID, STEPPED_SCALE_LINE_CLASS_ID,
+    ScaleLineBody10_1, ScaleLineKind10_1, ScaleTextBody10_1, ScalebarBody10_1,
+    ScalebarSubclassBody10_1, read_legend_format_body, read_map_title_body,
+    read_marker_north_arrow_body, read_scale_line_body, read_scale_text_body, read_scalebar_body,
+    read_scalebar_subclass_body,
 };
 use crate::layers::cache_tile_reader::{
     AGS_SERVER_CONNECTION_NAME, AgsServerConnectionName10_1, read_ags_server_connection_name_body,
@@ -14,7 +21,9 @@ use crate::layers::feature_layer::FEATURE_LAYER_CLASS_ID;
 use crate::layers::feature_layer_tail::{
     UID_CLASS_ID, UnkeyedUidBody10_1, read_unkeyed_uid_body_10_1,
 };
-use crate::layers::layer_list::read_complete_layer_body_10_1;
+use crate::layers::layer_list::{
+    read_complete_bounded_layer_body_10_1, read_complete_layer_body_10_1,
+};
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::element_decor::{DecorKind10_1, DecorSlot10_1};
 use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
@@ -24,7 +33,8 @@ use crate::objects::geometry::{
     read_point_body_10_1,
 };
 use crate::objects::property_set::{
-    PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, read_property_set_object_stream_10_1,
+    PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, UnsupportedPropertySetValue,
+    read_property_set_object_stream_10_1,
 };
 use crate::objects::spatial_reference::{
     PROJECTED_COORDINATE_SYSTEM_CLASS_ID, ProjectedCoordinateSystem10_1,
@@ -189,6 +199,36 @@ pub struct LayoutScalebarExtension10_1 {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct LayoutScalebarSubclassExtension10_1 {
+    pub index: usize,
+    pub body: ScalebarSubclassBody10_1<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutScaleLineExtension10_1 {
+    pub index: usize,
+    pub body: ScaleLineBody10_1<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutScaleTextExtension10_1 {
+    pub index: usize,
+    pub body: ScaleTextBody10_1<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutMapTitleExtension10_1 {
+    pub index: usize,
+    pub body: MapTitleBody10_1<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutLegendFormatExtension10_1 {
+    pub index: usize,
+    pub body: LegendFormatBody10_1<()>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutShareInfoExtension10_1 {
     pub index: usize,
     pub body: ShareInfo10_1,
@@ -323,6 +363,11 @@ pub struct PageLayoutTail10_1 {
     pub version_8_short: Option<u16>,
     pub version_9_shorts: Option<[u16; 2]>,
     pub marker_north_arrow_extensions: Vec<LayoutMarkerNorthArrowExtension10_1>,
+    pub legend_format_extensions: Vec<LayoutLegendFormatExtension10_1>,
+    pub map_title_extensions: Vec<LayoutMapTitleExtension10_1>,
+    pub scale_text_extensions: Vec<LayoutScaleTextExtension10_1>,
+    pub scale_line_extensions: Vec<LayoutScaleLineExtension10_1>,
+    pub scalebar_subclass_extensions: Vec<LayoutScalebarSubclassExtension10_1>,
     pub scalebar_extensions: Vec<LayoutScalebarExtension10_1>,
     pub share_info_extensions: Vec<LayoutShareInfoExtension10_1>,
     pub optimization_app_extensions: Vec<MapOptimizationAppExtension10_1>,
@@ -506,6 +551,12 @@ fn read_converter_properties(
         } => Some(ConverterProperties10_1::RasterTemplate(Box::new(
             read_arguments(r, max, refs, RASTER_FUNCTION_TEMPLATE_ARGUMENTS, 0)?,
         ))),
+        ObjectEntry10_1::NewObject { class_id, .. } => {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                UnknownOptimizationChildClass(class_id),
+            ));
+        }
         _ => return Err(unsupported("ConverterOption IPropertySet 的实现类尚未支持")),
     };
     Ok(LayoutSlot10_1 { entry, body })
@@ -516,25 +567,55 @@ pub(crate) fn read_converter_option(
     max: usize,
     refs: &mut RefTable10_1,
 ) -> io::Result<LayoutSlot10_1<ConverterOption10_1>> {
-    read_slot(r, refs, CONVERTER_OPTION, "ConverterOption", |r, refs| {
-        let version = r.read_u16_le()? as i16;
-        if version > 1 {
-            return Err(invalid("ConverterOption 版本超限"));
+    let entry = read_object_entry_10_1(r, refs)?;
+    let body = match entry {
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { key, .. }
+            if refs.registered_class(key) == Some(CONVERTER_OPTION) =>
+        {
+            None
         }
-        let raw_long = r.read_u32_le()?;
-        let properties = read_converter_properties(r, max, refs)?;
-        Ok(ConverterOption10_1 {
-            version,
-            raw_long,
-            properties,
-        })
-    })
+        ObjectEntry10_1::NewObject {
+            class_id: CONVERTER_OPTION,
+            ..
+        } => {
+            let version = r.read_u16_le()? as i16;
+            if version > 1 {
+                return Err(invalid("ConverterOption 版本超限"));
+            }
+            Some(ConverterOption10_1 {
+                version,
+                raw_long: r.read_u32_le()?,
+                properties: read_converter_properties(r, max, refs)?,
+            })
+        }
+        ObjectEntry10_1::NewObject { class_id, .. } => {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                UnknownOptimizationChildClass(class_id),
+            ));
+        }
+        _ => return Err(unsupported("转换选项回引的实现类尚未支持")),
+    };
+    Ok(LayoutSlot10_1 { entry, body })
 }
+
+#[derive(Debug)]
+struct UnknownOptimizationChildClass([u8; 16]);
+
+impl std::fmt::Display for UnknownOptimizationChildClass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "布局优化扩展子对象类尚未支持：{:02x?}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownOptimizationChildClass {}
 
 fn read_prepare_results(
     r: &mut Reader<'_>,
     max: usize,
     refs: &mut RefTable10_1,
+    ends_at_extension_boundary: bool,
 ) -> io::Result<Vec<LayoutPrepareResult10_1>> {
     // 最短记录包含版本、两个 LONG、空转换选项和零对象数。
     let n = (r.read_u32_le()? as i32).max(0) as usize;
@@ -542,7 +623,7 @@ fn read_prepare_results(
         return Err(invalid("布局准备结果计数超过剩余字节或资源限额"));
     }
     (0..n)
-        .map(|_| {
+        .map(|result_index| {
             let version = r.read_u16_le()? as i16;
             if version > 2 {
                 return Err(invalid("布局准备结果版本超限"));
@@ -558,21 +639,34 @@ fn read_prepare_results(
                 }
                 n
             };
+            let last_result_reaches_boundary =
+                ends_at_extension_boundary && result_index + 1 == n && version != 1;
             let objects = (0..count)
-                .map(|_| {
+                .map(|object_index| {
                     let entry = read_object_entry_10_1(r, refs)?;
                     if let ObjectEntry10_1::NewObject { class_id, key } = entry {
                         match class_id {
                             MAP_CLASS_ID => {
                                 read_layout_map_body(r, max, refs, key)?;
                             }
-                            FEATURE_LAYER_CLASS_ID => {
-                                read_complete_layer_body_10_1(r, class_id, max, refs)?;
-                            }
                             _ => {
-                                return Err(unsupported(&format!(
-                                    "布局准备结果对象类尚未支持：{entry:?}"
-                                )));
+                                let body = if last_result_reaches_boundary
+                                    && object_index + 1 == count
+                                {
+                                    read_complete_bounded_layer_body_10_1(r, class_id, max, refs)
+                                } else {
+                                    read_complete_layer_body_10_1(r, class_id, max, refs)
+                                };
+                                match body {
+                                    Ok(_) => {}
+                                    Err(err) if err.kind() == ErrorKind::Unsupported => {
+                                        return Err(io::Error::new(
+                                            ErrorKind::Unsupported,
+                                            UnknownOptimizationChildClass(class_id),
+                                        ));
+                                    }
+                                    Err(err) => return Err(err),
+                                }
                             }
                         }
                     }
@@ -610,6 +704,34 @@ fn read_prepare_results(
         .collect()
 }
 
+fn read_optimization_connection(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<LayoutSlot10_1<AgsServerConnectionName10_1>> {
+    let entry = read_object_entry_10_1(r, refs)?;
+    let body = match entry {
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { key, .. }
+            if refs.registered_class(key) == Some(AGS_SERVER_CONNECTION_NAME) =>
+        {
+            None
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: AGS_SERVER_CONNECTION_NAME,
+            ..
+        } => Some(read_ags_server_connection_name_body(r, max, refs)?),
+        ObjectEntry10_1::NewObject { class_id, .. } => {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                UnknownOptimizationChildClass(class_id),
+            ));
+        }
+        _ => return Err(unsupported("IAGSServerConnectionName 回引的实现类尚未支持")),
+    };
+    Ok(LayoutSlot10_1 { entry, body })
+}
+
 fn read_extension(
     r: &mut Reader<'_>,
     max: usize,
@@ -620,19 +742,13 @@ fn read_extension(
         return Err(invalid("MapOptimizationLayoutExtension 版本超限"));
     }
     // CartoConverter 0x6ccc0e2a 委派 MappingCoreLib::LoadResults。
-    let prepare_results = read_prepare_results(r, max, refs)?;
+    let prepare_results = read_prepare_results(r, max, refs, version < 2)?;
     let string_2 = (version >= 2)
         .then(|| read_string_10_1(r, max))
         .transpose()?;
     let (values_3, server_connection) = if version >= 3 {
         let values = [r.read_u32_le()?, r.read_u32_le()?];
-        let connection = read_slot(
-            r,
-            refs,
-            AGS_SERVER_CONNECTION_NAME,
-            "IAGSServerConnectionName",
-            |r, refs| read_ags_server_connection_name_body(r, max, refs),
-        )?;
+        let connection = read_optimization_connection(r, max, refs)?;
         (Some(values), Some(connection))
     } else {
         (None, None)
@@ -785,6 +901,11 @@ fn read_optimization_app_extension(
 #[derive(Default)]
 struct LayoutExtensions10_1 {
     marker_north_arrows: Vec<LayoutMarkerNorthArrowExtension10_1>,
+    legend_formats: Vec<LayoutLegendFormatExtension10_1>,
+    map_titles: Vec<LayoutMapTitleExtension10_1>,
+    scale_texts: Vec<LayoutScaleTextExtension10_1>,
+    scale_lines: Vec<LayoutScaleLineExtension10_1>,
+    scalebar_subclasses: Vec<LayoutScalebarSubclassExtension10_1>,
     scalebars: Vec<LayoutScalebarExtension10_1>,
     share_info: Vec<LayoutShareInfoExtension10_1>,
     optimization_apps: Vec<MapOptimizationAppExtension10_1>,
@@ -824,9 +945,27 @@ fn read_extensions(
             (MARKER_NORTH_ARROW_CLASS_ID, 1..) => {
                 let mut trial_body = body.clone();
                 let mut trial_refs = refs.clone();
-                let arrow =
-                    read_marker_north_arrow_body(&mut trial_body, max, &mut trial_refs, ())?;
-                if arrow.stop.is_some() {
+                match read_marker_north_arrow_body(&mut trial_body, max, &mut trial_refs, ()) {
+                    Ok(arrow) if arrow.stop.is_none() => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions
+                            .marker_north_arrows
+                            .push(LayoutMarkerNorthArrowExtension10_1 { index, body: arrow });
+                    }
+                    Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
+                    _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    }),
+                }
+            }
+            (LEGEND_FORMAT_CLASS_ID, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                let format = read_legend_format_body(&mut trial_body, max, &mut trial_refs, ())?;
+                if format.stop.is_some() {
                     extensions.opaque.push(OpaqueLayoutExtension10_1 {
                         index,
                         class_id,
@@ -836,27 +975,122 @@ fn read_extensions(
                     body = trial_body;
                     *refs = trial_refs;
                     extensions
-                        .marker_north_arrows
-                        .push(LayoutMarkerNorthArrowExtension10_1 { index, body: arrow });
+                        .legend_formats
+                        .push(LayoutLegendFormatExtension10_1 {
+                            index,
+                            body: format,
+                        });
                 }
             }
-            (SCALEBAR_CLASS_ID, 1..) => {
-                let mut trial_body = body.clone();
-                let mut trial_refs = refs.clone();
-                let scalebar = read_scalebar_body(&mut trial_body, max, &mut trial_refs, ())?;
-                if scalebar.stop.is_some() {
+            (MAP_TITLE_CLASS_ID, 1..) => match read_map_title_body(&mut body, max, refs, ()) {
+                Ok(title) => extensions
+                    .map_titles
+                    .push(LayoutMapTitleExtension10_1 { index, body: title }),
+                Err(err) if err.kind() == ErrorKind::Unsupported => {
+                    // 无键扩展外层有长度，内联 Map 不支持时可保留整个扩展。
                     extensions.opaque.push(OpaqueLayoutExtension10_1 {
                         index,
                         class_id,
                         body: body.read_bytes(size)?.to_vec(),
                     });
-                } else {
-                    body = trial_body;
-                    *refs = trial_refs;
-                    extensions.scalebars.push(LayoutScalebarExtension10_1 {
+                }
+                Err(err) => return Err(err),
+            },
+            (SCALE_TEXT_CLASS_ID, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_scale_text_body(&mut trial_body, max, &mut trial_refs, ()) {
+                    Ok(scale_text) if scale_text.stop.is_none() => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions.scale_texts.push(LayoutScaleTextExtension10_1 {
+                            index,
+                            body: scale_text,
+                        });
+                    }
+                    Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
+                    _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
                         index,
-                        body: scalebar,
-                    });
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    }),
+                }
+            }
+            (
+                HOLLOW_SCALEBAR_CLASS_ID
+                | SINGLE_DIVISION_SCALEBAR_CLASS_ID
+                | ALTERNATING_SCALEBAR_CLASS_ID
+                | DOUBLE_ALTERNATING_SCALEBAR_CLASS_ID,
+                1..,
+            ) => {
+                let kind = scalebar_subclass_kind(&class_id).unwrap();
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_scalebar_subclass_body(&mut trial_body, max, &mut trial_refs, (), kind) {
+                    Ok(bar) if bar.stop.is_none() => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions
+                            .scalebar_subclasses
+                            .push(LayoutScalebarSubclassExtension10_1 { index, body: bar });
+                    }
+                    Ok(_) => extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    }),
+                    Err(error) if error.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            (SCALE_LINE_CLASS_ID | STEPPED_SCALE_LINE_CLASS_ID, 1..) => {
+                let kind = if class_id == SCALE_LINE_CLASS_ID {
+                    ScaleLineKind10_1::ScaleLine
+                } else {
+                    ScaleLineKind10_1::SteppedScaleLine
+                };
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_scale_line_body(&mut trial_body, max, &mut trial_refs, (), kind) {
+                    Ok(line) if line.stop.is_none() => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions
+                            .scale_lines
+                            .push(LayoutScaleLineExtension10_1 { index, body: line });
+                    }
+                    Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
+                    _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    }),
+                }
+            }
+            (SCALEBAR_CLASS_ID, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_scalebar_body(&mut trial_body, max, &mut trial_refs, ()) {
+                    Ok(scalebar) if scalebar.stop.is_none() => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions.scalebars.push(LayoutScalebarExtension10_1 {
+                            index,
+                            body: scalebar,
+                        });
+                    }
+                    Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
+                    _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    }),
                 }
             }
             (SHARE_INFO, 1..) => extensions.share_info.push(LayoutShareInfoExtension10_1 {
@@ -883,16 +1117,52 @@ fn read_extensions(
                     Err(err) => return Err(err),
                 }
             }
-            (OPTIMIZATION_EXTENSION, 1..) => extensions
-                .optimization
-                .push(read_extension(&mut body, max, refs)?),
+            (OPTIMIZATION_EXTENSION, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_extension(&mut trial_body, max, &mut trial_refs) {
+                    Ok(extension) => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions.optimization.push(extension);
+                    }
+                    Err(err)
+                        if err
+                            .get_ref()
+                            .is_some_and(|cause| cause.is::<UnknownOptimizationChildClass>()) =>
+                    {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
             (PROPERTY_SET_CLASS_ID, 1..) => {
-                extensions
-                    .property_sets
-                    .push(LayoutPropertySetExtension10_1 {
-                        index,
-                        body: read_property_set_object_stream_10_1(&mut body, max, refs)?,
-                    })
+                match read_property_set_object_stream_10_1(&mut body, max, refs) {
+                    Ok(properties) => {
+                        extensions
+                            .property_sets
+                            .push(LayoutPropertySetExtension10_1 {
+                                index,
+                                body: properties,
+                            })
+                    }
+                    Err(err)
+                        if err
+                            .get_ref()
+                            .is_some_and(|cause| cause.is::<UnsupportedPropertySetValue>()) =>
+                    {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                }
             }
             (
                 GEOMETRY_BAG_CLASS_ID
@@ -902,10 +1172,24 @@ fn read_extensions(
                 | POLYLINE_CLASS_ID,
                 1..,
             ) => {
-                extensions.geometries.push(LayoutGeometryExtension10_1 {
-                    index,
-                    body: read_geometry_body_10_1(&class_id, &mut body, max, refs)?,
-                });
+                match read_geometry_body_10_1(&class_id, &mut body, max, refs) {
+                    Ok(geometry) => extensions.geometries.push(LayoutGeometryExtension10_1 {
+                        index,
+                        body: geometry,
+                    }),
+                    Err(err)
+                        if class_id == GEOMETRY_BAG_CLASS_ID
+                            && err.kind() == ErrorKind::Unsupported =>
+                    {
+                        // 几何集合读取失败时已回滚全部子对象键。
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                }
             }
             (POINT_CLASS_ID, 1..) => extensions.points.push(LayoutPointExtension10_1 {
                 index,
@@ -1255,6 +1539,11 @@ pub fn read_page_layout_tail_10_1(
         version_8_short,
         version_9_shorts,
         marker_north_arrow_extensions: extensions.marker_north_arrows,
+        legend_format_extensions: extensions.legend_formats,
+        map_title_extensions: extensions.map_titles,
+        scale_text_extensions: extensions.scale_texts,
+        scale_line_extensions: extensions.scale_lines,
+        scalebar_subclass_extensions: extensions.scalebar_subclasses,
         scalebar_extensions: extensions.scalebars,
         share_info_extensions: extensions.share_info,
         optimization_app_extensions: extensions.optimization_apps,
@@ -1276,4 +1565,72 @@ pub fn read_page_layout_tail_10_1(
         anchors,
         end_offset,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layers::image_server_rules::RASTER_FUNCTION_TEMPLATE_ARGUMENTS;
+
+    #[test]
+    fn converter_option_reads_native_raster_template_properties() {
+        use crate::objects::property_set::{PropertyValue10_1, PropertyValueObjectStream10_1};
+
+        for nonempty in [false, true] {
+            // 10.1 原生 ObjectStream 的对象头、版本、默认 LONG 与模板属性集。
+            let mut bytes = CONVERTER_OPTION.to_vec();
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend([1, 0, 0xff, 0xff, 0xff, 0xff]);
+            bytes.extend(RASTER_FUNCTION_TEMPLATE_ARGUMENTS);
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend(1_u16.to_le_bytes());
+            if nonempty {
+                bytes.extend(PROPERTY_SET_CLASS_ID);
+                bytes.extend(2_u32.to_le_bytes());
+                bytes.extend(1_u16.to_le_bytes());
+                bytes.extend(1_u32.to_le_bytes());
+                bytes.extend(12_u32.to_le_bytes());
+                bytes.extend([b'P', 0, b'r', 0, b'o', 0, b'b', 0, b'e', 0, 0, 0]);
+                bytes.extend(3_u16.to_le_bytes());
+                bytes.extend(42_i32.to_le_bytes());
+            } else {
+                bytes.extend([0; 16]);
+            }
+            let end = if nonempty { 96 } else { 64 };
+            assert_eq!(bytes.len(), end);
+            bytes.push(0xa5);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let option = read_converter_option(&mut reader, 1024, &mut refs)
+                .unwrap()
+                .body
+                .unwrap();
+            assert_eq!((option.version, option.raw_long), (1, u32::MAX));
+            let Some(ConverterProperties10_1::RasterTemplate(template)) = option.properties.body
+            else {
+                panic!("应读取栅格模板属性集");
+            };
+            if nonempty {
+                let properties = template.properties.body.unwrap();
+                assert_eq!(properties.count, 1);
+                assert_eq!(properties.entries[0].key, "Probe");
+                assert_eq!(
+                    properties.entries[0].value,
+                    PropertyValueObjectStream10_1::Inline(PropertyValue10_1::Raw4(
+                        42_i32.to_le_bytes()
+                    ))
+                );
+                assert_eq!(refs.registered_class(2), Some(PROPERTY_SET_CLASS_ID));
+            } else {
+                assert_eq!(template.properties.entry, ObjectEntry10_1::Null);
+            }
+            assert_eq!(
+                refs.registered_class(1),
+                Some(RASTER_FUNCTION_TEMPLATE_ARGUMENTS)
+            );
+            assert_eq!(reader.position(), end);
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+        }
+    }
 }

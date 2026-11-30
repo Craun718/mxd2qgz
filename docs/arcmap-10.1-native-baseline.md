@@ -495,3 +495,31 @@ MSI 字符串表及 `PCW_CAB_*` 成员名中搜索
 `resArcMap`，均无匹配。该发布物更新既有安装，尚未从其载荷取得
 可核对 `0x11a` 的资源 DLL。目标版本 10.1.0.3035 仍需
 原始非英语 Desktop 介质的语言补充包。
+
+#### 核对原始语言包的产品标识
+
+Esri 2012 年部署白皮书第 32–33 页将 Desktop 10.1 的语言包
+列为独立 MSI。法语 Desktop 产品代码为
+`{311DA2E4-3B6A-464F-8987-C4AAE6B9386D}`，简体中文为
+`{0EF95F56-858C-4E1B-A402-09721A944E24}`。这两个标识可用于
+筛选原始安装包，再按资源 DLL 的版本和语言复核。
+[Esri ArcGIS 10.1 Enterprise Deployment](https://downloads.esri.com/support/whitepapers/other_/1896J9736_ArcGIS_Enterprise_Deployment.pdf#page=38)
+
+Esri 的 SP1 QIP 文件清单中未找到 `resArcMap.dll`。
+2012 年本地化帮助补丁公开列出的五个文件为帮助入口模块，
+也未列出该资源 DLL。现有法语 SP1 包之外，这两条公开补丁路线
+尚未提供可复核的 `0x11a` 本地化字节，仍需原始 Desktop
+语言包或同版本安装中的资源 DLL。
+[SP1 QIP 文件清单](https://content.esri.com/support/downloads/other_/arcgis-101sp1qip-filelistswithlps.pdf)
+[本地化帮助补丁文件清单](https://support.esri.com/en-us/patches-updates/2016/arcgis-10-1-for-desktop-loading-localized-help-from-app-1900)
+
+#### 英文索引 3 的布局读取回归
+
+重新核对同摘要 ArcMap.exe 10.1.0.3035 的 short 表
+`0x54bfb4`，索引 3 为 16。同版 PageLayout.dll 的保存表
+`0x7b71c840` 对该索引写 v10，文件 SHA-256 为
+`ba9e71f42e00d06a2311a1492fc3d1aeca544c96d9ebd3926140a11b8de9d69f`。
+用英文 `0x11a` 资源文本、short 16 和对象计数构造 /Version，
+与合成的 PageLayout v10 一起送入公开解析入口。回归检查文本
+原样保留、候选保存索引缺省、布局和零打印设置标记完整消费。
+实际英文另存文档、非英语资源和 ArcMap/QGIS 人工检查仍待验证。

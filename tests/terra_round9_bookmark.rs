@@ -3726,6 +3726,7 @@ fn feature_bookmark_reads_model_environment_manager_versions() {
         bytes.extend(bookmark_entry_10_1(&MD_PROCESS_CLASS_ID, 18));
         bytes.extend(2_i16.to_le_bytes());
         bytes.extend([0; 36]);
+        let environment_offset = bytes.len();
         bytes.extend(bookmark_entry_10_1(&GP_ENVIRONMENT_MANAGER_CLASS_ID, 19));
         bytes.extend(version.to_le_bytes());
         if version >= 2 {
@@ -3781,6 +3782,7 @@ fn feature_bookmark_reads_model_environment_manager_versions() {
         if version >= 9 {
             bytes.extend(9_i16.to_le_bytes());
         }
+        let title_offset = bytes.len();
         bytes.extend(bookmark_string_10_1("书签"));
         let end = bytes.len();
         bytes.push(0xa5);
@@ -3818,6 +3820,50 @@ fn feature_bookmark_reads_model_environment_manager_versions() {
             assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
             assert_eq!(reader.position(), 0);
             assert!(refs.is_empty());
+        }
+        if version == 9 {
+            use mxd2qgz::storage::object_refs::{ObjectEntry10_1, read_object_entry_10_1};
+
+            for (registered, wire_class) in [
+                (GP_ENVIRONMENT_MANAGER_CLASS_ID, GP_ENVIRONMENT_CLASS_ID),
+                (GP_ENVIRONMENT_CLASS_ID, GP_ENVIRONMENT_MANAGER_CLASS_ID),
+            ] {
+                let mut refs = RefTable10_1::new();
+                let header = bookmark_entry_10_1(&registered, 19);
+                read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+                let mut bytes_with_ref = bytes[..environment_offset].to_vec();
+                bytes_with_ref.extend(bookmark_entry_10_1(&wire_class, 19));
+                bytes_with_ref.extend(&bytes[title_offset..end]);
+                let mut reader = Reader::new(&bytes_with_ref);
+                let result = read_feature_bookmark_10_1(&mut reader, 1024, &mut refs);
+                if registered == GP_ENVIRONMENT_MANAGER_CLASS_ID {
+                    let bookmark = result.unwrap();
+                    assert_eq!(bookmark.name, "书签");
+                    let BookmarkNameEntry10_1::GpDragDropObjectName { source, .. } =
+                        bookmark.name_object
+                    else {
+                        panic!("应读取拖放名称");
+                    };
+                    let BookmarkNameEntry10_1::MdProcess(process) = *source else {
+                        panic!("应读取模型进程");
+                    };
+                    let environment = process.environment.unwrap();
+                    assert_eq!(
+                        environment.entry,
+                        ObjectEntry10_1::BackReference {
+                            class_id: wire_class,
+                            key: 19
+                        }
+                    );
+                    assert!(environment.body.is_none());
+                    assert_eq!(reader.remaining(), 0);
+                } else {
+                    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+                    assert_eq!(reader.position(), 0);
+                    assert_eq!(refs.len(), 1);
+                    assert!(refs.contains(19));
+                }
+            }
         }
     }
 }
@@ -3931,6 +3977,8 @@ fn feature_bookmark_reads_model_parameter_versions() {
         let parameter = process.parameters[0].body.as_deref().unwrap();
         assert_eq!(parameter.base_version, version);
         assert_eq!(parameter.names, ["n", ""]);
+        assert_eq!(parameter.first_long, 13);
+        assert_eq!(parameter.second_long, 17);
         assert_eq!(parameter.dependencies, ["d"]);
         assert_eq!(parameter.guid, [8; 16]);
         assert_eq!(parameter.v2_long, (version >= 2).then_some(23));
@@ -4014,11 +4062,12 @@ fn feature_bookmark_reads_model_parameter_versions() {
 #[test]
 fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
     use mxd2qgz::maps::map_surround::{
-        GP_DRAG_DROP_OBJECT_NAME_CLASS_ID, GP_LONG_CLASS_ID, GP_MESSAGE_CLASS_ID,
-        GP_MESSAGES_CLASS_ID, GpCodedValue10_1, MD_PROCESS_CLASS_ID,
+        GP_DATA_TYPE_NAME_CLASS_ID, GP_DRAG_DROP_OBJECT_NAME_CLASS_ID, GP_LONG_CLASS_ID,
+        GP_MESSAGE_CLASS_ID, GP_MESSAGES_CLASS_ID, GP_TOOL_NAME_CLASS_ID, GpCodedValue10_1,
+        GpMessageEntry10_1, MD_PROCESS_CLASS_ID,
     };
 
-    for version in [0_i16, 1, 2, 3, 4] {
+    for version in [-1_i16, 0, 1, 2, 3, 4] {
         let mut bytes = bookmark_header_10_1(&GP_DRAG_DROP_OBJECT_NAME_CLASS_ID, 17);
         bytes.extend(1_i16.to_le_bytes());
         bytes.extend(bookmark_entry_10_1(&MD_PROCESS_CLASS_ID, 18));
@@ -4033,15 +4082,38 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
         if message_list_version == 2 {
             bytes.extend((-6_i32).to_le_bytes());
         }
-        bytes.extend(2_i32.to_le_bytes());
+        let message_count = if version == 4 { 4_i32 } else { 2 };
+        bytes.extend(message_count.to_le_bytes());
         bytes.extend(bookmark_entry_10_1(&GP_MESSAGE_CLASS_ID, 21));
         bytes.extend(1_i16.to_le_bytes());
         bytes.extend(51_i32.to_le_bytes());
         bytes.extend(42_i32.to_le_bytes());
         bytes.extend([1, 0, 0, 0, b'd', 0, 0, 0]);
         bytes.extend(bookmark_entry_10_1(&GP_MESSAGE_CLASS_ID, 21));
+        if version == 4 {
+            bytes.extend(bookmark_entry_10_1(&GP_MESSAGES_CLASS_ID, 23));
+            bytes.extend(3_i16.to_le_bytes());
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.extend(bookmark_entry_10_1(&GP_MESSAGE_CLASS_ID, 21));
+            bytes.extend(bookmark_entry_10_1(&GP_MESSAGES_CLASS_ID, 23));
+        }
         bytes.extend(4_i16.to_le_bytes());
-        bytes.extend([0; 16]);
+        if version == 4 {
+            bytes.extend(bookmark_entry_10_1(&GP_TOOL_NAME_CLASS_ID, 22));
+            bytes.extend(2_i16.to_le_bytes());
+            for value in [b'a', b'b', b'c', b'd'] {
+                bytes.extend([1, 0, 0, 0, value, 0, 0, 0]);
+            }
+            bytes.extend([0; 4 + 16 + 16 + 4]);
+        } else if version == 3 {
+            bytes.extend(bookmark_entry_10_1(&GP_DATA_TYPE_NAME_CLASS_ID, 22));
+            bytes.extend(2_i16.to_le_bytes());
+            bytes.extend(2_i16.to_le_bytes());
+            bytes.extend([0; 4 * 4]);
+        } else {
+            bytes.extend([0; 16]);
+        }
+        let parameter_count_offset = bytes.len();
         bytes.extend((-1_i32).to_le_bytes());
         if version >= 2 {
             bytes.extend([0; 16]);
@@ -4072,14 +4144,32 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
         );
         assert_eq!(process.base_name, "m");
         assert_eq!(process.base_shorts, [1, 2, 3]);
-        let messages = process.messages.unwrap().body.unwrap();
+        let messages = process.messages.as_ref().unwrap().body.as_ref().unwrap();
         assert_eq!(messages.version, message_list_version);
         assert_eq!(
             messages.legacy_long,
             (message_list_version == 2).then_some(-6)
         );
-        assert_eq!(messages.raw_count, 2);
-        let message = messages.messages[0].body.as_deref().unwrap();
+        assert_eq!(messages.raw_count, message_count);
+        let Some(GpMessageEntry10_1::Message(message)) = messages.messages[0].body.as_deref()
+        else {
+            panic!("应读取普通消息");
+        };
+        if version == 4 {
+            let Some(GpMessageEntry10_1::List(nested)) = messages.messages[2].body.as_deref()
+            else {
+                panic!("应读取嵌套消息列表");
+            };
+            assert_eq!(nested.raw_count, 1);
+            assert!(matches!(
+                nested.messages[0].entry,
+                mxd2qgz::storage::object_refs::ObjectEntry10_1::BackReference { key: 21, .. }
+            ));
+            assert!(matches!(
+                messages.messages[3].entry,
+                mxd2qgz::storage::object_refs::ObjectEntry10_1::BackReference { key: 23, .. }
+            ));
+        }
         assert_eq!(
             (message.version, message.raw_type, message.code),
             (1, 51, 42)
@@ -4090,6 +4180,17 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
             mxd2qgz::storage::object_refs::ObjectEntry10_1::BackReference { key: 21, .. }
         ));
         assert_eq!(process.base_v3_short, Some(4));
+        if version == 4 {
+            let BookmarkNameEntry10_1::GpToolName(tool) = process.tool_name else {
+                panic!("应读取模型进程的工具名称");
+            };
+            assert_eq!(tool.strings, ["a", "b", "c", "d"]);
+        } else if version == 3 {
+            assert!(matches!(process.tool_name,
+                BookmarkNameEntry10_1::GpDataTypeName(name) if name.version == 2));
+        } else {
+            assert!(matches!(process.tool_name, BookmarkNameEntry10_1::Null));
+        }
         assert_eq!(process.raw_parameter_count, -1);
         assert_eq!(process.raw_value_count, (version == 4).then_some(1));
         if version >= 3 {
@@ -4109,6 +4210,17 @@ fn feature_bookmark_reads_drag_drop_model_process_value_versions() {
             assert_eq!(reader.position(), 0);
             assert!(refs.is_empty());
         }
+
+        // 原生参数循环拒绝空 IMdParameter，即便 LoadObject 成功。
+        bytes.splice(
+            parameter_count_offset..parameter_count_offset + 4,
+            1_i32.to_le_bytes().into_iter().chain([0; 16]),
+        );
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        assert!(read_feature_bookmark_10_1(&mut reader, 1024, &mut refs).is_err());
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
     }
 }
 

@@ -180,3 +180,30 @@ SystemCore.dll 同版在 `0x7ffd0063` 按键查表，命中后在
 Geometry.dll 的这些 QI 路径都没有返回上述两个持久化接口。共享回退 `0x719f1450` 只比较 IUnknown 及两个内部接口。CircularArc 由表首 `0x71a65b60` 的 CLSID `0x71a125e8` 进入类工厂虚表 `0x71a1d850`，创建路径 `0x718c0b70 → 0x717f4960`，对应 `ESRI::Arc` 的 RTTI 和主表 `0x71a1211c`。旧记录按 `CircularArc` 寻找 RTTI 未命中，现已通过工厂和类标识对位。Mensuration.dll 为 x86 10.1.0.3035，SHA-256 `c7d1ad745174d43c01463950f9e2337cc7adbb5d8d8b0722c905184f3cc00f1a`。MapPoint 的主 QI 直接受理其公开接口、有条件的 IPoint 和 IUnknown，委派只受理 IUnknown 和两个内部接口，也没有二进制持久化入口。
 
 在 10.1 标准 ObjectStream 中，两种持久化接口均不可用时，保存侧写空 GUID，见 [SystemCore 写侧](mxd-10.1-geodata-xform.md#coordinatexform-操作集)。因此这些类不增加 Map 的独立二进制对象体读取分支。外部组件或新样本里的未知非空类仍保留在对象头。本节为 10.1 安装介质公开类的静态清点，未做目标软件运行取证。
+
+
+### GeometryBag 的 IGeometry 回引校验
+
+Geometry.dll 10.1.0.3035（SHA-256
+`c57d154f207ee249adc69136574cf274771370ff93a15eb0be5682ce828f0d47`）
+的 `objdump` 指令在 `0x71873c89` 和 `0x71873d13` 使用同一个
+IID 常量 `0x71a12658`，PE 字节解码为 IGeometry
+`1B07790D-38C5-11D0-92D2-00805F7C28B0`。单独的
+`0x71873cb7` 使用 `0x71a15a10`，请求 ISpatialReference。
+
+Rust 对缓存和成员回引以首次登记类校验支持的 IGeometry 实现，
+仍保留流内回引头。构造测试令 Point 头引用预先登记的 PropertySet，
+两个位置均停止并回滚游标和试读登记。外部几何类及真实工程中的
+运行效果仍待取证。
+
+### 四类几何的 ISpatialReference 回引
+
+同摘要 Geometry.dll 10.1.0.3035 的 `objdump` 指令中，
+Point、Polyline/Polygon 共用入口、Multipoint 分别在
+`0x7191c297`、`0x7192dc50`、`0x718ffaf9` 调用
+LoadObject。三个调用都传入 `0x71a15a10` 的 ISpatialReference IID，
+与 GeometryBag 的空间参考槽一致。
+
+Rust 的四类几何改用已有空间参考槽读取器，按首次登记类确认回引
+类型。构造回归覆盖用 PropertySet 头引用已登记 PCS，以及反向
+引用造成的拒绝和回滚。真实 MXD 与目标软件人工验收仍待验证。

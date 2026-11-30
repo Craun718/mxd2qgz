@@ -26,24 +26,45 @@ pub const STACKED_CHART_SYMBOL_CLASS_ID: [u8; 16] = [
 /// 具体符号在首段共同字段之后写入的标量，按流中顺序保留。
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChartSymbolFields10_1 {
-    Bar { flags: [u8; 2], values: [f64; 2] },
-    Pie { value: i32, flags: [u8; 2] },
-    Stacked { flags: [u8; 3], value: f64 },
+    Bar {
+        /// 依次为 ShowAxes、VerticalBars 的原始字节。
+        flags: [u8; 2],
+        /// 依次为 Spacing、Width。
+        values: [f64; 2],
+    },
+    Pie {
+        /// Tilt，单位为度。
+        value: i32,
+        /// 依次为 UseOutline、Clockwise 的原始字节。
+        flags: [u8; 2],
+    },
+    Stacked {
+        /// 依次为 UseOutline、VerticalBar、Fixed 的原始字节。
+        flags: [u8; 3],
+        /// Width。
+        value: f64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartSymbolBody10_1 {
     pub key: u32,
     pub version: u16,
+    /// 依次为 Size、角度存储值、XOffset、YOffset。饼图通过 Angle 暴露角度。
     pub initial_values: [f64; 4],
+    /// Display3D 的原始字节。
     pub flag: u8,
+    /// Thickness 的持久化值。
     pub value: f64,
     pub fields: ChartSymbolFields10_1,
     pub outline: SymbolSlotFull10_1,
     pub common_version: u16,
+    /// 依次为 ROP2、MapLevel。
     pub common_integers: [i32; 2],
+    /// IChartSymbol::MaxValue。
     pub common_value: f64,
     pub legacy_callout: Option<CalloutSlot10_1>,
+    /// 每项的 double 对应 IChartSymbol::Value(index)。
     pub entries: Vec<(SymbolSlotFull10_1, f64)>,
     pub marker_background: CalloutSlot10_1,
 }

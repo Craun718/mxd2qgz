@@ -240,14 +240,19 @@ pub fn read_graphics_3d_layer_10_1(
     let mut associated = read_object(&mut r, &mut refs, |cls, _, r, refs| {
         read_complete_layer_body_10_1(r, *cls, max, refs)
     })?;
-    if let ObjectEntry10_1::BackReference { class_id, key } = &mut associated.entry
-        && let Some(registered) = refs.registered_class(*key)
-    {
-        // 遮罩能力表的已核对类均为 ILayer，实现遮罩接口并非此槽的条件。
-        if known_layer_masking_support_10_1(&registered) == LayerMaskingSupport10_1::Unresolved {
-            return Err(unsupported(&registered, "三维图形容器的 ILayer 回引"));
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut associated.entry {
+        if refs.contains_map(*key) {
+            return Err(unsupported(
+                &crate::maps::map_object::MAP_CLASS_ID,
+                "三维图形容器的 ILayer 回引",
+            ));
         }
-        *class_id = registered;
+        // 有登记类时以实际实例为准；只有键的旧上下文至少要能识别头部类。
+        let candidate = refs.registered_class(*key).unwrap_or(*class_id);
+        if known_layer_masking_support_10_1(&candidate) == LayerMaskingSupport10_1::Unresolved {
+            return Err(unsupported(&candidate, "三维图形容器的 ILayer 回引"));
+        }
+        *class_id = candidate;
     }
     let envelope = read_envelope(&mut r, max, &mut refs)?;
     let (element_count, iterations) = read_count(&mut r, 16)?;
@@ -387,6 +392,56 @@ mod tests {
     use crate::maps::map_object::MAP_CLASS_ID;
 
     #[test]
+    fn graphics_3d_reads_associated_wms_layer_v5_before_parent_fields() {
+        use crate::maps::layer_masking::WMS_LAYER_CLASS_ID;
+
+        for (class, short_bytes, tail_bytes) in [
+            (GRAPHICS_LAYER_3D_CLASS_ID, 8, 0),
+            (GLOBE_GRAPHICS_LAYER_CLASS_ID, 4, 8),
+        ] {
+            let empty = [2, 0, 0, 0, 0, 0];
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(empty);
+            bytes.resize(bytes.len() + short_bytes, 0);
+            bytes.extend(WMS_LAYER_CLASS_ID);
+            bytes.extend(41_u32.to_le_bytes());
+            bytes.extend(5_i16.to_le_bytes());
+            bytes.extend(empty.repeat(2));
+            bytes.extend([0; 6]);
+            bytes.extend(empty);
+            bytes.extend(7_i16.to_le_bytes());
+            bytes.extend(empty);
+            bytes.extend(8_i16.to_le_bytes());
+            bytes.extend(9_f64.to_le_bytes());
+            bytes.extend(10_i32.to_le_bytes());
+            let layer_end = bytes.len();
+            bytes.resize(layer_end + 20 + tail_bytes, 0);
+            let end = bytes.len();
+            bytes.push(0xa5);
+
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes);
+            let layer = read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).unwrap();
+            let Some(LayerBodyPrefix10_1::WmsLayer(wms)) = layer.associated_layer_body.as_deref()
+            else {
+                panic!("应读取关联 WMSLayer");
+            };
+            assert_eq!(wms.version, 5);
+            assert_eq!(wms.short_v3, Some(7));
+            assert_eq!(wms.tail_v5, Some((8, 9.0, 10)));
+            assert_eq!(refs.registered_class(41), Some(WMS_LAYER_CLASS_ID));
+            assert_eq!(reader.position(), end);
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes[..layer_end - 1]);
+            assert!(read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
     fn graphics_3d_associated_references_check_registered_class() {
         for (class, short_bytes, tail_bytes) in [
             (GRAPHICS_LAYER_3D_CLASS_ID, 8, 0),
@@ -432,6 +487,33 @@ mod tests {
                 }
                 assert_eq!(refs, before);
             }
+        }
+    }
+
+    #[test]
+    fn graphics_3d_rejects_map_key_with_layer_header() {
+        for (class, short_bytes, tail_bytes) in [
+            (GRAPHICS_LAYER_3D_CLASS_ID, 8, 0),
+            (GLOBE_GRAPHICS_LAYER_CLASS_ID, 4, 8),
+        ] {
+            let mut refs = RefTable10_1::new();
+            refs.register(1);
+            refs.mark_map(1);
+            assert_eq!(refs.registered_class(1), None);
+            let before = refs.clone();
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([2, 0, 0, 0, 0, 0]);
+            bytes.resize(bytes.len() + short_bytes, 0);
+            bytes.extend(GRAPHICS_LAYER_3D_CLASS_ID);
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.resize(bytes.len() + 16 + 4 + tail_bytes, 0);
+
+            let mut reader = Reader::new(&bytes);
+            let error =
+                read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Unsupported);
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, before);
         }
     }
 

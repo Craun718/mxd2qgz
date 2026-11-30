@@ -899,6 +899,31 @@ LoadObject 请求并读取 16 字节空对象标记。四组使用完全相同�
 `temp/mxd-rule-objects/raster-v12-native/`。普通对象的读取仍需
 从宿主结构或真实旧档得到独立的边界证据。
 
+#### 普通 v12 尾槽与父对象的字节歧义
+
+上述 10.1.0.3035 原生分支中，打开结果为空时不会尝试读取
+任何末槽；结果非空时会在同一位置读取两个对象头。两个空对象头
+与父对象自己的两个连续空槽同为 32 字节零值。单看该字节序列
+无法判断普通图层体在哪个位置结束。当前回归使用同一份缓冲区，
+分别以可选槽前和可选槽后的独立边界进入有界读取，验证两种解释
+均可成功。走普通无界入口时，为避免吞掉父对象字段，读取失败后
+保留游标和键表。真实无界宿主中能够消除歧义的证据仍待补充。
+
+#### 10.1 保存端的尾槽门
+
+按本文记录的 SHA-256 核对 RasterLayer.dll 10.1.0.3035，
+以 `RasterLayer/7c73d0a0.c` 和 objdump 交叉复核保存端。
+`0x7c73d0d8` 按文档索引查版本表，`0x7c73d0f3` 写入
+所选图层版本，表中没有 12。保存尾槽时，
+`0x7c73d878` 仍按文档索引判断，索引小于等于 1 跳过两槽，
+对应表中的 v7 和 v11。索引大于 1 时才检查数据集成员 +0xb0
+（`0x7c73d883`），空值直接汇入 `0x7c73d915`，
+故此判断只跳过从数据集取得变换和包络的过程。两种路径
+均在 `0x7c73d925` 写第一槽，成功后在 `0x7c73d96e`
+写第二槽。写侧可用于核对本模块产生的 v13 及以上图层，
+普通 v12 的两种尾部仍须由旧写侧、宿主边界或数据集状态判定。
+ArcMap/QGIS 人工验收尚未进行。
+
 ### v12 单名称打开失败后的读取
 
 复核同摘要 RasterLayer.dll 10.1.0.3035 的 `0x7c73b380`。
@@ -1581,6 +1606,44 @@ GlobeHeightProperties 的图层本身带 ExtraSafe 尺寸，Map 和 GroupLayer
 验证同一 v12 子体在有界路径中读完，在无界路径中保留游标和引用表。
 普通 v12 的数据源打开结果仍待取证，ArcMap 10.1 与 QGIS 人工验收未进行。
 
+#### BasemapLayer 正式子图层的 v12 边界
+
+复用 [BasemapLayer 10.1 取证](mxd-round2-basemap-20261117.md)。
+同摘要 10.1.0.3035 BasemapLayer.dll 的 Load `0x6b646260`
+在正式集合中于 `0x6b6464eb` 调 ExtraSafeReadObject，请求
+ILayer。Rust 已为 GroupLayer 和 FeatureLayer 划定子区间，
+现在还将该区间交给 RasterLayer 的有界读取器，按区间终点
+判定 v12 可选尾槽。使用对象头登记子图层类及键。
+
+构造回归覆盖 A/B 不同的两种 v12 尾段、同键子层回引、父级后继
+字节，以及区间截短时保留子槽起点和引用表。真实 BasemapLayer
+中的 v12 栅格子层及 ArcMap/QGIS 人工验收尚未验证。
+
+#### BasemapLayer 的 WCSLayer 子图层
+
+BasemapLayer 10.1.0.3035 的正式子层读取点 `0x6b6464eb`
+同样为 WCSLayer 提供 ExtraSafe 区间。RasterLayer.dll 同版的
+WCSLayer Load `0x7c75b9b0` 将底层 IUnknown 槽作为末字段，
+读取后不再推进流。Rust 通过现有有界 WCSLayer 读取路径把该
+子层区间继续传给底层 RasterLayer v12。
+
+构造回归覆盖两种可选尾段、WCSLayer 及栅格对象键、WCSLayer
+回引和子区间截短回滚。真实底图中的 WCSLayer 宿主及
+ArcMap/QGIS 人工验收仍待验证。
+
+#### MdVariable 图层槽的 v12 边界
+
+MdObjects.dll 10.1.0.3035 的 MdVariable Load
+`0x7a14ee50` 在 v8 起于 `0x7a14f188` 调用
+ExtraSafeReadObject 读取 ILayer。Rust 读取该槽时已经依据
+A/B 前缀建立限定区间。本轮将区间传给有界图层分派，使
+RasterLayer v12 可用槽终点决定是否读取变换和包络，也沿用
+WCSLayer 末尾子体的有界入口。
+
+构造回归以不同的 A/B 值界定 RasterLayer 子体，覆盖两种尾部、
+名称对象键和父级后继字节。真实 MdVariable 工程中的栅格子体、
+普通无界 v12 及 ArcMap/QGIS 人工验收仍待验证。
+
 RasterLayer v12 尾部的 IEnvelope IID 来自 RasterLayer.dll 10.1.0.3035
 的 `0x7c768fa0`。与 LoadRaster 共用的包络槽遵循 SystemCore 按键
 拣取登记实例的规则。RGB tag 18 合成测试验证包络回引的类匹配及
@@ -1633,6 +1696,33 @@ RasterLayer v17 的 IStatsHistogram 列表按 SystemCore 10.1.0.3035
 与 Envelope（键 653、714）。RasterIO 记录存在，但均省略 tag 30。
 这为有界 v12 提供了不依赖后置名称的非空尾槽实例。原生成功打开
 哪一数据源、普通无界对象的终点以及 ArcMap/QGIS 人工验收仍待验证。
+
+重新以 CLI 核对两个 /Version 头均为 9.2 / 14（候选保存
+索引 2）。目标 10.1.0.3035 的 RasterLayer 保存表在索引 2
+写 v13，因此这两份 v12 图层不能据此归属目标版写侧。
+两条实际图层体的末端分别为 /Maps `0xeb7d` 和
+`0x1001b`（条目起点加 2 字节标志、8 字节 ExtraSafe 头
+与 A=11408）。末端紧接活动索引 -1，再接新的
+CompositeGraphicsLayer（键 654、715）。实档回归同时断言
+尾槽和后继 Map 字段，避免把活动索引误算入图层体。
+/Version 只提供格式候选，实际写出 v12 的程序版本仍待核对。
+
+#### 去掉 ExtraSafe 边界的对照
+
+沿用上述两个 Java SDK 工程，在内存中仅把第十条图层的标志改为
+普通 LoadObject（1）并移除 8 字节 ExtraSafe 长度头。对象体、
+前九条图层和活动索引之后的字节均沿用原工程。两份对照经 Map
+入口解析时都停在第十条普通图层，活动索引及后继图形层保持未读；
+原始有界版本则完整消费。这个对照固定了真实对象体，验证解析
+决定取决于现有的宿主边界。人工修改的流不提供真实无界 MXD 证据，
+原生打开数据集与目标软件人工验收仍待验证。
+
+普通入口现在先试读共有尾段，再报告两个可选槽的候选起点。候选
+起点用于定位歧义，整个图层仍在原位置回滚。合成的两种解释共用同一
+份缓冲区，断言报告的位置正好是较短对象的终点，父对象字节和引用表
+都没有被提交。两份 SDK 对照仍报缺少 v12 对象体边界。以有界
+解析已经确认的变换 CLSID 和键在该对象区间定位唯一对象头，
+两份对照的诊断位置均与该头一致，偏移扣除移除的 8 字节长度头。
 
 ### RasterTypeName 的空标识打开路径
 
@@ -2786,6 +2876,16 @@ A 与 B 不同，分别验证底层 RasterLayer v12 有无变换与包络
 外层撤销高程属性和图层新增的键。真实高程宿主及 ArcMap/QGIS
 人工验收待验证。
 
+#### Globe 高程属性中的 WCSLayer 包装
+
+复用同版 GlobeLayers.dll 的 ExtraSafe ILayer 读取点
+`0x72f3b233`，以及 RasterLayer.dll 的 WCSLayer Load
+`0x7c75b9b0`，后者在底层普通图层槽后结束。Globe 高程属性
+沿用有界 WCSLayer 路径，现与旧 Map、底图和 MdVariable 共用
+有界图层分派。构造回归同时覆盖 WCSLayer 包装后的两种 v12
+尾段、后继高程 double、内外对象键及截短后的引用表回滚。
+真实 Globe 工程和 ArcMap/QGIS 人工验收仍待验证。
+
 #### RasterBasemapLayer 中的 v12 子体边界
 
 BasemapLayer.dll 10.1.0.3035 的 RasterBasemapLayer Load
@@ -2797,3 +2897,70 @@ IRasterLayer。之后 v4 起读取底图名称，v5 再读取 IMosaicLayer。
 游标和引用表回滚。该宿主验证的是有界子体。普通无界 v12
 在打开结果未知时的边界、真实工程和 ArcMap/QGIS 人工验收
 仍待验证。
+
+#### 10.1 SP1 的 v12 兼容分支
+
+从本地法语 SP1 发布物的主补丁 `ArcGISDesktop101sp1.msp`
+中，用 `cabextract` 提取 `PCW_CAB_3BB5ACA4` 内的
+RasterLayer.dll。PE 资源声明原始名称为 RasterLayer.DLL、
+文件版本为 10.1.1.3143，映像基址为 `0x10000000`，
+SHA-256 为 `7b8dc4c31ed3c10d3b7267627ab19e25a894ca5acdfae23a563fa53066d1f646`。
+
+经 objdump 复核，Save 在 `0x1002d1cc` 引用六项版本表
+`[7,11,13,13,16,17]`。Load 在 `0x1002c7fe` 匹配 v12，
+然后在 `0x1002c803` 检查持久化接口视图的 +0xb4，
+为空时跳过变换和包络槽。一般版本仍在 `0x1002c811`
+以 13 为进入两槽的下限。SP1 保留了 RTM 的条件语义，
+成员偏移由 +0xb0 移至 +0xb4。该补丁提供的是兼容读取证据，
+仍缺实际写出 v12 的旧版模块和数据集状态未知的无界宿主。
+
+#### 空 MosaicDatasetName 的 v12 普通槽
+
+同摘要 MosaicDB.dll 10.1.0.3035 的 IName::Open 为
+`0x7a3f4d80`。入口在 `0x7a3f4daa` 清空输出，工作空间
+为空时从 `0x7a3f4dba` 进入文件路径探测；路径不存在时，
+`0x7a3f4ea1` 跳到清理，未打开工作空间则在
+`0x7a3f4f9b` 返回 `0x8004100b`。
+
+在 32 位 Wine 调用该类的 IPersistStream Load `0x7a3f5b30`，
+传入 v1、两个空串及空 IWorkspaceName 的 30 字节正文。
+Load 返回 S_OK，后继字节为 `0xa5`。随后调用 IName::Open，
+返回 `0x8004100b` 和空输出，与默认构造的对照一致。
+Rust 仅在两个字符串及工作空间均为空时登记确定的空打开结果，
+可经既有 v12 守卫读取到可选槽前。回归覆盖后继哨兵，并验证
+非空名称仍返回 Unsupported 且回滚。真实无界 v12 工程与
+ArcMap/QGIS 人工打开仍待验证。
+
+#### AISImageServiceName 的空串打开依赖
+
+同摘要 ImageServer.dll 10.1.0.3035 的原生类工厂创建
+AISImageServiceName 后，用 Load `0x77f01530` 读取 v1 和三个空串。
+32 位 Wine 中 Load 返回 S_OK，后继哨兵仍为 `0xa5`。
+IName::Open 虚表入口 `0x77f01370` 返回 `0x80040154` 和空接口。
+该错误来自环境依赖：`0x77f01395` 调 `0x77f01660`，
+后者经 `0x77f01980` 创建
+`{3B62E82D-29B1-4D6B-9916-249D34E19831}`，创建失败即返回。
+三个空串并未在该创建调用之前触发提前返回。
+
+本地工厂对照仅调用 DllGetClassObject。aisclient.dll 返回 S_OK，
+aisservermanager.dll 和 imageserver.dll 均返回 `0x80040111`。
+aisclient.dll 的 SHA-256 为
+`6bd2f54015f34e9e22700527d6a37eccc533a0b9f8913a916cbce2e5d7265147`。
+因此当前探针结果只证明未登记依赖时的失败路径。读取器保留
+AISImageServiceName 的未知打开状态；工厂成功后的打开行为及
+真实无界 v12 宿主仍待核对。
+
+复核 MosaicDatasetName 构造器 `0x7a3f484a` 安装的 IName 视图
+位于对象 +0x10，IPersistStream 位于 +0x18。Open 以 IName
+`+0x18` 为路径，即持久化 Load 在 `0x7a3f5b83` 读入的第一串。
+第二串来自 `0x7a3f5b91`，空工作空间的路径探测分支不读取它。
+AfCore.dll 10.1.0.3035（SHA-256
+`031858c414c0105b3b978c754f3d0f31ba1d98f15d44ff15b1589c9adcc47c17`）
+的 FileSystemPath 构造器 `0x68a812e0` 调规范化入口
+`0x68a81b30`，空串直接返回。Exists `0x68a81bc0` 将该路径
+原样交给 GetFileAttributesW。
+
+在原生探针中仅把第二串改为 `A`。Load 仍返回 S_OK，
+后继哨兵保持可读，Open 仍返回 `0x8004100b` 和空输出。
+Rust 因此只要求第一串和工作空间为空。回归保留非空第二串，
+并用非空第一串对照未知结果。真实工程和人工验证仍待完成。

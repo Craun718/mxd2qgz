@@ -665,7 +665,13 @@ Rust 按声明体长限制读取范围，以便检查对象体边界。尚未发
 
 Rust 在布局扩展的声明区间内复用 PropertySet 读取器，保留扩展索引，
 并要求完整消费。用原生记录构造布局 v11 回归，验证后继槽、引用表和
-体长截短时的回滚。真实工程中的 PropertySet 扩展和 ArcMap/QGIS
+体长截短时的回滚。
+
+若属性值的 Variant 读取器报告尚未支持，Rust 保留整条有界扩展
+的字节和索引，再继续读后继布局槽。构造回归先写一个可登记的
+PropertySet 子对象，再写未知类，核对两个试读键均未泄漏。
+截断在未知类对象头内时仍报错，回滚整个尾段。
+真实工程中的 PropertySet 扩展和 ArcMap/QGIS
 人工验收尚未验证。
 
 ### 布局扩展中的 UID
@@ -756,8 +762,16 @@ IPersistStream::Load。Load 返回 S_OK，随后 SaveExtensions
 流位置为 190，等于计数、扩展头及对象体的总字节数。
 
 Rust 据此复用已有 MultiPatch 几何分派。构造回归核对读入的
-面片记录、后继布局槽及短体回滚。保存故障见上节，真实 MXD
-宿主及 ArcMap/QGIS 人工验收仍待验证。
+面片记录、后继布局槽及短体回滚。
+
+根据[容器探针定位的依赖](mxd-terra-round9-bookmark.md#容器模式回读-multipatch)，
+先登记 SystemCore.dll 10.1.0.3035 的 Compression 工厂，再用
+Geometry.dll Load 初始化同一三角带。原生 Load 与
+LayerLib::SaveExtensions `0x786c1cf0` 均返回 S_OK。
+原生输出 94 字节：计数 1、无键扩展头和 66 字节 v2 正文，
+其中 44 字节形状记录带 zlib 包装，末槽为空空间参考。
+Rust 布局回归验证这份原生输出能解码并读取后继 v11 对象槽。
+真实 MXD 宿主及 ArcMap/QGIS 人工验收仍待验证。
 
 #### Envelope 的有符号版本门
 
@@ -781,6 +795,14 @@ LayerLib.dll 10.1.0.3035 的 LoadExtensions 在 `0x786c240b`
 Point 类标识携带同一个键，验证原始回引头、实际登记类和后继
 布局槽。第二条扩展截断时，首条新增的键也随事务回滚。
 真实布局中的同类跨扩展回引及人工验收待验证。
+
+Geometry.dll 10.1.0.3035（SHA-256
+`c57d154f207ee249adc69136574cf274771370ff93a15eb0be5682ce828f0d47`）
+的 `objdump` 指令确认 `0x71873d13` 从同一流装载成员。
+Rust 在该有界扩展遇到未支持的几何子对象时，保留整条原始扩展。
+构造回归先登记缓存 Envelope，再遇到未知成员，验证两个子键均
+回滚、扩展字节可取回且后继布局槽仍可读取。未知成员的实际类体、
+真实 MXD 宿主及目标软件人工验收仍待验证。
 
 ### ArcMap.exe 的另一条纸张加载路径
 
@@ -845,6 +867,35 @@ DEVMODE 时须分别核实各自的版本文本。
 其他扩展仍需由不同的添加路径、持久化派发或真实 MXD 确认；
 IID 筛查的范围限于磁盘中显式出现的字节序列。ArcMap/QGIS
 人工验收待验证。
+
+#### SP1 的布局扩展添加入口
+
+从本地法语 SP1 发布物的主补丁 `ArcGISDesktop101sp1.msp`
+提取 `PCW_CAB_3BB5ACA4` 中的 353 个 DLL 载荷，筛查
+`IPageLayoutExtensions` IID 及 `MapOptimizationLayoutExtension`
+CLSID 的 Windows 字节序。IID 仍只命中 PageLayout、
+CartoConverter、GpServerFunctions 与 PublishUI。四者的 PE
+版本资源均为 10.1.1.3143。CLSID 命中 CartoConverter 和 PublishUI。
+
+在 PublishUI 的映像基址 `0x10000000` 上，`0x1001b973`
+引用扩展接口 IID，`0x10019548` 压入上述优化扩展 CLSID，
+`0x10019550` 调创建辅助函数。随后 `0x10019581` 通过
+接口表 +0x14 调用添加槽，其参数来自创建函数的输出。这条
+路径与 RTM 一致，对应已接入的布局优化扩展。补丁扫描只覆盖
+该 CAB 中的显式 GUID 字节及上述直接调用，其他扩展的加载宿主
+和 ArcMap/QGIS 人工验收仍待取证。
+
+SP1 PageLayout 的接口查询在 `0x1004030d` 匹配 IID，
+在 `0x10040351` 返回完整对象 +0x6c。构造指令
+`0x1003da81` 在此处安装虚表 `0x10090ac0`，其 +0x14
+指向 `0x1005a9c0`。该入口拒绝空指针，随后在
+`0x1005a9df` 调用传入对象的 AddRef，在 `0x1005a9f0`
+将其追加到接口视图 +0x198 的数组。入口无 QI 和类标识检查。
+持久化 Load 和 Save 在 `0x10056af6`、`0x100586d7`
+分别将持久化视图 +0x1a4 交给 LayerLib 的 LoadExtensions、
+SaveExtensions，与 RTM 中同一数组的接口换算一致。由此，
+PublishUI 的调用点能确认一个真实添加类，而容器实现本身
+没有提供可用于限制未知扩展类的清单。
 
 #### 公开数据驱动页面工程的 PageIndex
 
@@ -1015,3 +1066,333 @@ IPropertySet，v2–v5 的 GUID、旧整数按相应版本写入。
 
 Rust 回归使用各原生消费长度，检查旧字段、后继槽及拒绝版本时的
 回滚。样本为构造的持久化记录，ArcMap/QGIS 中的真实工程尚未人工验证。
+
+### 布局优化扩展中的未知准备结果对象
+
+CartoConverter.dll 10.1.0.3035 的 Load 在 `0x6ccc0e2a` 委派
+MappingCoreLib::LoadResults。准备结果读取入口 `0x79b6fa20`
+含 IUnknown 槽，外层 LayerLib 扩展头提供独立的体长。
+Rust 在准备结果的 IUnknown 槽遇到未支持的新对象类时，保留整条扩展的原始体和索引，
+丢弃读取该扩展时临时登记的对象键，并从声明体末尾继续。
+已知布局字段的截断和长度不符仍会返回错误。
+
+构造回归覆盖未知 IUnknown 对象、对象键回滚和后续布局字段。
+其他 IUnknown 实现的类体和真实 MXD 宿主仍待取证，
+ArcMap/QGIS 未做人工验收。
+
+#### 准备结果中的其他图层
+
+MappingCoreLib.dll 10.1.0.3035 的 PersistedPrepareResult::Load
+`0x79b6fa20` 对准备结果列表请求 IUnknown。结合 Africa 的
+FeatureLayer 实档，布局解析在 Map 分支之外复用普通图层完整体分派。
+只有能完整消费类体的图层才提交键。图层分派报告 Unsupported 时，
+保留整个有界优化扩展并撤销其临时键；截断与非法数据仍返回错误。
+构造 GroupLayer 核对图层键与后继布局槽的位置。真实优化扩展中
+其他图层类及 ArcMap/QGIS 人工验收尚未验证。
+
+#### 最后一条准备结果的栅格边界
+
+沿用上述 10.1.0.3035 CartoConverter.dll `0x6ccc0e2a`
+与 MappingCoreLib.dll `0x79b6fa20` 的读取顺序。布局优化扩展
+从 v2 起在准备结果列表后读取 String，准备结果自身的 v1 在
+对象槽后还有 IMap。因此仅当扩展版本低于 2、准备结果是列表
+最后一条且其版本不为 1 时，末个图层可继承扩展声明的终点。
+
+构造回归将带与不带可选尾槽的 RasterLayer v12 放入该位置，
+核对对象键、后继布局字段和终点。扩展 v2 的 String 仍位于
+栅格之后，缺少独立子体边界时保留扩展原文并撤销临时键。
+真实工程和 ArcMap/QGIS 人工验收待验证。
+
+#### 转换选项中未知的属性集类
+
+同摘要 CartoConverter.dll 10.1.0.3035 的 ConverterOption Load
+在 `0x6ccc0229` 请求 IPropertySet。接口约束允许多个类。
+Rust 已读取 PropertySet 和 RasterFunctionTemplateArguments。
+在有独立体长的布局优化扩展中，若这个槽出现未知新类，则保留
+整条扩展原文、撤销该扩展临时登记的键，并从声明体末尾继续。
+错误回引和已知类的截断仍报告错误。
+
+构造回归从已知模板参数替换为未知类，验证原文字节、
+既有键和后继布局位置。该未知类是合成输入。真实布局宿主中的
+其他属性集实现和 ArcMap/QGIS 人工验收仍待验证。
+
+#### 准备结果中未知的转换选项类
+
+同版 MappingCoreLib.dll 在 `0x79b6faca` 将
+`0A22B09C-7BA4-4AA0-998A-48535DD07252` 传给 LoadObject。
+扫描本地 1,077 个 DLL 的 IID 字节并复核直接引用，只确认
+CartoConverter.dll 在 `0x6ccc0029` 实现该接口。其他命中包括
+MappingCoreLib 的读取调用，以及 EnginePackager、GpServerFunctions
+和 PublishUI 的接口请求。间接分派和外部扩展仍可能提供其他类。
+
+有界布局优化扩展现在也保留含未知转换选项新对象的整条扩展，
+撤销临时对象键，并继续读后继布局字段。构造回归单独替换转换
+选项类头验证这一分支。真实 MXD 宿主和 ArcMap/QGIS 人工验收待查。
+
+#### 布局优化扩展中未知的服务连接名
+
+沿用 CartoConverter.dll 10.1.0.3035 的 Load
+`0x6ccc0de0`。从 v3 起，它在 `0x6ccc0fa2` 按
+IAGSServerConnectionName IID 请求对象。已知连接名继续使用
+现有类体读取器，回引仍按引用表中的对象类校验。遇到未知新类时，
+Rust 按扩展声明的体长保留整条扩展并撤销该条的临时键。
+
+构造回归将第二条扩展改成含未知新连接名，验证第一条扩展及键保留、
+第二条原文和后继字段位置。真实 MXD 中其他连接名实现和
+ArcMap/QGIS 人工验收仍待验证。
+
+#### 地理编码内部属性集的接口边界
+
+对本地 1,077 个 DLL 检索 IPropertySet IID，219 个模块命中。
+其中 Geocoding.dll 10.1.0.3035 除 GenericLocatorStyle 外，
+还有一个直接比较点 `0x7139be59`。同摘要 PE 的 RTTI 把
+使用该入口 `0x7139be40` 的虚表 `0x71503850` 和
+`0x71505c74` 分别对位到 LEPropertySet 和 ParserPS。
+该入口匹配 IPropertySet 时返回当前接口，其他请求委派
+`0x7135d4e0`。后者只匹配 `0x714f2ebc` 的 IUnknown，
+其余请求在 `0x7135d51a` 清空输出并返回 E_NOINTERFACE。
+LEPropertySet 的另一视图入口 `0x7139d5a0` 调整指针后亦
+跳回同一分派。
+
+这两条属性集视图未提供普通 ObjectStream 使用的 IPersistStream
+或 IPersistVariant，当前没有据此新增 ConverterOption 类体分派。
+其他模块的间接实现及真实 MXD 宿主仍待核对。
+
+#### 原生转换选项写出栅格模板属性集
+
+在 32 位 Wine 中从 CartoConverter.dll 和 FunctionRasterDB.dll
+10.1.0.3035 的原生类工厂分别创建 ConverterOption 和
+RasterFunctionTemplateArguments。后者的 IPropertySet 查询由
+`0x6fcf41c9` 进入返回 +0x14 的分支。转换选项接口 +0x14 的
+setter `0x6ccc00f0` 保存该接口，持久化 Save
+`0x6ccc0250` 在 `0x6ccc02b3` 将成员交给 AfCore SaveObject。
+
+原生 ObjectStream 写出 64 字节，转换选项键 0、v1、LONG -1，
+模板属性集键 1、基础版本 1、内层属性集为空。创建、设置和保存
+均返回 S_OK。Rust 用这些字节回归类分派、键和对象终点。
+带非空内层属性集的原生写出、真实 MXD 宿主及 ArcMap/QGIS
+人工验收仍待验证。
+
+#### 栅格模板属性集的设置与保存路径
+
+对同版 FunctionRasterDB.dll 的 IPropertySet 表 `0x6fd4bda0`
+复核，+0x1c 槽通过 `0x6fd2ce2c` 委派
+RasterCoreLib.dll 10.1.0.3035 的 BasicFunctionArguments::SetProperty
+`0x7beb6330`。该入口取属性集视图 +0x18 的内部对象，再调用
+其 +0x1c 槽，传递名称和按值传入的 16 字节 VARIANT。
+BasicFunctionArguments::Save `0x7beb64e0` 从持久化视图
++0x14 取出同一内部对象，在 `0x7beb655f` 交给对象保存助手。
+RasterCoreLib.dll SHA-256 为
+`6d89601832b788177aac492e7fdfb0f1b012db86e2a75e6e480e6e647508eb1f`。
+
+隔离 Wine 中工厂创建的模板对象尚未初始化该成员。探针用原生
+SystemCore PropertySet 填入内部槽后，SetProperty 对测试 BSTR
+和 VT_I4 值 42 返回 S_OK，ConverterOption 的 setter 也返回
+S_OK。随后进入 ObjectStream 保存时 WineDbg 接管，未取得保存
+结果或字节。探针使用了直接成员初始化，故此次只确认调用路径，
+非空属性集的完整写出、失败原因和真实宿主仍待验证。
+
+对同一非空探针开启 Wine 异常跟踪，保存失败定位到
+RasterCoreLib.dll 模块偏移 `0x7bce1`，即首选映像地址
+`0x7bf2bce1`。异常为 `0xc0000005`，该指令解引用 ECX，
+跟踪中 ECX 为零。它取的是准备写出的属性集副本，来源是
+`0x7bf2bc15` 调用的 `0x7beb77a0`。后者用
+AfCreateInstance 创建 SystemCore PropertySet
+`588E5A11-D09B-11D1-AA7C-00C04FA33A15`，再调用 OleRun
+并查询 IPropertySet。失败分支将输出清零。之后的属性复制循环
+直接调用输出对象的虚表。
+
+在隔离前缀中添加该 CLSID 的 InprocServer32 后，故障地址相同。
+本次确认了空副本导致的失败，尚未区分创建、OleRun 和接口查询
+哪一步失败。没有获得可用于 Rust 回归的非空原生字节。
+
+#### 原生转换选项写出非空模板属性
+
+将前述复制助手拆成三个原生调用。原隔离配置下
+AfCreateInstance 返回 `0x80040154`，未进入 OleRun 或 QI。
+在同一 Wine 前缀通过 32 位 HKCR 视图注册 PropertySet 的
+InprocServer32 后，三步均返回 S_OK，原生 Save 随即成功。
+
+本次工厂创建的模板已初始化属性集。通过 SetProperty 写入
+BSTR 名称 `Probe` 和 VT_I4 值 42，再通过 ConverterOption
+的 setter 安装模板。原生 ObjectStream 输出 96 字节，
+内层键 2 的 PropertySet v1 含一项属性，声明名称长度为 12
+字节（含 UTF-16 终止零）。Rust 回归核对属性和值、对象键
+中的嵌套定义与流尾。带此设置的真实 MXD 布局及 ArcMap/QGIS
+人工验收仍待验证。
+
+#### 原生回读非空转换选项
+
+在同一 32 位 Wine 前缀配置 ConverterOption、
+RasterFunctionTemplateArguments 和 PropertySet 的原生类工厂。
+将前述原生写出的 96 字节后接 `0xa5`，从流起点建立新的
+SystemCore ObjectStream。通过 +0x44 槽的 `0x7ffcff70`
+请求转换选项接口，回读结果为 S_OK。随后用转换选项 +0x18
+的 getter（`0x6ccc0130`）取得模板属性集接口，并用它的
+GetProperty 查询 `Probe`，返回 S_OK、VT_I4 和值 42。
+直接从底层流读取下一字节得到 `0xa5`。
+
+该回读确认原生对象边界和属性语义。探针使用内存流，
+真实 MXD 布局宿主和 ArcMap/QGIS 人工验收仍待验证。
+
+### 布局扩展中的 ScaleText
+
+同摘要 Map.dll 10.1.0.3035 的构造器在 `0x79455af0`
+安装 ScaleText 的持久化虚表 `0x7948ce04`。表中 Load、Save
+分别经 `0x79457b80`、`0x79457c70` 调用既有的对象体入口
+`0x79457410`、`0x794576a0`。LayerLib LoadExtensions
+`0x786c240b` 对通过 CLSID 创建并取得 IPersistStream 的扩展
+调用同一 Load 槽，扩展头提供长度和 CLSID。
+
+Rust 由此在声明范围内复用 ScaleText 读取器，外层扩展不分配
+ObjectStream 键，子对象沿用布局引用表。有未支持的子对象时，
+保留整个扩展的原始字节并撤销试读键。合成回归覆盖完整对象、
+子对象登记、短体回滚、未知子对象及后继布局槽。原生工厂探针仍
+受字体初始化阻碍，尚无原生无键输出或真实布局宿主，ArcMap/QGIS
+人工打开待验证。
+
+### 布局扩展中的 MapTitle
+
+沿用上述同摘要 Map.dll 与 LayerLib.dll 10.1.0.3035，
+在 32 位 Wine 从 MapTitle 类工厂取得 IPersistStream，交给
+`ExtensionHelper::SaveExtensions`（`0x786c1cf0`）。
+原生返回 S_OK，并输出 106 字节，含一条声明体长为 78 字节的
+无键扩展。正文从版本 1 开始，接 MapSurround 共同前缀 v3，
+名称为 `Map Title`，IMap 槽为空。与 Map.dll Load
+`0x794426f0` 和 Save `0x79442740` 的委派边界一致。
+
+Rust 在声明区间内复用 MapTitle 读取器，不给扩展本身登记键。
+回归将这份原生输出置于 PageLayout v11 尾段，检查名称、后继
+槽和短体或超长声明触发的回滚。真实布局宿主及 ArcMap/QGIS
+人工打开尚未验证。
+
+### 布局扩展中的 LegendFormat
+
+沿用同摘要 Map.dll 与 LayerLib.dll 10.1.0.3035。
+在隔离 Wine 中，默认 LegendFormat 可取得 IPersistStream，
+保存时在 DisplayCore 模块偏移 `+0xa069d` 遇到空指针。
+用 Map.dll Load `0x793e0c50` 装入构造的 v2 记录，标题
+符号和两个图斑槽均为空，返回 S_OK，后继哨兵 `0xa5` 可读。
+随后 LayerLib SaveExtensions `0x786c1cf0` 返回 S_OK，
+输出 190 字节，含 162 字节无键对象体，与装入的正文一致。
+
+Rust 在声明范围内复用 LegendFormat 读取器，扩展自身不登记键，
+嵌套对象沿用布局引用表。回归覆盖重存字节、短体回滚及未知标题
+符号时保留整个扩展和后继槽。含非空标题符号的原生扩展、真实
+MXD 宿主及 ArcMap/QGIS 人工打开仍待验证。
+
+#### LegendFormat 的有符号版本门
+
+同摘要 Map.dll 10.1.0.3035 的 Load `0x793e0c50` 在
+`0x793e0c81/0x793e0c86` 用有符号 CMP 2 / JLE 实现上限，
+在 `0x793e0e63/0x793e0e67` 用有符号比较将小于 2 的版本
+送到两个尾部 double 的内存清零分支。
+
+隔离 Wine 探针将 146 字节的构造 v-1 正文交给原生 Load。
+返回 S_OK，后继字节为 `0xa5`。LayerLib SaveExtensions
+`0x786c1cf0` 返回 S_OK，重存为 190 字节的扩展记录，
+其中正文为 v2 并包含两个尾部 double。Rust 保留原始版本位模式，
+在旧分支不消费两个 double。布局回归覆盖负值两端、v0/v1、
+后继槽及短体回滚。真实旧档和 ArcMap/QGIS 人工打开仍待验证。
+
+#### LegendFormat 的非空图斑槽
+
+沿用上述 Map.dll、LayerLib.dll 和同版 Layer.dll（SHA-256
+`fe52bd9988b66f9d6f906b014e5684f28fc20e9b97b53c90909fa3d44e9efed8`）。
+在隔离 Wine 注册 LinePatch、AreaPatch，以及默认图斑构造依赖的
+Point、Polyline、Polygon 和 Envelope。缺少 Envelope 时，
+AreaPatch 构造在 Layer.dll 首选地址 `0x7865c80c` 解引用空接口。
+补登记后，从 SystemCore ObjectStream 加载含两个 v3 图斑的
+构造记录，LinePatch 名称为 Line，AreaPatch 为 Area，两者
+几何槽为空。原生 Load 返回 S_OK，并保留哨兵 `0xa5`。
+
+同一实例交给 SaveExtensions。使用裸 IStream 时写出
+258 字节，子对象不含键。使用新的 SystemCore ObjectStream 时，
+写出 266 字节，外层仍为无键扩展，238 字节正文内的两个图斑
+分别登记为键 0、1。Rust 回归使用后者，核对名称、引用表及
+后继布局槽。非空标题符号、实档宿主及 ArcMap/QGIS 人工打开仍待验证。
+
+#### 图斑的有符号版本门
+
+同摘要 Layer.dll 10.1.0.3035 的共享 Patch Load
+`0x78666b70` 在 `0x78666b9f/0x78666ba4` 按有符号 16 位
+比较版本上限 3，在 `0x78666bfe/0x78666c02` 对版本 ≤1
+跳过比例标志。版本 ≤2 仍调用 `0x786664b0` 整理装入的几何，
+这一步不读流。
+
+沿用上节的原生 ObjectStream 探针，将 LinePatch 改为 v−1、
+AreaPatch 改为 v1，两个体均去掉 2 字节比例标志。LegendFormat
+原生 Load 返回 S_OK 并停在 `0xa5` 哨兵之前，重存返回 S_OK
+并恢复为 266 字节记录，两个子体版本均为 3。Rust 分派保留
+版本位模式，回归覆盖两个负值边界、v0/v1 及后继字节。
+真实旧档与 ArcMap/QGIS 人工打开仍待验证。
+
+#### 图斑的非空几何槽
+
+沿用同版 Layer.dll Patch Load `0x78666b70`、
+Save `0x78666c40` 和前述 LegendFormat 原生探针。
+将同版 Geometry.dll 原生写出的 v2 Polyline 和 Polygon
+分别作为新对象放入两个图斑，原生 Load 返回 S_OK，
+后继哨兵仍为 `0xa5`。几何对象存在，形状记录的部件数为零。
+
+LayerLib SaveExtensions `0x786c1cf0` 经独立 ObjectStream
+重存得到 406 字节。正文长 378，LinePatch、Polyline、
+AreaPatch、Polygon 按深度优先顺序分配键 0、1、2、3。
+Rust 回归消费此正文，检查各几何类型、四个子对象键和后继布局槽。
+真实 MXD 宿主、带坐标图斑与 ArcMap/QGIS 人工打开仍待验证。
+
+同一原生记录也用于边界回归。声明体截在第二个图斑的 Polygon
+对象头内时，布局读取失败，游标和引用表回到调用前的状态。
+将该 Polygon 的类标识替换为未知类时，保留扩展原始字节，
+撤销两个图斑及第一个几何的暂存键，继续读取后继布局槽。
+独立图斑回归逐字节截断对象体，并检查已有键不受影响。
+
+#### MapTitle 扩展中的内联地图
+
+Map.dll 10.1.0.3035 的 MapTitle Load `0x794426f0`
+委派 MapSurround 共用前缀 `0x794413d0`，其中通过 LoadObject
+请求 IMap。若该槽出现此前未登记的对象键，当前共用读取器会在
+对象头处返回 Unsupported。MapTitle 布局扩展外层已有声明长度，
+因此保留整条扩展字节并继续读取后继槽。失败试读不会登记内联键。
+
+回归在原生 MapTitle 的空 IMap 槽位置构造新 Map 对象头，
+验证扩展保留、引用表和后继槽。该构造只测试边界处理，
+完整的新 Map 对象体、真实宿主及 ArcMap/QGIS 人工打开仍待验证。
+
+MarkerNorthArrow、ScaleText 和 Scalebar 也通过 Map.dll 10.1.0.3035
+的共用前缀 Load `0x794413d0` 读取关联 IMap。它们的布局扩展
+遇到共用前缀返回 Unsupported 时同样保留整个声明体，丢弃本次
+暂存键。长度、版本或截断错误仍按失败传播。合成回归在同一个
+布局尾部放入这三种带未登记 Map 键的扩展，检查扩展顺序、
+原始字节、共享引用表和后继槽。
+
+### 布局扩展中的填充比例尺
+
+Map.dll 10.1.0.3035（SHA-256
+`1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8`）
+的 Ghidra 导出中，Hollow、Alternating 和 DoubleAlternating
+的持久化委派入口 `0x793a2320 / 0x793b3620` 进入共用读取
+`0x793a1be0`。SingleDivision 的 `0x79458c20` 进入
+`0x79458830`。在 PE 只读区复核这些入口表项及各类 GetClassID，
+对象体细节见[比例尺族记录](arcmap-10.1-legend-family.md)。
+LayerLib 的扩展读取通过 IPersistStream 调用已实例化对象的 Load，
+外层扩展只有声明长度和 CLSID。
+
+Rust 为四类扩展复用带键对象的字段读取器，以无键形式返回正文。
+构造回归核对一槽和两槽的填充符号分支、比例尺高度、后继布局槽
+及截短回滚。内联子对象未支持时保留原始扩展。原生扩展写出和真实
+布局宿主仍待取证，尚未执行 ArcMap/QGIS 人工验收。
+
+### 布局扩展中的线式比例尺
+
+在同摘要 Map.dll 10.1.0.3035 的 PE 只读区用 `objdump` 复核
+ScaleLine 持久化表 `0x7948c858` 和 SteppedScaleLine 表
+`0x7948e530` 的 +0x14 槽，分别为 `0x79453b80` 和
+`0x794685c0`。Ghidra 导出显示两条跳板分别进入
+`0x794537f0` 和 `0x794682d0`。与 LayerLib 扩展 Load 分派
+结合，布局读取可复用已有线式比例尺体，保留 SteppedScaleLine
+独有的末尾 double。对象版本与字段详见[线式比例尺记录](mxd-terra-nextpass-scale.md)。
+
+构造回归检查无键扩展的完整消费、后继布局槽、截短回滚与未知
+线符号的原始扩展保留。原生扩展写出、真实布局宿主及 ArcMap/QGIS
+人工验收仍待验证。

@@ -167,6 +167,99 @@ GetClassID `0x79455970`；Load `0x79457410` / Save `0x794576a0`。
 | 5′ | LoadObject(**ITextElement** `{204034D2-F6EA-11D0-83AD-080009B996CC}`，类型库 esriCarto) → 槽 −0x38；String → −0x24；String → −0x20；LoadObject(**INumberFormat** `{7E4F470D-…}`) → 槽 −0x18 | 版本 ≥2 | Save 对称：`SaveObject(−0x38)`、`String::Write` ×2、`SaveObject(−0x18)` 恒写（10.1 版本 3 ≥2） |
 | 6 | String → −0x1c（格式串候选） | 版本 ≥3 | <3 时原生写内存默认（`":"` 或经 0x153b 格式化），不读流 |
 
+### ScaleText 文本元素的引用登记
+
+Map.dll 10.1.0.3035（SHA-256
+`1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8`）
+的 ScaleText Load `0x79457410` 在 ITextElement 槽后继续读格式
+前后缀和数字格式。Rust 将 TextElement 及其子对象登记到 ScaleText
+的暂存引用表，完整读取后提交。TextElement 内出现未支持的槽时，
+停在 TextElement 对象头前，并撤销该对象及子对象的暂存键。
+构造回归覆盖成功登记、后续格式串截断和内部未知符号。
+
+同版 Map.dll 的 ScaleText 类工厂在 32 位 Wine 中可取得，
+默认实例构造时进入 WineDbg，尚未获得无键布局扩展的原生写出。
+真实布局扩展宿主和 ArcMap/QGIS 人工打开仍待验证。
+
+### ScaleText 的有符号版本门
+
+在上述同摘要 Map.dll 10.1.0.3035 中，以 objdump 复核
+Load `0x79457410`。入口 `0x79457450/0x79457455` 对
+16 位版本执行 CMP 3 / JLE。旧文本与符号槽在
+`0x79457476/0x7945747c` 以 CMP 2 / JGE 跳过，
+弃读 LONG 在 `0x7945758f/0x79457594` 使用同样的有符号比较。
+`0x79457620/0x79457624` 对位结尾格式串的有符号分支。
+负值与 0/1 共用旧布局。Rust 在分派时按有符号值判断，
+保留原始版本位模式。构造回归覆盖负值两端、0/1、后继
+哨兵和旧尾部截断回滚。真实旧档及 ArcMap/QGIS 人工打开待验证。
+
+### ScaleText 的公开格式属性
+
+在同一 Map.dll 10.1.0.3035 中，构造函数 `0x794559f0`
+分别在 `0x79455abb` 和 `0x79455ac5` 为完整对象 +0xd8、
++0xdc 安装 IScaleText 和 IScaleText2 虚表 `0x7948cca4`、
+`0x7948cd24`。按安装介质互操作程序集的 IL 方法顺序定位
+各 getter。Load `0x79457410` 用持久化视图减 `0x124`
+还原完整对象，得到下列对位。
+
+| Rust 原始字段 | COM 属性 | getter | 完整对象偏移 | Load 取址 |
+| --- | --- | --- | --- | --- |
+| raw_int32_a | Style | `0x79456f90` | `+0xf0` | `0x79457539` |
+| label | Format | `0x79457010` | `+0xf4` | `0x7945754e` |
+| raw_int32_b | PageUnits | `0x794570a0` | `+0xf8` | `0x79457565` |
+| raw_int32_c | MapUnits | `0x79457130` | `+0xfc` | `0x7945757d` |
+| format_prefix | PageUnitLabel | `0x79457180` | `+0x100` | `0x794575e2` |
+| format_suffix | MapUnitLabel | `0x794571b0` | `+0x104` | `0x794575f0` |
+| scale_format | Separator | `0x794573b0` | `+0x108` | `0x79457627` |
+
+默认初始化 `0x79455df0` 在 `0x79455ee2` 和 `0x79455f1a`
+取两种单位，经 AsString 生成相应单位标签。原生工厂探针在
+隔离 Wine 中登记 CartoXProvider TextElement 和 Geometry Point
+后重试，仍在构造完成前进入 WineDbg。当前获得的是静态字段证据，
+无键写出、真实布局宿主与 ArcMap/QGIS 人工打开仍待验证。
+
+ScaleText 的 Rust 解析结果提供上述属性的具名访问器。单位和样式
+返回原始整数，旧体中未保存的单位标签和 Separator 返回缺省。
+若读取在 ITextElement 槽停止，也不返回尚未读到的单位标签。
+构造回归覆盖完整体、旧版字段缺省和嵌套槽停止。
+
+### ScaleText 原生构造的字体依赖
+
+在同摘要 Map.dll 10.1.0.3035 的隔离 Wine 探针中打开 SEH 跟踪，
+登记 TextElement 和 Point 后，首次空指针异常位于
+CartoXProvider.dll 模块偏移 `+0x6d227`。该 DLL 的 SHA-256 为
+`1c4a6d3681e7527ca21e1b9afeb3b5a83922ad12f6c8a0e5c19dec33dd6f3cf5`，
+首选基址 `0x6ce00000`。`0x6ce6d227` 解引用由 TextElement
+内部符号视图派生的接口。
+
+登记 DisplayCore 的 TextSymbol 工厂后，异常移至同版 DisplayCore
+（SHA-256 `9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`）
+的模块偏移 `+0x9a402`，即首选地址 `0x6ebca402`。此前
+`0x6ebca149` 取对象 +0x370，调用 `0x6eb3fcd0` 创建 FontSize。
+再登记 FontSize 后，异常移至模块偏移 `+0xa8220`，即
+`0x6ebd8220`。该分支取符号对象 +0xd8 的字体接口，接口为空时
+仍解引用空指针。构造函数 `0x6ebca3a4` 经 OLEAUT32 导入序号 420
+请求 IFont，输出位置正是 +0xd8。
+
+进一步用 Wine OLE 跟踪复核，构造期间两次
+OleCreateFontIndirect 均返回了可调用的 IFont，其中第二个接口
+实际执行了 SetRatio 和 get_Size。随后字体释放与 Clone 出现于
+`0x6ebd8220` 异常之前。因此异常点出现的空值不能归因于
+OleCreateFontIndirect 初次创建失败。跟踪还暴露了缺失的
+SimpleTextParser 工厂（`D7099B91-E298-499E-9757-72BB39E55CF3`），
+补登记后仍在同一指令发生空指针异常。
+
+用已有指北针的 32 字节 FONTDESC 做独立对照。Wine 内置
+OLEAUT32 和安装介质 ArcFont.dll（SHA-256
+`baeb2f7c1b8be56738d34e1d1ddf8e0eebd3a633215dc1575e14656be38b939d`）
+均返回 S_OK 和非空 IFont，随后 Clone 和对副本的 IPersist
+查询也均为 S_OK。另在独立 ScaleText 探针进程内临时将
+DisplayCore 的字体创建导入转向 ArcFont，同样在
+`0x6ebd8220` 失败。这些对照将剩余问题定位到实际构造中的
+字体复制与接口传递，独立 FONTDESC 探针未复现。
+ScaleText 无键布局原生写出、真实宿主及 ArcMap/QGIS
+人工打开均未验证。
+
 ## 四、MarkerNorthArrow（`{7A3F91DD-…}`，体完全闭合；证据：确定的）
 
 GetClassID `0x79444b40` 写出 `DAT_794850e8/794850f0` =
