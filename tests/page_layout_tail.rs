@@ -3437,3 +3437,47 @@ fn layout_last_prepare_result_layer_uses_extension_boundary() {
         assert_eq!(reader.position(), bytes.len());
     }
 }
+
+#[test]
+fn layout_reads_legend_extension_and_rolls_back_unknown_item() {
+    use mxd2qgz::maps::map_surround::LEGEND_CLASS_ID;
+
+    let mut legend = 2_u16.to_le_bytes().to_vec();
+    legend.extend(1_u16.to_le_bytes());
+    let empty = [2, 0, 0, 0, 0, 0];
+    legend.extend(empty);
+    legend.extend([0; 32]);
+    legend.extend(empty);
+    legend.extend([0; 8]);
+    for unknown_item in [false, true] {
+        let mut body = legend.clone();
+        body.extend(u32::from(unknown_item).to_le_bytes());
+        if unknown_item {
+            body.extend([0x81; 16]);
+            body.extend(111_u32.to_le_bytes());
+            body.push(0xab);
+        }
+        let baseline = layout_tail(11, 0);
+        let offset = baseline.len() - 12;
+        let mut bytes = baseline[..offset].to_vec();
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(LEGEND_CLASS_ID);
+        bytes.extend(&body);
+        bytes.extend(&baseline[offset + 4..]);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let tail =
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+        if unknown_item {
+            assert!(tail.legend_extensions.is_empty());
+            assert_eq!(tail.opaque_extensions[0].body, body);
+        } else {
+            assert_eq!(tail.legend_extensions[0].body.version, 2);
+            assert!(tail.opaque_extensions.is_empty());
+        }
+        assert!(!refs.contains(111));
+        assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+        assert_eq!(reader.position(), bytes.len());
+    }
+}

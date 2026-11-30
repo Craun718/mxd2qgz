@@ -1415,3 +1415,11 @@ Map.dll 10.1.0.3035 的 MapSurround 共用 Load（`0x794413d0`）
 同时保留流内类标识。合成测试验证登记为 Map 时可接受不同的
 回引头 CLSID，以及登记为其他类时拒绝并回滚。ArcMap 和 QGIS
 人工验收待进行。
+
+### 布局扩展中的图例
+
+LayerLib.dll 10.1.0.3035 的扩展读取按 CLSID 创建实例后调用
+IPersistStream::Load。Legend 复用 Map.dll 同版的 Load（`0x793da250`）
+对应读取器。扩展本身无键，内部对象沿用布局键表。
+合成回归验证空图例体、未知图例项导致的原字节保留与键回滚，
+以及后继布局槽。真实扩展宿主和 ArcMap/QGIS 人工验收待进行。

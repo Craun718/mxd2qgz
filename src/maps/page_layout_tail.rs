@@ -4,6 +4,9 @@ use super::map_object::{
     MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSuffixStop, read_map_with_suffix_10_1,
     scalebar_subclass_kind,
 };
+use super::map_surround::{
+    LEGEND_CLASS_ID, LegendPrefix10_1, LegendStop10_1, read_legend_prefix_10_1,
+};
 use super::map_surround_family::{
     ALTERNATING_SCALEBAR_CLASS_ID, DOUBLE_ALTERNATING_SCALEBAR_CLASS_ID, HOLLOW_SCALEBAR_CLASS_ID,
     LEGEND_FORMAT_CLASS_ID, LegendFormatBody10_1, MAP_TITLE_CLASS_ID, MARKER_NORTH_ARROW_CLASS_ID,
@@ -223,6 +226,12 @@ pub struct LayoutMapTitleExtension10_1 {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct LayoutLegendExtension10_1 {
+    pub index: usize,
+    pub body: LegendPrefix10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutLegendFormatExtension10_1 {
     pub index: usize,
     pub body: LegendFormatBody10_1<()>,
@@ -364,6 +373,7 @@ pub struct PageLayoutTail10_1 {
     pub version_9_shorts: Option<[u16; 2]>,
     pub marker_north_arrow_extensions: Vec<LayoutMarkerNorthArrowExtension10_1>,
     pub legend_format_extensions: Vec<LayoutLegendFormatExtension10_1>,
+    pub legend_extensions: Vec<LayoutLegendExtension10_1>,
     pub map_title_extensions: Vec<LayoutMapTitleExtension10_1>,
     pub scale_text_extensions: Vec<LayoutScaleTextExtension10_1>,
     pub scale_line_extensions: Vec<LayoutScaleLineExtension10_1>,
@@ -902,6 +912,7 @@ fn read_optimization_app_extension(
 struct LayoutExtensions10_1 {
     marker_north_arrows: Vec<LayoutMarkerNorthArrowExtension10_1>,
     legend_formats: Vec<LayoutLegendFormatExtension10_1>,
+    legends: Vec<LayoutLegendExtension10_1>,
     map_titles: Vec<LayoutMapTitleExtension10_1>,
     scale_texts: Vec<LayoutScaleTextExtension10_1>,
     scale_lines: Vec<LayoutScaleLineExtension10_1>,
@@ -952,6 +963,26 @@ fn read_extensions(
                         extensions
                             .marker_north_arrows
                             .push(LayoutMarkerNorthArrowExtension10_1 { index, body: arrow });
+                    }
+                    Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
+                    _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    }),
+                }
+            }
+            (LEGEND_CLASS_ID, 1..) => {
+                let mut trial_body = body.clone();
+                let mut trial_refs = refs.clone();
+                match read_legend_prefix_10_1(&mut trial_body, max, &mut trial_refs) {
+                    Ok(legend) if legend.stop == LegendStop10_1::Completed => {
+                        body = trial_body;
+                        *refs = trial_refs;
+                        extensions.legends.push(LayoutLegendExtension10_1 {
+                            index,
+                            body: legend,
+                        });
                     }
                     Err(err) if err.kind() != ErrorKind::Unsupported => return Err(err),
                     _ => extensions.opaque.push(OpaqueLayoutExtension10_1 {
@@ -1540,6 +1571,7 @@ pub fn read_page_layout_tail_10_1(
         version_9_shorts,
         marker_north_arrow_extensions: extensions.marker_north_arrows,
         legend_format_extensions: extensions.legend_formats,
+        legend_extensions: extensions.legends,
         map_title_extensions: extensions.map_titles,
         scale_text_extensions: extensions.scale_texts,
         scale_line_extensions: extensions.scale_lines,
