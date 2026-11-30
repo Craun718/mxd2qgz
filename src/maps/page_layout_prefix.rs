@@ -34,8 +34,8 @@ pub const MAP_FRAME_CLASS_ID: [u8; 16] = [
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageLayoutMapFramePrefix10_1 {
-    pub frame_key: u32,
+pub struct PageLayoutMapFramePrefix10_1<K = u32> {
+    pub frame_key: K,
     pub version: u16,
     /// 第一处 IMap 槽在 /PageLayout 内的绝对偏移。
     pub map_offset: usize,
@@ -115,6 +115,16 @@ fn read_map_frame_prefix_inner(
             "此槽不是新 MapFrame 对象",
         ));
     }
+    read_map_frame_body_prefix(region, region_offset, table, allow_new_map, frame_key)
+}
+
+fn read_map_frame_body_prefix<K>(
+    region: &mut Reader<'_>,
+    region_offset: usize,
+    table: &RefTable10_1,
+    allow_new_map: bool,
+    frame_key: K,
+) -> io::Result<PageLayoutMapFramePrefix10_1<K>> {
     let version = region.read_u16_le()?;
     if version as i16 > 4 {
         return Err(io::Error::new(
@@ -703,9 +713,41 @@ pub(crate) fn read_map_frame(
 ) -> io::Result<super::map_frame::MapFrame10_1> {
     let mut trial = reader.clone();
     let mut staged = refs.clone();
-    let mut prefix = read_map_frame_prefix_inner(&mut trial, start, &staged, true)?;
-    check_root_map_link(&prefix, &|key| is_root_map(key) || staged.contains_map(key))?;
+    let prefix = read_map_frame_prefix_inner(&mut trial, start, &staged, true)?;
     read_object_entry_10_1(&mut reader.clone(), &mut staged)?;
+    let frame = finish_map_frame(
+        &mut trial,
+        start,
+        max_bytes,
+        &mut staged,
+        prefix,
+        is_root_map,
+    )?;
+    *reader = trial;
+    *refs = staged;
+    Ok(frame)
+}
+
+pub(super) fn read_unkeyed_map_frame(
+    reader: &mut Reader<'_>,
+    start: usize,
+    max_bytes: usize,
+    refs: &mut RefTable10_1,
+    is_root_map: &impl Fn(u32) -> bool,
+) -> io::Result<super::map_frame::MapFrame10_1<()>> {
+    let prefix = read_map_frame_body_prefix(reader, start, refs, true, ())?;
+    finish_map_frame(reader, start, max_bytes, refs, prefix, is_root_map)
+}
+
+fn finish_map_frame<K>(
+    trial: &mut Reader<'_>,
+    start: usize,
+    max_bytes: usize,
+    staged: &mut RefTable10_1,
+    mut prefix: PageLayoutMapFramePrefix10_1<K>,
+    is_root_map: &impl Fn(u32) -> bool,
+) -> io::Result<super::map_frame::MapFrame10_1<K>> {
+    check_root_map_link(&prefix, &|key| is_root_map(key) || staged.contains_map(key))?;
     let embedded_map = if let ObjectEntry10_1::NewObject { key, .. } = prefix.map {
         if staged.contains(key) {
             return Err(io::Error::new(
@@ -714,9 +756,9 @@ pub(crate) fn read_map_frame(
             ));
         }
         Some(staged.with_nested_graphics(|refs| {
-            refs.register(key);
+            refs.register_new_class(key, MAP_CLASS_ID);
             refs.mark_map(key);
-            let body = super::map_object::read_map_with_suffix_10_1(&mut trial, max_bytes, refs)?;
+            let body = super::map_object::read_map_with_suffix_10_1(trial, max_bytes, refs)?;
             if body.1.stop != super::map_object::MapSuffixStop::Complete {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -730,21 +772,19 @@ pub(crate) fn read_map_frame(
     };
     prefix.remaining_in_element = trial.remaining();
     let mut frame = super::map_frame::read_map_frame_tail(
-        &mut trial,
+        trial,
         max_bytes,
-        &mut staged,
+        staged,
         prefix,
         start,
         is_root_map,
     )?;
     frame.embedded_map = embedded_map;
-    *reader = trial;
-    *refs = staged;
     Ok(frame)
 }
 
-pub(super) fn check_root_map_link(
-    frame: &PageLayoutMapFramePrefix10_1,
+pub(super) fn check_root_map_link<K>(
+    frame: &PageLayoutMapFramePrefix10_1<K>,
     is_root_map: &impl Fn(u32) -> bool,
 ) -> io::Result<()> {
     if matches!(frame.map, ObjectEntry10_1::BackReference { key, .. } if !is_root_map(key)) {

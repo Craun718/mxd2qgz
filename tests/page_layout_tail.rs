@@ -3528,3 +3528,57 @@ fn layout_reads_bookmark_extensions_with_unknown_child_fallback() {
     assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
     assert_eq!(reader.position(), bytes.len());
 }
+
+#[test]
+fn unkeyed_map_frame_extension_reuses_session_map() {
+    use mxd2qgz::maps::map_object::MAP_CLASS_ID;
+    use mxd2qgz::maps::page_layout_prefix::MAP_FRAME_CLASS_ID;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    let mut root = MAP_CLASS_ID.to_vec();
+    root.extend(77_u32.to_le_bytes());
+    let mut frame = 4_u16.to_le_bytes().to_vec();
+    frame.extend(&root);
+    frame.extend([0; 8]);
+    frame.extend(2_u16.to_le_bytes());
+    frame.extend(3_u16.to_le_bytes());
+    frame.extend([0; 16 + 4 + 2 + 2]);
+    frame.extend([2, 0, 0, 0, 0, 0].repeat(2));
+    frame.extend([0; 4 + 16 + 32 + 2 + 16]);
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend((frame.len() as u64).to_le_bytes());
+    bytes.extend(MAP_FRAME_CLASS_ID);
+    let body_offset = bytes.len();
+    bytes.extend(&frame);
+    bytes.extend(&baseline[offset + 4..]);
+
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&root), &mut refs).unwrap();
+    let mut reader = Reader::new(&bytes);
+    let tail =
+        read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |key| key == 77).unwrap();
+    let [(0, parsed)] = tail.map_frame_extensions.as_slice() else {
+        panic!("应读取无键地图框");
+    };
+    assert_eq!(parsed.prefix.map_offset, body_offset + 2);
+    assert!(matches!(
+        parsed.prefix.map,
+        ObjectEntry10_1::BackReference { key: 77, .. }
+    ));
+    assert_eq!(refs.len(), 2);
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&root), &mut refs).unwrap();
+    let mut reader = Reader::new(&bytes);
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.map_frame_extensions.is_empty());
+    assert_eq!(tail.opaque_extensions[0].body, frame);
+    assert_eq!(refs.len(), 2);
+    assert_eq!(reader.position(), bytes.len());
+}
