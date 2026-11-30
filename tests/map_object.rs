@@ -1520,3 +1520,38 @@ fn map_basic_graphics_slot_reads_fdo_layer() {
     assert_eq!(suffix.bookmark_count, Some(0));
     assert_eq!(reader.position(), bytes.len());
 }
+
+#[test]
+fn basic_graphics_accepts_registered_graphics_sublayer_only() {
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    // FeatureLayer.dll 的 GraphicsSubLayer CLSID。
+    let class_id = [
+        0x7d, 0xd3, 0xa9, 0xd3, 0x3c, 0xec, 0xc7, 0x40, 0x87, 0xb6, 0x70, 0x57, 0xae, 0xb6, 0x05,
+        0xf2,
+    ];
+    let key = 77;
+    let mut bytes = sample_prefix_bytes("PROJCS[\"x\"]", b"");
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend((-1_i32).to_le_bytes());
+    let offset = bytes.len();
+    bytes.extend(object_header(&MAP_CLASS_ID, key));
+    bytes.extend([0; 4 + 40 + 16 + 4]);
+
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&object_header(&class_id, key)), &mut refs).unwrap();
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
+    assert_eq!(suffix.bookmark_count, Some(0));
+    assert_eq!(reader.position(), bytes.len());
+
+    bytes[offset..offset + 16].copy_from_slice(&class_id);
+    let mut reader = Reader::new(&bytes);
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    assert!(matches!(
+        suffix.stop,
+        MapSuffixStop::BaseGraphicsLayerBody { key: 77, .. }
+    ));
+    assert!(suffix.bookmark_count.is_none());
+    assert_eq!(reader.position(), offset + 20);
+}

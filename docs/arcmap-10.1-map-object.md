@@ -691,3 +691,13 @@ CompositeGraphicsLayer。同版 SystemCore `0x7ffd0063` 用键定位实例
 因此 Map 基本图形层槽也可读取完整 FDOGraphicsLayer，并按该登记类接受回引。
 构造回归复用参考流中的 FDO 正文，核对父对象续读。
 真实该槽位的 FDO 宿主及 ArcMap/QGIS 人工验证待进行。
+
+### 基本图形层槽中的 GraphicsSubLayer 回引
+
+核对 FeatureLayer.dll 10.1.0.3035（SHA-256
+`2baf870615bb75b6f30ccea173ba4303fdd0b1a6571e11b9197c5fcf7298bb60`）。
+反编译导出 `6f70e6a0.c` 与 objdump 对位表明，GraphicsSubLayer 主 QI
+在 `0x6f70e6eb` 比较 `0x6f7aa59c` 处的 IID，和 Map 基本图形层槽
+请求相同。命中时指令 `0x6f70e705` 返回对象 +0x2c，再 AddRef 并返回 S_OK。
+已有原生研究未找到此类的独立对象流持久化入口。构造回归覆盖已登记键
+续读及首次出现时停止。真实回引宿主和 ArcMap/QGIS 人工验收待确认。

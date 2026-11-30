@@ -1416,7 +1416,11 @@ pub(crate) fn read_map_with_suffix_10_1(
             ObjectEntry10_1::BackReference { class_id, key }
                 if !matches!(
                     trial_table.registered_class(key),
-                    Some(COMPOSITE_GRAPHICS_LAYER_CLASS_ID | FDO_GRAPHICS_LAYER_CLASS_ID)
+                    Some(
+                        COMPOSITE_GRAPHICS_LAYER_CLASS_ID
+                            | FDO_GRAPHICS_LAYER_CLASS_ID
+                            | super::layer_masking::GRAPHICS_SUB_LAYER_CLASS_ID
+                    )
                 ) =>
             {
                 trial = before_slot;
