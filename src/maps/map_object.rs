@@ -1089,8 +1089,7 @@ pub struct MapPrefix10_1 {
     ///
     /// 16 零字节空头 → `None`（沿用对象头的 S_FALSE 约定，仅消耗 16 字节、
     /// 不读键）；类标识命中 F 轮三分派（投影/地理/未知坐标系）→ 已解析
-    /// 对象体；其他类标识 → [`read_map_prefix_10_1`] 直接报错。对象头键值
-    /// 原样丢弃，未保留。
+    /// 对象体；其他新对象类标识 → [`read_map_prefix_10_1`] 直接报错。
     pub spatial_reference: Option<MapSpatialReference10_1>,
     /// 第 4 步空间参考对象键；供后续严格解析对该对象的回引。
     /// 空标记时为 `None`。
@@ -1149,7 +1148,7 @@ pub fn read_map_prefix_object_stream_10_1(
     Ok(result)
 }
 
-/// 前缀读取的内部实现：额外返回新空间参考对象的键。
+/// 前缀读取的内部实现：额外返回新空间参考对象的键和类。
 ///
 /// 键不参与前缀的公开行为（保持 [`read_map_prefix_10_1`] 的签名与语义不变），
 /// 仅供 [`read_map_suffix_10_1`] 登记进共享键表——流内后续对象对 Map 空间
@@ -1159,7 +1158,7 @@ fn read_map_prefix_inner(
     trial: &mut Reader<'_>,
     max_bytes: usize,
     table: Option<&RefTable10_1>,
-) -> io::Result<(MapPrefix10_1, Option<u32>)> {
+) -> io::Result<(MapPrefix10_1, Option<(u32, [u8; 16])>)> {
     let entry_offset = trial.position();
 
     // 1. 2 字节架构版本：无符号解释，>51 直接拒绝（原生 >0x33 拒绝）。
@@ -1179,16 +1178,29 @@ fn read_map_prefix_inner(
     let name = read_string_10_1(trial, max_bytes)?;
     let secondary_name = read_string_10_1(trial, max_bytes)?;
 
-    // 4. 嵌套空间参考对象：先读对象头（类身份完全由流内对象头决定）。
+    // 4. 嵌套空间参考对象：新对象由流内类标识分派，回引按已登记类校验。
     let nested_offset = trial.position();
     let mut spatial_reference_key = None;
     let mut spatial_reference_back_reference = None;
+    let mut new_spatial_reference = None;
     let spatial_reference = match read_header_10_1(trial)? {
         // 全零 16 字节：沿用对象头读取器的 S_FALSE 约定，仅消耗对象头本身、
         // 不读键；语义上表示该 Map 没有空间参考对象。
         ObjectHeader::Null => None,
         ObjectHeader::Object { class_id, key } if table.is_some_and(|table| table.contains(key)) => {
             spatial_reference_key = Some(key);
+            let registered_class = table.and_then(|table| table.registered_class(key));
+            if !matches!(
+                registered_class,
+                Some(PROJECTED_COORDINATE_SYSTEM_CLASS_ID
+                    | crate::objects::spatial_reference_slots::GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID
+                    | crate::objects::spatial_reference_slots::UNKNOWN_COORDINATE_SYSTEM_CLASS_ID)
+            ) {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("Map 空间参考回引 offset 0x{nested_offset:x}: 键 {key} 未登记为已知空间参考类"),
+                ));
+            }
             spatial_reference_back_reference = Some(class_id);
             None
         }
@@ -1198,6 +1210,7 @@ fn read_map_prefix_inner(
             // PCS 对象体由专门读取器解析，max_bytes 原样转发；键原样返回
             // 供调用者登记（本函数不修改登记表）。
             spatial_reference_key = Some(key);
+            new_spatial_reference = Some((key, class_id));
             Some(MapSpatialReference10_1::Projected(
                 read_projected_coordinate_system_10_1(trial, max_bytes)?,
             ))
@@ -1208,6 +1221,7 @@ fn read_map_prefix_inner(
         {
             // 地理坐标系（F 轮接线三分派）。
             spatial_reference_key = Some(key);
+            new_spatial_reference = Some((key, class_id));
             Some(MapSpatialReference10_1::Geographic(
                 crate::objects::spatial_reference_slots::read_geographic_coordinate_system_10_1(
                     trial,
@@ -1221,6 +1235,7 @@ fn read_map_prefix_inner(
         {
             // 未知坐标系（F 轮接线三分派）。
             spatial_reference_key = Some(key);
+            new_spatial_reference = Some((key, class_id));
             Some(MapSpatialReference10_1::UnknownCoordinateSystem(
                 crate::objects::spatial_reference_slots::read_unknown_coordinate_system_10_1(
                     trial,
@@ -1253,7 +1268,7 @@ fn read_map_prefix_inner(
             spatial_reference_back_reference,
             remaining_bytes: trial.remaining(),
         },
-        spatial_reference_key.filter(|_| spatial_reference_back_reference.is_none()),
+        new_spatial_reference,
     ))
 }
 
@@ -1310,8 +1325,8 @@ pub(crate) fn read_map_with_suffix_10_1(
     //    前缀字段本身不重复报告。
     let (map_prefix, spatial_reference_key) =
         read_map_prefix_inner(&mut trial, max_bytes, Some(&trial_table))?;
-    if let Some(key) = spatial_reference_key {
-        trial_table.register(key);
+    if let Some((key, class_id)) = spatial_reference_key {
+        trial_table.register_new_class(key, class_id);
     }
 
     let version = map_prefix.version;

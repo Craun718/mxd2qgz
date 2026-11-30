@@ -335,6 +335,10 @@ impl RefTable10_1 {
         }
     }
 
+    pub(crate) fn register_new_class(&mut self, key: u32, class_id: [u8; 16]) {
+        self.seen.entry(key).or_insert((1, Some(class_id)));
+    }
+
     /// 读取该键首次登记的类标识。仅登记了键时没有类信息。
     pub(crate) fn registered_class(&self, key: u32) -> Option<[u8; 16]> {
         self.seen.get(&key).and_then(|(_, class_id)| *class_id)
@@ -380,7 +384,7 @@ pub fn read_object_entry_10_1(
             if table.contains(key) {
                 Ok(ObjectEntry10_1::BackReference { class_id, key })
             } else {
-                table.seen.insert(key, (1, Some(class_id)));
+                table.register_new_class(key, class_id);
                 Ok(ObjectEntry10_1::NewObject { class_id, key })
             }
         }

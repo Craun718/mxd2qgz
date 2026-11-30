@@ -207,3 +207,12 @@ LoadObject。三个调用都传入 `0x71a15a10` 的 ISpatialReference IID，
 Rust 的四类几何改用已有空间参考槽读取器，按首次登记类确认回引
 类型。构造回归覆盖用 PropertySet 头引用已登记 PCS，以及反向
 引用造成的拒绝和回滚。真实 MXD 与目标软件人工验收仍待验证。
+
+### Map 前缀空间参考回引
+
+Map.dll 10.1.0.3035 的 Map::Load（`0x793ff4d0`）以
+`DAT_79481cc0` 请求 ISpatialReference。SystemCore 10.1.0.3035
+的回引路径在 `0x7ffd0063` 按键查找实例，再查询请求的接口。
+Map 读取器登记已解析的坐标系类，以该类校验后继回引，并保留原对象头。
+合成测试用前一 Map 的投影坐标系验证异类头回引，并以登记为 Map
+的键验证错类拒绝与游标回滚。ArcMap 和 QGIS 人工验收待进行。
