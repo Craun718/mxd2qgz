@@ -1448,3 +1448,10 @@ LayerLib.dll 10.1.0.3035 的 LoadExtensions（`0x786c22e0`）
 保留原始记录并继续读取。截断及其他格式错误沿用失败传播。
 构造 Envelope v3 含未知空间参考类，验证回滚子键和续读后继布局槽。
 真实宿主与 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展的 CLI 诊断
+
+`parse map.mxd` 现在按类报告读取成功的 Legend、AOIBookmark、
+FeatureBookmark 和 MapFrame 布局扩展。合成复合文档通过 CLI 入口
+验证四类计数，同时校验有界未知扩展仍报告原索引和长度。
+ArcMap 10.1 和 QGIS 人工验收待进行。

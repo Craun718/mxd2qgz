@@ -417,8 +417,25 @@ pub fn parse_mxd_streams_10_1_with_limits(
                             tail.end_offset,
                             tail.anchors.len()
                         ));
+                        let aoi_bookmarks = tail
+                            .bookmark_extensions
+                            .iter()
+                            .filter(|entry| {
+                                matches!(
+                                    entry.body,
+                                    crate::maps::map_object::BookmarkElement10_1::AoiBookmark(_)
+                                )
+                            })
+                            .count();
                         for (name, count) in [
                             ("MarkerNorthArrow", tail.marker_north_arrow_extensions.len()),
+                            ("Legend", tail.legend_extensions.len()),
+                            ("MapFrame", tail.map_frame_extensions.len()),
+                            ("AOIBookmark", aoi_bookmarks),
+                            (
+                                "FeatureBookmark",
+                                tail.bookmark_extensions.len() - aoi_bookmarks,
+                            ),
                             ("LegendFormat", tail.legend_format_extensions.len()),
                             ("MapTitle", tail.map_title_extensions.len()),
                             ("ScaleText", tail.scale_text_extensions.len()),

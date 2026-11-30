@@ -2713,11 +2713,31 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
         0x9f, 0xd8, 0x29, 0x6c, 0xba, 0xb7, 0xb0, 0x4f, 0xa8, 0x8d, 0xfe, 0xa7, 0x7a, 0x03, 0xba,
         0x0e,
     ];
+    use mxd2qgz::maps::map_surround::{
+        AOI_BOOKMARK_CLASS_ID, FEATURE_BOOKMARK_CLASS_ID, LEGEND_CLASS_ID,
+    };
+    use mxd2qgz::maps::page_layout_prefix::MAP_FRAME_CLASS_ID;
+    let empty = [2, 0, 0, 0, 0, 0];
+    let mut aoi = vec![0; 2 + 16];
+    aoi.extend(empty);
+    let mut feature = vec![0; 2 + 4 + 16];
+    feature.extend(empty);
+    let mut legend = vec![2, 0, 1, 0];
+    legend.extend(empty);
+    legend.extend([0; 32]);
+    legend.extend(empty);
+    legend.extend([0; 12]);
+    let mut frame = vec![4, 0];
+    frame.extend([0; 16 + 8]);
+    frame.extend([2, 0, 3, 0]);
+    frame.extend([0; 16 + 4 + 2 + 2]);
+    frame.extend(empty.repeat(2));
+    frame.extend([0; 4 + 16 + 32 + 2 + 16]);
     let unknown_class = [0x93; 16];
     let baseline = layout_tail(11, 0);
     let extensions_offset = baseline.len() - 12;
     let mut bytes = baseline[..extensions_offset].to_vec();
-    bytes.extend(4_u32.to_le_bytes());
+    bytes.extend(8_u32.to_le_bytes());
     for (class_id, body) in [
         (unknown_class, &[0xaa, 0xbb, 0xcc][..]),
         (optimization_class, &[][..]),
@@ -2726,6 +2746,10 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
             optimization_class,
             &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff][..],
         ),
+        (AOI_BOOKMARK_CLASS_ID, aoi.as_slice()),
+        (FEATURE_BOOKMARK_CLASS_ID, feature.as_slice()),
+        (LEGEND_CLASS_ID, legend.as_slice()),
+        (MAP_FRAME_CLASS_ID, frame.as_slice()),
     ] {
         bytes.extend((body.len() as u64).to_le_bytes());
         bytes.extend(class_id);
@@ -2783,6 +2807,12 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
         stdout.contains("已解析扩展 MapOptimizationLayoutExtension × 2"),
         "{stdout}"
     );
+    for class in ["AOIBookmark", "FeatureBookmark", "Legend", "MapFrame"] {
+        assert!(
+            stdout.contains(&format!("已解析扩展 {class} × 1")),
+            "{stdout}"
+        );
+    }
     for (index, class, length) in [(0, unknown_class, 3), (1, optimization_class, 0)] {
         let class = mxd2qgz::storage::class_id_hex(&class);
         assert!(

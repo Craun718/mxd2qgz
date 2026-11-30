@@ -332,6 +332,7 @@
       - [x] 接入无键布局扩展中的 FeatureBookmark 对象体。[读取入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的书签)
       - [x] 接入无键布局扩展中的 MapFrame 对象体。[读取入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的无键地图框)
       - [x] 保留含未支持子对象的有界布局几何扩展。[证据与回归](docs/mxd-page-layout-tail-20261118.md#布局几何扩展中的未知子对象)
+      - [x] 在 parse 诊断中报告已解析的布局图例、书签和地图框扩展。[CLI 回归](docs/mxd-page-layout-tail-20261118.md#布局扩展的-cli-诊断)
     - [x] 接入 Hollow、Alternating、DoubleAlternating 和 SingleDivision 无键填充比例尺布局扩展。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的填充比例尺)
     - [x] 接入 ScaleLine 和 SteppedScaleLine 无键线式比例尺布局扩展。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的线式比例尺)
     - [x] 按 IPersistStream 分派读取有界无键 ScaleText 布局扩展。[读侧取证](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-scaletext)
