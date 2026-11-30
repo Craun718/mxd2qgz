@@ -3582,3 +3582,31 @@ fn unkeyed_map_frame_extension_reuses_session_map() {
     assert_eq!(refs.len(), 2);
     assert_eq!(reader.position(), bytes.len());
 }
+
+#[test]
+fn layout_preserves_envelope_with_unknown_spatial_reference() {
+    use mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
+
+    let mut envelope = 3_u16.to_le_bytes().to_vec();
+    envelope.extend([0; 32 + 4]);
+    envelope.extend([0x81; 16]);
+    envelope.extend(114_u32.to_le_bytes());
+    envelope.push(0x7f);
+
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend((envelope.len() as u64).to_le_bytes());
+    bytes.extend(ENVELOPE_CLASS_ID);
+    bytes.extend(&envelope);
+    bytes.extend(&baseline[offset + 4..]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert!(tail.envelope_extensions.is_empty());
+    assert_eq!(tail.opaque_extensions[0].body, envelope);
+    assert!(!refs.contains(114));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+}

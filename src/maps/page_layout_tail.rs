@@ -1265,34 +1265,47 @@ fn read_extensions(
                 | POLYGON_CLASS_ID
                 | POLYLINE_CLASS_ID,
                 1..,
-            ) => {
-                match read_geometry_body_10_1(&class_id, &mut body, max, refs) {
-                    Ok(geometry) => extensions.geometries.push(LayoutGeometryExtension10_1 {
+            ) => match read_geometry_body_10_1(&class_id, &mut body, max, refs) {
+                Ok(geometry) => extensions.geometries.push(LayoutGeometryExtension10_1 {
+                    index,
+                    body: geometry,
+                }),
+                Err(err) if err.kind() == ErrorKind::Unsupported => {
+                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
                         index,
-                        body: geometry,
-                    }),
-                    Err(err)
-                        if class_id == GEOMETRY_BAG_CLASS_ID
-                            && err.kind() == ErrorKind::Unsupported =>
-                    {
-                        // 几何集合读取失败时已回滚全部子对象键。
-                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
-                            index,
-                            class_id,
-                            body: body.read_bytes(size)?.to_vec(),
-                        });
-                    }
-                    Err(err) => return Err(err),
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    });
                 }
-            }
-            (POINT_CLASS_ID, 1..) => extensions.points.push(LayoutPointExtension10_1 {
-                index,
-                body: read_point_body_10_1(&mut body, max, refs)?,
-            }),
-            (ENVELOPE_CLASS_ID, 1..) => extensions.envelopes.push(LayoutEnvelopeExtension10_1 {
-                index,
-                body: read_envelope_10_1(&mut body, max, refs)?,
-            }),
+                Err(err) => return Err(err),
+            },
+            (POINT_CLASS_ID, 1..) => match read_point_body_10_1(&mut body, max, refs) {
+                Ok(point) => extensions
+                    .points
+                    .push(LayoutPointExtension10_1 { index, body: point }),
+                Err(err) if err.kind() == ErrorKind::Unsupported => {
+                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    });
+                }
+                Err(err) => return Err(err),
+            },
+            (ENVELOPE_CLASS_ID, 1..) => match read_envelope_10_1(&mut body, max, refs) {
+                Ok(envelope) => extensions.envelopes.push(LayoutEnvelopeExtension10_1 {
+                    index,
+                    body: envelope,
+                }),
+                Err(err) if err.kind() == ErrorKind::Unsupported => {
+                    extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                        index,
+                        class_id,
+                        body: body.read_bytes(size)?.to_vec(),
+                    });
+                }
+                Err(err) => return Err(err),
+            },
             (GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, 1..) => {
                 extensions
                     .coordinate_systems
