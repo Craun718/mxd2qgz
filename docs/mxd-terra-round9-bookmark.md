@@ -7779,3 +7779,11 @@ Map.dll 10.1.0.3035 的 Map::Load（`0x793ff4d0`）在书签循环
 在新对象体试读前暂存登记，正文完整后提交。回归用完整 AOIBookmark
 后接未知书签，验证保留前一条的键、回滚失败条目键并保留停止位置。
 ArcMap/QGIS 人工验收待进行。
+
+##### MdVariable 名称槽的无类回引
+
+MdObjects.dll 10.1.0.3035 的 Load 在 `0x7a14eefa` 请求 IName。
+同版 SystemCore 的 `0x7ffd0063` 根据对象键找到实例后查询接口。
+共用读取器要求键表提供实例类。构造 MdVariable v2 回归验证仅登记键
+时回滚正文游标和键表。其他运行时名称实现与 ArcMap/QGIS 人工验收
+仍待验证。

@@ -12219,9 +12219,14 @@ fn read_bookmark_name_slot_10_1(
     let name_offset = reader.position();
     Ok(match read_object_entry_10_1(reader, table)? {
         ObjectEntry10_1::Null => BookmarkNameEntry10_1::Null,
-        ObjectEntry10_1::BackReference { class_id, key } => {
+        ObjectEntry10_1::BackReference { key, .. } => {
             // ObjectStream 在原实例上查询接口，回引头里的 CLSID 不参与查询。
-            let class_id = table.registered_class(key).unwrap_or(class_id);
+            let class_id = table.registered_class(key).ok_or_else(|| {
+                io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("IName 槽 offset 0x{name_offset:x}: 回引键 {key} 缺少登记类"),
+                )
+            })?;
             if matches!(
                 class_id,
                 PROPERTY_SET_CLASS_ID
@@ -15323,6 +15328,14 @@ mod tests {
             assert_eq!(error.kind(), ErrorKind::Unsupported);
             assert_eq!(refs.registered_class(5), Some(class_id));
         }
+        let mut refs = RefTable10_1::new();
+        refs.register(5);
+        let before = refs.clone();
+        let mut reader = Reader::new(&reference);
+        let error = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap_err();
+        assert!(error.to_string().contains("回引键 5 缺少登记类"));
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs, before);
     }
 
     #[test]

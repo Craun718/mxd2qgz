@@ -203,19 +203,27 @@ fn aoi_bookmark_truncation_scan_keeps_cursor() {
 
 #[test]
 fn feature_bookmark_reads_back_referenced_name_object() {
+    use mxd2qgz::layers::feature_layer::FEATURE_CLASS_NAME_CLASS_ID;
     let mut bytes = 1_u16.to_le_bytes().to_vec();
     bytes.extend((-1_i32).to_le_bytes());
     push_entry_header(&mut bytes, &FEATURE_BOOKMARK_CLASS_ID, 3);
     bytes.extend(string_bytes("要素书签"));
     let mut reader = Reader::new(&bytes);
-    let mut table = table_with_keys(&[3]);
+    let mut table = RefTable10_1::new();
+    let mut name_header = Vec::new();
+    push_entry_header(&mut name_header, &FEATURE_CLASS_NAME_CLASS_ID, 3);
+    mxd2qgz::storage::object_refs::read_object_entry_10_1(
+        &mut Reader::new(&name_header),
+        &mut table,
+    )
+    .unwrap();
     let bookmark = read_feature_bookmark_10_1(&mut reader, usize::MAX, &mut table).unwrap();
     assert_eq!(bookmark.version, 1);
     assert_eq!(bookmark.raw_int32, -1);
     assert_eq!(
         bookmark.name_object,
         BookmarkNameEntry10_1::BackReference {
-            class_id: FEATURE_BOOKMARK_CLASS_ID,
+            class_id: FEATURE_CLASS_NAME_CLASS_ID,
             key: 3
         }
     );
