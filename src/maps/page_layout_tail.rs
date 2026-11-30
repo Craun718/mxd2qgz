@@ -1,11 +1,12 @@
 //! PageLayout.dll 10.1.0.3035 的元素列表后字段（Load 0x7b6e4e30）。
 use super::map_decor::read_map_decor_slot_10_1;
 use super::map_object::{
-    MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSuffixStop, read_map_with_suffix_10_1,
-    scalebar_subclass_kind,
+    BookmarkElement10_1, MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, MapSuffixStop,
+    read_map_with_suffix_10_1, scalebar_subclass_kind,
 };
 use super::map_surround::{
-    LEGEND_CLASS_ID, LegendPrefix10_1, LegendStop10_1, read_legend_prefix_10_1,
+    AOI_BOOKMARK_CLASS_ID, FEATURE_BOOKMARK_CLASS_ID, LEGEND_CLASS_ID, LegendPrefix10_1,
+    LegendStop10_1, read_aoi_bookmark_10_1, read_feature_bookmark_10_1, read_legend_prefix_10_1,
 };
 use super::map_surround_family::{
     ALTERNATING_SCALEBAR_CLASS_ID, DOUBLE_ALTERNATING_SCALEBAR_CLASS_ID, HOLLOW_SCALEBAR_CLASS_ID,
@@ -226,6 +227,12 @@ pub struct LayoutMapTitleExtension10_1 {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct LayoutBookmarkExtension10_1 {
+    pub index: usize,
+    pub body: BookmarkElement10_1,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutLegendExtension10_1 {
     pub index: usize,
     pub body: LegendPrefix10_1,
@@ -373,6 +380,7 @@ pub struct PageLayoutTail10_1 {
     pub version_9_shorts: Option<[u16; 2]>,
     pub marker_north_arrow_extensions: Vec<LayoutMarkerNorthArrowExtension10_1>,
     pub legend_format_extensions: Vec<LayoutLegendFormatExtension10_1>,
+    pub bookmark_extensions: Vec<LayoutBookmarkExtension10_1>,
     pub legend_extensions: Vec<LayoutLegendExtension10_1>,
     pub map_title_extensions: Vec<LayoutMapTitleExtension10_1>,
     pub scale_text_extensions: Vec<LayoutScaleTextExtension10_1>,
@@ -912,6 +920,7 @@ fn read_optimization_app_extension(
 struct LayoutExtensions10_1 {
     marker_north_arrows: Vec<LayoutMarkerNorthArrowExtension10_1>,
     legend_formats: Vec<LayoutLegendFormatExtension10_1>,
+    bookmarks: Vec<LayoutBookmarkExtension10_1>,
     legends: Vec<LayoutLegendExtension10_1>,
     map_titles: Vec<LayoutMapTitleExtension10_1>,
     scale_texts: Vec<LayoutScaleTextExtension10_1>,
@@ -970,6 +979,29 @@ fn read_extensions(
                         class_id,
                         body: body.read_bytes(size)?.to_vec(),
                     }),
+                }
+            }
+            (AOI_BOOKMARK_CLASS_ID | FEATURE_BOOKMARK_CLASS_ID, 1..) => {
+                let parsed = if class_id == AOI_BOOKMARK_CLASS_ID {
+                    read_aoi_bookmark_10_1(&mut body, max, refs)
+                        .map(|value| BookmarkElement10_1::AoiBookmark(Box::new(value)))
+                } else {
+                    read_feature_bookmark_10_1(&mut body, max, refs)
+                        .map(|value| BookmarkElement10_1::FeatureBookmark(Box::new(value)))
+                };
+                match parsed {
+                    Ok(bookmark) => extensions.bookmarks.push(LayoutBookmarkExtension10_1 {
+                        index,
+                        body: bookmark,
+                    }),
+                    Err(error) if error.kind() == ErrorKind::Unsupported => {
+                        extensions.opaque.push(OpaqueLayoutExtension10_1 {
+                            index,
+                            class_id,
+                            body: body.read_bytes(size)?.to_vec(),
+                        });
+                    }
+                    Err(error) => return Err(error),
                 }
             }
             (LEGEND_CLASS_ID, 1..) => {
@@ -1571,6 +1603,7 @@ pub fn read_page_layout_tail_10_1(
         version_9_shorts,
         marker_north_arrow_extensions: extensions.marker_north_arrows,
         legend_format_extensions: extensions.legend_formats,
+        bookmark_extensions: extensions.bookmarks,
         legend_extensions: extensions.legends,
         map_title_extensions: extensions.map_titles,
         scale_text_extensions: extensions.scale_texts,

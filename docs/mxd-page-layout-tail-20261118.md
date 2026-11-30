@@ -1423,3 +1423,11 @@ IPersistStream::Load。Legend 复用 Map.dll 同版的 Load（`0x793da250`）
 对应读取器。扩展本身无键，内部对象沿用布局键表。
 合成回归验证空图例体、未知图例项导致的原字节保留与键回滚，
 以及后继布局槽。真实扩展宿主和 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展中的书签
+
+LayerLib.dll 10.1.0.3035 的扩展读取器 `0x786c22e0` 按 CLSID 创建
+实例并通过 IPersistStream 加载。AOIBookmark 和 FeatureBookmark
+分别复用 Map.dll 同版的 Load `0x793a2cd0` 和 `0x793b5c50` 对应读取器。
+合成布局验证两类无键书签、未知名称子对象的原字节保留及键回滚、
+后继布局槽和扩展顺序。真实宿主与 ArcMap/QGIS 人工验收待进行。

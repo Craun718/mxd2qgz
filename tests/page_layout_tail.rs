@@ -3481,3 +3481,50 @@ fn layout_reads_legend_extension_and_rolls_back_unknown_item() {
         assert_eq!(reader.position(), bytes.len());
     }
 }
+
+#[test]
+fn layout_reads_bookmark_extensions_with_unknown_child_fallback() {
+    use mxd2qgz::maps::map_object::BookmarkElement10_1;
+    use mxd2qgz::maps::map_surround::{AOI_BOOKMARK_CLASS_ID, FEATURE_BOOKMARK_CLASS_ID};
+
+    let name = [4, 0, 0, 0, b'A', 0, 0, 0];
+    let mut aoi = 1_u16.to_le_bytes().to_vec();
+    aoi.extend([0; 16]);
+    aoi.extend(name);
+    let mut feature = 1_u16.to_le_bytes().to_vec();
+    feature.extend(42_i32.to_le_bytes());
+    feature.extend([0; 16]);
+    feature.extend(name);
+    let mut unknown = feature[..6].to_vec();
+    unknown.extend([0x81; 16]);
+    unknown.extend(113_u32.to_le_bytes());
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(3_u32.to_le_bytes());
+    for (class_id, body) in [
+        (AOI_BOOKMARK_CLASS_ID, aoi),
+        (FEATURE_BOOKMARK_CLASS_ID, unknown.clone()),
+        (FEATURE_BOOKMARK_CLASS_ID, feature),
+    ] {
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(class_id);
+        bytes.extend(body);
+    }
+    bytes.extend(&baseline[offset + 4..]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [aoi, feature] = tail.bookmark_extensions.as_slice() else {
+        panic!("应读取两条已知书签扩展");
+    };
+    assert_eq!((aoi.index, feature.index), (0, 2));
+    assert!(matches!(&aoi.body, BookmarkElement10_1::AoiBookmark(value) if value.name == "A"));
+    assert!(
+        matches!(&feature.body, BookmarkElement10_1::FeatureBookmark(value) if value.raw_int32 == 42)
+    );
+    assert_eq!(tail.opaque_extensions[0].body, unknown);
+    assert!(!refs.contains(113));
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+}
