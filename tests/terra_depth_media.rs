@@ -227,3 +227,56 @@ fn ordinary_wms_layer_list_reads_reference_and_active_index() {
     assert!(list.active_index.is_none());
     assert_eq!(reader.position(), 4 + 2 + 20);
 }
+
+#[test]
+fn ordinary_wms_group_reads_nested_layer_and_active_index() {
+    use mxd2qgz::layers::layer_list::LayerBodyPrefix10_1;
+
+    const WMS_GROUP: [u8; 16] = 0x62ba77f6_a77c_0a40_9c59_62930a282ceb_u128.to_be_bytes();
+    const WMS_LAYER: [u8; 16] = [
+        0xf6, 0xa8, 0x0d, 0x5b, 0x43, 0x5e, 0xae, 0x40, 0x98, 0x71, 0x56, 0xba, 0x33, 0x93, 0x6f,
+        0x30,
+    ];
+    let empty = [2, 0, 0, 0, 0, 0];
+    let mut bytes = 1_i32.to_le_bytes().to_vec();
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(WMS_GROUP);
+    bytes.extend(41_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(empty);
+    bytes.extend([0; 6 + 16]);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(WMS_LAYER);
+    bytes.extend(42_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(empty.repeat(2));
+    bytes.extend([0; 6]);
+    bytes.extend([0; 2 + 16 + 8]);
+    bytes.extend(empty);
+    bytes.extend([0; 16]);
+    let end = bytes.len();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(0xa5);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let Some(LayerBodyPrefix10_1::WmsGroupLayer(group)) = &list.entries[0].parsed else {
+        panic!("应读取 WMSGroupLayer");
+    };
+    assert_eq!(group.children.len(), 1);
+    assert!(matches!(
+        group.children[0].1.as_ref(),
+        Some(LayerBodyPrefix10_1::WmsLayer(_))
+    ));
+    assert!(refs.contains(41) && refs.contains(42));
+    assert_eq!(list.active_index, Some(0));
+    assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+
+    let mut reader = Reader::new(&bytes[..end - 1]);
+    let mut refs = RefTable10_1::new();
+    let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+    assert!(list.stop.is_some());
+    assert!(refs.contains(41) && !refs.contains(42));
+    assert_eq!(reader.position(), 26);
+}

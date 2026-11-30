@@ -682,6 +682,7 @@ pub fn read_layer_list_10_1(
                         | LayerBodyPrefix10_1::RasterBasemapLayer(_)
                         | LayerBodyPrefix10_1::MosaicLayer(_)
                         | LayerBodyPrefix10_1::WmsLayer(_)
+                        | LayerBodyPrefix10_1::WmsGroupLayer(_)
                 )
             );
             let completed = completed
@@ -916,7 +917,11 @@ fn read_entry(
                     read_complete_layer_body_10_1(trial, *class_id, max_bytes, trial_table)
                         .map(Some)
                 }
-            } else if *class_id == crate::maps::layer_masking::WMS_LAYER_CLASS_ID && bound.is_none()
+            } else if matches!(
+                *class_id,
+                crate::maps::layer_masking::WMS_LAYER_CLASS_ID
+                    | crate::maps::layer_masking::WMS_GROUP_LAYER_CLASS_ID
+            ) && bound.is_none()
             {
                 read_complete_layer_body_10_1(trial, *class_id, max_bytes, trial_table).map(Some)
             } else if *class_id == WCS_LAYER_CLASS_ID {
