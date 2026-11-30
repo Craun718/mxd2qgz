@@ -1524,3 +1524,44 @@ fn geodata_xform_back_reference_requires_registered_class() {
     assert!(slot.body.is_none());
     assert_eq!(reader.position(), bytes.len());
 }
+
+#[test]
+fn projective_control_points_can_contain_a_registered_transform_key() {
+    use mxd2qgz::objects::geodata_xform::{
+        PROJECTIVE_TRANSFORMATION_2D_CLASS_ID, PROJECTIVE_XFORM_CLASS_ID,
+    };
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    let key = 75_u32;
+    let mut definition = Vec::new();
+    header(&mut definition, PROJECTIVE_TRANSFORMATION_2D_CLASS_ID, key);
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&definition), &mut refs).unwrap();
+
+    let mut bytes = Vec::new();
+    header(&mut bytes, PROJECTIVE_XFORM_CLASS_ID, 80);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend([0; 32]); // 空空间参考与空几何。
+    let controls = bytes.len();
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(1_i32.to_le_bytes());
+    let y = f64::from_bits(2.0_f64.to_bits() | u64::from(key));
+    for value in [1.25, y, 3.0, -4.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    assert_eq!(&bytes[controls + 16..controls + 20], &key.to_le_bytes());
+    bytes.push(0xa5);
+
+    let mut reader = Reader::new(&bytes);
+    let slot = read_geodata_xform_slot_10_1(&mut reader, 4096, &mut refs).unwrap();
+    let GeodataXformBody10_1::Projective(body) = *slot.body.unwrap() else {
+        panic!("应读取 ProjectiveXform");
+    };
+    assert!(body.transformation.is_none());
+    assert_eq!(
+        body.point_arrays.unwrap(),
+        [vec![[1.25, y]], vec![[3.0, -4.0]]]
+    );
+    assert_eq!(reader.read_bytes(1).unwrap(), [0xa5]);
+    assert!(refs.contains(key) && refs.contains(80));
+}
