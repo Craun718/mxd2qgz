@@ -413,3 +413,10 @@ ProjectiveXform 键相同，共享键表也无法区分该例。
 `read_projective_with_empty_third_slot` 对应的三槽布局。新增合成测试覆盖空第三槽后
 非空控制点数组的整体拒绝、失败游标不推进及键表回滚，并保留两槽零点数/零标志后
 较短尾部的可读路径。真实旧档与 ArcMap 人工验证待补充。
+
+### GeometricXform 的无类回引
+
+RasterDB.dll 10.1.0.3035 的 GeometricXform Load 在 `0x7bfed651`
+请求 ITransformation，SystemCore 对已登记实例查询该接口。
+构造回归在已有错类和有效回引两种情况上增加仅登记键的输入，
+验证无法确认实例类时会回滚外层变换及对象键。ArcMap/QGIS 人工验收待进行。

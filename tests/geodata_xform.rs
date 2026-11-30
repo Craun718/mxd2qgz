@@ -583,13 +583,18 @@ fn geometric_transformation_reference_uses_registered_class() {
     use mxd2qgz::storage::object_refs::read_object_entry_10_1;
 
     for (registered, claimed) in [
-        (IDENTITY_XFORM_CLASS_ID, POINT_CLASS_ID),
-        (POINT_CLASS_ID, IDENTITY_XFORM_CLASS_ID),
+        (Some(IDENTITY_XFORM_CLASS_ID), POINT_CLASS_ID),
+        (Some(POINT_CLASS_ID), IDENTITY_XFORM_CLASS_ID),
+        (None, IDENTITY_XFORM_CLASS_ID),
     ] {
-        let mut previous = Vec::new();
-        header(&mut previous, registered, 71);
         let mut refs = RefTable10_1::new();
-        read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+        if let Some(registered) = registered {
+            let mut previous = Vec::new();
+            header(&mut previous, registered, 71);
+            read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+        } else {
+            refs.register(71);
+        }
         let before = refs.clone();
 
         let mut bytes = Vec::new();
@@ -604,7 +609,7 @@ fn geometric_transformation_reference_uses_registered_class() {
 
         let mut reader = Reader::new(&bytes);
         let result = read_geodata_xform_slot_10_1(&mut reader, 128, &mut refs);
-        if registered == IDENTITY_XFORM_CLASS_ID {
+        if registered == Some(IDENTITY_XFORM_CLASS_ID) {
             let GeodataXformBody10_1::Geometric(body) = *result.unwrap().body.unwrap() else {
                 panic!("缺少 GeometricXform");
             };
