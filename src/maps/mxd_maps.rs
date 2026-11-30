@@ -629,6 +629,7 @@ fn parse_frame(
         Err(error) => return Err(error),
     };
 
+    cache_map_extent_crs(&suffix, map_coordinates);
     let (frame, end) = frame_from_body(
         maps,
         (prefix, map_crs, map_coordinates),
@@ -655,6 +656,16 @@ fn resolve_map_crs(
     Some(crs)
 }
 
+fn cache_map_extent_crs(suffix: &MapSuffix10_1, coordinates: &mut MapCoordinates) {
+    if let Some(reference) = suffix
+        .envelope_object_parsed
+        .as_ref()
+        .and_then(|body| body.spatial_reference.as_ref())
+    {
+        cache_inline_envelope_crs(reference, coordinates);
+    }
+}
+
 type NestedMaps = std::collections::HashMap<u32, (Box<(MapPrefix10_1, MapSuffix10_1)>, usize)>;
 
 /// 把已完整消费的内嵌 Map 保留到根对象循环结束，供根列表回引复用。
@@ -676,6 +687,7 @@ fn collect_nested_maps(
         && let Some(mut body) = slot.body.take()
     {
         resolve_map_crs(&body.0, coordinates);
+        cache_map_extent_crs(&body.1, coordinates);
         collect_nested_maps(&mut body.1, maps, coordinates, stream_len);
         let len = stream_len - body.1.remaining_bytes - slot.offset;
         maps.insert(key, (body, len));
@@ -1468,6 +1480,27 @@ fn feature_layer_crs(
     envelope_reference_to_model(reference, map_coordinates, entry_index, diagnostics)
 }
 
+fn cache_inline_envelope_crs(
+    reference: &crate::objects::envelope::SpatialReferenceEntry10_1,
+    coordinates: &mut MapCoordinates,
+) -> Option<CoordinateSystem> {
+    use crate::maps::map_object::MapSpatialReference10_1;
+    use crate::objects::envelope::SpatialReferenceEntry10_1;
+
+    let (key, body) = match reference {
+        SpatialReferenceEntry10_1::Projected { key, body } => {
+            (*key, MapSpatialReference10_1::Projected(body.clone()))
+        }
+        SpatialReferenceEntry10_1::Geographic { key, body } => {
+            (*key, MapSpatialReference10_1::Geographic(body.clone()))
+        }
+        _ => return None,
+    };
+    let crs = map_spatial_reference_to_model(&body)?;
+    coordinates.entry(key).or_insert_with(|| crs.clone());
+    Some(crs)
+}
+
 fn envelope_reference_to_model(
     reference: Option<&crate::objects::envelope::SpatialReferenceEntry10_1>,
     map_coordinates: &mut MapCoordinates,
@@ -1477,20 +1510,10 @@ fn envelope_reference_to_model(
     use crate::objects::envelope::SpatialReferenceEntry10_1;
 
     match reference {
-        Some(SpatialReferenceEntry10_1::Projected { key, body }) => {
-            let crs = map_spatial_reference_to_model(
-                &crate::maps::map_object::MapSpatialReference10_1::Projected(body.clone()),
-            )?;
-            map_coordinates.entry(*key).or_insert_with(|| crs.clone());
-            Some(crs)
-        }
-        Some(SpatialReferenceEntry10_1::Geographic { key, body }) => {
-            let crs = map_spatial_reference_to_model(
-                &crate::maps::map_object::MapSpatialReference10_1::Geographic(body.clone()),
-            )?;
-            map_coordinates.entry(*key).or_insert_with(|| crs.clone());
-            Some(crs)
-        }
+        Some(
+            reference @ (SpatialReferenceEntry10_1::Projected { .. }
+            | SpatialReferenceEntry10_1::Geographic { .. }),
+        ) => cache_inline_envelope_crs(reference, map_coordinates),
         Some(SpatialReferenceEntry10_1::BackReference { class_id, key }) => {
             let crs = map_coordinates.get(key);
             let expected_class_id = crs.map(|crs| {
@@ -2543,6 +2566,51 @@ mod tests {
         let mut body = frame_body("新建数据框", "", "PROJCS[\"CGCS2000\"]");
         body.extend(suffix_chain());
         maps_stream(1, &body, tail)
+    }
+
+    #[test]
+    fn later_map_can_reference_crs_defined_in_earlier_map_extent() {
+        use crate::objects::envelope::ENVELOPE_CLASS_ID;
+
+        let mut first = frame_body("第一个数据框", "", "PROJCS[\"First CRS\"]");
+        first[..2].copy_from_slice(&0_u16.to_le_bytes());
+        let suffix = suffix_chain();
+        first.extend([0; 12]);
+        first.extend(&suffix[8..suffix.len() - 20]);
+        first.extend(ENVELOPE_CLASS_ID);
+        first.extend(75_u32.to_le_bytes());
+        first.extend(3_u16.to_le_bytes());
+        first.extend([0; 32 + 4]);
+        first.extend(PROJECTED_COORDINATE_SYSTEM_CLASS_ID);
+        first.extend(76_u32.to_le_bytes());
+        first.extend(pcs_body("PROJCS[\"Extent CRS\"]"));
+        first.extend([0; 4 + 18 + 32]);
+
+        let mut second = 0_u16.to_le_bytes().to_vec();
+        second.extend(encoded("第二个数据框"));
+        second.extend(encoded(""));
+        second.extend(PROJECTED_COORDINATE_SYSTEM_CLASS_ID);
+        second.extend(76_u32.to_le_bytes());
+        second.extend([0; 12]);
+        second.extend(&suffix[8..]);
+        second.extend([0; 18 + 32]);
+        let mut stream = maps_stream(2, &first, &[]);
+        stream.extend(MAP_CLASS_ID);
+        stream.extend(77_u32.to_le_bytes());
+        stream.extend(second);
+        stream.extend(0_i32.to_le_bytes());
+
+        let report = parse_maps_10_1(&stream).unwrap();
+        let frames = &report.map.frames;
+        assert_eq!(frames.len(), 2);
+        assert_eq!(
+            frames[0].crs.as_ref().unwrap().definition,
+            "PROJCS[\"First CRS\"]"
+        );
+        assert_eq!(
+            frames[1].crs.as_ref().unwrap().definition,
+            "PROJCS[\"Extent CRS\"]"
+        );
     }
 
     #[test]
