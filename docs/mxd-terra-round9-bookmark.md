@@ -7615,3 +7615,105 @@ Rust 回归核对两个 Variant 值、第三项回引与精确边界。
 底层流保留 `0xa5`。把所得对象交给新的 ObjectStream
 保存，返回 S_OK，88 字节与输入逐字节一致。Rust 回归核对
 UTF-16 字符串、同键回引和精确终点。真实 MXD 人工验收待查。
+
+###### 容器模式写入 NumericFormat
+
+用 `winedump` 核对 GpObjects.dll 和 SystemCore.dll 均为
+10.1.0.3035。SHA-256 分别为
+`c9da22687b40e070d7178538846f707c04d26474d2fa835acb01ceaa46d2f896` 和
+`f63cf9494acc155df7fa6ffcfc388f867b76ed005eac074f67161b3f7de3ad1a`。
+沿用 UID 内存流探针，通过 SystemCore 类工厂取得 NumericFormat
+的持久化接口，将同一实例两次加入 AdditionalChildren。GpObjects
+setter `0x746a3120` 和原生 ObjectStream 保存均成功。
+
+输出 96 字节。容器键 0 后为两个子项，首项键 1 携带 NumericFormat
+v1 的 24 字节正文（四个 LONG 为 0、6、1、12，三个 short 均为 0），
+次项仅含同类同键的回引头。Rust 的容器子槽复用 SystemCore
+Load `0x7ffce4b0` 对应的现有读取器，回归覆盖正文、回引、
+尾部哨兵和截断错误。该记录来自 DLL 内存流，真实 MXD 宿主、
+原生读取及 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 PercentageFormat
+
+沿用上述同摘要 10.1.0.3035 DLL 和内存流探针，将同一个
+PercentageFormat（`7E4F471B-8E54-11D2-AAD8-000000000000`）
+实例两次加入 AdditionalChildren。setter 与保存均返回 S_OK。
+原生输出 100 字节，首个子项键 1 的正文从 v2 和零值
+AdjustPercentage 开始，随后复用 24 字节的 NumericFormat 核心；
+第二项是同键回引。SystemCore Load `0x7ffd11b0` 和 Save
+`0x7ffd1230` 对应这段布局。
+
+Rust 复用 PercentageFormat 读取器，回归以原生字节验证内嵌
+核心、回引、后继哨兵和截断。原生回读、真实 MXD 宿主及
+ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 FractionFormat
+
+沿用上述同摘要 GpObjects.dll 和 SystemCore.dll 10.1.0.3035
+探针，将同一个 FractionFormat 实例两次加入 AdditionalChildren。
+setter 和原生 ObjectStream 保存均返回 S_OK。写出 82 字节，
+首个子项为键 1、v1、FractionOption 0、FractionFactor 1，
+第二项为同键回引。正文 10 字节，与 SystemCore Load
+`0x7ffc68a0` 和 Save `0x7ffc6920` 对应。
+
+Rust 复用 FractionFormat 读取器，回归检查字段、回引、后继字节
+和截断。原生回读、真实 MXD 宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式写入 RateFormat
+
+沿用同摘要 GpObjects.dll 和 SystemCore.dll 10.1.0.3035
+在 Wine 中把同一 RateFormat 实例两次加入 AdditionalChildren。
+setter 和保存均返回 S_OK。原生输出 112 字节，首项键 1 的
+v2 正文为 40 字节，含 RateFactor 1000、空 RateString
+及内嵌 NumericFormat v1。第二项为同键回引。它符合 SystemCore
+Load `0x7ffd6a10` 和 Save `0x7ffd6a90` 的对象布局。
+
+Rust 复用 RateFormat 读取器，回归覆盖核心字段、后继哨兵和
+截断错误。原生回读、真实 MXD 宿主及 ArcMap/QGIS 人工验收
+仍待验证。
+
+###### 容器模式写入其余五种数字格式
+
+使用上文同摘要的 GpObjects.dll 与 SystemCore.dll 10.1.0.3035，
+通过同一个 Wine 内存流探针分别将各格式的默认实例两次加入容器。
+五次 setter 和 Save 均返回 S_OK，首项均登记键 1，次项均为
+同类同键回引。格式体长度与 SystemCore 的对应入口如下。
+
+| 格式 | Load / Save | 正文版本 / 字节 |
+| --- | --- | --- |
+| CurrencyFormat | `0x7ffbbbc0 / 0x7ffbbc00` | 1 / 2 |
+| LatLonFormat | `0x7ffca1e0 / 0x7ffca2c0` | 4 / 36 |
+| AngleFormat | `0x7ffb33a0 / 0x7ffb3430` | 3 / 30 |
+| ScientificFormat | `0x7ffda430 / 0x7ffda4a0` | 2 / 6 |
+| CustomNumberFormat | `0x7ffbc4d0 / 0x7ffbc520` | 1 / 8 |
+
+容器分派复用已有数字格式类表和对象体读取器。回归以原生字节
+核对各格式的分派、回引、后继边界和截断。至此九类已知数字格式
+均可从该容器槽读取。原生回读、真实 MXD 与 ArcMap/QGIS 人工
+验收仍待验证。
+
+###### 容器模式回读九种数字格式
+
+在 32 位 Wine 中，用同摘要的 10.1.0.3035 GpObjects.dll 和
+SystemCore.dll，沿用 UID 回读探针。每次仅更换数字格式 CLSID，
+进程内登记容器、Array 和当前格式的类工厂。保存完成后将底流复位，
+创建独立 ObjectStream，通过读取槽请求 IGPContainerSchema，再用
+容器 getter 取回 AdditionalChildren。
+
+九次原生 Save 和 Load 均返回 S_OK。每个数组均含两项，两次取项
+得到相同的非空 IUnknown 接口指针。读取终点与上一轮保存长度相同。
+
+| 格式 | 消费字节 |
+| --- | ---: |
+| NumericFormat | 96 |
+| CurrencyFormat | 74 |
+| PercentageFormat | 100 |
+| FractionFormat | 82 |
+| LatLonFormat | 108 |
+| AngleFormat | 102 |
+| ScientificFormat | 78 |
+| RateFormat | 112 |
+| CustomNumberFormat | 80 |
+
+这九类的容器边界与同键回引已获得原生保存和回读证据。探针限于
+默认实例和内存流，真实 MXD 宿主及 ArcMap/QGIS 人工验收仍待验证。
