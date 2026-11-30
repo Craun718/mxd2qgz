@@ -1571,6 +1571,7 @@
       - [x] 核对 MdProcess 工具名称打开后的回退分支并验证名称后的参数与值边界。[指令与回归](docs/mxd-terra-round9-bookmark.md#模型进程的工具名称槽)
       - [x] 验证 MdProcess 的 IGPEnvironmentManager 回引按登记类校验及错类回滚。[接口取证与回归](docs/mxd-terra-round9-bookmark.md#环境管理器接口的-101-介质筛查)
       - [ ] 核实 MdProcess 其余接口槽中的持久化类覆盖。[取证](docs/mxd-terra-round9-bookmark.md#mdparameter-的内联读取入口)
+      - [x] 按登记实例类校验 MdProcess 参数列表的 IMdParameter 回引。[原生接口与回归](docs/mxd-terra-round9-bookmark.md#模型进程参数的回引登记类)
       - [x] 接入共享 IName 槽中的 GPDragDropObjectName。[取证](docs/mxd-terra-round9-bookmark.md#gpdragdropobjectname)
       - [x] 接入共享 IName 槽中的 GPServerToolName。[取证](docs/mxd-terra-round9-bookmark.md#gpservertoolname)
       - [x] 接入共享 IName 槽中的 GPServerToolboxName。[取证](docs/mxd-terra-round9-bookmark.md#gpservertoolboxname)

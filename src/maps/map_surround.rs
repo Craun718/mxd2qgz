@@ -11337,8 +11337,8 @@ fn read_md_parameter_slot_10_1(
 ) -> io::Result<RuleSlot10_1<MdParameter10_1>> {
     let entry = read_object_entry_10_1(reader, table)?;
     let body = match entry {
-        ObjectEntry10_1::BackReference { class_id, key }
-            if table.registered_class(key).unwrap_or(class_id) == MD_PARAMETER_CLASS_ID =>
+        ObjectEntry10_1::BackReference { key, .. }
+            if table.registered_class(key) == Some(MD_PARAMETER_CLASS_ID) =>
         {
             None
         }
@@ -15107,6 +15107,49 @@ mod tests {
             );
             assert_eq!(reader.position(), end);
             assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+        }
+    }
+
+    #[test]
+    fn md_parameter_reference_requires_a_registered_parameter_class() {
+        let key = 19_u32;
+        for registered in [
+            Some(MD_PARAMETER_CLASS_ID),
+            Some(MD_VARIABLE_CLASS_ID),
+            None,
+        ] {
+            let mut refs = RefTable10_1::new();
+            if let Some(class_id) = registered {
+                refs.register_new_class(key, class_id);
+            } else {
+                refs.register(key);
+            }
+            let before = refs.clone();
+            let wire_class = if registered == Some(MD_PARAMETER_CLASS_ID) {
+                MD_VARIABLE_CLASS_ID
+            } else {
+                MD_PARAMETER_CLASS_ID
+            };
+            let mut bytes = wire_class.to_vec();
+            bytes.extend(key.to_le_bytes());
+            bytes.push(0x7f);
+            let mut reader = Reader::new(&bytes);
+            let result = read_md_parameter_slot_10_1(&mut reader, 1024, &mut refs, 0);
+            if registered == Some(MD_PARAMETER_CLASS_ID) {
+                let slot = result.unwrap();
+                assert_eq!(
+                    slot.entry,
+                    ObjectEntry10_1::BackReference {
+                        class_id: wire_class,
+                        key
+                    }
+                );
+                assert!(slot.body.is_none());
+                assert_eq!(reader.read_bytes(1).unwrap(), [0x7f]);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+            }
+            assert_eq!(refs, before);
         }
     }
 

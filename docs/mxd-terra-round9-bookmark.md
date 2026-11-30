@@ -7788,3 +7788,10 @@ MdObjects.dll 10.1.0.3035 的 Load 在 `0x7a14eefa` 请求 IName。
 共用读取器要求键表提供实例类。构造 MdVariable v2 回归验证仅登记键
 时回滚正文游标和键表。其他运行时名称实现与 ArcMap/QGIS 人工验收
 仍待验证。
+
+##### 模型进程参数的回引登记类
+
+MdObjects.dll 10.1.0.3035 在 `0x7a13c26a` 请求 IMdParameter；
+MdParameter 的主 QI `0x7a1379e0` 返回相应接口。SystemCore 同版
+按键取得实例并查询接口。参数槽回归覆盖异类磁盘头的有效回引、
+错类及仅登记键。其他持久化实现及 ArcMap/QGIS 人工验收待进行。
