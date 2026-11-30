@@ -2075,8 +2075,9 @@ pub(crate) fn read_map_with_suffix_10_1(
                     {
                         let body = match entry {
                             ObjectEntry10_1::Null => Some(None),
-                            ObjectEntry10_1::BackReference { class_id, .. }
-                                if class_id == ENVELOPE_CLASS_ID =>
+                            ObjectEntry10_1::BackReference { key, .. }
+                                if candidate_table.registered_class(key)
+                                    == Some(ENVELOPE_CLASS_ID) =>
                             {
                                 Some(None)
                             }
