@@ -3211,3 +3211,12 @@ SimpleFillSymbol 视图设置颜色。注册 SimpleFillSymbol 后，
 和 SimpleMarkerSymbol 的工厂注册仍未使工厂调用完成。已定位
 颜色注册之后的依赖链，最终子符号初始化条件与 DummyLayer 的
 运行期持久化接口结果仍待验证。
+
+### 三维容器关联槽中的 WMSLayer v5
+
+沿用 LELP 容器的普通 ILayer 槽证据，以及同版 WMSLayer.dll
+的 Load `0x80d6f8c0` 和 Save `0x80d6fa30`。构造回归经
+GraphicsLayer3D 和 GlobeGraphicsLayer 两个入口读取 WMSLayer
+v5，核对 v3 short、v5 尾段、登记类和容器结束位置。关联正文
+末字段截断时，两类容器均回滚游标及引用表。真实三维工程中的
+对应组合仍待验证。

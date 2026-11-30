@@ -392,6 +392,56 @@ mod tests {
     use crate::maps::map_object::MAP_CLASS_ID;
 
     #[test]
+    fn graphics_3d_reads_associated_wms_layer_v5_before_parent_fields() {
+        use crate::maps::layer_masking::WMS_LAYER_CLASS_ID;
+
+        for (class, short_bytes, tail_bytes) in [
+            (GRAPHICS_LAYER_3D_CLASS_ID, 8, 0),
+            (GLOBE_GRAPHICS_LAYER_CLASS_ID, 4, 8),
+        ] {
+            let empty = [2, 0, 0, 0, 0, 0];
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(empty);
+            bytes.resize(bytes.len() + short_bytes, 0);
+            bytes.extend(WMS_LAYER_CLASS_ID);
+            bytes.extend(41_u32.to_le_bytes());
+            bytes.extend(5_i16.to_le_bytes());
+            bytes.extend(empty.repeat(2));
+            bytes.extend([0; 6]);
+            bytes.extend(empty);
+            bytes.extend(7_i16.to_le_bytes());
+            bytes.extend(empty);
+            bytes.extend(8_i16.to_le_bytes());
+            bytes.extend(9_f64.to_le_bytes());
+            bytes.extend(10_i32.to_le_bytes());
+            let layer_end = bytes.len();
+            bytes.resize(layer_end + 20 + tail_bytes, 0);
+            let end = bytes.len();
+            bytes.push(0xa5);
+
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes);
+            let layer = read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).unwrap();
+            let Some(LayerBodyPrefix10_1::WmsLayer(wms)) = layer.associated_layer_body.as_deref()
+            else {
+                panic!("应读取关联 WMSLayer");
+            };
+            assert_eq!(wms.version, 5);
+            assert_eq!(wms.short_v3, Some(7));
+            assert_eq!(wms.tail_v5, Some((8, 9.0, 10)));
+            assert_eq!(refs.registered_class(41), Some(WMS_LAYER_CLASS_ID));
+            assert_eq!(reader.position(), end);
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes[..layer_end - 1]);
+            assert!(read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert!(refs.is_empty());
+        }
+    }
+
+    #[test]
     fn graphics_3d_associated_references_check_registered_class() {
         for (class, short_bytes, tail_bytes) in [
             (GRAPHICS_LAYER_3D_CLASS_ID, 8, 0),
