@@ -2312,11 +2312,15 @@ fn read_legacy_annotate_map(
     let offset = reader.position();
     let entry = read_object_entry_10_1(reader, refs)?;
     let body = match entry {
-        ObjectEntry10_1::Null
-        | ObjectEntry10_1::BackReference {
-            class_id: ANNOTATE_MAP | MAPLEX_ANNOTATE_MAP_CLASS_ID,
-            ..
-        } => None,
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { key, .. }
+            if matches!(
+                refs.registered_class(key),
+                Some(ANNOTATE_MAP | MAPLEX_ANNOTATE_MAP_CLASS_ID)
+            ) =>
+        {
+            None
+        }
         ObjectEntry10_1::NewObject {
             class_id: ANNOTATE_MAP,
             ..
