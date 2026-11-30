@@ -601,12 +601,13 @@ fn read_label_engine_body(
             ObjectEntry10_1::NewObject { class_id, key }
                 if class_id == crate::objects::envelope::ENVELOPE_CLASS_ID =>
             {
-                let body = crate::objects::envelope::read_envelope_10_1(
+                let body = crate::objects::envelope::read_keyed_envelope_body_10_1(
                     &mut trial,
                     max_bytes,
                     &mut staged_table,
+                    key,
                 )?;
-                staged_table.cache_envelope(key, &body);
+
                 envelope = EnvelopeSlot10_1::Envelope(Box::new(body));
             }
             ObjectEntry10_1::NewObject { class_id, key }

@@ -84,3 +84,13 @@ FeatureLayer 回引先校验登记类，再用已解析包络体恢复图层 CRS
 将参考流的该槽替换为对先前标注包络的回引，回归验证图层继承
 其坐标系。替换为指向空间参考实例的错类回引时，图层 CRS 留空。
 ArcMap 10.1 和 QGIS 人工验收待进行。
+
+### Map 包络的会话缓存
+
+Map.dll 10.1.0.3035 的 Map::Load（`0x793ff4d0`）在定长范围字段后
+请求 IEnvelope。其余 Map 包络来源见 [边框后槽](mxd-terra-depth-maptail.md)、
+[比例尺包络槽](mxd-terra-nextpass-tail.md#四个比例尺包络槽的回引校验)
+以及 [裁剪几何槽](mxd-terra-depth-maptail.md#裁剪几何回引的登记类)。
+这些槽的新 Envelope 实例在完整读取后进入会话缓存，供后继
+FeatureLayer 整包络回引查找。合成主包络验证了完整体缓存、
+内嵌空间参考回引保留及截断时没有缓存体。ArcMap 和 QGIS 人工验收待进行。

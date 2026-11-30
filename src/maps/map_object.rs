@@ -108,7 +108,7 @@ use crate::maps::standalone_table::{
 use crate::objects::dataset_name_more::{DatasetNameMoreSlot10_1, read_tabular_name_slot_10_1};
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::element_decor::{DecorKind10_1, DecorSlot10_1};
-use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
+use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_keyed_envelope_body_10_1};
 use crate::objects::geometry::{
     GEOMETRY_BAG_CLASS_ID, GeometryBody10_1, MULTIPATCH_CLASS_ID, MULTIPOINT_CLASS_ID,
     POINT_CLASS_ID, POLYGON_CLASS_ID, POLYLINE_CLASS_ID, read_keyed_geometry_body_10_1,
@@ -1499,9 +1499,9 @@ pub(crate) fn read_map_with_suffix_10_1(
         let offset = trial.position();
         let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
         let mut envelope_consumed = false;
-        if let ObjectEntry10_1::NewObject { class_id, .. } = entry {
+        if let ObjectEntry10_1::NewObject { class_id, key } = entry {
             if class_id == ENVELOPE_CLASS_ID {
-                match read_envelope_10_1(&mut trial, max_bytes, &mut trial_table) {
+                match read_keyed_envelope_body_10_1(&mut trial, max_bytes, &mut trial_table, key) {
                     Ok(parsed) => {
                         envelope_object_parsed = Some(parsed);
                         envelope_consumed = true;
@@ -1834,8 +1834,9 @@ pub(crate) fn read_map_with_suffix_10_1(
                     }
                     ObjectEntry10_1::NewObject {
                         class_id: ENVELOPE_CLASS_ID,
-                        ..
-                    } => read_envelope_10_1(&mut candidate, max_bytes, &mut refs).map(Some),
+                        key,
+                    } => read_keyed_envelope_body_10_1(&mut candidate, max_bytes, &mut refs, key)
+                        .map(Some),
                     _ => Err(io::Error::new(
                         ErrorKind::Unsupported,
                         "Map 边框后的 Envelope 对象类尚未支持",
@@ -2103,13 +2104,17 @@ pub(crate) fn read_map_with_suffix_10_1(
                             {
                                 Some(None)
                             }
-                            ObjectEntry10_1::NewObject { class_id, .. }
-                                if class_id == ENVELOPE_CLASS_ID =>
-                            {
-                                read_envelope_10_1(&mut candidate, max_bytes, &mut candidate_table)
-                                    .ok()
-                                    .map(Some)
-                            }
+                            ObjectEntry10_1::NewObject {
+                                class_id: ENVELOPE_CLASS_ID,
+                                key,
+                            } => read_keyed_envelope_body_10_1(
+                                &mut candidate,
+                                max_bytes,
+                                &mut candidate_table,
+                                key,
+                            )
+                            .ok()
+                            .map(Some),
                             _ => None,
                         };
                         if let Some(body) = body {
@@ -2455,12 +2460,10 @@ fn read_post_illumination_geometry_10_1(
         }
         ObjectEntry10_1::NewObject {
             class_id: ENVELOPE_CLASS_ID,
-            ..
-        } => Some(MapGeometryBody10_1::Envelope(read_envelope_10_1(
-            &mut trial,
-            max_bytes,
-            &mut staged,
-        )?)),
+            key,
+        } => Some(MapGeometryBody10_1::Envelope(
+            read_keyed_envelope_body_10_1(&mut trial, max_bytes, &mut staged, key)?,
+        )),
         ObjectEntry10_1::NewObject {
             class_id:
                 class_id @ (POINT_CLASS_ID

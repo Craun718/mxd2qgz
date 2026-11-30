@@ -2757,6 +2757,45 @@ mod tests {
     }
 
     #[test]
+    fn map_extent_envelope_is_cached_only_after_its_body_is_complete() {
+        use crate::objects::envelope::{ENVELOPE_CLASS_ID, SpatialReferenceEntry10_1};
+
+        let mut bytes = frame_body("地图", "", "PROJCS[\"Map CRS\"]");
+        let suffix = suffix_chain();
+        bytes.extend(&suffix[..suffix.len() - 20]);
+        bytes.extend(ENVELOPE_CLASS_ID);
+        let key = 75_u32;
+        bytes.extend(key.to_le_bytes());
+        bytes.extend(3_u16.to_le_bytes());
+        bytes.extend([0; 32 + 4]);
+        bytes.extend(PROJECTED_COORDINATE_SYSTEM_CLASS_ID);
+        bytes.extend(SAMPLE_PCS_KEY.to_le_bytes());
+        let body_end = bytes.len();
+        bytes.extend(0_i32.to_le_bytes());
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes[..body_end - 1]);
+        read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
+        assert!(refs.cached_envelope(key).is_none());
+
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
+        let cached = refs.cached_envelope(key).unwrap();
+        assert_eq!(
+            suffix.envelope_object_parsed.as_ref(),
+            Some(cached.as_ref())
+        );
+        assert!(matches!(
+            cached.spatial_reference,
+            Some(SpatialReferenceEntry10_1::BackReference {
+                key: SAMPLE_PCS_KEY,
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn feature_layer_crs_is_restored_from_an_earlier_envelope() {
         use crate::objects::envelope::{ENVELOPE_CLASS_ID, read_envelope_10_1};
 

@@ -349,3 +349,15 @@ fn read_flagged_pair(
     }
     Ok(Some(pair))
 }
+
+/// 读取已登记的新包络体，并为后续整对象回引保存它。
+pub(crate) fn read_keyed_envelope_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    key: u32,
+) -> io::Result<Envelope10_1> {
+    let body = read_envelope_10_1(reader, max_bytes, table)?;
+    table.cache_envelope(key, &body);
+    Ok(body)
+}
