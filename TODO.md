@@ -927,6 +927,7 @@
       - [x] 在共用 IGeodataXform 槽中拒绝缺少登记类的回引。[原生接口与回归](docs/mxd-10.1-raster-layer-tail.md#地理数据变换回引的登记类)
       - [x] 在 GeometricXform 的 ITransformation 子槽中拒绝缺少登记类的回引。[原生接口与回归](docs/mxd-10.1-geodata-xform.md#geometricxform-的无类回引)
       - [x] 按登记类识别 ProjectiveXform 第二及第三槽的投影变换回引。[原生接口与回归](docs/mxd-10.1-geodata-xform.md#projectivexform-投影变换回引的分派)
+      - [x] 在共用地理变换几何集合槽中拒绝缺少登记类的回引。[原生接口与回归](docs/mxd-10.1-geodata-xform.md#几何集合回引的登记类)
       - [x] 追踪 RasterLayer v12 数据集指针的赋值，并执行 10.1 原始指令测定两种尾段消费长度。[原生读取实验](docs/mxd-10.1-raster-layer-tail.md#v12-尾段的原生读取实验)
       - [x] 将旧 Map 双列表的 ExtraSafe 条目边界传给 RasterLayer v12 和嵌套它的 WCSLayer。[原生分派及回引验证](docs/mxd-10.1-raster-layer-tail.md#旧-map-的-extrasafe-图层)
       - [x] 校验两类三维图形容器关联 ILayer 的回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#lelp-容器和关联图层接线)

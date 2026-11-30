@@ -321,9 +321,13 @@ fn read_geometry_collection(
         ) || (matches!(interface, CollectionInterface::Geometry) && class == GEOMETRY_BAG_CLASS_ID)
     };
     let mut entry = read_object_entry_10_1(r, table)?;
-    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry
-        && let Some(registered) = table.registered_class(*key)
-    {
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut entry {
+        let registered = table.registered_class(*key).ok_or_else(|| {
+            io::Error::new(
+                ErrorKind::Unsupported,
+                format!("{label} 回引键 {key} 缺少登记类"),
+            )
+        })?;
         if !accepts(registered) {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,

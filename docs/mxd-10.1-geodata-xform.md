@@ -432,3 +432,11 @@ IProjectiveTransformation2D，SystemCore 按键查询登记实例。
 
 控制点回归另令坐标 double 的低四字节与已登记投影变换键相同，
 验证两组控制点和宿主后继字节均可正常读取。
+
+### 几何集合回引的登记类
+
+RasterDB.dll 10.1.0.3035 的 ProjectiveXform Load（`0x7c03bb70`）
+请求几何集合接口。同版 SystemCore 按键找到对象后查询接口。
+共用几何集合读取器据此要求登记类。ProjectiveXform 构造回归覆盖
+已确认 MultiPoint、错类 Point 及仅登记键三种情况，检查外层回滚。
+ArcMap/QGIS 人工验收待进行。

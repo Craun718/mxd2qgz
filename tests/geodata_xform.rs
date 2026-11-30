@@ -1225,11 +1225,15 @@ fn projective_geometry_reference_checks_the_registered_class() {
     use mxd2qgz::objects::geometry::{MULTIPOINT_CLASS_ID, POINT_CLASS_ID};
     use mxd2qgz::storage::object_refs::read_object_entry_10_1;
 
-    for class_id in [MULTIPOINT_CLASS_ID, POINT_CLASS_ID] {
-        let mut previous = Vec::new();
-        header(&mut previous, class_id, 71);
+    for class_id in [Some(MULTIPOINT_CLASS_ID), Some(POINT_CLASS_ID), None] {
         let mut refs = RefTable10_1::new();
-        read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+        if let Some(class_id) = class_id {
+            let mut previous = Vec::new();
+            header(&mut previous, class_id, 71);
+            read_object_entry_10_1(&mut Reader::new(&previous), &mut refs).unwrap();
+        } else {
+            refs.register(71);
+        }
         let before = refs.clone();
         let mut bytes = Vec::new();
         header(&mut bytes, PROJECTIVE_XFORM_CLASS_ID, 80);
@@ -1239,7 +1243,7 @@ fn projective_geometry_reference_checks_the_registered_class() {
         bytes.extend([0; 8]);
         let mut reader = Reader::new(&bytes);
         let result = read_geodata_xform_slot_10_1(&mut reader, 128, &mut refs);
-        if class_id == MULTIPOINT_CLASS_ID {
+        if class_id == Some(MULTIPOINT_CLASS_ID) {
             let GeodataXformBody10_1::Projective(body) = *result.unwrap().body.unwrap() else {
                 panic!("缺少 ProjectiveXform");
             };
