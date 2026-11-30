@@ -684,6 +684,8 @@ pub fn read_layer_list_10_1(
                         | LayerBodyPrefix10_1::WmsLayer(_)
                         | LayerBodyPrefix10_1::WmsGroupLayer(_)
                         | LayerBodyPrefix10_1::WmsMapLayer(_)
+                        | LayerBodyPrefix10_1::TinLayer(_)
+                        | LayerBodyPrefix10_1::TerrainLayer(_)
                 )
             );
             let completed = completed

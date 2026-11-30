@@ -313,6 +313,39 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_map_list_continues_after_terrain_layer() {
+        use crate::layers::layer_list::read_layer_list_10_1;
+
+        let mut bytes = 1_i32.to_le_bytes().to_vec();
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(TERRAIN_LAYER_CLASS_ID);
+        bytes.extend(41_u32.to_le_bytes());
+        bytes.extend(fixture(9));
+        let end = bytes.len();
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(
+            matches!(&list.entries[0].parsed, Some(LayerBodyPrefix10_1::TerrainLayer(body))
+            if body.version == 9)
+        );
+        assert_eq!(list.active_index, Some(0));
+        assert!(list.stop.is_none());
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        let mut refs = RefTable10_1::new();
+        let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert!(list.stop.is_some());
+        assert_eq!(reader.position(), 26);
+        assert_eq!(refs.len(), 1);
+        assert!(refs.contains(41));
+    }
+
+    #[test]
     fn terrain_dispatch_reads_all_versions_with_dataset_keys() {
         for version in 0..=9 {
             let mut bytes = fixture(version);
