@@ -1031,6 +1031,7 @@
       - [x] 按实际登记类校验 Map v11 起独立表列表中的 IStandaloneTable 回引。[原生布局与回归](docs/mxd-terra-round9-table.md#map-独立表列表回引)
       - [x] 按实际登记类校验 Map v4 起的 IIlluminationProps 回引。[原生布局与回归](docs/mxd-terra-integrate-map.md#照明属性回引的登记类)
       - [x] 按实际登记类校验 Map 前缀的 ISpatialReference 回引。[原生布局与回归](docs/mxd-round4-map-spatial-20261117.md#map-前缀空间参考回引)
+      - [x] 从 Map 空间参考回引恢复数据框坐标系。[同流模型回归](docs/mxd-round4-map-spatial-20261117.md#数据框模型中的坐标系回引)
       - [x] 接入普通 ILayer 槽中的 InternetTiledLayer 与 WMTSLayer，覆盖独立图层、组图层和三维关联图层。[接口及对象体证据](docs/mxd-10.1-raster-layer-tail.md#瓦片图层的独立-ilayer-宿主)
       - [x] 校验两类 3D 图形容器的 IEnvelope 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)
       - [x] 校验 GlobeGraphicsLayer 元素附加槽的 IGeometry 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)

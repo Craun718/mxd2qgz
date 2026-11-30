@@ -169,6 +169,7 @@ pub fn parse_mxd_streams_10_1_with_limits(
     let mut refs = RefTable10_1::new();
     let mut map_indices = std::collections::HashMap::<u32, (usize, usize)>::new();
     let mut nested_maps = std::collections::HashMap::new();
+    let mut map_coordinates = MapCoordinates::new();
 
     if root.count == 0 {
         // 空循环：此处的 4 字节才是读侧循环结束后无条件读取的尾部值。
@@ -228,7 +229,7 @@ pub fn parse_mxd_streams_10_1_with_limits(
                                 root.count,
                                 &mut diagnostics,
                                 max_bytes,
-                                &mut refs,
+                                (&mut refs, &mut map_coordinates),
                             );
                             let (frame, suffix, end) = match body {
                                 Ok(result) => result,
@@ -247,7 +248,12 @@ pub fn parse_mxd_streams_10_1_with_limits(
                             }
                             frames.push(frame);
                             if let Some(mut suffix) = suffix {
-                                collect_nested_maps(&mut suffix, &mut nested_maps, maps.len());
+                                collect_nested_maps(
+                                    &mut suffix,
+                                    &mut nested_maps,
+                                    &mut map_coordinates,
+                                    maps.len(),
+                                );
                                 if index == 0 {
                                     report_layer_list = Some(suffix.layer_list);
                                 }
@@ -285,9 +291,10 @@ pub fn parse_mxd_streams_10_1_with_limits(
                         }) if nested_maps.contains_key(&key) => {
                             let (body, len) = nested_maps.remove(&key).unwrap();
                             let (prefix, suffix) = *body;
+                            let crs = resolve_map_crs(&prefix, &mut map_coordinates);
                             let (frame, _) = frame_from_body(
                                 maps,
-                                prefix,
+                                (prefix, crs),
                                 &suffix,
                                 index,
                                 root.count,
@@ -535,7 +542,7 @@ fn parse_frame(
     count: i32,
     diagnostics: &mut Vec<String>,
     max_bytes: usize,
-    table: &mut RefTable10_1,
+    (table, map_coordinates): (&mut RefTable10_1, &mut MapCoordinates),
 ) -> io::Result<(DataFrame, Option<MapSuffix10_1>, Option<usize>)> {
     let mut body = Reader::new(maps).reposition_to(body_offset);
     let prefix = read_map_prefix_object_stream_10_1(&mut body, max_bytes, table)?;
@@ -577,10 +584,7 @@ fn parse_frame(
         None => diagnostics
             .push("空间参考：嵌套对象头为 16 零字节空引用标记，该数据框未设置坐标系".to_string()),
     }
-    let map_crs = prefix
-        .spatial_reference
-        .as_ref()
-        .and_then(map_spatial_reference_to_model);
+    let map_crs = resolve_map_crs(&prefix, map_coordinates);
 
     // 后缀读取器从对象体起点重读前缀；所有 Map 共用根流会话键表。
     let mut suffix_reader = Reader::new(maps).reposition_to(body_offset);
@@ -625,14 +629,34 @@ fn parse_frame(
         Err(error) => return Err(error),
     };
 
-    let (frame, end) = frame_from_body(maps, prefix, &suffix, index, count, diagnostics);
+    let (frame, end) = frame_from_body(maps, (prefix, map_crs), &suffix, index, count, diagnostics);
     Ok((frame, Some(suffix), end))
+}
+
+type MapCoordinates = std::collections::HashMap<u32, CoordinateSystem>;
+
+fn resolve_map_crs(
+    prefix: &MapPrefix10_1,
+    coordinates: &mut MapCoordinates,
+) -> Option<CoordinateSystem> {
+    let key = prefix.spatial_reference_key?;
+    if prefix.spatial_reference_back_reference.is_some() {
+        return coordinates.get(&key).cloned();
+    }
+    let crs = map_spatial_reference_to_model(prefix.spatial_reference.as_ref()?)?;
+    coordinates.insert(key, crs.clone());
+    Some(crs)
 }
 
 type NestedMaps = std::collections::HashMap<u32, (Box<(MapPrefix10_1, MapSuffix10_1)>, usize)>;
 
 /// 把已完整消费的内嵌 Map 保留到根对象循环结束，供根列表回引复用。
-fn collect_nested_maps(suffix: &mut MapSuffix10_1, maps: &mut NestedMaps, stream_len: usize) {
+fn collect_nested_maps(
+    suffix: &mut MapSuffix10_1,
+    maps: &mut NestedMaps,
+    coordinates: &mut MapCoordinates,
+    stream_len: usize,
+) {
     let Some(slot) = suffix
         .post_border_tail
         .persist_collections
@@ -644,7 +668,8 @@ fn collect_nested_maps(suffix: &mut MapSuffix10_1, maps: &mut NestedMaps, stream
     if let ObjectEntry10_1::NewObject { key, .. } = slot.entry
         && let Some(mut body) = slot.body.take()
     {
-        collect_nested_maps(&mut body.1, maps, stream_len);
+        resolve_map_crs(&body.0, coordinates);
+        collect_nested_maps(&mut body.1, maps, coordinates, stream_len);
         let len = stream_len - body.1.remaining_bytes - slot.offset;
         maps.insert(key, (body, len));
     }
@@ -652,16 +677,12 @@ fn collect_nested_maps(suffix: &mut MapSuffix10_1, maps: &mut NestedMaps, stream
 
 fn frame_from_body(
     maps: &[u8],
-    prefix: MapPrefix10_1,
+    (prefix, map_crs): (MapPrefix10_1, Option<CoordinateSystem>),
     suffix: &MapSuffix10_1,
     index: i32,
     count: i32,
     diagnostics: &mut Vec<String>,
 ) -> (DataFrame, Option<usize>) {
-    let map_crs = prefix
-        .spatial_reference
-        .as_ref()
-        .and_then(map_spatial_reference_to_model);
     let map_crs_key = prefix.spatial_reference_key;
 
     // —— 图层列表诊断、体前缀模型填充与未知体保留 ——
@@ -2535,6 +2556,36 @@ mod tests {
         let mut body = frame_body("新建数据框", "", "PROJCS[\"CGCS2000\"]");
         body.extend(suffix_chain());
         maps_stream(1, &body, tail)
+    }
+
+    #[test]
+    fn later_map_reuses_coordinate_system_from_registered_key() {
+        let mut first = frame_body("第一个数据框", "", "PROJCS[\"CGCS2000\"]");
+        first[..2].copy_from_slice(&0_u16.to_le_bytes());
+        let mut legacy_suffix = vec![0; 12];
+        legacy_suffix.extend(&suffix_chain()[8..]);
+        legacy_suffix.extend([0; 18 + 32]);
+        first.extend(&legacy_suffix);
+
+        let mut second = 0_u16.to_le_bytes().to_vec();
+        second.extend(encoded("第二个数据框"));
+        second.extend(encoded(""));
+        second.extend(MAP_CLASS_ID);
+        second.extend(SAMPLE_PCS_KEY.to_le_bytes());
+        second.extend(&legacy_suffix);
+
+        let mut stream = maps_stream(2, &first, &[]);
+        stream.extend(MAP_CLASS_ID);
+        stream.extend(0x2b_u32.to_le_bytes());
+        stream.extend(second);
+        stream.extend(0_i32.to_le_bytes());
+
+        let report = parse_maps_10_1(&stream).unwrap();
+        let frames = &report.map.frames;
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[1].name, "第二个数据框");
+        assert!(frames[0].crs.is_some());
+        assert_eq!(frames[1].crs, frames[0].crs);
     }
 
     #[test]
