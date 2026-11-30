@@ -1488,3 +1488,6 @@ PageLayout.dll 的 RulerSettings（`0x7b6f7530`）、SnapGrid
 （`0x7b6fac00`）和 SnapGuides（`0x7b6fb590`）对应正文读取器。
 构造布局逐项核对三类设置值、原始顺序与后继槽。
 真实扩展宿主与 ArcMap/QGIS 人工验收待进行。
+
+`parse` 分别报告三类设置扩展的成功读取数量。合成复合文档的 CLI
+回归同时核对三类计数及未知扩展诊断。

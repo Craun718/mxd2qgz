@@ -2736,11 +2736,16 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
     let mut map = vec![0; 2];
     map.extend(empty.repeat(2));
     map.extend([0; 16 + 12 + 16 + 4 + 40 + 16 + 4 + 18 + 32]);
+    let snap_class = |id| {
+        [
+            id, 0x81, 0xe0, 0x31, 0x02, 0xcb, 0xd1, 0x11, 0x87, 0x6c, 0, 0, 0xf8, 0x75, 0x17, 0x20,
+        ]
+    };
     let unknown_class = [0x93; 16];
     let baseline = layout_tail(11, 0);
     let extensions_offset = baseline.len() - 12;
     let mut bytes = baseline[..extensions_offset].to_vec();
-    bytes.extend(9_u32.to_le_bytes());
+    bytes.extend(12_u32.to_le_bytes());
     for (class_id, body) in [
         (unknown_class, &[0xaa, 0xbb, 0xcc][..]),
         (optimization_class, &[][..]),
@@ -2754,6 +2759,9 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
         (LEGEND_CLASS_ID, legend.as_slice()),
         (MAP_FRAME_CLASS_ID, frame.as_slice()),
         (mxd2qgz::maps::map_object::MAP_CLASS_ID, map.as_slice()),
+        (snap_class(0xac), &[0; 10]),
+        (snap_class(0xad), &[0; 20]),
+        (snap_class(0xae), &[0; 12]),
     ] {
         bytes.extend((body.len() as u64).to_le_bytes());
         bytes.extend(class_id);
@@ -2824,6 +2832,9 @@ fn bounded_layout_extensions_preserve_unknown_and_leave_following_slot_aligned()
         "Legend",
         "MapFrame",
         "Map",
+        "RulerSettings",
+        "SnapGrid",
+        "SnapGuides",
     ] {
         assert!(
             stdout.contains(&format!("已解析扩展 {class} × 1")),
