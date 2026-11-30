@@ -1482,6 +1482,7 @@
       - [x] 原生回读 GPContainerSchema 的九种数字格式并核对同键对象与读取终点。[运行取证](docs/mxd-terra-round9-bookmark.md#容器模式回读九种数字格式)
       - [x] 接入 GPContainerSchema 的 RgbColor 子项及同键回引。[原生回读与回归](docs/mxd-terra-round9-bookmark.md#容器模式回读-rgbcolor)
       - [x] 接入 GPContainerSchema 的 HsvColor、HlsColor 和 GrayColor 子项及回引。[原生回读与回归](docs/mxd-terra-round9-bookmark.md#容器模式回读-hsvhls-和灰度颜色)
+      - [x] 接入 GPContainerSchema 的 CmykColor 子项及回引。[原生回读与回归](docs/mxd-terra-round9-bookmark.md#容器模式回读-cmykcolor)
       - [x] 接入 MdParameter 值槽中 MdVariable 的版本化对象体。[读取器](docs/mxd-terra-round9-bookmark.md#mdvariable-读取器)
       - [x] 核对并接入 MdVariable 嵌套值的 IStringArray 槽中的 Names 对象体。[原生取证](docs/mxd-terra-round9-bookmark.md#istringarray-槽中的-names)
       - [x] 对位 MdVariable 读取名称后回退到 GPStringType 的路径。[原生取证](docs/mxd-terra-round9-bookmark.md#mdvariable-名称打开后的类型回退)
