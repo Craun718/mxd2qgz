@@ -1054,6 +1054,7 @@
       - [x] 将 Map 主包络中内联定义的坐标系接入会话模型缓存。[模型回归](docs/mxd-open-spatial-20261116.md#复用-map-主包络内联坐标系)
       - [x] 将 Map 后缀包络槽中内联定义的坐标系接入会话模型缓存。[模型回归](docs/mxd-open-spatial-20261116.md#复用-map-后缀包络内联坐标系)
       - [x] 按登记实例类校验 Map 主包络回引。[原生依据与回归](docs/mxd-open-spatial-20261116.md#map-主包络回引校验)
+      - [x] 回滚未完整读取的 Map 主包络对象键。[边界回归](docs/mxd-open-spatial-20261116.md#map-主包络键提交边界)
       - [x] 按登记实例类校验 Map 书签列表回引。[原生依据与回归](docs/mxd-terra-round9-bookmark.md#map-书签列表回引校验)
       - [x] 按登记实例类校验 Map 装饰物列表回引。[原生依据与回归](docs/arcmap-10.1-map-object.md#map-装饰物列表回引)
       - [x] 按登记实例类校验 Map 基本图形层回引。[原生依据与回归](docs/arcmap-10.1-map-object.md#map-基本图形层回引)

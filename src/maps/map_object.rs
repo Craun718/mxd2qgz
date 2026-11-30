@@ -1540,7 +1540,8 @@ pub(crate) fn read_map_with_suffix_10_1(
         // 6. IEnvelope 槽：新对象按流内类分派，回引按已登记实例类校验。
         let before_slot = trial.clone();
         let offset = trial.position();
-        let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
+        let mut staged = trial_table.clone();
+        let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
         envelope_object = Some(ObjectSlot10_1 { offset, entry });
         match entry {
             ObjectEntry10_1::Null => {}
@@ -1557,8 +1558,7 @@ pub(crate) fn read_map_with_suffix_10_1(
             ObjectEntry10_1::NewObject { class_id, key } => {
                 if class_id == ENVELOPE_CLASS_ID {
                     envelope_object_parsed =
-                        read_keyed_envelope_body_10_1(&mut trial, max_bytes, &mut trial_table, key)
-                            .ok();
+                        read_keyed_envelope_body_10_1(&mut trial, max_bytes, &mut staged, key).ok();
                 }
                 if envelope_object_parsed.is_none() {
                     stop = Some(MapSuffixStop::EnvelopeObjectBody {
@@ -1568,6 +1568,9 @@ pub(crate) fn read_map_with_suffix_10_1(
                     });
                 }
             }
+        }
+        if stop.is_none() {
+            trial_table = staged;
         }
     }
 
