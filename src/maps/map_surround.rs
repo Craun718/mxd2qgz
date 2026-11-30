@@ -221,6 +221,10 @@ use crate::objects::dataset_name_more::{
     SCHEMATIC_DIAGRAM_NAME_CLASS_ID, SchematicDiagramNameBody10_1,
     read_schematic_diagram_name_body_10_1,
 };
+use crate::objects::display_color::{
+    ColorBody10_1, GRAY_COLOR_CLASS_ID, HLS_COLOR_CLASS_ID, HSV_COLOR_CLASS_ID, RGB_COLOR_CLASS_ID,
+    RgbColorBody10_1, read_color_body_for_class_10_1, read_rgb_color_body_10_1,
+};
 use crate::objects::domain::{DomainSlot10_1, read_domain_slot_nested_10_1};
 use crate::objects::envelope::{
     ENVELOPE_CLASS_ID, Envelope10_1, SpatialReferenceEntry10_1, read_envelope_10_1,
@@ -2788,6 +2792,8 @@ pub enum GpContainerChild10_1 {
     FractionFormat(FractionFormatBody10_1),
     RateFormat(RateFormatBody10_1),
     NumberFormat(NumberFormatSlot10_1),
+    RgbColor(RgbColorBody10_1),
+    Color(ColorBody10_1),
     VariantArray(Box<PropertyValueObjectStream10_1>),
     PropertySetArray(Box<PropertyValueObjectStream10_1>),
     PropertySet(Box<PropertySetObjectStream10_1>),
@@ -10732,6 +10738,17 @@ fn read_gp_container_child(
     let entry = read_object_entry_10_1(reader, table)?;
     let body = match entry {
         ObjectEntry10_1::NewObject {
+            class_id: class_id @ (HSV_COLOR_CLASS_ID | HLS_COLOR_CLASS_ID | GRAY_COLOR_CLASS_ID),
+            key,
+        } => read_color_body_for_class_10_1(class_id, reader, max_bytes, table, key)?
+            .map(|body| Box::new(GpContainerChild10_1::Color(body))),
+        ObjectEntry10_1::NewObject {
+            class_id: RGB_COLOR_CLASS_ID,
+            key,
+        } => Some(Box::new(GpContainerChild10_1::RgbColor(
+            read_rgb_color_body_10_1(reader, table, key)?,
+        ))),
+        ObjectEntry10_1::NewObject {
             class_id: RATE_FORMAT_CLASS_ID,
             key,
         } => Some(Box::new(GpContainerChild10_1::RateFormat(
@@ -10918,6 +10935,10 @@ fn read_gp_container_child(
             if matches!(
                 table.registered_class(key).unwrap_or(class_id),
                 UID_CLASS_ID
+                    | RGB_COLOR_CLASS_ID
+                    | HSV_COLOR_CLASS_ID
+                    | HLS_COLOR_CLASS_ID
+                    | GRAY_COLOR_CLASS_ID
                     | VAR_ARRAY_CLASS_ID
                     | VAR_STR_ARRAY_CLASS_ID
                     | PROPERTY_SET_ARRAY_CLASS_ID
@@ -13461,6 +13482,68 @@ mod tests {
             assert!(
                 read_gp_parameter_schema_slot_10_1(
                     &mut Reader::new(&bytes[..body_end - 1]),
+                    1024,
+                    &mut RefTable10_1::new(),
+                    0
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn gp_container_schema_reads_core_colors_accepted_by_native_loader() {
+        for class_id in [
+            RGB_COLOR_CLASS_ID,
+            HSV_COLOR_CLASS_ID,
+            HLS_COLOR_CLASS_ID,
+            GRAY_COLOR_CLASS_ID,
+        ] {
+            let mut bytes = GP_CONTAINER_SCHEMA_CLASS_ID.to_vec();
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend([1, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0]);
+            bytes.extend(class_id);
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend([1, 0, 1, 0, 1, 0x12, 0x34, 0x56, 0, 0, 0]);
+            bytes.extend(class_id);
+            bytes.extend(1_u32.to_le_bytes());
+            assert_eq!(bytes.len(), 83);
+            bytes.push(0xa5);
+
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            let schema =
+                read_gp_parameter_schema_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+            let Some(GpParameterSchema10_1::Container { children, .. }) = schema.body.as_deref()
+            else {
+                panic!("应读取容器模式");
+            };
+            let [color, reference] = children.as_slice() else {
+                panic!("应读取两个子项");
+            };
+            match color.body.as_deref() {
+                Some(GpContainerChild10_1::RgbColor(body)) => {
+                    assert_eq!(class_id, RGB_COLOR_CLASS_ID);
+                    assert_eq!((body.key, body.cmyk_raw), (1, Some(0x0056_3412)));
+                }
+                Some(GpContainerChild10_1::Color(ColorBody10_1::Core {
+                    class_id: actual,
+                    body,
+                })) => {
+                    assert_eq!(*actual, class_id);
+                    assert_eq!((body.key, body.packed_rgb_raw), (1, Some(0x0056_3412)));
+                }
+                _ => panic!("应读取容器颜色子项"),
+            }
+            assert_eq!(
+                reference.entry,
+                ObjectEntry10_1::BackReference { class_id, key: 1 }
+            );
+            assert!(reference.body.is_none());
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+            assert!(
+                read_gp_parameter_schema_slot_10_1(
+                    &mut Reader::new(&bytes[..62]),
                     1024,
                     &mut RefTable10_1::new(),
                     0

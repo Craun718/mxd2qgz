@@ -7717,3 +7717,32 @@ SystemCore.dll，沿用 UID 回读探针。每次仅更换数字格式 CLSID，
 
 这九类的容器边界与同键回引已获得原生保存和回读证据。探针限于
 默认实例和内存流，真实 MXD 宿主及 ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式回读 RgbColor
+
+用 32 位 Wine 和上述 10.1.0.3035 GpObjects.dll、SystemCore.dll，
+另从同版 DisplayCore.dll 的工厂取得 RgbColor，模块 SHA-256
+为 `9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`。
+默认实例与经 IPersistStream::Load 初始化的实例均可加入容器，
+两次探针的 ObjectStream Save 均返回 E_FAIL，失败原因未定位。
+
+独立的读取探针构造 83 字节容器，首项键 1 为 RgbColor，其
+11 字节正文含双版本 1、packed RGB 分支和两个尾字节，
+次项为同键回引。DisplayCore Load 主链为 `0x6eb3d8b0 →
+0x6eb35310`。原生 Load 返回 S_OK，两个数组子项取得同一非空
+接口，读取终点为 83，后继字节为 `0xa5`。Rust 复用现有颜色体
+读取器并回归验证正文、回引、终点和截断。真实 MXD 宿主与
+ArcMap/QGIS 人工验收仍待验证。
+
+###### 容器模式回读 HSV、HLS 和灰度颜色
+
+沿用上述 DisplayCore.dll、GpObjects.dll 和 SystemCore.dll
+10.1.0.3035 的 Wine 加载探针。分别用 HsvColor、HlsColor、
+GrayColor 的 CLSID 替换 RgbColor，并保留 11 字节正文和同键
+回引布局。三种类均经 DisplayCore `0x6eb3d8b0 → 0x6eb35310`
+读取 packed RGB 分支。原生 Load 均返回 S_OK，数组各有两项，
+两次取项得到同一非空接口，流均消费 83 字节并保留后继 `0xa5`。
+
+Rust 复用共享颜色读取器并核对实际类、原始 RGB 值、回引、
+边界和截断错误。探针使用构造输入，这三类的容器原生写出、
+真实 MXD 宿主和 ArcMap/QGIS 人工验收仍待验证。
