@@ -2019,11 +2019,15 @@ pub(crate) fn read_map_with_suffix_10_1(
                         trial_table = candidate_table;
                         stop = Some(MapSuffixStop::AfterBorderTail { stage: 18 });
                     }
-                    ObjectEntry10_1::BackReference {
-                        class_id:
-                            BASIC_OVERPOSTER_PROPERTIES_CLASS_ID | MAPLEX_OVERPOSTER_PROPERTIES_CLASS_ID,
-                        ..
-                    } => {
+                    ObjectEntry10_1::BackReference { key, .. }
+                        if matches!(
+                            candidate_table.registered_class(key),
+                            Some(
+                                BASIC_OVERPOSTER_PROPERTIES_CLASS_ID
+                                    | MAPLEX_OVERPOSTER_PROPERTIES_CLASS_ID
+                            )
+                        ) =>
+                    {
                         post_border_tail.post_transform_overposter_reference = Some(slot);
                         trial = candidate;
                         trial_table = candidate_table;

@@ -64,3 +64,11 @@ Map.dll 10.1.0.3035 Load `0x793ff4d0` 在 Map v26 起读取四个
 IEnvelope 槽。Rust 按首次登记类校验回引并保留原始头。参考工程的
 构造尾段对调流内类与登记类，分别验证后继槽继续读取和错类停在
 槽起点。真实非空槽和目标软件人工验收仍待验证。
+
+### IOverposterProperties 回引的登记类
+
+Map.dll 10.1.0.3035 的 Map Load `0x793ff4d0` 在版本 23 起
+读取 IOverposterProperties。Rust 按首次登记类验证该槽回引，
+并保留磁盘对象头。以参考 MXD 构造对照，分别验证实际类为
+BasicOverposterProperties 时接续 +0x32a short，以及错类时保留
+槽起点。真实 MXD 回引与目标软件人工验收仍待验证。

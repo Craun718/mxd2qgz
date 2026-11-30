@@ -251,3 +251,41 @@ fn scale_envelopes_validate_registered_reference_classes() {
         }
     }
 }
+
+#[test]
+fn overposter_reference_checks_the_registered_class() {
+    use mxd2qgz::maps::map_object::BASIC_OVERPOSTER_PROPERTIES_CLASS_ID;
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    for (registered, wire, accepted) in [
+        (BASIC_OVERPOSTER_PROPERTIES_CLASS_ID, [0x81; 16], true),
+        ([0x81; 16], BASIC_OVERPOSTER_PROPERTIES_CLASS_ID, false),
+    ] {
+        let mut bytes = sample();
+        let mut header = wire.to_vec();
+        header.extend(60000_u32.to_le_bytes());
+        bytes.splice(0x25269..0x252be, header);
+        let mut refs = RefTable10_1::new();
+        let mut header = registered.to_vec();
+        header.extend(60000_u32.to_le_bytes());
+        read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+        let mut reader = Reader::new(&bytes);
+        reader.read_u32_le().unwrap();
+        read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+        let map = read_map_suffix_10_1(&mut reader, 4_000_000, &mut refs).unwrap();
+        let slot = map.post_border_tail.post_transform_overposter_reference;
+        if accepted {
+            assert_eq!(
+                slot.unwrap().entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: wire,
+                    key: 60000
+                }
+            );
+            assert_eq!(map.post_border_tail.short_32a.unwrap().0, 0x25269 + 20);
+        } else {
+            assert!(slot.is_none());
+            assert_eq!(reader.position(), 0x25269);
+        }
+    }
+}
