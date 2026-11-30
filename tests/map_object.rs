@@ -1392,3 +1392,49 @@ fn map_spatial_reference_back_reference_uses_registered_class() {
     assert!(read_map_prefix_object_stream_10_1(&mut reader, 1024, &wrong_table).is_err());
     assert_eq!(reader.position(), 0);
 }
+
+#[test]
+fn map_surround_reference_validates_registered_class() {
+    use mxd2qgz::maps::map_surround::LEGEND_CLASS_ID;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    for (registered, wire) in [
+        (LEGEND_CLASS_ID, MAP_CLASS_ID),
+        (MAP_CLASS_ID, LEGEND_CLASS_ID),
+    ] {
+        let mut bytes = sample_prefix_bytes("PROJCS[\"x\"]", b"");
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend((-1_i32).to_le_bytes());
+        bytes.extend([0; 16]);
+        bytes.extend(1_i32.to_le_bytes());
+        let slot_offset = bytes.len();
+        bytes.extend(object_header(&wire, 75));
+        bytes.extend([0; 40 + 16 + 4]);
+
+        let mut table = RefTable10_1::new();
+        read_object_entry_10_1(
+            &mut Reader::new(&object_header(&registered, 75)),
+            &mut table,
+        )
+        .unwrap();
+        let mut reader = Reader::new(&bytes);
+        let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut table).unwrap();
+        if registered == LEGEND_CLASS_ID {
+            assert_eq!(suffix.stop, MapSuffixStop::AfterBookmarks);
+            assert_eq!(reader.position(), bytes.len());
+        } else {
+            assert!(matches!(
+                suffix.stop,
+                MapSuffixStop::MapSurroundBody { key: 75, .. }
+            ));
+            assert_eq!(reader.position(), slot_offset);
+        }
+        assert_eq!(
+            suffix.map_surrounds[0].entry,
+            ObjectEntry10_1::BackReference {
+                class_id: wire,
+                key: 75
+            }
+        );
+    }
+}

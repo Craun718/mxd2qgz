@@ -286,8 +286,7 @@ impl MapSuffixStop {
                  对象头之后"
             ),
             Self::MapSurroundBody { index, offset, .. } => format!(
-                "MapSurround 条目 {index}（offset 0x{offset:x}）为新对象且未被读取器\
-                 整体消费（类没有读取器，或 Legend 体内停止/解析失败），停止"
+                "MapSurround 条目 {index}（offset 0x{offset:x}）的回引类不匹配或新对象体未完整读取，停止"
             ),
             Self::EnvelopeObjectBody { offset, .. } => format!(
                 "IEnvelope 槽位对象（offset 0x{offset:x}）的回引类不匹配或新对象体未完整读取，停止"
@@ -1410,6 +1409,7 @@ pub(crate) fn read_map_with_suffix_10_1(
         let count = read_loop_count(&mut trial, "MapSurround", max_bytes)?;
         map_surround_count = Some(count);
         for index in 0..usize::try_from(count).expect("计数已确认为非负") {
+            let before_slot = trial.clone();
             let offset = trial.position();
             let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
             let mut parsed_element = None;
@@ -1434,8 +1434,16 @@ pub(crate) fn read_map_with_suffix_10_1(
                 }
                 parsed_element = Some(body);
             }
-            let new_object = match &entry {
+            let unresolved = match &entry {
                 ObjectEntry10_1::NewObject { class_id, key } => Some((*class_id, *key)),
+                ObjectEntry10_1::BackReference { class_id, key }
+                    if !trial_table
+                        .registered_class(*key)
+                        .is_some_and(supports_map_surround_class) =>
+                {
+                    trial = before_slot;
+                    Some((*class_id, *key))
+                }
                 _ => None,
             };
             map_surround_parsed.push(parsed_element);
@@ -1444,7 +1452,7 @@ pub(crate) fn read_map_with_suffix_10_1(
                 break;
             }
             if !fully_consumed {
-                if let Some((class_id, key)) = new_object {
+                if let Some((class_id, key)) = unresolved {
                     stop = Some(match family_stop {
                         // 族内读取器已定位的体内停止：透传原因（游标停在
                         // 其停止点）。
