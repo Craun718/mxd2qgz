@@ -550,6 +550,27 @@ fn transformation_loop_handles_null_backref_and_failed_new_body() {
     let second_header = items[1].object.unwrap().offset;
     let second_end = items[2].offset;
     let third_header = items[2].object.unwrap().offset;
+    let mut mismatched = bytes.clone();
+    mismatched[third_header..third_header + 16].fill(0x81);
+    let (map, pos, _) = parse(&mismatched);
+    assert_eq!(pos, end);
+    assert_eq!(
+        map.post_border_tail.transformations[2]
+            .object
+            .unwrap()
+            .entry,
+        ObjectEntry10_1::BackReference {
+            class_id: [0x81; 16],
+            key: 50000
+        }
+    );
+
+    let mut wrong_key = bytes.clone();
+    wrong_key[third_header + 16..third_header + 20].copy_from_slice(&bytes[20..24]);
+    let (map, pos, _) = parse(&wrong_key);
+    assert_eq!(pos, third_header);
+    assert!(map.post_border_tail.transformations[2].object.is_none());
+
     let mut alternate = bytes.clone();
     for header in [second_header, third_header] {
         alternate[header..header + 16].copy_from_slice(&GEO_TRANSFORMATION_CLASS_ID);

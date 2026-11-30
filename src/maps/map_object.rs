@@ -1908,8 +1908,10 @@ pub(crate) fn read_map_with_suffix_10_1(
                 };
                 let body = match entry {
                     ObjectEntry10_1::Null => None,
-                    ObjectEntry10_1::BackReference { class_id, .. }
-                        if supports_geo_transformation_body_10_1(class_id) =>
+                    ObjectEntry10_1::BackReference { key, .. }
+                        if candidate_table
+                            .registered_class(key)
+                            .is_some_and(supports_geo_transformation_body_10_1) =>
                     {
                         None
                     }

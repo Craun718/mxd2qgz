@@ -54,3 +54,11 @@ Save 侧也依次写出两成员、short、double、集合计数以及每条的 
 TypeInfo 37 的 `Set`（`+0x0c`）与 `Next`（`+0x20`）分别以方向为第一个输入和输出参数，参数类型为 TypeInfo 36 的 `esriTransformDirection`。类型库常量值为 `esriTransformForward=0`、`esriTransformReverse=1`。Map Save `0x794020e0..0x79402145` 将 `Next` 返回的方向原样写成 LONG，随后写对应变换对象。Load v14 起在 `0x79400416..0x79400492` 读取 LONG 并传给 `Set`。v12/v13 在 `0x79400500` 起直接读取对象，调用 `Set` 时传 `0`，磁盘上无方向字段。
 
 Rust 保留每条存盘原值并提供方向枚举，CLI 显示方向计数。参考样本从根顺序读取两个 NADCON 条目，第一项 `0x2505a` 为正向，第二项 `0x25237` 为反向，后者回引同一变换对象。构造测试覆盖未知方向位和 v12/v13 字段缺省。ArcMap/QGIS 人工核验未做。
+
+### Map 坐标变换回引的登记类
+
+Map.dll 10.1.0.3035 的 `0x79400416–0x7940044d` 循环请求
+IGeoTransformation。Rust 对该接口的回引使用首次登记的类校验，
+并保留流内回引头。构造回归覆盖未知头回引已登记 NADCON 的成功
+路径，以及以 NADCON 头回引根 Map 时停在对象头。真实错配头和
+目标软件人工验收仍待验证。
