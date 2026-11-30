@@ -3731,3 +3731,45 @@ fn unkeyed_page_extension_preserves_unknown_color_and_continues() {
     assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
     assert_eq!(reader.position(), bytes.len());
 }
+
+#[test]
+fn layout_reads_unkeyed_ruler_grid_and_guides() {
+    use mxd2qgz::maps::page_layout_tail::LayoutSnapSettings10_1;
+
+    let mut ruler = vec![1, 0];
+    ruler.extend(2.5_f64.to_le_bytes());
+    let mut grid = vec![1, 0, 7, 0];
+    grid.extend(3.0_f64.to_le_bytes());
+    grid.extend(4.0_f64.to_le_bytes());
+    let mut guides = vec![1, 0, 1, 0, 0, 0];
+    guides.extend(5.0_f64.to_le_bytes());
+    guides.extend([0; 6]);
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut bytes = baseline[..offset].to_vec();
+    bytes.extend(3_u32.to_le_bytes());
+    for (id, body) in [(0xac, ruler), (0xad, grid), (0xae, guides)] {
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend([
+            id, 0x81, 0xe0, 0x31, 0x02, 0xcb, 0xd1, 0x11, 0x87, 0x6c, 0, 0, 0xf8, 0x75, 0x17, 0x20,
+        ]);
+        bytes.extend(body);
+    }
+    bytes.extend(&baseline[offset + 4..]);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    let [
+        (0, LayoutSnapSettings10_1::Ruler(ruler)),
+        (1, LayoutSnapSettings10_1::Grid(grid)),
+        (2, LayoutSnapSettings10_1::Guides(guides)),
+    ] = tail.snap_settings_extensions.as_slice()
+    else {
+        panic!("应读取三条设置扩展");
+    };
+    assert_eq!(ruler.interval, 2.5);
+    assert_eq!(grid.spacing, [3.0, 4.0]);
+    assert_eq!(guides.positions, [5.0]);
+    assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+    assert_eq!(reader.position(), bytes.len());
+}

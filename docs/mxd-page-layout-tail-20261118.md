@@ -1479,3 +1479,12 @@ CLSID 实例化后调用 IPersistStream::Load。Page 复用同版
 PageLayout.dll 中 `0x7b6b11a0` 委派到 `0x7b6aaee0` 对应的正文读取器。
 构造输入验证纸张编号、未知颜色时原字节保留、回滚子键和后继槽。
 真实扩展宿主与 ArcMap/QGIS 人工验收待进行。
+
+### 布局扩展中的标尺与捕捉设置
+
+LayerLib.dll 10.1.0.3035 的 LoadExtensions（`0x786c22e0`）按
+CLSID 实例化后调用 IPersistStream::Load。三类扩展复用同版
+PageLayout.dll 的 RulerSettings（`0x7b6f7530`）、SnapGrid
+（`0x7b6fac00`）和 SnapGuides（`0x7b6fb590`）对应正文读取器。
+构造布局逐项核对三类设置值、原始顺序与后继槽。
+真实扩展宿主与 ArcMap/QGIS 人工验收待进行。

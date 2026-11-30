@@ -227,6 +227,13 @@ pub struct LayoutMapTitleExtension10_1 {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum LayoutSnapSettings10_1 {
+    Ruler(RulerSettings10_1),
+    Grid(SnapGrid10_1),
+    Guides(SnapGuides10_1),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutMapExtension10_1 {
     pub index: usize,
     pub prefix: MapPrefix10_1,
@@ -387,6 +394,7 @@ pub struct PageLayoutTail10_1 {
     pub version_9_shorts: Option<[u16; 2]>,
     pub marker_north_arrow_extensions: Vec<LayoutMarkerNorthArrowExtension10_1>,
     pub legend_format_extensions: Vec<LayoutLegendFormatExtension10_1>,
+    pub snap_settings_extensions: Vec<(usize, LayoutSnapSettings10_1)>,
     pub page_extensions: Vec<(usize, Page10_1)>,
     pub page_index_extensions: Vec<(usize, PageIndex10_1)>,
     pub map_extensions: Vec<LayoutMapExtension10_1>,
@@ -508,6 +516,21 @@ fn read_page(r: &mut Reader<'_>, refs: &mut RefTable10_1, max: usize) -> io::Res
         color,
         border,
         background,
+    })
+}
+
+fn read_ruler(r: &mut Reader<'_>) -> io::Result<RulerSettings10_1> {
+    Ok(RulerSettings10_1 {
+        version: read_version(r, 1, "RulerSettings")?,
+        interval: r.read_f64_le()?,
+    })
+}
+
+fn read_snap_grid(r: &mut Reader<'_>) -> io::Result<SnapGrid10_1> {
+    Ok(SnapGrid10_1 {
+        version: read_version(r, 1, "SnapGrid")?,
+        raw_short: r.read_u16_le()?,
+        spacing: doubles(r)?,
     })
 }
 
@@ -933,6 +956,7 @@ fn read_optimization_app_extension(
 struct LayoutExtensions10_1 {
     marker_north_arrows: Vec<LayoutMarkerNorthArrowExtension10_1>,
     legend_formats: Vec<LayoutLegendFormatExtension10_1>,
+    snap_settings: Vec<(usize, LayoutSnapSettings10_1)>,
     pages: Vec<(usize, Page10_1)>,
     page_indexes: Vec<(usize, PageIndex10_1)>,
     maps: Vec<LayoutMapExtension10_1>,
@@ -999,6 +1023,14 @@ fn read_extensions(
                         body: body.read_bytes(size)?.to_vec(),
                     }),
                 }
+            }
+            (RULER | GRID | GUIDES, 1..) => {
+                let settings = match class_id {
+                    RULER => LayoutSnapSettings10_1::Ruler(read_ruler(&mut body)?),
+                    GRID => LayoutSnapSettings10_1::Grid(read_snap_grid(&mut body)?),
+                    _ => LayoutSnapSettings10_1::Guides(read_guides(&mut body, max)?),
+                };
+                extensions.snap_settings.push((index, settings));
             }
             (PAGE, 1..) => {
                 let mut trial = body.clone();
@@ -1591,19 +1623,8 @@ pub fn read_page_layout_tail_10_1(
     let mut r = reader.clone();
     let mut t = refs.clone();
     let page = read_slot(&mut r, &mut t, PAGE, "Page", |r, t| read_page(r, t, max))?;
-    let ruler = read_slot(&mut r, &mut t, RULER, "RulerSettings", |r, _| {
-        Ok(RulerSettings10_1 {
-            version: read_version(r, 1, "RulerSettings")?,
-            interval: r.read_f64_le()?,
-        })
-    })?;
-    let grid = read_slot(&mut r, &mut t, GRID, "SnapGrid", |r, _| {
-        Ok(SnapGrid10_1 {
-            version: read_version(r, 1, "SnapGrid")?,
-            raw_short: r.read_u16_le()?,
-            spacing: doubles(r)?,
-        })
-    })?;
+    let ruler = read_slot(&mut r, &mut t, RULER, "RulerSettings", |r, _| read_ruler(r))?;
+    let grid = read_slot(&mut r, &mut t, GRID, "SnapGrid", |r, _| read_snap_grid(r))?;
     let guides = [
         read_slot(&mut r, &mut t, GUIDES, "SnapGuides", |r, _| {
             read_guides(r, max)
@@ -1728,6 +1749,7 @@ pub fn read_page_layout_tail_10_1(
         version_9_shorts,
         marker_north_arrow_extensions: extensions.marker_north_arrows,
         legend_format_extensions: extensions.legend_formats,
+        snap_settings_extensions: extensions.snap_settings,
         page_extensions: extensions.pages,
         page_index_extensions: extensions.page_indexes,
         map_extensions: extensions.maps,
