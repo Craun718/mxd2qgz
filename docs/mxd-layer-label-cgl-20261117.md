@@ -50,3 +50,11 @@ Load `0x6f6b2100` 在 CGL 架构版本 >2 时，以 `DAT_6f7aa48c` 请求第二�
 10.1 安装介质 `ANSI_C_Landscape.mxd`（SHA-256 `5e76a99d479caf5702b9f05bcbd899ca20a86d3662b74e51335b4d0fec28bbad`，/Version 文本 9.3、short 16）从 Map 根到达该槽：`/Maps:0xe0` 的新 GCS 对象键 32，体首 `0xf4` 为版本 7，属于 10.1 GCS 读取器支持的范围，随后为 GEOGCS WKT。接线后 CGL 完整消费，Map WKSEnvelope 位于 `0x246`，后续未知区自 `0x282` 起。参考样本第二槽仍为键 30 回引，范围位于 `0x24f64`、未知区自 `0x24fa0` 起。均为静态文件及解析器观察，未运行 ArcMap/QGIS。
 
 合成测试覆盖 PCS/GCS/Unknown 版本 0 形态、未知类停止、读取器超版本及截断事务回滚；真实模板提供 GCS 版本 7 的辅助对位，不提供 PCS/Unknown 新对象的该槽样本证据。
+
+### Map 普通列表中的图形图层
+
+Map 标志 1 条目使用普通 LoadObject。按 FeatureLayer.dll
+10.1.0.3035 的 `0x6f6b2100` 字段序读完整个
+CompositeGraphicsLayer 后，列表继续读取活动图层索引。
+构造回归覆盖完整 v6 和未支持的嵌套类，后者保留停止位置及
+原始对象头。真实 MXD 普通列表组合及人工验收仍待验证。

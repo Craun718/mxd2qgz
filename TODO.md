@@ -1018,6 +1018,7 @@
       - [x] 完整读取 Map 普通图层列表中的 WMSMapLayer。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmsmaplayer)
       - [x] 完整读取 Map 普通图层列表中的 TinLayer 和 TerrainLayer。[原生布局与回归](docs/mxd-luna-deep-layer-masking-20261118.md#map-普通列表中的-tin-与-terrain)
       - [x] 在普通 FeatureLayer 完整读取后接续 Map 图层列表。[样本对照](docs/arcmap-10.1-featurelayer-tail.md#map-普通列表中的-featurelayer)
+      - [x] 在普通 CompositeGraphicsLayer 完整读取后接续 Map 图层列表。[原生布局与回归](docs/mxd-layer-label-cgl-20261117.md#map-普通列表中的图形图层)
       - [x] 接入普通 ILayer 槽中的 InternetTiledLayer 与 WMTSLayer，覆盖独立图层、组图层和三维关联图层。[接口及对象体证据](docs/mxd-10.1-raster-layer-tail.md#瓦片图层的独立-ilayer-宿主)
       - [x] 校验两类 3D 图形容器的 IEnvelope 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)
       - [x] 校验 GlobeGraphicsLayer 元素附加槽的 IGeometry 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)

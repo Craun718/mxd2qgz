@@ -694,6 +694,9 @@ pub fn read_layer_list_10_1(
                     crate::layers::feature_layer_tail::SuccessorStop10_1::TailCompleted
                 )));
             let completed = completed
+                || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::CompositeGraphicsLayer(body))
+                    if body.stop == crate::layers::composite_graphics::CompositeGraphicsLayerStop10_1::Completed);
+            let completed = completed
                 || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::GroupLayer(body))
                     if body.stop == crate::layers::group_layer::GroupLayerStop10_1::Complete);
             let completed = completed

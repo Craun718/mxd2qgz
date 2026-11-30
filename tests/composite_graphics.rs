@@ -1118,3 +1118,43 @@ fn tail_spatial_reference_dispatch_and_invalid_bodies_are_transactional() {
         assert!(!table.contains(99));
     }
 }
+
+#[test]
+fn ordinary_map_list_resumes_only_after_complete_composite_graphics() {
+    use mxd2qgz::layers::layer_list::read_layer_list_10_1;
+
+    for complete in [true, false] {
+        let mut nested = vec![0; 16];
+        if !complete {
+            nested.fill(0x81);
+            nested.extend(42_u32.to_le_bytes());
+        }
+        let body = cgl_body(
+            6,
+            &0_u32.to_le_bytes(),
+            "图形",
+            &nested,
+            &0_u32.to_le_bytes(),
+            &[],
+        );
+        let mut bytes = 1_i32.to_le_bytes().to_vec();
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(COMPOSITE_GRAPHICS_LAYER_CLASS_ID);
+        bytes.extend(41_u32.to_le_bytes());
+        bytes.extend(body);
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.push(0xa5);
+
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+        assert_eq!(list.stop.is_none(), complete);
+        assert_eq!(list.active_index, complete.then_some(0));
+        assert!(refs.contains(41) && !refs.contains(42));
+        if complete {
+            assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+        } else {
+            assert_eq!(reader.read_bytes(16).unwrap(), &[0x81; 16]);
+        }
+    }
+}
