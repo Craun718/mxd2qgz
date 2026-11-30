@@ -1036,6 +1036,7 @@
       - [x] 从 FeatureLayer +0x1f4 包络回引恢复图层坐标系，覆盖此前已读取的同槽及标注属性包络。[原生布局与回归](docs/mxd-open-spatial-20261116.md#图层范围包络整对象回引)
       - [x] 将 Map 自身槽位读到的带键 Envelope 接入会话缓存。[原生布局与回归](docs/mxd-open-spatial-20261116.md#map-包络的会话缓存)
       - [x] 从图层包络的空间参考回引恢复其他数据框已定义的坐标系。[原生布局与回归](docs/mxd-open-spatial-20261116.md#图层包络引用其他数据框的坐标系)
+      - [x] 从图层包络回引恢复先前图层包络内联定义的坐标系。[模型回归](docs/mxd-open-spatial-20261116.md#复用图层包络内联坐标系)
       - [x] 接入普通 ILayer 槽中的 InternetTiledLayer 与 WMTSLayer，覆盖独立图层、组图层和三维关联图层。[接口及对象体证据](docs/mxd-10.1-raster-layer-tail.md#瓦片图层的独立-ilayer-宿主)
       - [x] 校验两类 3D 图形容器的 IEnvelope 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)
       - [x] 校验 GlobeGraphicsLayer 元素附加槽的 IGeometry 回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#三维图形容器的对象体)

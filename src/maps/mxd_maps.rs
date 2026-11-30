@@ -294,7 +294,7 @@ pub fn parse_mxd_streams_10_1_with_limits(
                             let crs = resolve_map_crs(&prefix, &mut map_coordinates);
                             let (frame, _) = frame_from_body(
                                 maps,
-                                (prefix, crs, &map_coordinates),
+                                (prefix, crs, &mut map_coordinates),
                                 &suffix,
                                 index,
                                 root.count,
@@ -684,7 +684,11 @@ fn collect_nested_maps(
 
 fn frame_from_body(
     maps: &[u8],
-    (prefix, map_crs, map_coordinates): (MapPrefix10_1, Option<CoordinateSystem>, &MapCoordinates),
+    (prefix, map_crs, map_coordinates): (
+        MapPrefix10_1,
+        Option<CoordinateSystem>,
+        &mut MapCoordinates,
+    ),
     suffix: &MapSuffix10_1,
     index: i32,
     count: i32,
@@ -1433,7 +1437,7 @@ fn map_spatial_reference_to_model(
 /// 用 FeatureLayer 数据集范围缓存中的空间参考作为已序列化的图层 CRS 线索。
 fn feature_layer_crs(
     layer: &crate::layers::feature_layer::FeatureLayerPrefix10_1,
-    map_coordinates: &MapCoordinates,
+    map_coordinates: &mut MapCoordinates,
     entry_index: usize,
     diagnostics: &mut Vec<String>,
 ) -> Option<CoordinateSystem> {
@@ -1466,19 +1470,27 @@ fn feature_layer_crs(
 
 fn envelope_reference_to_model(
     reference: Option<&crate::objects::envelope::SpatialReferenceEntry10_1>,
-    map_coordinates: &MapCoordinates,
+    map_coordinates: &mut MapCoordinates,
     entry_index: usize,
     diagnostics: &mut Vec<String>,
 ) -> Option<CoordinateSystem> {
     use crate::objects::envelope::SpatialReferenceEntry10_1;
 
     match reference {
-        Some(SpatialReferenceEntry10_1::Projected { body, .. }) => map_spatial_reference_to_model(
-            &crate::maps::map_object::MapSpatialReference10_1::Projected(body.clone()),
-        ),
-        Some(SpatialReferenceEntry10_1::Geographic { body, .. }) => map_spatial_reference_to_model(
-            &crate::maps::map_object::MapSpatialReference10_1::Geographic(body.clone()),
-        ),
+        Some(SpatialReferenceEntry10_1::Projected { key, body }) => {
+            let crs = map_spatial_reference_to_model(
+                &crate::maps::map_object::MapSpatialReference10_1::Projected(body.clone()),
+            )?;
+            map_coordinates.entry(*key).or_insert_with(|| crs.clone());
+            Some(crs)
+        }
+        Some(SpatialReferenceEntry10_1::Geographic { key, body }) => {
+            let crs = map_spatial_reference_to_model(
+                &crate::maps::map_object::MapSpatialReference10_1::Geographic(body.clone()),
+            )?;
+            map_coordinates.entry(*key).or_insert_with(|| crs.clone());
+            Some(crs)
+        }
         Some(SpatialReferenceEntry10_1::BackReference { class_id, key }) => {
             let crs = map_coordinates.get(key);
             let expected_class_id = crs.map(|crs| {
@@ -1976,7 +1988,7 @@ fn feature_layer_source(
 fn feature_prefix_node(
     fl: &crate::layers::feature_layer::FeatureLayerPrefix10_1,
     entry_index: usize,
-    map_coordinates: &MapCoordinates,
+    map_coordinates: &mut MapCoordinates,
     diagnostics: &mut Vec<String>,
 ) -> Option<LayerNode> {
     let (visible, note) = variant_bool_to_model(fl.visibility_raw, "可见性");
@@ -1999,7 +2011,7 @@ fn feature_prefix_node(
 fn body_prefix_node(
     prefix: &LayerBodyPrefix10_1,
     entry_index: usize,
-    map_coordinates: &MapCoordinates,
+    map_coordinates: &mut MapCoordinates,
     diagnostics: &mut Vec<String>,
 ) -> Option<LayerNode> {
     match prefix {
@@ -2647,15 +2659,19 @@ mod tests {
                 crate::objects::spatial_reference_slots::GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID,
             key: SAMPLE_PCS_KEY,
         };
-        let map_coordinates = MapCoordinates::from([(SAMPLE_PCS_KEY, map_crs.clone())]);
+        let mut map_coordinates = MapCoordinates::from([(SAMPLE_PCS_KEY, map_crs.clone())]);
         let mut diagnostics = Vec::new();
-        let matched =
-            envelope_reference_to_model(Some(&reference), &map_coordinates, 0, &mut diagnostics);
+        let matched = envelope_reference_to_model(
+            Some(&reference),
+            &mut map_coordinates,
+            0,
+            &mut diagnostics,
+        );
         assert_eq!(matched, Some(map_crs.clone()));
 
         let mismatched = envelope_reference_to_model(
             Some(&reference),
-            &MapCoordinates::from([(SAMPLE_PCS_KEY + 1, map_crs.clone())]),
+            &mut MapCoordinates::from([(SAMPLE_PCS_KEY + 1, map_crs.clone())]),
             0,
             &mut diagnostics,
         );
@@ -2668,13 +2684,18 @@ mod tests {
             key: SAMPLE_PCS_KEY,
         };
         assert_eq!(
-            envelope_reference_to_model(Some(&wrong_class), &map_coordinates, 0, &mut diagnostics,),
+            envelope_reference_to_model(
+                Some(&wrong_class),
+                &mut map_coordinates,
+                0,
+                &mut diagnostics,
+            ),
             None
         );
     }
 
     #[test]
-    fn envelope_inline_crs_is_independent_of_map_crs() {
+    fn envelope_inline_crs_is_available_to_later_references() {
         use crate::objects::envelope::SpatialReferenceEntry10_1;
 
         let bytes = pcs_body("PROJCS[\"Layer CRS\"]");
@@ -2687,18 +2708,23 @@ mod tests {
             key: 81,
             body: body.clone(),
         };
+        let mut coordinates = MapCoordinates::new();
         let mut diagnostics = Vec::new();
-        let crs = envelope_reference_to_model(
-            Some(&reference),
-            &MapCoordinates::new(),
-            0,
-            &mut diagnostics,
-        )
-        .unwrap();
+        let crs =
+            envelope_reference_to_model(Some(&reference), &mut coordinates, 0, &mut diagnostics)
+                .unwrap();
         assert_eq!(crs.definition, body.wkt);
         assert_eq!(
-            crs.projected.unwrap().precision_doubles,
+            crs.projected.as_ref().unwrap().precision_doubles,
             body.precision.map(|p| p.doubles)
+        );
+        let reference = SpatialReferenceEntry10_1::BackReference {
+            class_id: PROJECTED_COORDINATE_SYSTEM_CLASS_ID,
+            key: 81,
+        };
+        assert_eq!(
+            envelope_reference_to_model(Some(&reference), &mut coordinates, 1, &mut diagnostics),
+            Some(crs)
         );
         assert!(diagnostics.is_empty());
         let map_crs = CoordinateSystem {
@@ -2709,7 +2735,7 @@ mod tests {
         assert_eq!(
             envelope_reference_to_model(
                 Some(&SpatialReferenceEntry10_1::Null),
-                &MapCoordinates::from([(SAMPLE_PCS_KEY, map_crs)]),
+                &mut MapCoordinates::from([(SAMPLE_PCS_KEY, map_crs)]),
                 0,
                 &mut diagnostics,
             ),
