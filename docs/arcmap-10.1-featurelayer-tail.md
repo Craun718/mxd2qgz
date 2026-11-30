@@ -836,3 +836,12 @@ Map 的标志 1 使用普通 LoadObject。在 FeatureLayer 的后续字段
 条目改为普通标志并移除八字节长度头，保留正文和对象键。修改后的
 列表与原档具有相同条目数量和活动索引，Map 终点只随移除的头部前移。
 这是实档正文的构造对照，真实普通列表和 ArcMap/QGIS 人工验收待验证。
+
+### 标注引擎包络回引
+
+LabelPlacement.dll 10.1.0.3035 的 LabelEngineLayerProperties::Load
+（`0x785468c0`）第 19 个字段以 IEnvelope 请求读取对象。同版
+SystemCore 的 `0x7ffd0063` 回引路径按键查找实例，再查询所请求接口。
+读取器按已登记 Envelope 类处理回引，并保留流中原始对象头。
+构造回归覆盖有效回引后继续读取后继字段，以及错类回引时在包络槽
+起点停止。ArcMap 和 QGIS 人工验收待进行。

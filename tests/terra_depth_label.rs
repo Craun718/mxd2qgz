@@ -1401,3 +1401,44 @@ fn graphics_associated_layer_checks_class_of_key_only_reference() {
         }
     }
 }
+
+#[test]
+fn lelp_envelope_back_reference_uses_registered_class() {
+    use mxd2qgz::layers::annotate_props::EnvelopeSlot10_1;
+    use mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    let other_class = [0x81; 16];
+    for (registered_class, wire_class) in [
+        (ENVELOPE_CLASS_ID, other_class),
+        (other_class, ENVELOPE_CLASS_ID),
+    ] {
+        let mut header = registered_class.to_vec();
+        header.extend(91_u32.to_le_bytes());
+        let mut table = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&header), &mut table).unwrap();
+
+        let mut data = lelp_before_engine();
+        data.extend([0; 16]);
+        let offset = data.len();
+        data.extend(wire_class);
+        data.extend(91_u32.to_le_bytes());
+        data.extend([0; 24 + 16 + 2 + 4]);
+
+        let mut reader = Reader::new(&data);
+        let body = read_label_engine_props_body_10_1(&mut reader, 4096, &mut table, 1).unwrap();
+        if registered_class == ENVELOPE_CLASS_ID {
+            assert!(
+                matches!(body.envelope, EnvelopeSlot10_1::BackReference { class_id, key: 91 } if class_id == other_class)
+            );
+            assert_eq!(reader.position(), data.len());
+        } else {
+            assert!(matches!(
+                body.stop,
+                Some(LelpStop10_1::EnvelopeSlotUnsupported { key: 91, .. })
+            ));
+            assert_eq!(reader.position(), offset);
+        }
+        assert_eq!(table.len(), 1);
+    }
+}

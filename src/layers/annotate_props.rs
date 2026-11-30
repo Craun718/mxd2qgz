@@ -586,14 +586,16 @@ fn read_label_engine_body(
             }
         }
     }
-    // ⑲ Envelope 槽(对象层读取器:体内含嵌套空间参考,仅投影坐标系;
-    //   其余嵌套类为硬错误向上传播——较原生「无法跳过未知体」语义一致)。
+    // ⑲ IEnvelope 槽：新对象读取包络体，回引按已登记实例类校验。
     if stop.is_none() {
         let slot_offset = trial.position();
         let pre_slot_table = staged_table.clone();
         match read_object_entry_10_1(&mut trial, &mut staged_table)? {
             ObjectEntry10_1::Null => {}
-            ObjectEntry10_1::BackReference { class_id, key } => {
+            ObjectEntry10_1::BackReference { class_id, key }
+                if staged_table.registered_class(key)
+                    == Some(crate::objects::envelope::ENVELOPE_CLASS_ID) =>
+            {
                 envelope = EnvelopeSlot10_1::BackReference { class_id, key };
             }
             ObjectEntry10_1::NewObject { class_id, key: _ }
@@ -606,7 +608,8 @@ fn read_label_engine_body(
                 )?;
                 envelope = EnvelopeSlot10_1::Envelope(Box::new(body));
             }
-            ObjectEntry10_1::NewObject { class_id, key } => {
+            ObjectEntry10_1::NewObject { class_id, key }
+            | ObjectEntry10_1::BackReference { class_id, key } => {
                 stop = Some(LelpStop10_1::EnvelopeSlotUnsupported { class_id, key });
                 trial = reposition_to(reader, slot_offset);
                 staged_table = pre_slot_table;
