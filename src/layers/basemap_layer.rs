@@ -166,7 +166,8 @@ fn slot(
         ObjectHeader::Object { class_id, key } if !table.contains(key) => {
             if allow_feature && class_id == crate::layers::feature_layer::FEATURE_LAYER_CLASS_ID {
                 let mut refs = table.clone();
-                refs.register(key);
+                let mut header = reader.clone();
+                read_object_entry_10_1(&mut header, &mut refs)?;
                 let body = crate::layers::feature_layer::read_feature_layer_prefix_10_1(
                     &mut probe, max_bytes, &mut refs,
                 )?;

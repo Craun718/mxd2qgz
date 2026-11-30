@@ -812,3 +812,11 @@ ImageServerLayer.dll x86 10.1.0.3035（SHA-256
 Map 因此按 MosaicLayer 键消费当前记录，再枚举聚合组的子层。
 聚合组体没有单独的 ObjectStream 键。构造测试检查外层与子层的记录顺序及流位置。
 真实 MosaicLayer 地图宿主和 ArcMap/QGIS 人工验收尚未验证。
+
+### Map 普通列表中的 TIN 与 Terrain
+
+Map 标志 1 条目在相应读取器成功完成后继续读取父列表。
+构造回归复用基于 10.1.0.3035 的 TinLayer Load `0x80403650`
+及 TerrainLayer Load `0x80236460` 的正文，验证 v12 TIN 和
+v9 Terrain 后的活动索引与后继字节。截断时停在图层对象头之后，
+试读子键回滚。真实 MXD 的普通列表组合及人工验收仍待验证。

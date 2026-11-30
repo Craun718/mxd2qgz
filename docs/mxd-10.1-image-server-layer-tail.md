@@ -72,3 +72,11 @@ TimeReference、TimeExtent 的现有安全子集。IRasterRenderer 已接入
 合成测试验证四种保存版本各自的终点、三个有计数的整数队列、v21 对象队列、
 ImageServerName 的非空 PropertySet 与 v21 回引共用键、未知类和截断时的
 前缀保留。尚无包含该类的受控实档或运行结果；没有在 ArcMap 或 QGIS 中验收。
+
+### Map 普通列表中的 ImageServerLayer
+
+标志 1 的 Map 条目复用依据 ImageServerLayer.dll 10.1.0.3035
+Load `0x77feb390` 的完整对象读取入口。构造 v22 回归验证图层
+及其子对象登记、活动图层索引和后继字节。正文截断时保留图层头，
+试读的正文游标和子键回滚。真实 MXD 及 ArcMap/QGIS 人工验收
+仍待验证。

@@ -681,14 +681,33 @@ pub fn read_layer_list_10_1(
                         | LayerBodyPrefix10_1::RasterCatalogLayer(_)
                         | LayerBodyPrefix10_1::RasterBasemapLayer(_)
                         | LayerBodyPrefix10_1::MosaicLayer(_)
+                        | LayerBodyPrefix10_1::WmsLayer(_)
+                        | LayerBodyPrefix10_1::WmsGroupLayer(_)
+                        | LayerBodyPrefix10_1::WmsMapLayer(_)
+                        | LayerBodyPrefix10_1::TinLayer(_)
+                        | LayerBodyPrefix10_1::TerrainLayer(_)
                 )
             );
+            let completed = completed
+                || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::FeatureLayer(body))
+                if matches!(body.stop, crate::layers::feature_layer::FeatureLayerStop10_1::Successor(
+                    crate::layers::feature_layer_tail::SuccessorStop10_1::TailCompleted
+                )));
+            let completed = completed
+                || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::CompositeGraphicsLayer(body))
+                    if body.stop == crate::layers::composite_graphics::CompositeGraphicsLayerStop10_1::Completed);
             let completed = completed
                 || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::GroupLayer(body))
                     if body.stop == crate::layers::group_layer::GroupLayerStop10_1::Complete);
             let completed = completed
+                || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::ImageServerLayer(body))
+                    if body.stop.is_none());
+            let completed = completed
                 || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::RasterLayer(body))
                     if body.tail.is_some());
+            let completed = completed
+                || matches!(&entry.parsed, Some(LayerBodyPrefix10_1::BasemapLayer(body))
+                    if body.stop == crate::layers::basemap_layer::BasemapStop10_1::Complete);
             if !completed {
                 stop = Some(LayerListStop::Flag1NewObjectBody {
                     index,
@@ -915,6 +934,16 @@ fn read_entry(
                     read_complete_layer_body_10_1(trial, *class_id, max_bytes, trial_table)
                         .map(Some)
                 }
+            } else if matches!(
+                *class_id,
+                crate::maps::layer_masking::WMS_LAYER_CLASS_ID
+                    | crate::maps::layer_masking::WMS_GROUP_LAYER_CLASS_ID
+                    | crate::maps::layer_masking::WMS_MAP_LAYER_CLASS_ID
+                    | crate::layers::image_server_layer::IMAGE_SERVER_LAYER_CLASS_ID
+                    | crate::layers::basemap_layer::BASEMAP_LAYER_CLASS_ID
+            ) && bound.is_none()
+            {
+                read_complete_layer_body_10_1(trial, *class_id, max_bytes, trial_table).map(Some)
             } else if *class_id == WCS_LAYER_CLASS_ID {
                 if let Some((end, _)) = bound {
                     let mut source = trial.clone();

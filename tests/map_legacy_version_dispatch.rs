@@ -131,6 +131,41 @@ fn legacy_map_v19_to_v22_handle_both_layer_lists_and_annotate_map() {
             Some((offset + end, 0x1234))
         );
 
+        let start = offset + annotate_offset;
+        for (registered, wire, accepted) in [
+            (annotate_class, [0x81; 16], true),
+            ([0x81; 16], annotate_class, false),
+        ] {
+            let mut input = bytes.clone();
+            input[start..start + 16].copy_from_slice(&wire);
+            input.drain(start + 20..start + 22);
+            let mut header = registered.to_vec();
+            header.extend(90_u32.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            mxd2qgz::storage::object_refs::read_object_entry_10_1(
+                &mut Reader::new(&header),
+                &mut refs,
+            )
+            .unwrap();
+            let mut reader = Reader::new(&input[24..]);
+            let parsed = read_map_suffix_10_1(&mut reader, 4096, &mut refs).unwrap();
+            if accepted {
+                let (slot, body) = parsed.post_border_tail.legacy_annotate_map.unwrap();
+                assert_eq!(
+                    slot.entry,
+                    ObjectEntry10_1::BackReference {
+                        class_id: wire,
+                        key: 90
+                    }
+                );
+                assert!(body.is_none());
+                assert_eq!(reader.read_u32_le().unwrap(), 0x1234);
+            } else {
+                assert!(parsed.post_border_tail.legacy_annotate_map.is_none());
+                assert_eq!(reader.position(), start - 24);
+            }
+        }
+
         let mut bad = bytes.clone();
         bad[offset + end - 2..offset + end].copy_from_slice(&2_u16.to_le_bytes());
         let mut reader = Reader::new(&bad[24..]);

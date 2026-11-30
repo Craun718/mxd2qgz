@@ -203,3 +203,89 @@ fn map_versions_23_to_28_finish_at_their_last_native_field() {
         }
     }
 }
+
+#[test]
+fn scale_envelopes_validate_registered_reference_classes() {
+    use mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    for accepted in [true, false] {
+        let mut bytes = sample();
+        bytes.truncate(0x252be);
+        bytes.extend([0; 12]);
+        let first_offset = bytes.len();
+        let wire_class = if accepted {
+            [0x81; 16]
+        } else {
+            ENVELOPE_CLASS_ID
+        };
+        bytes.extend(wire_class);
+        bytes.extend(60000_u32.to_le_bytes());
+        bytes.extend([0; 16 + 8 + 32 + 8]);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let registered = if accepted {
+            ENVELOPE_CLASS_ID
+        } else {
+            [0x81; 16]
+        };
+        let mut header = registered.to_vec();
+        header.extend(60000_u32.to_le_bytes());
+        read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+        reader.read_u32_le().unwrap();
+        read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+        let map = read_map_suffix_10_1(&mut reader, 4_000_000, &mut refs).unwrap();
+        if accepted {
+            let first = map.post_border_tail.scale_envelopes[0].as_ref().unwrap();
+            assert_eq!(
+                first.entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: wire_class,
+                    key: 60000
+                }
+            );
+            assert_eq!(reader.position(), bytes.len());
+        } else {
+            assert!(map.post_border_tail.scale_envelopes[0].is_none());
+            assert_eq!(reader.position(), first_offset);
+        }
+    }
+}
+
+#[test]
+fn overposter_reference_checks_the_registered_class() {
+    use mxd2qgz::maps::map_object::BASIC_OVERPOSTER_PROPERTIES_CLASS_ID;
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    for (registered, wire, accepted) in [
+        (BASIC_OVERPOSTER_PROPERTIES_CLASS_ID, [0x81; 16], true),
+        ([0x81; 16], BASIC_OVERPOSTER_PROPERTIES_CLASS_ID, false),
+    ] {
+        let mut bytes = sample();
+        let mut header = wire.to_vec();
+        header.extend(60000_u32.to_le_bytes());
+        bytes.splice(0x25269..0x252be, header);
+        let mut refs = RefTable10_1::new();
+        let mut header = registered.to_vec();
+        header.extend(60000_u32.to_le_bytes());
+        read_object_entry_10_1(&mut Reader::new(&header), &mut refs).unwrap();
+        let mut reader = Reader::new(&bytes);
+        reader.read_u32_le().unwrap();
+        read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+        let map = read_map_suffix_10_1(&mut reader, 4_000_000, &mut refs).unwrap();
+        let slot = map.post_border_tail.post_transform_overposter_reference;
+        if accepted {
+            assert_eq!(
+                slot.unwrap().entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: wire,
+                    key: 60000
+                }
+            );
+            assert_eq!(map.post_border_tail.short_32a.unwrap().0, 0x25269 + 20);
+        } else {
+            assert!(slot.is_none());
+            assert_eq!(reader.position(), 0x25269);
+        }
+    }
+}

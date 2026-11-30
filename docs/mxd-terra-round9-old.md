@@ -697,3 +697,11 @@ UTF-16 码元，非空值另含终止零。Rust 改为复用对应读取器，
 回归以参考 MXD 的 Map 流作父体，分别替换为构造 FeatureLayer
 和 GroupLayer，核对 +0x310 字段位置、新键及截断回滚。
 真实 Map 中非空 GroupLayer 槽与 ArcMap/QGIS 人工验收待验证。
+
+### 旧版 IAnnotateMap 回引的登记类
+
+Map.dll 10.1.0.3035 的 `0x7940038a–0x79400394` 将注记槽
+限于 Map v19–v22。读取器按对象键首次登记的 AnnotateMap 或
+MaplexAnnotateMap 类校验回引，并保留流内对象头。四个版本的
+构造回归覆盖有效回引后的根尾值及错类时的槽起点。真实回引样本和
+ArcMap/QGIS 人工验收仍待验证。

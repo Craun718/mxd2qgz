@@ -1120,3 +1120,38 @@ fn scene_graphics_reads_image_server_layer_and_preserves_shared_keys() {
     assert!(refs.contains(99));
     assert_eq!(refs.len(), 1);
 }
+
+#[test]
+fn ordinary_image_server_layer_list_reaches_active_index() {
+    let (body, _, _) = complete_layer(22);
+    let mut bytes = 1_i32.to_le_bytes().to_vec();
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(IMAGE_SERVER_LAYER_CLASS_ID);
+    bytes.extend(51_u32.to_le_bytes());
+    let body_start = bytes.len();
+    bytes.extend(&body);
+    let body_end = bytes.len();
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(0xa5);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+    assert!(
+        matches!(&list.entries[0].parsed, Some(LayerBodyPrefix10_1::ImageServerLayer(layer))
+        if layer.stop.is_none())
+    );
+    assert_eq!(list.active_index, Some(0));
+    assert!(list.stop.is_none());
+    assert!(refs.contains(51) && refs.contains(60) && refs.contains(61));
+    assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+
+    let mut reader = Reader::new(&bytes[..body_end - 1]);
+    let mut refs = RefTable10_1::new();
+    let list = read_layer_list_10_1(&mut reader, 4096, &mut refs).unwrap();
+    assert!(list.stop.is_some());
+    assert!(list.active_index.is_none());
+    assert_eq!(reader.position(), body_start);
+    assert_eq!(refs.len(), 1);
+    assert!(refs.contains(51));
+}

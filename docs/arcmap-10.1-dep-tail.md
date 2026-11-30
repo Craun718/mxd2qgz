@@ -3220,3 +3220,26 @@ GraphicsLayer3D 和 GlobeGraphicsLayer 两个入口读取 WMSLayer
 v5，核对 v3 short、v5 尾段、登记类和容器结束位置。关联正文
 末字段截断时，两类容器均回滚游标及引用表。真实三维工程中的
 对应组合仍待验证。
+
+### Map 普通图层列表中的 WMSLayer
+
+Map 的标志 1 条目使用普通 LoadObject，无 ExtraSafe 长度。
+WMSLayer.dll 10.1.0.3035 的读取入口 `0x80d6f8c0` 按版本门
+读取字符串、short 和 v5 定宽尾段。该正文可独立定界，Map
+列表因此在正文完整消费后继续读下一项。回归覆盖同键回引、
+活动图层索引、后继字节和截断时停在对象头之后。该组合尚无
+真实 MXD 与 ArcMap/QGIS 人工验收。
+
+### Map 普通图层列表中的 WMSGroupLayer
+
+复用上文 WMSLayer.dll 10.1.0.3035 的 WMSGroupLayer Load
+`0x80d681b0` 布局。在 Map 标志 1 条目中完整读取组及内联子层后，
+继续读取活动图层索引。构造回归覆盖一个 WMSLayer 子项、父列表
+边界和组尾截断时的子对象键回滚。真实 MXD 和人工验收仍待验证。
+
+### Map 普通图层列表中的 WMSMapLayer
+
+依据 WMSLayer.dll 10.1.0.3035 的 Load `0x80d7cde0`，
+Map 标志 1 条目现复用完整对象读取器，按版本读取 v5 和 v6
+尾段后继续处理活动图层索引。构造回归覆盖 v6 正文和截断时
+停在对象头之后的行为。真实 MXD 和人工验收仍待验证。

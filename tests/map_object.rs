@@ -1243,3 +1243,105 @@ fn ordinary_raster_entries_in_reference_map_leave_the_map_suffix_at_its_boundary
     assert_eq!(reader.read_u32_le().unwrap(), 1);
     assert!(reader.remaining() == 0);
 }
+
+#[test]
+fn ordinary_feature_entries_in_reference_map_reach_the_map_tail() {
+    use mxd2qgz::layers::feature_layer::FeatureLayerStop10_1;
+    use mxd2qgz::layers::feature_layer_tail::SuccessorStop10_1;
+    use mxd2qgz::maps::map_object::MapSuffixStop;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+    use std::io::Read;
+
+    let mut maps = Vec::new();
+    cfb::open("samples/测试底图.mxd")
+        .unwrap()
+        .open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut maps)
+        .unwrap();
+    let parse = |maps: &[u8]| {
+        let mut reader = Reader::new(maps);
+        let mut refs = RefTable10_1::new();
+        assert_eq!(reader.read_u32_le().unwrap(), 1);
+        read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+        let suffix = read_map_suffix_10_1(&mut reader, 1 << 20, &mut refs).unwrap();
+        (suffix, reader.position())
+    };
+
+    let (original, original_end) = parse(&maps);
+    let offsets: Vec<_> = original
+        .layer_list
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let Some(LayerBodyPrefix10_1::FeatureLayer(body)) = &entry.parsed else {
+                return None;
+            };
+            (entry.flag == 2
+                && entry.body.as_ref().is_some_and(|body| body.len == 0)
+                && matches!(
+                    body.stop,
+                    FeatureLayerStop10_1::Successor(SuccessorStop10_1::TailCompleted)
+                ))
+            .then_some(entry.offset)
+        })
+        .collect();
+    assert!(!offsets.is_empty());
+    for &offset in offsets.iter().rev() {
+        maps[offset..offset + 2].copy_from_slice(&1_u16.to_le_bytes());
+        maps.drain(offset + 2..offset + 10);
+    }
+
+    let (ordinary, end) = parse(&maps);
+    assert_eq!(
+        ordinary.stop,
+        MapSuffixStop::Complete,
+        "{:?}",
+        ordinary.layer_list.stop
+    );
+    assert_eq!(
+        ordinary.layer_list.active_index,
+        original.layer_list.active_index
+    );
+    assert_eq!(
+        ordinary.layer_list.entries.len(),
+        original.layer_list.entries.len()
+    );
+    assert_eq!(end, original_end - offsets.len() * 8);
+}
+
+#[test]
+fn map_spatial_reference_back_reference_uses_registered_class() {
+    use mxd2qgz::maps::map_object::read_map_prefix_object_stream_10_1;
+    use mxd2qgz::storage::object_refs::read_object_entry_10_1;
+
+    let mut first = sample_prefix_bytes("PROJCS[\"x\"]", b"");
+    first.extend(1_i32.to_le_bytes());
+    first.extend(1_u16.to_le_bytes());
+    first.extend(object_header(&fdo_graphics_layer_class_id(), 31));
+    first.extend([0xab; 32]);
+    let mut table = RefTable10_1::new();
+    read_map_suffix_10_1(&mut Reader::new(&first), 1024, &mut table).unwrap();
+
+    let mut reference = SAMPLE_VERSION.to_le_bytes().to_vec();
+    reference.extend(encoded("第二数据框"));
+    reference.extend(encoded(""));
+    let slot_offset = reference.len();
+    reference.extend(object_header(&MAP_CLASS_ID, SAMPLE_PCS_KEY));
+    let mut reader = Reader::new(&reference);
+    let prefix = read_map_prefix_object_stream_10_1(&mut reader, 1024, &table).unwrap();
+    assert_eq!(prefix.spatial_reference_key, Some(SAMPLE_PCS_KEY));
+    assert_eq!(prefix.spatial_reference_back_reference, Some(MAP_CLASS_ID));
+    assert_eq!(reader.position(), reference.len());
+
+    let mut wrong_table = RefTable10_1::new();
+    read_object_entry_10_1(
+        &mut Reader::new(&reference[slot_offset..]),
+        &mut wrong_table,
+    )
+    .unwrap();
+    reference[slot_offset..slot_offset + 16].copy_from_slice(&PROJECTED_COORDINATE_SYSTEM_CLASS_ID);
+    let mut reader = Reader::new(&reference);
+    assert!(read_map_prefix_object_stream_10_1(&mut reader, 1024, &wrong_table).is_err());
+    assert_eq!(reader.position(), 0);
+}

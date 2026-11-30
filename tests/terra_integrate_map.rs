@@ -69,7 +69,8 @@ fn complete_standalone_table_and_back_reference_reach_illumination() {
     bytes.extend(0_u32.to_le_bytes());
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(STANDALONE_TABLE_CLASS_ID);
+    let reference_offset = bytes.len();
+    bytes.extend([0x81; 16]);
     bytes.extend(50000_u32.to_le_bytes());
     let illumination_offset = bytes.len();
     bytes.extend(tail);
@@ -81,10 +82,21 @@ fn complete_standalone_table_and_back_reference_reach_illumination() {
     assert!(map.standalone_tables[0].1.is_some());
     assert!(matches!(
         map.standalone_tables[1].0.entry,
-        ObjectEntry10_1::BackReference { key: 50000, .. }
+        ObjectEntry10_1::BackReference { key: 50000, class_id } if class_id == [0x81; 16]
     ));
     assert_eq!(map.illumination.unwrap().object.offset, illumination_offset);
     assert!(refs.contains(50000));
+
+    let root_key = <[u8; 4]>::try_from(&bytes[20..24]).unwrap();
+    bytes[reference_offset..reference_offset + 16].copy_from_slice(&STANDALONE_TABLE_CLASS_ID);
+    bytes[reference_offset + 16..reference_offset + 20].copy_from_slice(&root_key);
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1_after_root_prefix(&mut reader, &mut refs);
+    let map = read_map_suffix_10_1(&mut reader, 4_000_000, &mut refs).unwrap();
+    assert_eq!(map.standalone_tables.len(), 1);
+    assert_eq!(reader.position(), reference_offset);
+    assert!(map.illumination.is_none());
 }
 
 fn read_object_entry_10_1_after_root_prefix(reader: &mut Reader<'_>, refs: &mut RefTable10_1) {
@@ -237,11 +249,11 @@ fn nonempty_map_geometry_reaches_border_and_preserves_unknown_slots() {
     patch.extend(2_u16.to_le_bytes());
     patch.extend(4_u32.to_le_bytes());
     patch.extend([0; 4 + 16]);
-    let backref = header(POINT_CLASS_ID);
+    let backref = header([0x81; 16]);
     for (slot_bytes, class_id, is_reference) in [
         (&point, POINT_CLASS_ID, false),
         (&envelope, ENVELOPE_CLASS_ID, false),
-        (&backref, POINT_CLASS_ID, true),
+        (&backref, [0x81; 16], true),
         (&bag, GEOMETRY_BAG_CLASS_ID, false),
         (&patch, MULTIPATCH_CLASS_ID, false),
     ] {
@@ -250,7 +262,7 @@ fn nonempty_map_geometry_reaches_border_and_preserves_unknown_slots() {
         let mut reader = Reader::new(&input);
         let mut refs = RefTable10_1::new();
         if is_reference {
-            refs.register(KEY);
+            read_object_entry_10_1(&mut Reader::new(&header(POINT_CLASS_ID)), &mut refs).unwrap();
         }
         assert_eq!(reader.read_u32_le().unwrap(), 1);
         read_object_entry_10_1(&mut reader, &mut refs).unwrap();
@@ -297,6 +309,17 @@ fn nonempty_map_geometry_reaches_border_and_preserves_unknown_slots() {
         assert_eq!(map.stop, MapSuffixStop::Complete);
         assert_eq!(reader.position(), 0x25569 + slot_bytes.len() - 16);
     }
+
+    let mut wrong = bytes.clone();
+    wrong.splice(GEOMETRY..GEOMETRY + 16, header(POINT_CLASS_ID));
+    let mut reader = Reader::new(&wrong);
+    let mut refs = RefTable10_1::new();
+    read_object_entry_10_1(&mut Reader::new(&header([0x81; 16])), &mut refs).unwrap();
+    reader.read_u32_le().unwrap();
+    read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+    let map = read_map_suffix_10_1(&mut reader, 4_000_000, &mut refs).unwrap();
+    assert!(map.post_illumination_geometry.is_none());
+    assert_eq!(reader.position(), GEOMETRY);
 
     let unknown = header([0x41; 16]);
     for invalid in [&unknown, &point[..point.len() - 1]] {
@@ -550,6 +573,27 @@ fn transformation_loop_handles_null_backref_and_failed_new_body() {
     let second_header = items[1].object.unwrap().offset;
     let second_end = items[2].offset;
     let third_header = items[2].object.unwrap().offset;
+    let mut mismatched = bytes.clone();
+    mismatched[third_header..third_header + 16].fill(0x81);
+    let (map, pos, _) = parse(&mismatched);
+    assert_eq!(pos, end);
+    assert_eq!(
+        map.post_border_tail.transformations[2]
+            .object
+            .unwrap()
+            .entry,
+        ObjectEntry10_1::BackReference {
+            class_id: [0x81; 16],
+            key: 50000
+        }
+    );
+
+    let mut wrong_key = bytes.clone();
+    wrong_key[third_header + 16..third_header + 20].copy_from_slice(&bytes[20..24]);
+    let (map, pos, _) = parse(&wrong_key);
+    assert_eq!(pos, third_header);
+    assert!(map.post_border_tail.transformations[2].object.is_none());
+
     let mut alternate = bytes.clone();
     for header in [second_header, third_header] {
         alternate[header..header + 16].copy_from_slice(&GEO_TRANSFORMATION_CLASS_ID);
@@ -969,5 +1013,60 @@ fn border_tail_reads_new_layers_before_following_fields() {
         assert!(!registered);
         assert_eq!(offset, start);
         assert!(map.post_border_tail.layer_30c.is_none());
+    }
+}
+
+#[test]
+fn border_tail_envelope_checks_the_registered_reference_class() {
+    use mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
+
+    let mut bytes = Vec::new();
+    cfb::open("samples/测试底图.mxd")
+        .unwrap()
+        .open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    let envelope_key = 60000_u32;
+    let mut envelope_header = ENVELOPE_CLASS_ID.to_vec();
+    envelope_header.extend(envelope_key.to_le_bytes());
+    let parse = |input: &[u8]| {
+        let mut reader = Reader::new(input);
+        let mut refs = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&envelope_header), &mut refs).unwrap();
+        reader.read_u32_le().unwrap();
+        let ObjectEntry10_1::NewObject { class_id, key } =
+            read_object_entry_10_1(&mut reader, &mut refs).unwrap()
+        else {
+            panic!("应读取根 Map");
+        };
+        let map = read_map_suffix_10_1(&mut reader, 4_000_000, &mut refs).unwrap();
+        (map, reader.position(), class_id, key)
+    };
+    let (original, _, map_class, map_key) = parse(&bytes);
+    let slot = original.post_border_tail.envelope_314.unwrap();
+    assert_eq!(slot.entry, ObjectEntry10_1::Null);
+    for (wire_class, key, accepted) in [
+        (map_class, envelope_key, true),
+        (ENVELOPE_CLASS_ID, map_key, false),
+    ] {
+        let mut input = bytes.clone();
+        let mut header = wire_class.to_vec();
+        header.extend(key.to_le_bytes());
+        input.splice(slot.offset..slot.offset + 16, header);
+        let (map, end, _, _) = parse(&input);
+        if accepted {
+            assert_eq!(
+                map.post_border_tail.envelope_314.unwrap().entry,
+                ObjectEntry10_1::BackReference {
+                    class_id: wire_class,
+                    key
+                }
+            );
+            assert_eq!(map.post_border_tail.short_318.unwrap().0, slot.offset + 20);
+        } else {
+            assert!(map.post_border_tail.envelope_314.is_none());
+            assert_eq!(end, slot.offset);
+        }
     }
 }

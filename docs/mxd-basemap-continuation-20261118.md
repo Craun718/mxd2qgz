@@ -22,3 +22,12 @@ MappingCoreLib.dll 10.1.0.3035 的 PrepareResult Load
 构造 Basemap 验证内嵌 Map v18 的旧列表含 GroupLayer 时，
 两个新键均登记且可接续正式子层列表。带图层的真实宿主及
 ArcMap/QGIS 人工验收仍待验证。
+
+### 准备结果的类登记与边框后回引
+
+Africa.mxd 的 `/Maps:0xc12f` 是 Map +0x30c 槽中的
+FeatureLayer 回引，键 42 已在底图准备结果中定义。该结果分派曾
+只登记键。Map.dll 10.1.0.3035 在 `0x79400071` 请求 ILayer，
+Rust 需要已登记类才能校验该回引。准备结果现按普通对象头同时
+登记类和键，并仅在图层正文完整时提交。介质回归继续检查后续
+遮罩、Map 终点和布局回引。ArcMap/QGIS 人工验收尚未执行。

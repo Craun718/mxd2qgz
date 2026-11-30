@@ -382,3 +382,41 @@ fn basemap_reads_prepared_map_with_a_layer() {
     assert!(refs.contains(73) && refs.contains(74));
     assert_eq!(reader.position(), bytes.len());
 }
+
+#[test]
+#[ignore = "需要本地 10.1 安装介质 Africa.mxd"]
+fn africa_basemap_modified_to_ordinary_entry_keeps_its_boundary() {
+    let mut bytes = Vec::new();
+    cfb::open("temp/arcmap101-media-mxd/Africa.mxd")
+        .unwrap()
+        .open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    let parse = |bytes: &[u8]| {
+        let mut reader = Reader::new(bytes);
+        let mut refs = RefTable10_1::new();
+        assert_eq!(reader.read_u32_le().unwrap(), 1);
+        read_object_entry_10_1(&mut reader, &mut refs).unwrap();
+        let map =
+            mxd2qgz::maps::map_object::read_map_suffix_10_1(&mut reader, 1_000_000, &mut refs)
+                .unwrap();
+        assert!(refs.contains(91) && refs.contains(140));
+        (map, reader.position())
+    };
+    let (original, end) = parse(&bytes);
+    let entry = &original.layer_list.entries[0];
+    assert!(original.layer_list.stop.is_none());
+    assert_eq!(entry.flag, 3);
+    let offset = entry.offset;
+    bytes[offset..offset + 2].copy_from_slice(&1_u16.to_le_bytes());
+    bytes.drain(offset + 2..offset + 10);
+    let (ordinary, ordinary_end) = parse(&bytes);
+    assert!(ordinary.layer_list.stop.is_none());
+    assert_eq!(
+        ordinary.layer_list.active_index,
+        original.layer_list.active_index
+    );
+    assert_eq!(ordinary.stop, original.stop);
+    assert_eq!(ordinary_end, end - 8);
+}

@@ -108,7 +108,7 @@ use crate::maps::standalone_table::{
 use crate::objects::dataset_name_more::{DatasetNameMoreSlot10_1, read_tabular_name_slot_10_1};
 use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::element_decor::{DecorKind10_1, DecorSlot10_1};
-use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_envelope_10_1};
+use crate::objects::envelope::{ENVELOPE_CLASS_ID, Envelope10_1, read_keyed_envelope_body_10_1};
 use crate::objects::geometry::{
     GEOMETRY_BAG_CLASS_ID, GeometryBody10_1, MULTIPATCH_CLASS_ID, MULTIPOINT_CLASS_ID,
     POINT_CLASS_ID, POLYGON_CLASS_ID, POLYLINE_CLASS_ID, read_keyed_geometry_body_10_1,
@@ -1089,8 +1089,7 @@ pub struct MapPrefix10_1 {
     ///
     /// 16 零字节空头 → `None`（沿用对象头的 S_FALSE 约定，仅消耗 16 字节、
     /// 不读键）；类标识命中 F 轮三分派（投影/地理/未知坐标系）→ 已解析
-    /// 对象体；其他类标识 → [`read_map_prefix_10_1`] 直接报错。对象头键值
-    /// 原样丢弃，未保留。
+    /// 对象体；其他新对象类标识 → [`read_map_prefix_10_1`] 直接报错。
     pub spatial_reference: Option<MapSpatialReference10_1>,
     /// 第 4 步空间参考对象键；供后续严格解析对该对象的回引。
     /// 空标记时为 `None`。
@@ -1149,7 +1148,7 @@ pub fn read_map_prefix_object_stream_10_1(
     Ok(result)
 }
 
-/// 前缀读取的内部实现：额外返回新空间参考对象的键。
+/// 前缀读取的内部实现：额外返回新空间参考对象的键和类。
 ///
 /// 键不参与前缀的公开行为（保持 [`read_map_prefix_10_1`] 的签名与语义不变），
 /// 仅供 [`read_map_suffix_10_1`] 登记进共享键表——流内后续对象对 Map 空间
@@ -1159,7 +1158,7 @@ fn read_map_prefix_inner(
     trial: &mut Reader<'_>,
     max_bytes: usize,
     table: Option<&RefTable10_1>,
-) -> io::Result<(MapPrefix10_1, Option<u32>)> {
+) -> io::Result<(MapPrefix10_1, Option<(u32, [u8; 16])>)> {
     let entry_offset = trial.position();
 
     // 1. 2 字节架构版本：无符号解释，>51 直接拒绝（原生 >0x33 拒绝）。
@@ -1179,16 +1178,29 @@ fn read_map_prefix_inner(
     let name = read_string_10_1(trial, max_bytes)?;
     let secondary_name = read_string_10_1(trial, max_bytes)?;
 
-    // 4. 嵌套空间参考对象：先读对象头（类身份完全由流内对象头决定）。
+    // 4. 嵌套空间参考对象：新对象由流内类标识分派，回引按已登记类校验。
     let nested_offset = trial.position();
     let mut spatial_reference_key = None;
     let mut spatial_reference_back_reference = None;
+    let mut new_spatial_reference = None;
     let spatial_reference = match read_header_10_1(trial)? {
         // 全零 16 字节：沿用对象头读取器的 S_FALSE 约定，仅消耗对象头本身、
         // 不读键；语义上表示该 Map 没有空间参考对象。
         ObjectHeader::Null => None,
         ObjectHeader::Object { class_id, key } if table.is_some_and(|table| table.contains(key)) => {
             spatial_reference_key = Some(key);
+            let registered_class = table.and_then(|table| table.registered_class(key));
+            if !matches!(
+                registered_class,
+                Some(PROJECTED_COORDINATE_SYSTEM_CLASS_ID
+                    | crate::objects::spatial_reference_slots::GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID
+                    | crate::objects::spatial_reference_slots::UNKNOWN_COORDINATE_SYSTEM_CLASS_ID)
+            ) {
+                return Err(io::Error::new(
+                    ErrorKind::Unsupported,
+                    format!("Map 空间参考回引 offset 0x{nested_offset:x}: 键 {key} 未登记为已知空间参考类"),
+                ));
+            }
             spatial_reference_back_reference = Some(class_id);
             None
         }
@@ -1198,6 +1210,7 @@ fn read_map_prefix_inner(
             // PCS 对象体由专门读取器解析，max_bytes 原样转发；键原样返回
             // 供调用者登记（本函数不修改登记表）。
             spatial_reference_key = Some(key);
+            new_spatial_reference = Some((key, class_id));
             Some(MapSpatialReference10_1::Projected(
                 read_projected_coordinate_system_10_1(trial, max_bytes)?,
             ))
@@ -1208,6 +1221,7 @@ fn read_map_prefix_inner(
         {
             // 地理坐标系（F 轮接线三分派）。
             spatial_reference_key = Some(key);
+            new_spatial_reference = Some((key, class_id));
             Some(MapSpatialReference10_1::Geographic(
                 crate::objects::spatial_reference_slots::read_geographic_coordinate_system_10_1(
                     trial,
@@ -1221,6 +1235,7 @@ fn read_map_prefix_inner(
         {
             // 未知坐标系（F 轮接线三分派）。
             spatial_reference_key = Some(key);
+            new_spatial_reference = Some((key, class_id));
             Some(MapSpatialReference10_1::UnknownCoordinateSystem(
                 crate::objects::spatial_reference_slots::read_unknown_coordinate_system_10_1(
                     trial,
@@ -1253,7 +1268,7 @@ fn read_map_prefix_inner(
             spatial_reference_back_reference,
             remaining_bytes: trial.remaining(),
         },
-        spatial_reference_key.filter(|_| spatial_reference_back_reference.is_none()),
+        new_spatial_reference,
     ))
 }
 
@@ -1310,8 +1325,8 @@ pub(crate) fn read_map_with_suffix_10_1(
     //    前缀字段本身不重复报告。
     let (map_prefix, spatial_reference_key) =
         read_map_prefix_inner(&mut trial, max_bytes, Some(&trial_table))?;
-    if let Some(key) = spatial_reference_key {
-        trial_table.register(key);
+    if let Some((key, class_id)) = spatial_reference_key {
+        trial_table.register_new_class(key, class_id);
     }
 
     let version = map_prefix.version;
@@ -1484,9 +1499,9 @@ pub(crate) fn read_map_with_suffix_10_1(
         let offset = trial.position();
         let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
         let mut envelope_consumed = false;
-        if let ObjectEntry10_1::NewObject { class_id, .. } = entry {
+        if let ObjectEntry10_1::NewObject { class_id, key } = entry {
             if class_id == ENVELOPE_CLASS_ID {
-                match read_envelope_10_1(&mut trial, max_bytes, &mut trial_table) {
+                match read_keyed_envelope_body_10_1(&mut trial, max_bytes, &mut trial_table, key) {
                     Ok(parsed) => {
                         envelope_object_parsed = Some(parsed);
                         envelope_consumed = true;
@@ -1582,10 +1597,11 @@ pub(crate) fn read_map_with_suffix_10_1(
             };
             let body = match entry {
                 ObjectEntry10_1::Null => None,
-                ObjectEntry10_1::BackReference {
-                    class_id: STANDALONE_TABLE_CLASS_ID,
-                    ..
-                } => None,
+                ObjectEntry10_1::BackReference { key, .. }
+                    if staged.registered_class(key) == Some(STANDALONE_TABLE_CLASS_ID) =>
+                {
+                    None
+                }
                 ObjectEntry10_1::NewObject {
                     class_id: STANDALONE_TABLE_CLASS_ID,
                     ..
@@ -1810,15 +1826,17 @@ pub(crate) fn read_map_with_suffix_10_1(
             let offset = candidate.position();
             if let Ok(entry) = read_object_entry_10_1(&mut candidate, &mut refs)
                 && let Ok(parsed) = match entry {
-                    ObjectEntry10_1::Null
-                    | ObjectEntry10_1::BackReference {
-                        class_id: ENVELOPE_CLASS_ID,
-                        ..
-                    } => Ok(None),
+                    ObjectEntry10_1::Null => Ok(None),
+                    ObjectEntry10_1::BackReference { key, .. }
+                        if refs.registered_class(key) == Some(ENVELOPE_CLASS_ID) =>
+                    {
+                        Ok(None)
+                    }
                     ObjectEntry10_1::NewObject {
                         class_id: ENVELOPE_CLASS_ID,
-                        ..
-                    } => read_envelope_10_1(&mut candidate, max_bytes, &mut refs).map(Some),
+                        key,
+                    } => read_keyed_envelope_body_10_1(&mut candidate, max_bytes, &mut refs, key)
+                        .map(Some),
                     _ => Err(io::Error::new(
                         ErrorKind::Unsupported,
                         "Map 边框后的 Envelope 对象类尚未支持",
@@ -1907,8 +1925,10 @@ pub(crate) fn read_map_with_suffix_10_1(
                 };
                 let body = match entry {
                     ObjectEntry10_1::Null => None,
-                    ObjectEntry10_1::BackReference { class_id, .. }
-                        if supports_geo_transformation_body_10_1(class_id) =>
+                    ObjectEntry10_1::BackReference { key, .. }
+                        if candidate_table
+                            .registered_class(key)
+                            .is_some_and(supports_geo_transformation_body_10_1) =>
                     {
                         None
                     }
@@ -2016,11 +2036,15 @@ pub(crate) fn read_map_with_suffix_10_1(
                         trial_table = candidate_table;
                         stop = Some(MapSuffixStop::AfterBorderTail { stage: 18 });
                     }
-                    ObjectEntry10_1::BackReference {
-                        class_id:
-                            BASIC_OVERPOSTER_PROPERTIES_CLASS_ID | MAPLEX_OVERPOSTER_PROPERTIES_CLASS_ID,
-                        ..
-                    } => {
+                    ObjectEntry10_1::BackReference { key, .. }
+                        if matches!(
+                            candidate_table.registered_class(key),
+                            Some(
+                                BASIC_OVERPOSTER_PROPERTIES_CLASS_ID
+                                    | MAPLEX_OVERPOSTER_PROPERTIES_CLASS_ID
+                            )
+                        ) =>
+                    {
                         post_border_tail.post_transform_overposter_reference = Some(slot);
                         trial = candidate;
                         trial_table = candidate_table;
@@ -2074,18 +2098,23 @@ pub(crate) fn read_map_with_suffix_10_1(
                     {
                         let body = match entry {
                             ObjectEntry10_1::Null => Some(None),
-                            ObjectEntry10_1::BackReference { class_id, .. }
-                                if class_id == ENVELOPE_CLASS_ID =>
+                            ObjectEntry10_1::BackReference { key, .. }
+                                if candidate_table.registered_class(key)
+                                    == Some(ENVELOPE_CLASS_ID) =>
                             {
                                 Some(None)
                             }
-                            ObjectEntry10_1::NewObject { class_id, .. }
-                                if class_id == ENVELOPE_CLASS_ID =>
-                            {
-                                read_envelope_10_1(&mut candidate, max_bytes, &mut candidate_table)
-                                    .ok()
-                                    .map(Some)
-                            }
+                            ObjectEntry10_1::NewObject {
+                                class_id: ENVELOPE_CLASS_ID,
+                                key,
+                            } => read_keyed_envelope_body_10_1(
+                                &mut candidate,
+                                max_bytes,
+                                &mut candidate_table,
+                                key,
+                            )
+                            .ok()
+                            .map(Some),
                             _ => None,
                         };
                         if let Some(body) = body {
@@ -2304,11 +2333,15 @@ fn read_legacy_annotate_map(
     let offset = reader.position();
     let entry = read_object_entry_10_1(reader, refs)?;
     let body = match entry {
-        ObjectEntry10_1::Null
-        | ObjectEntry10_1::BackReference {
-            class_id: ANNOTATE_MAP | MAPLEX_ANNOTATE_MAP_CLASS_ID,
-            ..
-        } => None,
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { key, .. }
+            if matches!(
+                refs.registered_class(key),
+                Some(ANNOTATE_MAP | MAPLEX_ANNOTATE_MAP_CLASS_ID)
+            ) =>
+        {
+            None
+        }
         ObjectEntry10_1::NewObject {
             class_id: ANNOTATE_MAP,
             ..
@@ -2408,26 +2441,29 @@ fn read_post_illumination_geometry_10_1(
     let offset = trial.position();
     let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
     let parsed = match entry {
-        ObjectEntry10_1::Null
-        | ObjectEntry10_1::BackReference {
-            class_id:
-                ENVELOPE_CLASS_ID
-                | POINT_CLASS_ID
-                | MULTIPOINT_CLASS_ID
-                | POLYLINE_CLASS_ID
-                | POLYGON_CLASS_ID
-                | GEOMETRY_BAG_CLASS_ID
-                | MULTIPATCH_CLASS_ID,
-            ..
-        } => None,
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { key, .. }
+            if matches!(
+                staged.registered_class(key),
+                Some(
+                    ENVELOPE_CLASS_ID
+                        | POINT_CLASS_ID
+                        | MULTIPOINT_CLASS_ID
+                        | POLYLINE_CLASS_ID
+                        | POLYGON_CLASS_ID
+                        | GEOMETRY_BAG_CLASS_ID
+                        | MULTIPATCH_CLASS_ID
+                )
+            ) =>
+        {
+            None
+        }
         ObjectEntry10_1::NewObject {
             class_id: ENVELOPE_CLASS_ID,
-            ..
-        } => Some(MapGeometryBody10_1::Envelope(read_envelope_10_1(
-            &mut trial,
-            max_bytes,
-            &mut staged,
-        )?)),
+            key,
+        } => Some(MapGeometryBody10_1::Envelope(
+            read_keyed_envelope_body_10_1(&mut trial, max_bytes, &mut staged, key)?,
+        )),
         ObjectEntry10_1::NewObject {
             class_id:
                 class_id @ (POINT_CLASS_ID
@@ -2487,14 +2523,19 @@ fn read_illumination_slot(
     // 先读头和体，完整识别后才提交游标和新键；未知体不能安全跳过。
     let mut trial = reader.clone();
     let offset = trial.position();
-    let (entry, body) = match read_header_10_1(&mut trial)? {
-        ObjectHeader::Null => (ObjectEntry10_1::Null, None),
-        ObjectHeader::Object { class_id, key }
-            if class_id == ILLUMINATION_PROPS_CLASS_ID && table.contains(key) =>
+    let mut staged = table.clone();
+    let entry = read_object_entry_10_1(&mut trial, &mut staged)?;
+    let body = match entry {
+        ObjectEntry10_1::Null => None,
+        ObjectEntry10_1::BackReference { key, .. }
+            if staged.registered_class(key) == Some(ILLUMINATION_PROPS_CLASS_ID) =>
         {
-            (ObjectEntry10_1::BackReference { class_id, key }, None)
+            None
         }
-        ObjectHeader::Object { class_id, key } if class_id == ILLUMINATION_PROPS_CLASS_ID => {
+        ObjectEntry10_1::NewObject {
+            class_id: ILLUMINATION_PROPS_CLASS_ID,
+            ..
+        } => {
             let version = trial.read_u16_le()?;
             if version > 1 {
                 return Err(io::Error::new(
@@ -2508,21 +2549,18 @@ fn read_illumination_slot(
                 trial.read_f64_le()?,
             ];
             let value = trial.read_f64_le()?;
-            table.register(key);
-            (
-                ObjectEntry10_1::NewObject { class_id, key },
-                Some(IlluminationProps10_1 {
-                    version,
-                    point,
-                    value,
-                }),
-            )
+            Some(IlluminationProps10_1 {
+                version,
+                point,
+                value,
+            })
         }
         _ => {
             return Err(io::Error::new(ErrorKind::InvalidData, "未知的照明属性对象"));
         }
     };
     *reader = trial;
+    *table = staged;
     Ok(IlluminationSlot10_1 {
         object: ObjectSlot10_1 { offset, entry },
         body,
@@ -2744,5 +2782,52 @@ mod masking_tests {
             (42, 12)
         );
         assert_eq!(reader.position(), 16);
+    }
+}
+
+#[cfg(test)]
+mod illumination_tests {
+    use super::*;
+
+    #[test]
+    fn illumination_back_reference_uses_registered_class() {
+        let mut bytes = ILLUMINATION_PROPS_CLASS_ID.to_vec();
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0; 34]);
+        let mut table = RefTable10_1::new();
+        let mut truncated = Reader::new(&bytes[..bytes.len() - 1]);
+        assert!(read_illumination_slot(&mut truncated, &mut table).is_err());
+        assert_eq!(truncated.position(), 0);
+        assert!(!table.contains(1));
+
+        let mut reader = Reader::new(&bytes);
+        assert!(
+            read_illumination_slot(&mut reader, &mut table)
+                .unwrap()
+                .body
+                .is_some()
+        );
+        assert_eq!(reader.position(), bytes.len());
+
+        let mut reference = MAP_CLASS_ID.to_vec();
+        reference.extend(1_u32.to_le_bytes());
+        let mut reader = Reader::new(&reference);
+        let slot = read_illumination_slot(&mut reader, &mut table).unwrap();
+        assert_eq!(
+            slot.object.entry,
+            ObjectEntry10_1::BackReference {
+                class_id: MAP_CLASS_ID,
+                key: 1
+            }
+        );
+        assert!(slot.body.is_none());
+        assert_eq!(reader.position(), reference.len());
+
+        let mut table = RefTable10_1::new();
+        read_object_entry_10_1(&mut Reader::new(&reference), &mut table).unwrap();
+        let mut reader = Reader::new(&bytes);
+        assert!(read_illumination_slot(&mut reader, &mut table).is_err());
+        assert_eq!(reader.position(), 0);
+        assert_eq!(table.registered_class(1), Some(MAP_CLASS_ID));
     }
 }
