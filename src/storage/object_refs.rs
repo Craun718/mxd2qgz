@@ -406,17 +406,23 @@ pub fn read_object_entry_10_1(
     reader: &mut Reader<'_>,
     table: &mut RefTable10_1,
 ) -> io::Result<ObjectEntry10_1> {
-    let header = read_header_10_1(reader)?;
+    let entry = classify_object_header_10_1(read_header_10_1(reader)?, table);
+    if let ObjectEntry10_1::NewObject { class_id, key } = entry {
+        table.register_new_class(key, class_id);
+    }
+    Ok(entry)
+}
+
+pub(crate) fn classify_object_header_10_1(
+    header: ObjectHeader,
+    table: &RefTable10_1,
+) -> ObjectEntry10_1 {
     match header {
-        ObjectHeader::Null => Ok(ObjectEntry10_1::Null),
-        ObjectHeader::Object { class_id, key } => {
-            if table.contains(key) {
-                Ok(ObjectEntry10_1::BackReference { class_id, key })
-            } else {
-                table.register_new_class(key, class_id);
-                Ok(ObjectEntry10_1::NewObject { class_id, key })
-            }
+        ObjectHeader::Null => ObjectEntry10_1::Null,
+        ObjectHeader::Object { class_id, key } if table.contains(key) => {
+            ObjectEntry10_1::BackReference { class_id, key }
         }
+        ObjectHeader::Object { class_id, key } => ObjectEntry10_1::NewObject { class_id, key },
     }
 }
 

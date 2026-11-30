@@ -1450,28 +1450,34 @@ pub(crate) fn read_map_with_suffix_10_1(
         for index in 0..usize::try_from(count).expect("计数已确认为非负") {
             let before_slot = trial.clone();
             let offset = trial.position();
-            let entry = read_object_entry_10_1(&mut trial, &mut trial_table)?;
+            let entry = crate::storage::object_refs::classify_object_header_10_1(
+                read_header_10_1(&mut trial)?,
+                &trial_table,
+            );
             let mut parsed_element = None;
             let mut fully_consumed = false;
             let mut family_stop = None;
             if let ObjectEntry10_1::NewObject { class_id, key } = entry
-                && let Ok((body, body_stop)) = read_map_surround_body_10_1(
-                    class_id,
-                    key,
-                    &mut trial,
-                    max_bytes,
-                    &mut trial_table,
-                )
+                && supports_map_surround_class(class_id)
             {
-                fully_consumed = body_stop.is_none();
-                match body_stop {
-                    Some(SurroundBodyStop10_1::Family(reason)) => family_stop = Some(reason),
-                    Some(SurroundBodyStop10_1::ScaleLine(reason)) => {
-                        stop = Some(MapSuffixStop::ScaleLineBody { index, reason })
+                let mut staged = trial_table.clone();
+                staged.register_new_class(key, class_id);
+                if let Ok((body, body_stop)) =
+                    read_map_surround_body_10_1(class_id, key, &mut trial, max_bytes, &mut staged)
+                {
+                    fully_consumed = body_stop.is_none();
+                    if fully_consumed {
+                        trial_table = staged;
                     }
-                    _ => {}
+                    match body_stop {
+                        Some(SurroundBodyStop10_1::Family(reason)) => family_stop = Some(reason),
+                        Some(SurroundBodyStop10_1::ScaleLine(reason)) => {
+                            stop = Some(MapSuffixStop::ScaleLineBody { index, reason })
+                        }
+                        _ => {}
+                    }
+                    parsed_element = Some(body);
                 }
-                parsed_element = Some(body);
             }
             let unresolved = match &entry {
                 ObjectEntry10_1::NewObject { class_id, key } => Some((*class_id, *key)),

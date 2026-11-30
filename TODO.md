@@ -1058,6 +1058,7 @@
       - [x] 按登记实例类校验 Map 书签列表回引。[原生依据与回归](docs/mxd-terra-round9-bookmark.md#map-书签列表回引校验)
       - [x] 按完整书签条目提交 Map 书签列表的对象键。[边界回归](docs/mxd-terra-round9-bookmark.md#map-书签条目键提交边界)
       - [x] 按登记实例类校验 Map 装饰物列表回引。[原生依据与回归](docs/arcmap-10.1-map-object.md#map-装饰物列表回引)
+      - [x] 按完整装饰物条目提交 Map 装饰物列表的对象键。[边界回归](docs/arcmap-10.1-map-object.md#装饰物对象键的提交边界)
       - [x] 按登记实例类校验 Map 基本图形层回引。[原生依据与回归](docs/arcmap-10.1-map-object.md#map-基本图形层回引)
       - [x] 接入 Map 基本图形层槽的 FDOGraphicsLayer 实现。[接口指令及回归](docs/arcmap-10.1-map-object.md#基本图形层槽中的-fdographicslayer)
       - [x] 接受 Map 基本图形层槽对已登记 GraphicsSubLayer 的回引。[接口指令及回归](docs/arcmap-10.1-map-object.md#基本图形层槽中的-graphicssublayer-回引)

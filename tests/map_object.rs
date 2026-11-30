@@ -1101,7 +1101,8 @@ fn map_suffix_stops_at_each_unwired_new_object_slot() {
     bytes.extend(object_header(&[0x66; 16], 5));
     bytes.extend([0x77; 8]);
     let mut reader = Reader::new(&bytes);
-    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    let mut refs = RefTable10_1::new();
+    let suffix = read_map_suffix_10_1(&mut reader, 1024, &mut refs).unwrap();
     assert_eq!(
         suffix.stop,
         MapSuffixStop::MapSurroundBody {
@@ -1113,6 +1114,8 @@ fn map_suffix_stops_at_each_unwired_new_object_slot() {
     );
     assert_eq!(suffix.map_surround_count, Some(1));
     assert_eq!(suffix.extent, None);
+    assert!(!refs.contains(5));
+    assert!(refs.contains(SAMPLE_PCS_KEY));
 
     // (c) IEnvelope 槽位新对象：WKSEnvelope 已到达，书签计数不读取。
     let mut bytes = sample_prefix_bytes("PROJCS[\"x\"]", b"");

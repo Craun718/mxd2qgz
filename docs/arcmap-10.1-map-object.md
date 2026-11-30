@@ -721,3 +721,10 @@ Rust 试读时先登记对象，以允许体内回引。只有读完整槽才把
 提交到会话。中止时保留已有前缀键和诊断用停止位置。
 回归覆盖 CompositeGraphicsLayer 无法解析及 FDOGraphicsLayer 短体。
 ArcMap/QGIS 人工验收待进行。
+
+### 装饰物对象键的提交边界
+
+沿用上述 Map.dll 10.1.0.3035 装饰物列表和 ObjectStream 证据。
+Rust 在读取新装饰物正文时暂存键，只在完整读取后提交。
+回归验证未知类停在对象头之后，保留坐标系键和停止位置。
+ArcMap/QGIS 人工验收待进行。
