@@ -921,6 +921,7 @@
       - [x] 排查普通 RasterLayer v12 空名称列表的原生失败边界。[取证](docs/mxd-10.1-raster-layer-tail.md#v12-空名称列表的原生边界)
       - [x] 核对普通 RasterLayer v12 的直接宿主边界传播，并验证无界 WCS 回滚。[宿主取证](docs/mxd-10.1-raster-layer-tail.md#v12-直接宿主的边界传播)
       - [x] 拒绝关系名称列表中缺少登记类的回引。[原生接口与回归](docs/mxd-10.1-raster-layer-tail.md#关系名称列表的无类登记)
+      - [x] 按登记类校验 RasterLayer 可选关联 IName 槽的回引。[原生接口与回归](docs/mxd-10.1-raster-layer-tail.md#可选关联名称的回引校验)
       - [x] 追踪 RasterLayer v12 数据集指针的赋值，并执行 10.1 原始指令测定两种尾段消费长度。[原生读取实验](docs/mxd-10.1-raster-layer-tail.md#v12-尾段的原生读取实验)
       - [x] 将旧 Map 双列表的 ExtraSafe 条目边界传给 RasterLayer v12 和嵌套它的 WCSLayer。[原生分派及回引验证](docs/mxd-10.1-raster-layer-tail.md#旧-map-的-extrasafe-图层)
       - [x] 校验两类三维图形容器关联 ILayer 的回引登记类。[取证](docs/arcmap-10.1-dep-tail.md#lelp-容器和关联图层接线)

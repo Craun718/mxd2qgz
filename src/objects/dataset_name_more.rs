@@ -1682,7 +1682,7 @@ pub(crate) fn read_tabular_name_slot_10_1(
     read_name_slot_with_depth_10_1(reader, max_bytes, table, stop_out, 0, is_tabular_name)
 }
 
-fn is_tabular_name(class_id: [u8; 16]) -> bool {
+pub(crate) fn is_tabular_name(class_id: [u8; 16]) -> bool {
     matches!(
         class_id,
         FEATURE_CLASS_NAME_CLASS_ID

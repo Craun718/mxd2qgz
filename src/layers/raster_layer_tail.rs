@@ -336,6 +336,16 @@ fn read_related_name(
     if header == ObjectHeader::Null {
         return Err(invalid("RasterLayer 关联名称标志非零，但 IName 为空"));
     }
+    if let ObjectHeader::Object { key, .. } = header
+        && table.contains(key)
+        && !table.registered_class(key).is_some_and(|registered| {
+            is_supported_related_raster_name(registered)
+                || crate::objects::dataset_name_more::is_tabular_name(registered)
+                || registered == MEMORY_RELATIONSHIP_CLASS_NAME_CLASS_ID
+        })
+    {
+        return Err(unsupported("RasterLayer 关联 IName 回引的登记类不受支持"));
+    }
     if let ObjectHeader::Object { class_id, key } = header
         && is_supported_related_raster_name(table.registered_class(key).unwrap_or(class_id))
     {

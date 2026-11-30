@@ -2973,3 +2973,12 @@ RasterLayer.dll 10.1.0.3035 的列表请求 IRelationshipClassName。
 无界 RasterLayer v12 合成回归以关系名称 CLSID 写回引头，指向
 仅登记键的条目，验证图层游标和键表回滚。数据集打开结果未知的
 普通 v12 仍需要独立边界证据。ArcMap/QGIS 人工验收待进行。
+
+### 可选关联名称的回引校验
+
+RasterLayer.dll 10.1.0.3035 在 `0x7c73c1ed..0x7c73c1f3` 检查
+IName 输出，随后在 `0x7c73c24f` 调用 Open。同版 SystemCore
+的回引接口查询按键命中实例执行。读取器据此按登记类确认关联名称，
+覆盖已支持的栅格名称、表类名称及关系名称。
+无界 v12 构造输入校验合法名称键继续读取，以及错类或仅登记键时
+事务回滚。ArcMap/QGIS 人工验收待进行。

@@ -2693,6 +2693,28 @@ mod tests {
             }
         );
         assert_eq!(reader.position(), end + 20);
+        let mut wrong_reference = with_related_reference.clone();
+        wrong_reference[relationship_count_at + 16..relationship_count_at + 20]
+            .copy_from_slice(&73_u32.to_le_bytes());
+        for class in [None, Some(crate::objects::envelope::ENVELOPE_CLASS_ID)] {
+            let mut refs = RefTable10_1::new();
+            if let Some(class) = class {
+                refs.register_new_class(73, class);
+            } else {
+                refs.register(73);
+            }
+            let saved = refs.clone();
+            let mut reader = Reader::new(&wrong_reference);
+            let error = read_inline_raster_body_10_1(&mut reader, 4096, &mut refs).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("关联 IName 回引的登记类不受支持")
+            );
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, saved);
+        }
+
         with_related_reference.splice(renderer_at..renderer_at + 16, simple.iter().copied());
         let mut reader = Reader::new(&with_related_reference);
         let mut refs = RefTable10_1::new();
