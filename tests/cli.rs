@@ -316,3 +316,56 @@ fn parse_reports_metadata_without_losing_map_output() {
         assert!(output.contains("Frame count candidate: 1"), "{output}");
     }
 }
+
+#[test]
+fn convert_writes_qgs_and_qgz_from_synthetic_maps() {
+    let fixture = Fixture::new();
+    let path = stream_fixture(&fixture.0, "转换.mxd", &maps_stream_10_1());
+    let name = path.file_name().unwrap().to_str().unwrap();
+    let output = success(fixture.run(&["convert", name, "out.qgz"]));
+    assert!(output.contains("Wrote out.qgz"), "{output}");
+    assert!(fixture.path("out.qgz").is_file());
+    // 默认禁止覆盖；--overwrite 才替换。
+    failure(fixture.run(&["convert", name, "out.qgz"]));
+    success(fixture.run(&["convert", name, "out.qgz", "--overwrite"]));
+    success(fixture.run(&["convert", name, "out.qgs", "--overwrite"]));
+    assert!(fixture.path("out.qgs").is_file());
+    // 参数错误返回 usage。
+    for args in [
+        vec!["convert", name],
+        vec!["convert", name, "out.qgz", "--unknown"],
+        vec!["convert", name, "out.qgz", "--overwrite", "extra"],
+    ] {
+        assert!(failure(fixture.run(&args)).contains("usage:"));
+    }
+}
+
+/// 端到端：合成 MXD → convert → QGIS API 读取。验证 ESRI WKT 坐标系被 QGIS
+/// 解析为声明的 EPSG 代码。需要本机 QGIS Python API，默认忽略。
+#[test]
+#[ignore = "需要 QGIS Python API；运行 cargo test --test cli convert_qgis_api -- --ignored --nocapture"]
+fn convert_qgis_api_reads_crs_from_esri_wkt() {
+    let fixture = Fixture::new();
+    let path = stream_fixture(&fixture.0, "坐标.mxd", &maps_stream_10_1());
+    let name = path.file_name().unwrap().to_str().unwrap();
+    success(fixture.run(&["convert", name, "crs.qgz"]));
+    let script = fixture.path("check.py");
+    std::fs::write(
+        &script,
+        "import sys\nfrom qgis.core import QgsApplication, QgsProject\napp = QgsApplication([], False)\napp.initQgis()\np = QgsProject()\nassert p.read(sys.argv[1]), p.error()\nprint(p.crs().authid())\napp.exitQgis()\n",
+    )
+    .unwrap();
+    let result = std::process::Command::new("/usr/bin/python3")
+        .arg(&script)
+        .arg(fixture.path("crs.qgz"))
+        .env("QT_QPA_PLATFORM", "offscreen")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "EPSG:4490");
+}

@@ -27,10 +27,12 @@ fn layer(name: &str, path: &str, visible: bool) -> LayerNode {
     LayerNode::Layer(Layer {
         name: name.into(),
         visible,
+        kind: LayerKind::Vector,
         source: Some(DataSource {
             provider: Some("Shapefile".into()),
             path: Some(path.into()),
             connection: None,
+            workspace_factory: None,
             unknown_fields: vec![],
         }),
         raster_band_sources: Vec::new(),
@@ -230,6 +232,121 @@ fn source_paths_are_xml_escaped_and_foreign_paths_are_diagnosed() {
     if !cfg!(windows) {
         assert!(output.diagnostics.iter().any(|d| d.code == "foreign-path"));
     }
+}
+
+/// 工作空间工厂驱动数据源 URI：FileGDB 用 `|layername=`，Shapefile 工作空间
+/// 展开为 `<目录>/<数据集名>.shp`，RasterWorkspace 展开为目录中的文件。
+#[test]
+fn workspace_factories_map_to_qgis_source_uris() {
+    let mut model = map();
+    let mut base = match layer("底", "data/points.shp", true) {
+        LayerNode::Layer(l) => l,
+        _ => unreachable!(),
+    };
+    let mut gdb = base.clone();
+    gdb.source = Some(DataSource {
+        provider: None,
+        path: Some("data/example.gdb".into()),
+        connection: Some("权籍调查".into()),
+        workspace_factory: Some(FILE_GDB_WORKSPACE_FACTORY_CLASS_ID),
+        unknown_fields: vec![],
+    });
+    let mut shp = base.clone();
+    shp.source = Some(DataSource {
+        provider: None,
+        path: Some("data".into()),
+        connection: Some(" parcels ".trim().into()),
+        workspace_factory: Some(SHAPEFILE_WORKSPACE_FACTORY_CLASS_ID),
+        unknown_fields: vec![],
+    });
+    let mut tif = base.clone();
+    tif.kind = LayerKind::Raster;
+    tif.source = Some(DataSource {
+        provider: None,
+        path: Some("data".into()),
+        connection: Some("image.tif".into()),
+        workspace_factory: Some(RASTER_WORKSPACE_FACTORY_CLASS_ID),
+        unknown_fields: vec![],
+    });
+    base.source = Some(DataSource {
+        provider: None,
+        path: Some("data".into()),
+        connection: Some("parcels".into()),
+        // 未知工厂：必须拒绝，不猜测 URI。
+        workspace_factory: Some([0xab; 16]),
+        unknown_fields: vec![],
+    });
+    model.frames[0].children = vec![
+        LayerNode::Layer(gdb),
+        LayerNode::Layer(shp),
+        LayerNode::Layer(tif),
+    ];
+    let output = render(&model);
+    let document = Document::parse(&output.xml).unwrap();
+    let sources: Vec<_> = document
+        .descendants()
+        .filter(|n| n.has_tag_name("datasource"))
+        .map(|n| n.text().unwrap().to_owned())
+        .collect();
+    assert_eq!(sources.len(), 3, "{sources:?}");
+    assert!(
+        sources[0].ends_with("data/example.gdb|layername=权籍调查"),
+        "{sources:?}"
+    );
+    assert!(sources[1].ends_with("data/parcels.shp"), "{sources:?}");
+    assert!(sources[2].ends_with("data/image.tif"), "{sources:?}");
+    let providers: Vec<_> = document
+        .descendants()
+        .filter(|n| n.has_tag_name("maplayer"))
+        .map(|n| n.attribute("type").unwrap().to_owned())
+        .collect();
+    assert_eq!(providers, ["vector", "vector", "raster"]);
+
+    // 未知工厂拒绝整个写出。
+    let mut bad = map();
+    bad.frames[0].children = vec![LayerNode::Layer(base)];
+    assert!(to_qgs(&bad, &options(), "/tmp/output").is_err());
+}
+
+/// ESRI WKT 坐标系原样写入 <wkt>，根节点 AUTHORITY 映射为 EPSG authid。
+#[test]
+fn esri_wkt_crs_maps_root_epsg_authority() {
+    let wkt = "PROJCS[\"CGCS2000_3_Degree_GK_Zone_37\",GEOGCS[\"GCS_China_2000\",\
+               DATUM[\"D_China_2000\",SPHEROID[\"CGCS2000\",6378137.0,298.257222101]],\
+               PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433],\
+               AUTHORITY[\"EPSG\",4490]],PROJECTION[\"Gauss_Kruger\"],\
+               UNIT[\"Meter\",1.0],AUTHORITY[\"EPSG\",4525]]";
+    let mut model = map();
+    model.frames[0].crs = Some(crs(wkt));
+    let output = render(&model);
+    let document = Document::parse(&output.xml).unwrap();
+    let project_crs = document
+        .descendants()
+        .find(|n| n.has_tag_name("projectCrs"))
+        .unwrap();
+    assert_eq!(
+        project_crs
+            .descendants()
+            .find(|n| n.has_tag_name("authid"))
+            .unwrap()
+            .text(),
+        Some("EPSG:4525")
+    );
+    assert!(
+        project_crs
+            .descendants()
+            .find(|n| n.has_tag_name("wkt"))
+            .unwrap()
+            .text()
+            .unwrap()
+            .starts_with("PROJCS[")
+    );
+    assert!(
+        !output
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "unsupported-crs")
+    );
 }
 
 #[test]

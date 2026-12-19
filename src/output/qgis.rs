@@ -1,4 +1,5 @@
-//! 独立的构造模型输出层，不读取 MXD，也不推断源格式语义。
+//! 构造模型输出层，不读取 MXD。数据源 URI 按模型携带的工作空间工厂 CLSID
+//! 构造，坐标系按模型给出的 ESRI WKT 或 EPSG 简写写出；不推断源格式语义。
 
 use crate::model::*;
 use crate::output::source_path;
@@ -8,6 +9,80 @@ use std::path::Path;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 pub const QGIS_BASELINE_VERSION: &str = "4.2.3-Belém do Pará";
+
+/// ShapefileWorkspaceFactory `{A06ADB96-D95C-11D1-AA81-00C04FA33A15}` 的
+/// 16 字节内存序；证据见 `docs/arcmap-10.1-map-object.md` 第六轮。
+pub const SHAPEFILE_WORKSPACE_FACTORY_CLASS_ID: [u8; 16] = [
+    0x96, 0xdb, 0x6a, 0xa0, 0x5c, 0xd9, 0xd1, 0x11, 0xaa, 0x81, 0x00, 0xc0, 0x4f, 0xa3, 0x3a, 0x15,
+];
+/// FileGDBWorkspaceFactory `{71FE75F0-EA0C-4406-873E-B7D53748AE7E}` 的
+/// 16 字节内存序；类名来自 10.1 `esri.clsid.xml` 声明。
+pub const FILE_GDB_WORKSPACE_FACTORY_CLASS_ID: [u8; 16] = [
+    0xf0, 0x75, 0xfe, 0x71, 0x0c, 0xea, 0x06, 0x44, 0x87, 0x3e, 0xb7, 0xd5, 0x37, 0x48, 0xae, 0x7e,
+];
+/// RasterWorkspaceFactory `{4C91D963-3390-11D2-8D25-0000F8780535}` 的
+/// 16 字节内存序；类名来自 10.1 `esri.clsid.xml` 声明。
+pub const RASTER_WORKSPACE_FACTORY_CLASS_ID: [u8; 16] = [
+    0x63, 0xd9, 0x91, 0x4c, 0x90, 0x33, 0xd2, 0x11, 0x8d, 0x25, 0x00, 0x00, 0xf8, 0x78, 0x05, 0x35,
+];
+
+/// 从 ESRI WKT 根节点提取 `AUTHORITY["EPSG",<code>]`。
+///
+/// 只接受深度 1（根节点的直接子节点）的 EPSG 授权，忽略 GEOGCS、SPHEROID 等
+/// 嵌套节点中的同名授权。WKT 语法按括号深度扫描，字符串内的括号不计数。
+fn wkt_root_epsg(wkt: &str) -> Option<u32> {
+    let bytes = wkt.as_bytes();
+    let mut depth: usize = 0;
+    let mut in_string = false;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => in_string = !in_string,
+            b'[' if !in_string => depth += 1,
+            b']' if !in_string => depth = depth.saturating_sub(1),
+            b'A' if !in_string && depth == 1 => {
+                let rest = &wkt[index..];
+                if rest.starts_with("AUTHORITY") {
+                    let mut cursor = index + "AUTHORITY".len();
+                    while bytes.get(cursor).is_some_and(|b| b.is_ascii_whitespace()) {
+                        cursor += 1;
+                    }
+                    if bytes.get(cursor) == Some(&b'[') {
+                        let start = cursor + 1;
+                        let mut end = start;
+                        let mut inner_depth = 0usize;
+                        while end < bytes.len() {
+                            match bytes[end] {
+                                b'[' => inner_depth += 1,
+                                b']' => {
+                                    if inner_depth == 0 {
+                                        break;
+                                    }
+                                    inner_depth -= 1;
+                                }
+                                _ => {}
+                            }
+                            end += 1;
+                        }
+                        let args = &wkt[start..end];
+                        let mut parts = args.split(',');
+                        let key = parts.next()?.trim().trim_matches('"');
+                        if key.eq_ignore_ascii_case("EPSG") {
+                            let code =
+                                parts.next()?.trim().trim_matches('"').parse::<u32>().ok()?;
+                            return Some(code);
+                        }
+                    }
+                }
+                index += 1;
+                continue;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
 
 #[derive(Debug, Clone)]
 pub struct WriteOptions {
@@ -77,6 +152,12 @@ struct Builder<'a> {
     layer_count: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LayerKind {
+    Vector,
+    Raster,
+}
+
 impl Builder<'_> {
     fn warn(&mut self, code: &'static str, location: &str, message: &'static str) {
         self.diagnostics.push(Diagnostic {
@@ -84,6 +165,79 @@ impl Builder<'_> {
             location: location.into(),
             message,
         });
+    }
+
+    /// 按工作空间工厂把「工作空间路径 + 数据集名」组合为 QGIS 数据源 URI。
+    ///
+    /// FileGDB 以 OGR 的 `|layername=` 语法指定要素类；Shapefile 工作空间以
+    /// 「目录 + 数据集名 + .shp」定位主文件。工厂不识别时返回错误，不猜测。
+    fn workspace_uri(
+        &mut self,
+        path: &str,
+        dataset_name: Option<&str>,
+        factory: [u8; 16],
+        id: &str,
+    ) -> io::Result<String> {
+        let Some(name) = dataset_name else {
+            return Err(invalid(format!(
+                "{id}: 工作空间路径没有数据集名，无法构造数据源 URI"
+            )));
+        };
+        let resolved =
+            source_path::resolve(path, &self.options.source_directory, self.output_directory)?;
+        if resolved.foreign {
+            self.warn(
+                "foreign-path",
+                id,
+                "保留异平台绝对路径，无法在本机验证或承诺可加载；需在目标平台检查或重定位",
+            );
+        } else if !Path::new(&resolved.absolute).is_dir() {
+            self.warn(
+                "missing-source",
+                id,
+                "工作空间目录不存在，仍保留图层与断链路径",
+            );
+        }
+        self.warn(
+            "default-style",
+            id,
+            "模型没有符号和标注信息，由 QGIS 采用默认样式；未还原源外观",
+        );
+        if factory == FILE_GDB_WORKSPACE_FACTORY_CLASS_ID {
+            // FileGDB 经 OGR 打开时用 |layername= 指定要素类。
+            return Ok(format!("{}|layername={}", xml(&resolved.qgis)?, xml(name)?));
+        }
+        if factory == SHAPEFILE_WORKSPACE_FACTORY_CLASS_ID {
+            let main = source_path::resolve(
+                &format!("{path}\\{name}.shp"),
+                &self.options.source_directory,
+                self.output_directory,
+            )?;
+            if !main.foreign && !Path::new(&main.absolute).is_file() {
+                self.warn(
+                    "missing-source",
+                    id,
+                    "Shapefile 主文件不存在，仍保留图层与断链路径",
+                );
+            }
+            return Ok(main.qgis);
+        }
+        if factory == RASTER_WORKSPACE_FACTORY_CLASS_ID {
+            // RasterWorkspace：数据集名就是目录中的文件名，经 GDAL 打开。
+            let file = source_path::resolve(
+                &format!("{path}\\{name}"),
+                &self.options.source_directory,
+                self.output_directory,
+            )?;
+            if !file.foreign && !Path::new(&file.absolute).is_file() {
+                self.warn("missing-source", id, "栅格文件不存在，仍保留图层与断链路径");
+            }
+            return Ok(file.qgis);
+        }
+        Err(invalid(format!(
+            "{id}: 不支持的工作空间工厂 {}",
+            crate::storage::class_id_hex(&factory)
+        )))
     }
 
     fn unknown(&mut self, fields: &[UnknownField], location: &str) {
@@ -100,14 +254,25 @@ impl Builder<'_> {
         &mut self,
         crs: Option<&CoordinateSystem>,
         location: &str,
-    ) -> io::Result<(&'static str, bool)> {
+    ) -> io::Result<(String, bool)> {
+        self.crs_with_fallback(crs, location, None)
+    }
+
+    /// 把坐标系写入 QGIS 工程。MXD 的 ESRI WKT 原样放入 `<wkt>`，由 QGIS 的
+    /// 坐标系数据库解析；`fallback_authid` 仅为调用方明确给出的候选。
+    fn crs_with_fallback(
+        &mut self,
+        crs: Option<&CoordinateSystem>,
+        location: &str,
+        fallback_authid: Option<&str>,
+    ) -> io::Result<(String, bool)> {
         let Some(crs) = crs else {
             self.warn(
                 "missing-crs",
                 location,
                 "未提供坐标系；不指定默认 EPSG，图层可能采用数据提供者的坐标系",
             );
-            return Ok(("<spatialrefsys/>", false));
+            return Ok(("<spatialrefsys/>".to_string(), false));
         };
         self.unknown(&crs.unknown_fields, location);
         let definition = crs.definition.trim();
@@ -119,16 +284,39 @@ impl Builder<'_> {
             None
         };
         // 即使定义未被采用，也验证其能否安全保留为 XML 文本。
-        xml(&crs.definition)?;
+        let escaped = xml(&crs.definition)?;
         if let Some(srs) = supported {
-            return Ok((srs, true));
+            return Ok((srs.to_string(), true));
+        }
+        // ESRI WKT（`PROJCS[` / `GEOGCS[` 开头）：QGIS 的 CRS 数据库可以直接解析
+        // 该 WKT。把原文写入 <wkt>，srid/authid 用候选值（没有候选时留空），
+        // 让 QGIS 自行匹配坐标系。
+        if definition.starts_with("PROJCS[") || definition.starts_with("GEOGCS[") {
+            let code = fallback_authid
+                .and_then(|id| id.strip_prefix("EPSG:"))
+                .and_then(|id| id.parse::<u32>().ok())
+                .or_else(|| wkt_root_epsg(definition));
+            let (authid, srid) = match code {
+                Some(code) => (format!("EPSG:{code}"), code),
+                None => (String::new(), 0),
+            };
+            return Ok((
+                format!(
+                    "<spatialrefsys nativeFormat=\"Wkt\"><wkt>{escaped}</wkt>\
+                     <proj4/><srsid>{}</srsid><srid>{}</srid><authid>{authid}</authid>\
+                     <description/><projectionacronym/><ellipsoidacronym/>\
+                     <geographicflag>false</geographicflag></spatialrefsys>",
+                    srid, srid,
+                ),
+                true,
+            ));
         }
         self.warn(
             "unsupported-crs",
             location,
-            "仅支持基准核对过的 EPSG:4326/3857；原定义保留为自定义属性，不猜测坐标系",
+            "坐标系定义不是受支持的 EPSG 简写或 ESRI WKT；原定义保留为自定义属性，不猜测坐标系",
         );
-        Ok(("<spatialrefsys/>", false))
+        Ok(("<spatialrefsys/>".to_string(), false))
     }
 
     fn extent(
@@ -188,21 +376,45 @@ impl Builder<'_> {
                     if self.layer_count > 100_000 {
                         return Err(invalid("图层数超过 100000"));
                     }
-                    let path = self.layer(layer, &id)?;
-                    write!(tree, "<layer-tree-layer id=\"{id}\" name=\"{}\" checked=\"{}\" expanded=\"1\" providerKey=\"ogr\" source=\"{}\"/>", xml(&layer.name)?, checked(layer.visible), xml(&path)?).unwrap();
+                    let (path, provider) = self.layer(layer, &id)?;
+                    write!(tree, "<layer-tree-layer id=\"{id}\" name=\"{}\" checked=\"{}\" expanded=\"1\" providerKey=\"{provider}\" source=\"{}\"/>", xml(&layer.name)?, checked(layer.visible), xml(&path)?).unwrap();
                 }
             }
         }
         Ok(tree)
     }
 
-    fn layer(&mut self, layer: &Layer, id: &str) -> io::Result<String> {
+    fn layer(&mut self, layer: &Layer, id: &str) -> io::Result<(String, &'static str)> {
         self.unknown(&layer.unknown_fields, id);
         let source = layer
             .source
             .as_ref()
             .ok_or_else(|| invalid(format!("{id}: 缺少数据源")))?;
         self.unknown(&source.unknown_fields, id);
+        let dataset_name = source.connection.as_deref().filter(|s| !s.is_empty());
+        let path = source
+            .path
+            .as_deref()
+            .ok_or_else(|| invalid(format!("{id}: 缺少路径")))?;
+        let kind = match layer.kind {
+            crate::model::LayerKind::Vector => LayerKind::Vector,
+            crate::model::LayerKind::Raster => LayerKind::Raster,
+        };
+        // 工作空间工厂命中已知类型时，按「工作空间 + 数据集名」构造 QGIS URI。
+        if let Some(factory) = source.workspace_factory {
+            let uri = self.workspace_uri(path, dataset_name, factory, id)?;
+            let provider = match kind {
+                LayerKind::Vector => "ogr",
+                LayerKind::Raster => "gdal",
+            };
+            self.write_maplayer(layer, id, &uri, provider, kind)?;
+            return Ok((uri, provider));
+        }
+        if dataset_name.is_some() {
+            return Err(invalid(format!(
+                "{id}: 有数据集名但没有已知工作空间工厂，无法确定数据源 URI"
+            )));
+        }
         if source.connection.as_ref().is_some_and(|s| !s.is_empty()) {
             return Err(invalid(format!(
                 "{id}: 不支持连接字符串，不能将其当作 Shapefile 路径"
@@ -215,10 +427,6 @@ impl Builder<'_> {
         {
             return Err(invalid(format!("{id}: 不支持的数据提供者")));
         }
-        let path = source
-            .path
-            .as_deref()
-            .ok_or_else(|| invalid(format!("{id}: 缺少路径")))?;
         if !path.to_ascii_lowercase().ends_with(".shp") {
             return Err(invalid(format!("{id}: 仅支持 Shapefile 路径")));
         }
@@ -252,9 +460,25 @@ impl Builder<'_> {
             id,
             "模型没有符号和标注信息，由 QGIS 采用默认样式；未还原源外观",
         );
+        self.write_maplayer(layer, id, &resolved.qgis, "ogr", kind)?;
+        Ok((resolved.qgis, "ogr"))
+    }
+
+    fn write_maplayer(
+        &mut self,
+        layer: &Layer,
+        id: &str,
+        uri: &str,
+        provider: &str,
+        kind: LayerKind,
+    ) -> io::Result<()> {
         let (srs, known) = self.crs(layer.crs.as_ref(), id)?;
         let extent = self.extent(layer.extent, known, id)?;
-        write!(self.layers, "<maplayer type=\"vector\" hasScaleBasedVisibilityFlag=\"0\" labelsEnabled=\"0\"><id>{id}</id><datasource>{}</datasource><layername>{}</layername><srs>{srs}</srs><provider encoding=\"\">ogr</provider>", xml(&resolved.qgis)?, xml(&layer.name)?).unwrap();
+        let kind_name = match kind {
+            LayerKind::Vector => "vector",
+            LayerKind::Raster => "raster",
+        };
+        write!(self.layers, "<maplayer type=\"{kind_name}\" hasScaleBasedVisibilityFlag=\"0\" labelsEnabled=\"0\"><id>{id}</id><datasource>{}</datasource><layername>{}</layername><srs>{srs}</srs><provider encoding=\"\">{provider}</provider>", xml(uri)?, xml(&layer.name)?).unwrap();
         if let Some(e) = extent {
             write_extent(&mut self.layers, e);
         }
@@ -264,7 +488,7 @@ impl Builder<'_> {
             original_properties(layer.crs.as_ref(), layer.extent)?
         )
         .unwrap();
-        Ok(resolved.qgis)
+        Ok(())
     }
 }
 

@@ -2040,13 +2040,13 @@
 
 ## QGZ 生成
 
-- [ ] 实现 `convert` 命令，读取 MXD 并输出 QGZ。
+- [x] 实现 `convert` 命令，读取 MXD 并输出 QGZ/QGS；默认禁止覆盖，`--overwrite` 才替换。解析失败即失败，不输出部分工程。[实现与验证](docs/mxd-convert-20261219.md)
 - [x] 构造模型的独立 QGS/QGZ 写入器：XML 转义、确定性标识、ZIP、防覆盖、并发发布和失败清理；单框层级、树序、组/叶勾选通过 XML 和 QGIS API 核对。
-- [ ] 将中间模型工程元数据映射为 QGIS 工程根元数据。
-- [ ] 将中间模型图层树容器映射为 QGIS 工程根图层树容器。
-- [ ] 将中间模型图层树映射为 QGIS 图层树。
-- [ ] 将中间模型图层顺序映射为 QGIS 图层顺序。
-- [ ] 将中间模型图层可见性映射为 QGIS 图层可见状态。
+- [x] 将中间模型工程元数据映射为 QGIS 工程根元数据（数据框名称、源坐标系与源范围写入工程属性；工程标题暂无已确认的 MXD 来源，保持为空）。
+- [x] 将中间模型图层树容器映射为 QGIS 工程根图层树容器。
+- [x] 将中间模型图层树映射为 QGIS 图层树（含图层组；解析器未构造节点的图层不进入工程，原因见 `parse` 诊断）。
+- [x] 将中间模型图层顺序映射为 QGIS 图层顺序（按模型顺序自上而下；源绘制顺序未闭合，另见 `source-order` 诊断）。
+- [x] 将中间模型图层可见性映射为 QGIS 图层可见状态（`checked` 属性与 `layer-tree-layer` 可见性）。
 - [x] 构造模型支持 Windows/UNC/POSIX 词法路径重定位，断链保留并诊断；不将异平台路径当成本机路径。
 - [x] 从 FeatureClassName 的直接 WorkspaceName 分支和 FeatureDatasetName 分支提取连接名称与工作空间路径原文。
 - [ ] 从尚未支持的 MXD 数据源类提取连接或路径。
@@ -2067,15 +2067,15 @@
   - [x] 按对象键恢复 RasterBandCollectionName 的 LongArray 回引索引。[数组回引验证](docs/mxd-10.1-raster-layer-tail.md#波段索引数组的回引)
   - [x] 恢复整个 RasterBandCollectionName 回引的来源和索引序列。[集合名称回引](docs/mxd-10.1-raster-layer-tail.md#整个波段集合名称的回引)
   - [x] 定位 RasterDatasetName 第四条字符串的 IRasterDatasetNameImpl 访问器。[私有接口取证](docs/mxd-luna-followup-rasterdatasetname-20261118.md#第四条字符串的私有接口)
-- [ ] 转换 Shapefile 数据源路径（相对、绝对、缺失文件）。
+- [x] 转换 Shapefile 数据源路径（相对、绝对、缺失文件）：按工作空间工厂 CLSID 识别 Shapefile 工作空间，以「目录 + 数据集名 + `.shp`」定位主文件；相对路径按 MXD 目录解析，缺失文件保留断链并诊断。
 - [x] 构造模型支持明确 EPSG:4326/3857、不同地图/图层 CRS 和主画布范围；其他定义保留并诊断，未猜 EPSG。非法或溢出范围拒绝。
-- [ ] 将 MXD 坐标系定义映射为 QGIS CRS（含非 EPSG:4326/3857 定义的识别策略）。
-- [ ] 将 MXD 地图显示范围映射为 QGIS 主画布范围。
+- [x] 将 MXD 坐标系定义映射为 QGIS CRS（含非 EPSG:4326/3857 定义的识别策略）：ESRI WKT 原样写入 `<wkt>`，根节点 `AUTHORITY["EPSG",code]` 映射为 `authid`/`srid`；QGIS 4.2.3 API 实测 `EPSG:4525` 可解析，构造模型 `EPSG:4490` 亦通过。非 WKT 定义仍保留原文并诊断。
+- [x] 将 MXD 地图显示范围映射为 QGIS 主画布范围（`DefaultViewExtent`；仅在所属坐标系被识别时应用）。
 - [x] 构造模型路径已可生成 QGIS 可打开的 QGZ（独立写入器，本机 QGIS 4.2.3 实机加载验证，见「自动验证」节；人工目视仍未验证）。
-- [ ] 从 MXD 解析结果端到端生成 QGZ（依赖 `convert` 接线）。
-- [ ] 映射图层组到 QGIS 图层组。
+- [x] 从 MXD 解析结果端到端生成 QGZ（`convert` 接线；样本生成 3 个 OGR 矢量层与 2 个 GDAL 栅格层，QGIS API 可打开，图层因源数据不在本机而无效）。
+- [x] 映射图层组到 QGIS 图层组。
 - [ ] 映射多数据框到 QGIS。
-- [ ] 映射其他数据源类型（Shapefile 之外）。
+- [x] 映射其他数据源类型（Shapefile 之外）：FileGDB 以 `|layername=` 指定要素类，RasterWorkspace 以目录 + 文件名定位；SDE、WMS 等其余工作空间工厂仍拒绝并诊断。
 
 ## 样式与布局
 
@@ -2119,6 +2119,8 @@
 - [ ] 对只能近似转换的属性输出对象位置和具体原因。
 
 ## 自动验证
+
+- [x] 新增 `convert` 命令接线与写出层扩展测试（`tests/qgis.rs` 17 项 + 1 项 QGIS API 忽略项、`tests/cli.rs` 8 项 + 1 项 QGIS API 忽略项）：工作空间工厂 → URI 映射、未知工厂拒绝、ESRI WKT 根 EPSG 授权、默认防覆盖与 `--overwrite`、参数错误 usage；CLI 端到端在 QGIS API 中读取转出 QGZ 并核对 `EPSG:4490`。全仓 1768 项通过、50 项默认忽略（多为需要本地安装介质样本的项；新增两项 QGIS API 集成项显式运行通过）；本机 QGIS 4.4.0 API 加载参考样本转出工程成功（CRS `EPSG:4525`，范围一致，5 层因源数据不在本机无效）。仅验证代码契约与 QGIS 读取链，ArcMap 10.1 源工程与 QGIS 目视仍未验证。
 
 - [x] 独立输出层新增 14 项自动测试；总计 43 项通过，1 项 QGIS API 测试默认忽略，显式运行后通过。本机 QGIS 4.2.3 加载构造 QGS/QGZ：2 层有效、1 层断链保留；人工视觉仍未验证。
 

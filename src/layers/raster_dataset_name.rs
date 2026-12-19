@@ -190,6 +190,14 @@ impl RasterDatasetNameBody10_1 {
             _ => None,
         }
     }
+
+    /// 已读 WorkspaceName 体中的工作空间工厂 CLSID；回引或空槽没有该字段。
+    pub fn workspace_factory_class_id(&self) -> Option<[u8; 16]> {
+        match &self.workspace {
+            Some(RasterDatasetWorkspaceSlot10_1::WorkspaceName(body)) => body.factory_class_id,
+            _ => None,
+        }
+    }
 }
 
 /// 从已确定且已由调用者限定范围的 RasterDatasetName 对象体起点读取 10.1 字段。
@@ -635,6 +643,7 @@ pub(super) fn read_name_slot(
                 name.dataset_name().unwrap_or_default(),
                 name.workspace_path(),
                 None,
+                name.workspace_factory_class_id(),
             );
         } else if let Some(name) = match body {
             RasterDatasetNameEntryBody10_1::WcsCoverage(name) => Some(name.identifier.as_str()),
@@ -644,7 +653,7 @@ pub(super) fn read_name_slot(
             RasterDatasetNameEntryBody10_1::AisImageService(name) => Some(name.strings[0].as_str()),
             _ => None,
         } {
-            table.mark_dataset_source(class_id, key, name, None, None);
+            table.mark_dataset_source(class_id, key, name, None, None, None);
         } else if let Some((name, workspace)) = match body {
             RasterDatasetNameEntryBody10_1::NetCdf(name) => {
                 Some((name.variable(), &name.workspace))
@@ -669,16 +678,35 @@ pub(super) fn read_name_slot(
                 _ => None,
             };
             let path = path.map(str::to_owned);
-            table.mark_dataset_source(class_id, key, name, path.as_deref(), None);
+            let workspace_factory = match workspace {
+                RasterDatasetWorkspaceSlot10_1::WorkspaceName(workspace) => {
+                    workspace.factory_class_id
+                }
+                _ => None,
+            };
+            table.mark_dataset_source(
+                class_id,
+                key,
+                name,
+                path.as_deref(),
+                None,
+                workspace_factory,
+            );
         } else if let RasterDatasetNameEntryBody10_1::Band(band) = body {
-            let (name, path) = match &band.source {
+            let (name, path, workspace_factory) = match &band.source {
                 RasterBandNameSource10_1::Dataset(slot) => match slot.entry {
                     ObjectEntry10_1::NewObject { class_id, key }
                     | ObjectEntry10_1::BackReference { class_id, key } => table
                         .dataset_source(class_id, key)
-                        .map(|source| (source.name.as_ref(), source.path.as_deref()))
+                        .map(|source| {
+                            (
+                                source.name.as_ref(),
+                                source.path.as_deref(),
+                                source.workspace_factory,
+                            )
+                        })
                         .unwrap_or_default(),
-                    ObjectEntry10_1::Null => ("", None),
+                    ObjectEntry10_1::Null => ("", None, None),
                 },
                 RasterBandNameSource10_1::Workspace(workspace) => (
                     "",
@@ -693,6 +721,12 @@ pub(super) fn read_name_slot(
                         }
                         _ => None,
                     },
+                    match workspace {
+                        RasterDatasetWorkspaceSlot10_1::WorkspaceName(body) => {
+                            body.factory_class_id
+                        }
+                        _ => None,
+                    },
                 ),
             };
             let name = name.to_owned();
@@ -703,6 +737,7 @@ pub(super) fn read_name_slot(
                 &name,
                 path.as_deref(),
                 Some(band.band_lookup_name()),
+                workspace_factory,
             );
         } else if let RasterDatasetNameEntryBody10_1::BandCollection(collection) = body {
             let parent = match collection.name.entry {
@@ -1499,7 +1534,7 @@ mod tests {
         ] {
             let mut refs = RefTable10_1::new();
             refs.register(21);
-            refs.mark_dataset_source(parent_class, 21, "raster", Some("data.gdb"), None);
+            refs.mark_dataset_source(parent_class, 21, "raster", Some("data.gdb"), None, None);
 
             let mut bytes = RASTER_BAND_COLLECTION_NAME_CLASS_ID.to_vec();
             bytes.extend(22_u32.to_le_bytes());
@@ -1593,6 +1628,7 @@ mod tests {
             12,
             "image",
             Some("rasters.gdb"),
+            None,
             None,
         );
 

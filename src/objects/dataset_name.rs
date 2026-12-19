@@ -159,6 +159,16 @@ pub enum WorkspaceNameSlot10_1 {
     Unsupported { class_id: [u8; 16], key: u32 },
 }
 
+impl WorkspaceNameSlot10_1 {
+    /// 已读 WorkspaceName 体中的工作空间工厂 CLSID；其余分支没有该字段。
+    pub fn factory_class_id(&self) -> Option<[u8; 16]> {
+        match self {
+            Self::WorkspaceName(body) => body.factory_class_id,
+            _ => None,
+        }
+    }
+}
+
 /// FeatureDatasetName 体读取的停止原因（体内在首个不可闭合处停止，非错误）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeatureDatasetNameStop10_1 {
@@ -312,6 +322,7 @@ pub fn read_feature_dataset_name_body_10_1(
     {
         table.mark_feature_dataset_path(key, path);
     }
+    table.mark_feature_dataset_factory(key, body.workspace.factory_class_id());
     Ok(body)
 }
 

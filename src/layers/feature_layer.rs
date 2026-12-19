@@ -294,6 +294,8 @@ pub struct FeatureClassNamePrefix10_1 {
     pub nested: FeatureClassNameNested10_1,
     /// 工作空间回引在当前对象流中已确认的路径。
     pub workspace_back_reference_path: Option<String>,
+    /// 工作空间回引在当前对象流中已确认的工作空间工厂 CLSID。
+    pub workspace_back_reference_factory: Option<[u8; 16]>,
     /// 版本 >1 的第二选择子。`None` = 版本 <=1，或因前置停止未读取。
     pub version1_selector: Option<u16>,
     /// 第二选择子非 0 时的 ITopologyName 槽分类；新对象非 TopologyName 类
@@ -569,19 +571,33 @@ fn mark_feature_class_source(
     if body.stop.is_some() {
         return;
     }
-    let path = match &body.nested {
+    let (path, workspace_factory) = match &body.nested {
         FeatureClassNameNested10_1::WorkspaceName(WorkspaceNameEntry10_1::NewObject(ws)) => {
-            Some(ws.path.as_str())
+            (Some(ws.path.as_str()), ws.factory_class_id)
         }
         FeatureClassNameNested10_1::DatasetName(DatasetNameEntry10_1::NewObject(dataset)) => {
-            match dataset.as_ref() {
+            let path = match dataset.as_ref() {
                 DatasetNameMoreBody10_1::FeatureDataset(dataset) => dataset.workspace_path(),
                 _ => None,
-            }
+            };
+            let factory = match dataset.as_ref() {
+                DatasetNameMoreBody10_1::FeatureDataset(dataset) => {
+                    dataset.workspace.factory_class_id()
+                }
+                _ => None,
+            };
+            (path, factory)
         }
-        _ => body.workspace_back_reference_path.as_deref(),
+        _ => (body.workspace_back_reference_path.as_deref(), None),
     };
-    table.mark_dataset_source(class_id, body.key, &body.name, path, None);
+    table.mark_dataset_source(
+        class_id,
+        body.key,
+        &body.name,
+        path,
+        None,
+        workspace_factory,
+    );
 }
 
 pub(crate) fn read_feature_class_name_payload(
@@ -809,6 +825,19 @@ pub(crate) fn read_feature_class_name_payload(
         _ => None,
     }
     .map(str::to_owned);
+    let workspace_back_reference_factory = match &nested {
+        FeatureClassNameNested10_1::WorkspaceName(WorkspaceNameEntry10_1::BackReference {
+            class_id,
+            key,
+        }) if *class_id == WORKSPACE_NAME_CLASS_ID => staged_table.workspace_factory(*key),
+        FeatureClassNameNested10_1::DatasetName(DatasetNameEntry10_1::BackReference {
+            class_id,
+            key,
+        }) if *class_id == FEATURE_DATASET_NAME_CLASS_ID => {
+            staged_table.feature_dataset_factory(*key)
+        }
+        _ => None,
+    };
     let result = FeatureClassNamePrefix10_1 {
         key,
         version,
@@ -821,6 +850,7 @@ pub(crate) fn read_feature_class_name_payload(
         selector,
         nested,
         workspace_back_reference_path,
+        workspace_back_reference_factory,
         version1_selector,
         topology_slot,
         stop,

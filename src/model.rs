@@ -47,12 +47,21 @@ pub struct LayerGroup {
 pub struct Layer {
     pub name: String,
     pub visible: bool,
+    /// 源图层的类别；决定 QGIS 工程中的 maplayer 类型与数据提供者。
+    pub kind: LayerKind,
     pub source: Option<DataSource>,
     /// Ordered saved names used to build a composite raster.
     pub raster_band_sources: Vec<RasterBandSource>,
     pub crs: Option<CoordinateSystem>,
     pub extent: Option<Extent>,
     pub unknown_fields: Vec<UnknownField>,
+}
+
+/// 源图层类别。栅格图层数据源经 GDAL 打开，矢量图层经 OGR 打开。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerKind {
+    Vector,
+    Raster,
 }
 
 /// A saved raster name and the source fields resolved from that entry.
@@ -68,11 +77,19 @@ pub struct RasterBandSource {
 }
 
 /// Source details as recorded; paths are not resolved or normalized here.
+///
+/// `path` 是 MXD 工作空间路径原文（目录，或旧构造模型中的 `.shp` 文件路径），
+/// `connection` 是工作空间内的数据集名。写出层按 `workspace_factory` 判定
+/// 数据源类型：工厂类命中 Shapefile / FileGDB 时以「工作空间 + 数据集名」
+/// 组合 URI；没有工厂信息时回退到把 `path` 当作独立的 `.shp` 路径。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataSource {
     pub provider: Option<String>,
     pub path: Option<String>,
     pub connection: Option<String>,
+    /// WorkspaceName 体中的工作空间工厂 CLSID（16 字节内存序，原样保留）。
+    /// `None` = 槽位无工厂字段（旧模型或读取器未到达）。
+    pub workspace_factory: Option<[u8; 16]>,
     pub unknown_fields: Vec<UnknownField>,
 }
 

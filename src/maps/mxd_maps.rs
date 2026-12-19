@@ -784,6 +784,7 @@ fn frame_from_body(
                 Some(LayerNode::Layer(Layer {
                     name: prefix.name.clone(),
                     visible,
+                    kind: crate::model::LayerKind::Vector,
                     source,
                     raster_band_sources: Vec::new(),
                     crs,
@@ -875,6 +876,7 @@ fn frame_from_body(
                         Some(LayerNode::Layer(Layer {
                             name: associated.name.clone(),
                             visible,
+                            kind: crate::model::LayerKind::Vector,
                             source,
                             raster_band_sources: Vec::new(),
                             crs,
@@ -1888,7 +1890,7 @@ fn feature_layer_source(
                 ));
                 return None;
             }
-            let (path, workspace_note) = match &fcn.nested {
+            let (path, workspace_factory, workspace_note) = match &fcn.nested {
                 FeatureClassNameNested10_1::WorkspaceName(WorkspaceNameEntry10_1::NewObject(
                     ws,
                 )) => {
@@ -1910,21 +1912,26 @@ fn feature_layer_source(
                             ""
                         }
                     );
-                    (Some(ws.path.clone()), Some(note))
+                    (Some(ws.path.clone()), ws.factory_class_id, Some(note))
                 }
                 FeatureClassNameNested10_1::WorkspaceName(
                     WorkspaceNameEntry10_1::BackReference { key, .. },
                 ) => {
                     let path = fcn.workspace_back_reference_path.clone();
+                    let factory = fcn.workspace_back_reference_factory;
                     let state = if path.is_some() {
                         "已解析路径"
                     } else {
                         "缺少已确认的路径"
                     };
-                    (path, Some(format!("工作空间回引键 {key}，{state}")))
+                    (
+                        path,
+                        factory,
+                        Some(format!("工作空间回引键 {key}，{state}")),
+                    )
                 }
                 FeatureClassNameNested10_1::WorkspaceName(_) => {
-                    (None, Some("工作空间槽为空或未支持".to_string()))
+                    (None, None, Some("工作空间槽为空或未支持".to_string()))
                 }
                 FeatureClassNameNested10_1::DatasetName(DatasetNameEntry10_1::NewObject(body)) => {
                     use crate::objects::dataset_name::WorkspaceNameSlot10_1;
@@ -1949,6 +1956,7 @@ fn feature_layer_source(
                         };
                         (
                             dataset.workspace_path().map(str::to_owned),
+                            dataset.workspace.factory_class_id(),
                             Some(format!(
                                 "FeatureDatasetName（键 {}）：{detail}",
                                 dataset.key
@@ -1956,6 +1964,7 @@ fn feature_layer_source(
                         )
                     } else {
                         (
+                            None,
                             None,
                             Some("IDatasetName 当前类未映射工作空间路径".to_string()),
                         )
@@ -1966,14 +1975,20 @@ fn feature_layer_source(
                     ..
                 }) => {
                     let path = fcn.workspace_back_reference_path.clone();
+                    let factory = fcn.workspace_back_reference_factory;
                     let state = if path.is_some() {
                         "已解析路径"
                     } else {
                         "缺少已确认的路径"
                     };
-                    (path, Some(format!("数据集名称回引键 {key}，{state}")))
+                    (
+                        path,
+                        factory,
+                        Some(format!("数据集名称回引键 {key}，{state}")),
+                    )
                 }
                 FeatureClassNameNested10_1::DatasetName(_) => (
+                    None,
                     None,
                     Some("选择子 !=0 的 IDatasetName 分支：槽位保留未知".to_string()),
                 ),
@@ -1997,6 +2012,7 @@ fn feature_layer_source(
                 provider: None,
                 path,
                 connection: Some(fcn.name.clone()),
+                workspace_factory,
                 unknown_fields: Vec::new(),
             })
         }
@@ -2043,6 +2059,7 @@ fn feature_layer_source(
                 provider: None,
                 path: source.path.as_deref().map(str::to_owned),
                 connection: Some(source.name.to_string()),
+                workspace_factory: None,
                 unknown_fields: Vec::new(),
             })
         }
@@ -2068,6 +2085,7 @@ fn feature_prefix_node(
     Some(LayerNode::Layer(Layer {
         name: fl.name.clone(),
         visible,
+        kind: crate::model::LayerKind::Vector,
         source,
         raster_band_sources: Vec::new(),
         crs,
@@ -2103,6 +2121,7 @@ fn body_prefix_node(
                 Some(LayerNode::Layer(Layer {
                     name: associated.name.clone(),
                     visible,
+                    kind: crate::model::LayerKind::Vector,
                     source,
                     raster_band_sources: Vec::new(),
                     crs,
@@ -2204,6 +2223,7 @@ fn body_prefix_node(
             Some(LayerNode::Layer(Layer {
                 name: base.name.clone(),
                 visible,
+                kind: crate::model::LayerKind::Vector,
                 source: None,
                 raster_band_sources: Vec::new(),
                 crs,
@@ -2301,6 +2321,7 @@ fn image_server_layer_node(
     LayerNode::Layer(Layer {
         name: prefix.name.clone(),
         visible,
+        kind: crate::model::LayerKind::Raster,
         source: None,
         raster_band_sources: Vec::new(),
         crs: None,
@@ -2385,6 +2406,7 @@ fn raster_node(
     Some(LayerNode::Layer(Layer {
         name: prefix.first_string.clone(),
         visible,
+        kind: crate::model::LayerKind::Raster,
         source,
         raster_band_sources,
         crs: None,
@@ -2410,13 +2432,23 @@ fn raster_name_source(
         }
         body => body,
     };
-    let (path, connection) = dataset
+    let (path, connection, workspace_factory) = dataset
         .and_then(RasterDatasetNameEntryBody10_1::dataset_name_body)
-        .map(|name| (name.workspace_path(), name.dataset_name()))
+        .map(|name| {
+            (
+                name.workspace_path(),
+                name.dataset_name(),
+                name.workspace_factory_class_id(),
+            )
+        })
         .or_else(|| {
-            name.source_reference
-                .as_ref()
-                .map(|source| (source.path.as_deref(), Some(source.name.as_ref())))
+            name.source_reference.as_ref().map(|source| {
+                (
+                    source.path.as_deref(),
+                    Some(source.name.as_ref()),
+                    source.workspace_factory,
+                )
+            })
         })?;
     let path = path.map(str::to_owned);
     let connection = connection
@@ -2426,6 +2458,7 @@ fn raster_name_source(
         provider: None,
         path,
         connection,
+        workspace_factory,
         unknown_fields: Vec::new(),
     })
 }

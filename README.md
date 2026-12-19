@@ -4,7 +4,7 @@
 
 本项目采用**零样本逆向工程**路线：不以已有 MXD 对照样本为前提，而是以目标版本原生实现（静态反编译、汇编指令与类型库）作为格式解析规则的主要依据，可控样本仅作辅助核对。遇到尚未闭合的对象或异常分支时返回明确错误，或按流内偏移原样保留未知字节并输出诊断。
 
-当前处于 **MXD 格式解析与中间模型完善阶段**，`parse` 解析链与 `output::qgis` 写出层尚未通过端到端 `convert` 命令连接，转换结果也尚未在 ArcMap 与 QGIS 中完成人工目视验收。
+`convert` 命令已把 `parse` 解析链与 `output::qgis` 写出层接成端到端转换：可从 MXD 生成含图层树、可见性、Shapefile/FileGDB/栅格数据源、ESRI WKT 坐标系与主画布范围的 QGIS 工程。样式、标注与布局尚未映射，转换结果也尚未在 ArcMap 与 QGIS 中完成人工目视验收。
 
 ## 适配目标
 
@@ -30,8 +30,8 @@
 
 ### 3. 中间模型与 QGIS 工程写出（`model` / `output::qgis`）
 
-- `model::Map` 以格式无关结构保存数据框、图层树（组/叶层级、顺序、可见性）、数据源路径/连接、组合栅格波段来源、坐标系定义与显示范围，并在各层级保留 `UnknownField`。
-- `output::qgis::to_qgs` 与 `output::qgis::write_project` 可从调用方构造的 `model::Map` 生成 `.qgs` XML 或 `.qgz` 压缩工程（基准版本 `4.2.3-Belém do Pará`），支持单数据框、图层组、Shapefile 词法路径重定位（兼容 Windows 盘符、UNC 与 POSIX 路径）、显式 `EPSG:4326` / `EPSG:3857` 坐标系、主画布范围、同目录临时文件原子发布与默认防覆盖，对断链数据源或未解释字段返回结构化诊断。
+- `model::Map` 以格式无关结构保存数据框、图层树（组/叶层级、顺序、可见性、图层类别）、数据源路径/连接/工作空间工厂、组合栅格波段来源、坐标系定义与显示范围，并在各层级保留 `UnknownField`。
+- `output::qgis::to_qgs` 与 `output::qgis::write_project` 可从 `model::Map` 生成 `.qgs` XML 或 `.qgz` 压缩工程（基准版本 `4.2.3-Belém do Pará`），支持单数据框、图层组、按工作空间工厂 CLSID 构造 Shapefile / FileGDB / 栅格数据源 URI、Windows 盘符/UNC/POSIX 词法路径重定位、`EPSG:4326` / `EPSG:3857` 简写与 ESRI WKT 坐标系（根节点 EPSG 授权映射为 `authid`）、主画布范围、同目录临时文件原子发布与默认防覆盖，对断链数据源、未知工厂或未解释字段返回结构化诊断。
 
 ## 命令行用法
 
@@ -59,6 +59,10 @@ cargo run -- hex 'map.mxd' /Maps 0x860 96
 
 # 比较两个 MXD 同名数据流在相同偏移处的字节差异（输出半开区间）
 cargo run -- compare 'before.mxd' 'after.mxd' /Maps
+
+# 把 MXD 转换为 QGIS 工程（默认禁止覆盖；--overwrite 才替换）
+cargo run -- convert 'map.mxd' 'map.qgz'
+cargo run -- convert 'map.mxd' 'map.qgz' --overwrite
 ```
 
 ### 命令说明与注意事项
@@ -67,6 +71,7 @@ cargo run -- compare 'before.mxd' 'after.mxd' /Maps
 - **`version`**：优先按 ArcMap 10.1 头部规则匹配已知文本与 `short` 集合，不满足时回退尝试完整的 10.8 头部；仅当文本与 `short` 精确配对时输出 `esriArcGISVersion` 候选保存索引。
 - **`strings`**：仅按偶/奇两种字节对齐扫描连续 UTF-16LE 字符（保留合法代理对），不解析对象边界，可能存在误报或截断，不能据此直接推断图层数量、完整路径或坐标系。
 - **`compare`**：按相同流内偏移逐字节对比并输出差异半开区间；流内插入或删除字节会导致后续数据整体错位，差异区间不代表对象边界。
+- **`convert`**：复用 `parse` 的 `/Maps`、`/PageLayout`、`/Version` 读取路径，解析失败即失败且不输出部分工程。相对数据路径以 MXD 所在目录为基准解析；Shapefile 与 FileGDB 工作空间按数据集名构造 QGIS 数据源 URI，其余工作空间工厂返回明确错误。样式、标注与布局尚未映射，图层使用 QGIS 默认样式；诊断逐条输出到 stdout。
 - **`extract` / `hex`**：`extract` 在目标文件已存在时报错退出；`hex` 在切片超出流长度或数值溢出时返回明确错误。
 
 ## Python 接口
@@ -116,3 +121,4 @@ cargo test
   - [10.1 RasterLayer 尾段与名称族](docs/mxd-10.1-raster-layer-tail.md)
   - [10.1 PageLayout 尾段与打印设置](docs/mxd-page-layout-tail-20261118.md)
   - [10.8 `/Version` 写入边界](docs/mxd-10.8-version-write-boundary.md)
+  - [MXD → QGIS 工程端到端接线](docs/mxd-convert-20261219.md)

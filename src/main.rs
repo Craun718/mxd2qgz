@@ -1,4 +1,5 @@
 use mxd2qgz::maps::mxd_maps;
+use mxd2qgz::output::qgis::{self, WriteOptions};
 use mxd2qgz::storage::document_metadata::detect_document_metadata_10_1;
 use mxd2qgz::version::mxd_version;
 
@@ -150,6 +151,77 @@ fn run() -> io::Result<()> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "usage: mxd2qgz version <file.mxd>",
+        ));
+    }
+    if command.as_deref() == Some(std::ffi::OsStr::new("convert")) {
+        let destination = args.next();
+        let overwrite = match (args.next(), args.next()) {
+            (None, None) => false,
+            (Some(option), None) if option == "--overwrite" => true,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "usage: mxd2qgz convert <file.mxd> <output.qgs|qgz> [--overwrite]",
+                ));
+            }
+        };
+        if let (Some(path), Some(destination)) = (path, destination) {
+            let mut document = cfb::open(&path)?;
+            let maps = input::read_stream(&mut document, "/Maps").map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "无法读取 {} 的 /Maps 数据流：{error}",
+                        Path::new(&path).display()
+                    ),
+                )
+            })?;
+            let (page_layout, page_layout_error) =
+                match input::read_stream(&mut document, "/PageLayout") {
+                    Ok(bytes) => (Some(bytes), None),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
+                    Err(error) => (None, Some(error)),
+                };
+            let (version, _version_lines) = read_version_candidate(&mut document, &path);
+            let mut report = mxd_maps::parse_mxd_streams_10_1_with_version(
+                &maps,
+                page_layout.as_deref(),
+                version.as_ref(),
+            )?;
+            if let Some(error) = page_layout_error {
+                report
+                    .diagnostics
+                    .push(format!("无法读取 /PageLayout：{error}"));
+            }
+            let source_directory = std::path::absolute(&path)?
+                .parent()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "MXD 缺少父目录"))?
+                .to_str()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "MXD 目录不是 UTF-8"))?
+                .to_string();
+            let mut options = WriteOptions::new(source_directory);
+            options.overwrite = overwrite;
+            let diagnostics = qgis::write_project(&report.map, Path::new(&destination), &options)?;
+            let mut output = io::BufWriter::new(io::stdout().lock());
+            writeln!(
+                output,
+                "Wrote {} ({} diagnostic{})",
+                Path::new(&destination).display(),
+                diagnostics.len(),
+                if diagnostics.len() == 1 { "" } else { "s" }
+            )?;
+            for diagnostic in &diagnostics {
+                writeln!(
+                    output,
+                    "Note: [{}] {}：{}",
+                    diagnostic.code, diagnostic.location, diagnostic.message
+                )?;
+            }
+            return output.flush();
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: mxd2qgz convert <file.mxd> <output.qgs|qgz> [--overwrite]",
         ));
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("parse")) {
@@ -330,7 +402,7 @@ fn run() -> io::Result<()> {
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: mxd2qgz <inspect|strings> <file.mxd> | version <file.mxd> | parse <file.mxd> [--max-field-bytes <bytes>] | compare <first.mxd> <second.mxd> <stream> | extract <file.mxd> <stream> <output> | hex <file.mxd> <stream> <offset> <length>",
+            "usage: mxd2qgz <inspect|strings> <file.mxd> | version <file.mxd> | parse <file.mxd> [--max-field-bytes <bytes>] | convert <file.mxd> <output.qgs|qgz> | compare <first.mxd> <second.mxd> <stream> | extract <file.mxd> <stream> <output> | hex <file.mxd> <stream> <offset> <length>",
         ));
     }
     let path = Path::new(path.as_ref().unwrap());
