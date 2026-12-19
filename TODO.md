@@ -2074,21 +2074,21 @@
 - [x] 构造模型路径已可生成 QGIS 可打开的 QGZ（独立写入器，本机 QGIS 4.2.3 实机加载验证，见「自动验证」节；人工目视仍未验证）。
 - [x] 从 MXD 解析结果端到端生成 QGZ（`convert` 接线；样本生成 3 个 OGR 矢量层与 2 个 GDAL 栅格层，QGIS API 可打开，图层因源数据不在本机而无效）。
 - [x] 映射图层组到 QGIS 图层组。
-- [ ] 映射多数据框到 QGIS。
+- [x] 映射多数据框到 QGIS：`--frame first|index:N|name:...` 选择主画布，其余框以未勾选图层树组保留层级并产生 `frame-not-selected` 诊断；未选框的图层只保留名称/勾选/层级，不构造数据源 URI。[实现与验证](docs/mxd-convert-20261219.md)
 - [x] 映射其他数据源类型（Shapefile 之外）：FileGDB 以 `|layername=` 指定要素类，RasterWorkspace 以目录 + 文件名定位；SDE、WMS 等其余工作空间工厂仍拒绝并诊断。
 
 ## 样式与布局
 
-- [ ] 解析常用矢量符号（点/线/面）。
-- [ ] 将常用矢量符号映射到 QGIS 符号。
-- [ ] 解析渲染方式（SimpleRenderer 等）。
-- [ ] 将渲染方式映射到 QGIS 渲染器。
+- [x] 解析常用矢量符号（点/线/面）：读取器已闭合 SimpleMarker/SimpleLine/SimpleFill、MultiLayer 三族、CharacterMarker、PictureMarker/Line/Fill、ArrowMarker、LineFill/MarkerFill/GradientFill/DotDensityFill 等体，并经 `mapping/style_projection` 投影为中间模型 `Symbol`/`SymbolLayer`；仅简单点/线/面细化为模型字段，其余保留 `Unsupported` 与类标识。[样式枚举与原生证据](docs/mxd-10.1-display-style-enums.md)
+- [x] 将常用矢量符号映射到 QGIS 符号：`output/qgis_symbols` 写出 `SimpleMarker`/`SimpleLine`/`SimpleFill` 的 QGIS 4.4 原生 XML，尺寸按 pt→mm 换算，样式枚举按 10.1 类型库与 DisplayCore `0x6ebbbd80` 映射；颜色仅 IColor.RGB 与 CIELAB（标准 D65 公式）可写出，CMYK 保留诊断。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
+- [x] 解析渲染方式（SimpleRenderer 等）：SimpleRenderer、UniqueValueRenderer、ClassBreaksRenderer 的体已由读取器闭合并投影为 `Renderer::SingleSymbol`/`UniqueValues`/`ClassBreaks`；唯一值按值记录的 `(group_index, class_index, alias)` 定位图例类，不按展平顺序配对。[值绑定取证](docs/mxd-10.1-display-style-enums.md#三uniquevaluerenderer-值绑定)
+- [x] 将渲染方式映射到 QGIS 渲染器：`output/qgis_renderers` 写出 `singleSymbol`、`categorizedSymbol`（多字段用 `concat` 表达式）与 `graduatedSymbol`（`lower` 取上一级上界、首级 `-inf`）；字段名不安全、分级数与符号数不一致时拒绝写出。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
 - [ ] 解析栅格渲染方式。
 - [ ] 将栅格渲染方式转换为 QGIS 渲染器。
 - [x] 解析标注表达式原文，沿 FeatureLayer → ALPC → LELP 输出，并用参考工程验证命令行入口。[字段证据及验证](docs/mxd-terra-nextpass-expression.md#parse-命令读取标注表达式)
-- [ ] 转换标注表达式。
+- [x] 转换标注表达式：仅把形如 `[字段]` 的单字段表达式映射为 QGIS 表达式 `"字段"`，其余表达式保留原文并诊断 `labeling-partial`，不猜测 VBScript/JScript 语义；多标注类写出 rule-based 规则，隐藏类 `active="0"`。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
 - [x] 解析标注类 TextSymbol 中的 StdFont，输出字体名称原始字节、字符集、字重、字号和样式位。[解析与参考工程验证](docs/mxd-terra-nextpass-expression.md#标注字体)
-- [ ] 转换标注字体。
+- [x] 转换标注字体：StdFont 的字体名（UTF-8 可解码时）、字号（CY/10000 → pt）、字重与斜体/下划线/删除线位映射到 QGIS `text-style`；GBK 等非 UTF-8 字体名保留诊断 `font-name-unavailable`。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
 - [ ] 解析标注位置/放置属性。
   - [x] 从 FeatureLayer 标注类输出 LELP 的 Offset、Priority 及标准引擎的线位置记录和点线优先级。[取证与参考工程](docs/mxd-terra-nextpass-expression.md#标准标注引擎的放置属性)
   - [x] 对位 LineLabelPosition 的位置开关、Offset 和曲线标注开关并输出具名值。[访问器取证](docs/mxd-terra-nextpass-expression.md#line-label-position-字段对位)
@@ -2119,6 +2119,8 @@
 - [ ] 对只能近似转换的属性输出对象位置和具体原因。
 
 ## 自动验证
+
+- [x] 样式/标注/多框输出轮：新增 `tests/output`（qgis 18 项 + 3 项 QGIS API 忽略项、qgis_symbols 13+1、qgis_renderers、qgis_labels 13+1、qgis_frames 9+1）与 `style_projection` 14 项、样本投影冒烟 2 项；QGIS 4.4 API 读回验证单一符号（颜色/尺寸/线宽/样式/角度）、唯一值与分级渲染器、simple/rule-based 标注与字体、多框未勾选组。测试目录按主题重组为 10 个集成测试二进制（原 101 个）。仅验证代码契约与 QGIS 读取链，ArcMap 10.1 源工程与 QGIS 目视仍未验证。
 
 - [x] 新增 `convert` 命令接线与写出层扩展测试（`tests/qgis.rs` 17 项 + 1 项 QGIS API 忽略项、`tests/cli.rs` 8 项 + 1 项 QGIS API 忽略项）：工作空间工厂 → URI 映射、未知工厂拒绝、ESRI WKT 根 EPSG 授权、默认防覆盖与 `--overwrite`、参数错误 usage；CLI 端到端在 QGIS API 中读取转出 QGZ 并核对 `EPSG:4490`。全仓 1768 项通过、50 项默认忽略（多为需要本地安装介质样本的项；新增两项 QGIS API 集成项显式运行通过）；本机 QGIS 4.4.0 API 加载参考样本转出工程成功（CRS `EPSG:4525`，范围一致，5 层因源数据不在本机无效）。仅验证代码契约与 QGIS 读取链，ArcMap 10.1 源工程与 QGIS 目视仍未验证。
 

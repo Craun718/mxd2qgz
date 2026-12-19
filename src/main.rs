@@ -155,16 +155,36 @@ fn run() -> io::Result<()> {
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("convert")) {
         let destination = args.next();
-        let overwrite = match (args.next(), args.next()) {
-            (None, None) => false,
-            (Some(option), None) if option == "--overwrite" => true,
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "usage: mxd2qgz convert <file.mxd> <output.qgs|qgz> [--overwrite]",
-                ));
+        let convert_usage = "usage: mxd2qgz convert <file.mxd> <output.qgs|qgz> [--overwrite] [--frame <first|index:N|name:...>]";
+        let mut overwrite = false;
+        let mut frame_selection = None;
+        while let Some(option) = args.next() {
+            match option.to_str() {
+                Some("--overwrite") if !overwrite => overwrite = true,
+                Some("--frame") if frame_selection.is_none() => {
+                    let Some(value) = args.next() else {
+                        return Err(io::Error::new(io::ErrorKind::InvalidInput, convert_usage));
+                    };
+                    let Some(value) = value.to_str() else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "--frame 的值不是 UTF-8",
+                        ));
+                    };
+                    frame_selection = Some(
+                        mxd2qgz::output::qgis_frames::parse_frame_selection(value).ok_or_else(
+                            || {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!("{convert_usage}；--frame 的值须为 first、index:N 或 name:...，实际 {value:?}"),
+                        )
+                    },
+                        )?,
+                    );
+                }
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, convert_usage)),
             }
-        };
+        }
         if let (Some(path), Some(destination)) = (path, destination) {
             let mut document = cfb::open(&path)?;
             let maps = input::read_stream(&mut document, "/Maps").map_err(|error| {
@@ -201,6 +221,9 @@ fn run() -> io::Result<()> {
                 .to_string();
             let mut options = WriteOptions::new(source_directory);
             options.overwrite = overwrite;
+            if let Some(selection) = frame_selection {
+                options.frame_selection = selection;
+            }
             let diagnostics = qgis::write_project(&report.map, Path::new(&destination), &options)?;
             let mut output = io::BufWriter::new(io::stdout().lock());
             writeln!(
@@ -219,10 +242,7 @@ fn run() -> io::Result<()> {
             }
             return output.flush();
         }
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "usage: mxd2qgz convert <file.mxd> <output.qgs|qgz> [--overwrite]",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, convert_usage));
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("parse")) {
         if let Some(path) = path {

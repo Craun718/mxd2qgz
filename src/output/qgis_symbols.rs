@@ -1,0 +1,456 @@
+//! 从中间模型的 [`Symbol`] 写出 QGIS 单一符号渲染器 XML。
+//!
+//! XML 结构、属性键名与合法取值以 QGIS 4.4.0-Auckland 实际写出的工程为准
+//! （本机 `/usr/bin/python3` 的 PyQGIS 实测；探针脚本在忽略目录 `temp/`）：
+//!
+//! - `<symbol>` 属性按字母序为 `alpha clip_to_extent force_rhr frame_rate
+//!   is_animated name type`；符号层属性写在层内 `<Option type="Map">` 的
+//!   `name`/`value` 中（不是旧版 `<prop k= v=>`），层末尾另有
+//!   `<data_defined_properties>`。
+//! - `SimpleMarker.name` 合法值由 `QgsSimpleMarkerSymbolLayerBase::encodeShape`
+//!   对全部 37 个枚举成员的输出确定：`square diamond pentagon hexagon triangle
+//!   equilateral_triangle star arrow circle cross cross_fill cross2 line
+//!   arrowhead filled_arrowhead semi_circle ...`。`diag_cross`、`horizontal`
+//!   不是合法名（`decodeShape` 回退 `circle`）；`x` 是 `cross2` 的别名。
+//! - `SimpleFill.style` 合法值由 `QgsSymbolLayerUtils::encodeBrushStyle` 确定：
+//!   `no solid dense1..dense7 horizontal vertical cross b_diagonal f_diagonal
+//!   diagonal_x`。`bdiag`、`fdiag`、`diagcross`、`horizontalline` 均非法。
+//! - `SimpleLine.line_style` 合法值：`no solid dash dot "dash dot" "dash dot dot"`。
+//!
+//! ESRI 枚举取值以 10.1 原生实现为准：MapLib.dll 10.1.0.3035 的
+//! `JSONDeserializerCarto::ToSimpleMarkerStyle`（`0x7982b690`）、
+//! `ToSimpleLineStyle`（`0x7982b890`）、`ToSimpleFillStyle`（`0x7982bb10`）
+//! 按字符串分支写出数值，序列化方向 `QueryJSONSimple*JO` 的 switch 互证：
+//!
+//! - `esriSimpleMarkerStyle`：0 Circle、1 Square、2 Cross、3 X、4 Diamond。
+//!   10.1 介质只有这 5 个成员，没有 Triangle / HorizontalLine。
+//! - `esriSimpleLineStyle`：0 Solid、1 Dash、2 Dot、3 DashDot、4 DashDotDot、
+//!   5 Null、6 InsideFrame。
+//! - `esriSimpleFillStyle`：0 Solid、1 Hollow（= Null）、2 Horizontal、
+//!   3 Vertical、4 ForwardDiagonal、5 BackwardDiagonal、6 Cross、7 DiagonalCross。
+//!   填充样式 2–7 与 Windows 画刷的对应由 DisplayCore.dll 10.1 的
+//!   `0x6ebbbd80` 确定：`style >= 2` 时直接 `lbHatch = style - 2`、
+//!   `lbStyle = BS_HATCHED`，即 2=`HS_HORIZONTAL`、3=`HS_VERTICAL`、
+//!   4=`HS_FDIAGONAL`、5=`HS_BDIAGONAL`、6=`HS_CROSS`、7=`HS_DIAGCROSS`。
+//!   Qt 的 `FDiagPattern`/`BDiagPattern` 经像素渲染确认与 Windows 同名
+//!   常量方向一致（`/` 与 `\`）。
+//!
+//! 角度按原值直通：ArcObjects `IMarkerSymbol.Angle` 与 QGIS
+//! `QgsMarkerSymbolLayer::setAngle` 的公开文档均为顺时针；10.1 反编译成果中
+//! 角度 getter `0x6eb5d310` 只转发存储值，绘制时的旋转方向尚未定位，因此
+//! 该同向假设未由 10.1 原生取证确认。
+
+use crate::model::{Color, FillSymbol, LineSymbol, MarkerSymbol, Symbol, SymbolLayer};
+use std::fmt::Write as _;
+
+/// 磅换算为毫米：1 pt = 25.4 / 72 mm。QGIS 的尺寸与线宽单位字段均为 `MM`。
+const MM_PER_POINT: f64 = 25.4 / 72.0;
+
+/// 空的 data-defined 属性块；QGIS 对每个符号与符号层都写出。
+const EMPTY_DATA_DEFINED: &str = "<data_defined_properties><Option type=\"Map\"><Option name=\"name\" type=\"QString\" value=\"\"/><Option name=\"properties\"/><Option name=\"type\" type=\"QString\" value=\"collection\"/></Option></data_defined_properties>";
+
+/// 把磅换算为毫米并写成 QGIS 数值；保留 6 位小数并裁掉尾零。
+///
+/// 实测 QGIS 把输入 `2.116667` 写为 `2.11667`（6 位有效数字）；本模块保留
+/// 6 位小数，读回误差小于 1e-6 mm。非有限值不在 QGIS 数值语法内，按 `0`
+/// 写出并诊断 `invalid-number`。
+fn points_to_mm(value: f64, diagnostics: &mut Vec<String>) -> String {
+    if !value.is_finite() {
+        diagnostics.push("invalid-number".into());
+        return "0".into();
+    }
+    let mm = value * MM_PER_POINT;
+    if mm.abs() < 5e-7 {
+        return "0".into();
+    }
+    let mut text = format!("{mm:.6}");
+    if text.contains('.') {
+        text = text.trim_end_matches('0').trim_end_matches('.').into();
+    }
+    text
+}
+
+/// 把角度等以度为单位的数值写成 QGIS 数值；保留 6 位小数并裁掉尾零。
+fn degrees(value: f64, diagnostics: &mut Vec<String>) -> String {
+    if !value.is_finite() {
+        diagnostics.push("invalid-number".into());
+        return "0".into();
+    }
+    if value.abs() < 5e-7 {
+        return "0".into();
+    }
+    let mut text = format!("{value:.6}");
+    if text.contains('.') {
+        text = text.trim_end_matches('0').trim_end_matches('.').into();
+    }
+    text
+}
+
+/// QGIS 颜色语法 `r,g,b,alpha`；`alpha` 为不透明度（255 不透明），与模型一致。
+/// `Unsupported` 不写出该属性并诊断 `unsupported-color`。
+fn color_xml(color: &Color, diagnostics: &mut Vec<String>) -> Option<String> {
+    match color {
+        Color::Rgb { r, g, b, alpha } => Some(format!("{r},{g},{b},{alpha}")),
+        Color::Unsupported { .. } => {
+            diagnostics.push("unsupported-color".into());
+            None
+        }
+    }
+}
+
+/// XML 属性与文本转义；拒绝 XML 1.0 不允许的控制字符（替换为空格）。
+fn xml(value: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => result.push_str("&amp;"),
+            '<' => result.push_str("&lt;"),
+            '>' => result.push_str("&gt;"),
+            '"' => result.push_str("&quot;"),
+            '\'' => result.push_str("&apos;"),
+            '\n' => result.push_str("&#10;"),
+            '\r' => result.push_str("&#13;"),
+            '\t' => result.push_str("&#9;"),
+            c if ('\u{20}'..='\u{d7ff}').contains(&c)
+                || ('\u{e000}'..='\u{fffd}').contains(&c)
+                || c >= '\u{10000}' =>
+            {
+                result.push(c)
+            }
+            _ => result.push(' '),
+        }
+    }
+    result
+}
+
+/// 点符号的 QGIS 形状名；第二个值表示是否为已确认的 ESRI 成员。
+pub fn marker_style_name(style: i32) -> (&'static str, bool) {
+    match style {
+        0 => ("circle", true),
+        1 => ("square", true),
+        2 => ("cross", true),
+        // ESRI 的 X 是旋转 45° 的十字；QGIS 的 `cross2` 正是 X 形（实测 `x` 为其别名）。
+        3 => ("cross2", true),
+        4 => ("diamond", true),
+        _ => ("circle", false),
+    }
+}
+
+/// 线型名；第二个值表示是否为已确认的 ESRI 成员。
+pub fn line_style_name(style: i32) -> (&'static str, bool) {
+    match style {
+        0 => ("solid", true),
+        1 => ("dash", true),
+        2 => ("dot", true),
+        3 => ("dash dot", true),
+        4 => ("dash dot dot", true),
+        5 => ("no", true),
+        // InsideFrame 只在面边界内侧有效，简单线没有 frame，按实线写出。
+        6 => ("solid", true),
+        _ => ("solid", false),
+    }
+}
+
+/// 面样式名；第二个值表示是否为已确认的 ESRI 成员。
+pub fn fill_style_name(style: i32) -> (&'static str, bool) {
+    match style {
+        0 => ("solid", true),
+        1 => ("no", true),
+        2 => ("horizontal", true),
+        3 => ("vertical", true),
+        4 => ("f_diagonal", true),
+        5 => ("b_diagonal", true),
+        6 => ("cross", true),
+        7 => ("diagonal_x", true),
+        _ => ("solid", false),
+    }
+}
+
+/// 点、线、面三类符号维度。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymbolDimension {
+    Marker,
+    Line,
+    Fill,
+}
+
+/// 多层符号以第一个已支持的层为准；没有层或全为 `Unsupported` 时返回 `None`。
+pub fn symbol_dimension(symbol: &Symbol) -> Option<SymbolDimension> {
+    symbol.layers.iter().find_map(|layer| match layer {
+        SymbolLayer::Marker(_) => Some(SymbolDimension::Marker),
+        SymbolLayer::Line(_) => Some(SymbolDimension::Line),
+        SymbolLayer::Fill(_) => Some(SymbolDimension::Fill),
+        SymbolLayer::Unsupported { .. } => None,
+    })
+}
+
+fn data_defined_xml() -> String {
+    EMPTY_DATA_DEFINED.to_string()
+}
+
+/// 写出一个 `SimpleMarker` 层。
+fn marker_layer_xml(marker: &MarkerSymbol, diagnostics: &mut Vec<String>) -> String {
+    let (shape, known) = marker_style_name(marker.style);
+    if !known {
+        diagnostics.push("unknown-style".into());
+    }
+    let mut properties: Vec<(&str, String)> = vec![
+        // 角度直通：ArcObjects `IMarkerSymbol.Angle` 与 QGIS
+        // `QgsMarkerSymbolLayer::setAngle` 的公开文档均为顺时针，按两者同向
+        // 直接写出；该方向未由 10.1 原生取证确认（角度 getter `0x6eb5d310`
+        // 只转发存储值，未在反编译成果中定位到绘制时的旋转方向）。
+        ("angle", degrees(marker.angle, diagnostics)),
+        ("cap_style", "square".into()),
+        ("horizontal_anchor_point", "1".into()),
+        ("joinstyle", "bevel".into()),
+        ("name", shape.into()),
+        // 偏移单位为磅；QGIS `offset` 为 `"x,y"`（单位见 `offset_unit`），
+        // 两者都以 x 向右、y 向上为正。
+        (
+            "offset",
+            format!(
+                "{},{}",
+                points_to_mm(marker.x_offset, diagnostics),
+                points_to_mm(marker.y_offset, diagnostics)
+            ),
+        ),
+        ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_unit", "MM".into()),
+        ("outline_style", "solid".into()),
+        ("outline_width_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("outline_width_unit", "MM".into()),
+        ("scale_method", "diameter".into()),
+        ("size_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("size_unit", "MM".into()),
+        ("vertical_anchor_point", "1".into()),
+    ];
+    if let Some(color) = color_xml(&marker.color, diagnostics) {
+        properties.push(("color", color));
+    }
+    if let Some(color) = marker
+        .outline_color
+        .as_ref()
+        .and_then(|c| color_xml(c, diagnostics))
+    {
+        properties.push(("outline_color", color));
+    }
+    match marker.outline_width {
+        Some(width) if width > 0.0 => {
+            properties.push(("outline_width", points_to_mm(width, diagnostics)));
+        }
+        _ => properties.push(("outline_width", "0".into())),
+    }
+    properties.push(("size", points_to_mm(marker.size, diagnostics)));
+    layer_xml("SimpleMarker", &mut properties)
+}
+
+/// 写出一个 `SimpleLine` 层。
+fn line_layer_xml(line: &LineSymbol, diagnostics: &mut Vec<String>) -> String {
+    let (style, known) = line_style_name(line.style);
+    if !known {
+        diagnostics.push("unknown-style".into());
+    }
+    let mut properties: Vec<(&str, String)> = vec![
+        ("align_dash_pattern", "0".into()),
+        ("capstyle", "square".into()),
+        ("customdash", "5;2".into()),
+        ("customdash_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("customdash_unit", "MM".into()),
+        ("dash_pattern_offset", "0".into()),
+        (
+            "dash_pattern_offset_map_unit_scale",
+            "3x:0,0,0,0,0,0".into(),
+        ),
+        ("dash_pattern_offset_unit", "MM".into()),
+        ("draw_inside_polygon", "0".into()),
+        ("joinstyle", "bevel".into()),
+        ("line_style", style.into()),
+        ("line_width_unit", "MM".into()),
+        ("offset", "0".into()),
+        ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_unit", "MM".into()),
+        ("ring_filter", "0".into()),
+        ("trim_distance_end", "0".into()),
+        ("trim_distance_end_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("trim_distance_end_unit", "MM".into()),
+        ("trim_distance_start", "0".into()),
+        (
+            "trim_distance_start_map_unit_scale",
+            "3x:0,0,0,0,0,0".into(),
+        ),
+        ("trim_distance_start_unit", "MM".into()),
+        ("tweak_dash_pattern_on_corners", "0".into()),
+        ("use_custom_dash", "0".into()),
+        ("width_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+    ];
+    if let Some(color) = color_xml(&line.color, diagnostics) {
+        properties.push(("line_color", color));
+    }
+    properties.push(("line_width", points_to_mm(line.width, diagnostics)));
+    layer_xml("SimpleLine", &mut properties)
+}
+
+/// 写出一个 `SimpleFill` 层；轮廓线按 QGIS 默认的 `SimpleLine` 属性合并。
+fn fill_layer_xml(fill: &FillSymbol, diagnostics: &mut Vec<String>) -> String {
+    let (style, known) = fill_style_name(fill.style);
+    if !known {
+        diagnostics.push("unknown-style".into());
+    }
+    let mut properties: Vec<(&str, String)> = vec![
+        ("border_width_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("joinstyle", "bevel".into()),
+        ("offset", "0,0".into()),
+        ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_unit", "MM".into()),
+        ("outline_width_unit", "MM".into()),
+        ("style", style.into()),
+    ];
+    if let Some(color) = color_xml(&fill.color, diagnostics) {
+        properties.push(("color", color));
+    }
+    match fill.outline.as_ref() {
+        Some(outline) => {
+            let (outline_style, outline_known) = line_style_name(outline.style);
+            if !outline_known {
+                diagnostics.push("unknown-style".into());
+            }
+            properties.push(("outline_style", outline_style.into()));
+            if let Some(color) = color_xml(&outline.color, diagnostics) {
+                properties.push(("outline_color", color));
+            }
+            properties.push(("outline_width", points_to_mm(outline.width, diagnostics)));
+        }
+        None => {
+            // 源无轮廓：QGIS 的 SimpleFill 没有单独的「无轮廓」开关，
+            // 以 `outline_style=no` 表达。
+            properties.push(("outline_style", "no".into()));
+            properties.push(("outline_color", "35,35,35,255".into()));
+            properties.push(("outline_width", "0.26".into()));
+        }
+    }
+    layer_xml("SimpleFill", &mut properties)
+}
+
+/// 按键的字典序写出层属性（QGIS 的 QMap 顺序）。
+fn layer_xml(class: &str, properties: &mut Vec<(&str, String)>) -> String {
+    properties.sort_by(|a, b| a.0.cmp(b.0));
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "<layer class=\"{}\" enabled=\"1\" id=\"{}\" locked=\"0\" pass=\"0\">",
+        class,
+        xml(&layer_id(class))
+    );
+    out.push_str("<Option type=\"Map\">");
+    for (key, value) in properties.iter() {
+        let _ = write!(
+            out,
+            "<Option name=\"{}\" type=\"QString\" value=\"{}\"/>",
+            xml(key),
+            xml(value)
+        );
+    }
+    out.push_str("</Option>");
+    out.push_str(&data_defined_xml());
+    out.push_str("</layer>");
+    out
+}
+
+/// 层 id：QGIS 写出 `{8-4-4-4-12}` 形式；这里按层类名生成固定值，保持输出确定。
+fn layer_id(class: &str) -> String {
+    let stem = match class {
+        "SimpleMarker" => "0a1b2c3d",
+        "SimpleLine" => "1b2c3d4e",
+        _ => "2c3d4e5f",
+    };
+    format!("{{{stem}-0000-4000-8000-000000000000}}")
+}
+
+/// 带诊断的符号写出结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolXml {
+    pub xml: String,
+    pub diagnostics: Vec<String>,
+}
+
+/// 写出完整的 `<symbol>` 并附带诊断；维度由 [`symbol_dimension`] 决定。
+///
+/// 致命错误（`Err`）只有没有可写出的层（`no-supported-layer`）。
+/// 诊断（`Ok` 内）：`unsupported-color`（省略了颜色属性）、`unknown-style`
+/// （已回退到默认样式）、`invalid-number`（已按 `0` 写出）。
+pub fn symbol_xml_with_diagnostics(symbol: &Symbol, name: &str) -> Result<SymbolXml, Vec<String>> {
+    let Some(dimension) = symbol_dimension(symbol) else {
+        return Err(vec!["no-supported-layer".into()]);
+    };
+    let mut diagnostics = Vec::new();
+    let mut out = String::new();
+    let kind = match dimension {
+        SymbolDimension::Marker => "marker",
+        SymbolDimension::Line => "line",
+        SymbolDimension::Fill => "fill",
+    };
+    let _ = write!(
+        out,
+        "<symbol alpha=\"1\" clip_to_extent=\"1\" force_rhr=\"0\" frame_rate=\"10\" is_animated=\"0\" name=\"{}\" type=\"{}\">",
+        xml(name),
+        kind
+    );
+    out.push_str(&data_defined_xml());
+    for layer in &symbol.layers {
+        match layer {
+            SymbolLayer::Marker(marker) => {
+                out.push_str(&marker_layer_xml(marker, &mut diagnostics))
+            }
+            SymbolLayer::Line(line) => out.push_str(&line_layer_xml(line, &mut diagnostics)),
+            SymbolLayer::Fill(fill) => out.push_str(&fill_layer_xml(fill, &mut diagnostics)),
+            SymbolLayer::Unsupported { .. } => {}
+        }
+    }
+    out.push_str("</symbol>");
+    Ok(SymbolXml {
+        xml: out,
+        diagnostics,
+    })
+}
+
+/// [`symbol_xml_with_diagnostics`] 的简写：丢弃非致命诊断。
+pub fn symbol_xml(symbol: &Symbol, name: &str) -> Result<String, Vec<String>> {
+    symbol_xml_with_diagnostics(symbol, name).map(|result| result.xml)
+}
+
+/// 写出完整的 `singleSymbol` 渲染器 XML。
+pub fn single_symbol_renderer_xml(symbol: &Symbol) -> Result<String, Vec<String>> {
+    let body = symbol_xml(symbol, "0")?;
+    let mut out = String::new();
+    out.push_str(
+        "<renderer-v2 enableorderby=\"0\" forceraster=\"0\" referencescale=\"-1\" symbollevels=\"0\" type=\"singleSymbol\">",
+    );
+    out.push_str("<symbols>");
+    out.push_str(&body);
+    out.push_str("</symbols>");
+    out.push_str("<rotation/><sizescale/>");
+    out.push_str(&data_defined_xml());
+    out.push_str("</renderer-v2>");
+    Ok(out)
+}
+
+/// [`single_symbol_renderer_xml`] 的带诊断版本。
+pub fn single_symbol_renderer_xml_with_diagnostics(
+    symbol: &Symbol,
+) -> Result<SymbolXml, Vec<String>> {
+    let body = symbol_xml_with_diagnostics(symbol, "0")?;
+    let mut out = String::new();
+    out.push_str(
+        "<renderer-v2 enableorderby=\"0\" forceraster=\"0\" referencescale=\"-1\" symbollevels=\"0\" type=\"singleSymbol\">",
+    );
+    out.push_str("<symbols>");
+    out.push_str(&body.xml);
+    out.push_str("</symbols>");
+    out.push_str("<rotation/><sizescale/>");
+    out.push_str(&data_defined_xml());
+    out.push_str("</renderer-v2>");
+    Ok(SymbolXml {
+        xml: out,
+        diagnostics: body.diagnostics,
+    })
+}

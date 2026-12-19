@@ -24,6 +24,25 @@ impl Default for FrameSelection {
     }
 }
 
+/// 解析 `--frame` 选项值：`first`、`index:N` 或 `name:...`。
+///
+/// `index:` 后必须是 0 起的非负十进制整数（允许前导零，不允许正负号）；
+/// `name:` 后的名称原样使用（可为空串）。
+pub fn parse_frame_selection(value: &str) -> Option<FrameSelection> {
+    if value == "first" {
+        return Some(FrameSelection::First);
+    }
+    if let Some(index) = value.strip_prefix("index:") {
+        if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        return index.parse::<usize>().ok().map(FrameSelection::Index);
+    }
+    value
+        .strip_prefix("name:")
+        .map(|name| FrameSelection::Name(name.to_owned()))
+}
+
 /// 未选中框的诊断前缀；每条诊断以此开头。
 pub const FRAME_NOT_SELECTED: &str = "frame-not-selected";
 

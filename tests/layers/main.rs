@@ -1,0 +1,13 @@
+//! 按主题分组的集成测试。
+mod cad_layer;
+mod composite_graphics;
+mod dataset_name;
+mod fdo_graphics_layer;
+mod fdo_legacy;
+mod feature_layer;
+mod feature_layer_tail;
+mod group_layer;
+mod hyperlink;
+mod raster_renderer;
+mod unique_value_renderer;
+mod variant_image_server_layer;

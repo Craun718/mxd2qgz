@@ -5,6 +5,9 @@
 承接 MXD 解析结果中的数据源、图层类型和坐标系。ArcMap 10.1 与 QGIS
 人工目视验收尚未进行。
 
+> 2026-12-19 起 `tests/` 按主题分组（`tests/output/`、`tests/cli/` 等），
+> 本文早期段落中的 `tests/qgis.rs`、`tests/cli.rs` 现位于对应子目录。
+
 ## 命令
 
 ```sh
@@ -82,7 +85,66 @@ WKT 解析出有效坐标系：
 2. 图层顺序按模型顺序自上而下映射，与 ArcMap 绘制顺序的对应关系未闭合，
    输出 `source-order` 诊断。
 3. 样式、标注与布局尚未映射，图层使用 QGIS 默认样式（`default-style`）。
+   （样式与标注已由下节闭合；布局仍未映射。）
 4. 解析器未构造节点的图层（`CompositeGraphicsLayer`、注记图层、
    `BasemapLayer` 等）不进入工程，原因由 `parse` 诊断给出。
 5. 全部结论基于静态取证、合成测试与 QGIS API 读取；ArcMap 10.1 源工程
    对照和 QGIS 目视验收未进行。
+
+## 样式、标注与多数据框（2026-12-19 续）
+
+### 中间模型
+
+`model.rs` 新增 `Drawing { renderer, notes }`、`Renderer`（`SingleSymbol` /
+`UniqueValues` / `ClassBreaks`）、`Symbol` / `SymbolLayer`（`Marker` / `Line` /
+`Fill` / `Unsupported`）、`Color`（`Rgb` / `Unsupported`）与 `Labeling` /
+`LabelClass` / `LabelFont`；`Layer` 增加 `drawing` 与 `labeling` 字段。
+`mapping/style_projection` 只搬运读取器已确认字段：
+
+- 颜色：`IColor.RGB` 分支直接取低三字节；CIELAB 分支按标准 D65 公式换算
+  为 sRGB（`lab_to_srgb`，是 IEC 标准公式而非原生取证）；CMYK 字节序未
+  闭合，保留 `Unsupported`。不透明度方向由 DisplayCore 构造（`+0x19`
+  初值 `0xff`）与 Load（`0xff − wire`）对位确定，`alpha = 255 − wire`；
+  参考样本点符号（wire 0 → alpha 255，可见）与面符号（wire `0xff` →
+  alpha 0，无填充）互证该方向。
+- 唯一值：按值记录的 `(group_index, class_index, alias)` 定位图例类，别名
+  值复用目标值图例类并写成独立分类；不按展平顺序配对（见
+  [样式枚举与值绑定](mxd-10.1-display-style-enums.md)）。
+- 标注：图层开关（`short_168`）、类开关、表达式原文、`WhereClause`、类名
+  与 StdFont 字体字段。`WhereClause` 不映射为 QGIS 过滤器（SQL 方言未取证）。
+
+### 写出层
+
+`output/qgis_symbols`、`qgis_renderers`、`qgis_labels`、`qgis_frames` 以
+QGIS 4.4.0-Auckland 的 API 实测 XML 为准：
+
+- `SimpleMarker` / `SimpleLine` / `SimpleFill` 的属性键、合法样式名与
+  pt→mm 换算；样式枚举按 10.1 `esriDisplay.olb` 与 DisplayCore `0x6ebbbd80`
+  映射。
+- `singleSymbol` / `categorizedSymbol`（多字段用 `concat` 表达式）/
+  `graduatedSymbol`（`lower` 取上一级上界、首级 `-inf`）。
+- `<labeling type="simple|rule-based">`：仅 `[字段]` 形式映射为表达式，
+  其余保留原文并诊断；字体写 `text-style`。
+- 多数据框：`--frame first|index:N|name:...` 选主画布，其余框以未勾选组
+  保留层级并产生 `frame-not-selected` 诊断。
+
+### 验证
+
+- `tests/output`：QGIS API 读回验证单一符号（颜色 `#0080ff`、尺寸 6 pt →
+  2.116667 mm）、唯一值/分级渲染器、simple/rule-based 标注与字体、多框
+  未勾选组。
+- 参考样本经 `convert` 生成含 3 个 `singleSymbol` 渲染器与 1 个标注的
+  QGZ；点符号 Lab(96.68, −20.42, 87.37) → RGB(254, 253, 50)，与样本可见
+  黄色一致（辅助观察）。
+- 测试目录按主题重组为 10 个集成测试二进制（原 101 个）。
+
+### 未解决问题
+
+1. 标记符号旋转方向按 ArcObjects 与 QGIS 公开文档均为顺时针的假设直通，
+   未由 10.1 原生取证确认。
+2. MultiLayer、CharacterMarker、Picture* 等符号类已识别但未细化，写出时
+   按未支持处理并保留诊断。
+3. 标注的颜色、缓冲区、放置属性与 `WhereClause` 未映射；多标注类规则会
+   各自对全部要素求值，可能重复标注。
+4. 未选框图层只保留层级，不构造数据源 URI。
+5. 未在 ArcMap 10.1 / QGIS 界面中目视检查。

@@ -25,7 +25,7 @@ pub(super) fn feature_prefix_node(
     let source = feature_layer_source(fl, entry_index, diagnostics);
     let crs = feature_layer_crs(fl, map_coordinates, entry_index, diagnostics);
     let (drawing, labeling, style_notes) =
-        crate::maps::style_projection::project_layer_style(&fl.renderer, fl.successor.as_ref());
+        crate::mapping::style_projection::project_layer_style(&fl.renderer, fl.successor.as_ref());
     for note in style_notes {
         diagnostics.push(format!("条目 {}：样式投影：{note}", entry_index + 1));
     }

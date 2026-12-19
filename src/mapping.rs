@@ -7,6 +7,7 @@ mod frame;
 mod layer;
 mod raster;
 mod source;
+pub mod style_projection;
 
 #[cfg(test)]
 pub(crate) use crs::envelope_reference_to_model;

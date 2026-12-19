@@ -132,7 +132,8 @@ pub struct MarkerSymbol {
     pub size: f64,
     /// `esriSimpleMarkerStyle` 原始值。
     pub style: i32,
-    /// 旋转角度（度，逆时针）。
+    /// 旋转角度（度）。方向未由 10.1 原生取证确认；写出层按 ArcObjects 与
+    /// QGIS 公开文档均为顺时针的假设直通。
     pub angle: f64,
     pub x_offset: f64,
     pub y_offset: f64,

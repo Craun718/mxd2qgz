@@ -90,6 +90,8 @@ pub struct WriteOptions {
     pub source_directory: String,
     /// 默认禁止覆盖；开启后只在完整临时文件写入成功后替换目标。
     pub overwrite: bool,
+    /// 多数据框时的主画布选择；未选框以未勾选的图层树组保留层级。
+    pub frame_selection: crate::output::qgis_frames::FrameSelection,
 }
 
 impl WriteOptions {
@@ -97,6 +99,7 @@ impl WriteOptions {
         Self {
             source_directory: source_directory.into(),
             overwrite: false,
+            frame_selection: Default::default(),
         }
     }
 }
@@ -106,7 +109,8 @@ pub struct Diagnostic {
     pub code: &'static str,
     /// 模型中的位置，不包含数据源路径或连接内容。
     pub location: String,
-    pub message: &'static str,
+    /// 说明文本；由子模块的动态诊断（如字段名、样式值）拼接而成。
+    pub message: String,
 }
 
 #[derive(Debug)]
@@ -160,6 +164,10 @@ enum LayerKind {
 
 impl Builder<'_> {
     fn warn(&mut self, code: &'static str, location: &str, message: &'static str) {
+        self.warn_owned(code, location, message.to_owned());
+    }
+
+    fn warn_owned(&mut self, code: &'static str, location: &str, message: String) {
         self.diagnostics.push(Diagnostic {
             code,
             location: location.into(),
@@ -198,11 +206,6 @@ impl Builder<'_> {
                 "工作空间目录不存在，仍保留图层与断链路径",
             );
         }
-        self.warn(
-            "default-style",
-            id,
-            "模型没有符号和标注信息，由 QGIS 采用默认样式；未还原源外观",
-        );
         if factory == FILE_GDB_WORKSPACE_FACTORY_CLASS_ID {
             // FileGDB 经 OGR 打开时用 |layername= 指定要素类。
             return Ok(format!("{}|layername={}", xml(&resolved.qgis)?, xml(name)?));
@@ -455,11 +458,6 @@ impl Builder<'_> {
                 );
             }
         }
-        self.warn(
-            "default-style",
-            id,
-            "模型没有符号和标注信息，由 QGIS 采用默认样式；未还原源外观",
-        );
         self.write_maplayer(layer, id, &resolved.qgis, "ogr", kind)?;
         Ok((resolved.qgis, "ogr"))
     }
@@ -478,9 +476,53 @@ impl Builder<'_> {
             LayerKind::Vector => "vector",
             LayerKind::Raster => "raster",
         };
-        write!(self.layers, "<maplayer type=\"{kind_name}\" hasScaleBasedVisibilityFlag=\"0\" labelsEnabled=\"0\"><id>{id}</id><datasource>{}</datasource><layername>{}</layername><srs>{srs}</srs><provider encoding=\"\">{provider}</provider>", xml(uri)?, xml(&layer.name)?).unwrap();
+        // 标注与渲染器只对矢量图层有意义；栅格图层的渲染器尚未进入模型。
+        let labeling = match (kind, &layer.labeling) {
+            (LayerKind::Vector, Some(labeling)) => {
+                let (xml, diagnostics) = crate::output::qgis_labels::labeling_xml(labeling)
+                    .map_err(|items| {
+                        invalid(format!("{id}: 标注配置无法写出：{}", items.join("；")))
+                    })?;
+                for diagnostic in diagnostics {
+                    let (code, message) = split_diagnostic(&diagnostic);
+                    self.warn_owned(code, id, message);
+                }
+                xml
+            }
+            _ => None,
+        };
+        let labels_enabled = if labeling.is_some() { "1" } else { "0" };
+        write!(self.layers, "<maplayer type=\"{kind_name}\" hasScaleBasedVisibilityFlag=\"0\" labelsEnabled=\"{labels_enabled}\"><id>{id}</id><datasource>{}</datasource><layername>{}</layername><srs>{srs}</srs><provider encoding=\"\">{provider}</provider>", xml(uri)?, xml(&layer.name)?).unwrap();
         if let Some(e) = extent {
             write_extent(&mut self.layers, e);
+        }
+        if let Some(drawing) = &layer.drawing {
+            for note in &drawing.notes {
+                self.warn_owned(
+                    "drawing-incomplete",
+                    id,
+                    format!("绘制描述含未闭合位置 0x{:x}：{}", note.offset, note.reason),
+                );
+            }
+            let rendered =
+                crate::output::qgis_renderers::renderer_xml_with_diagnostics(&drawing.renderer)
+                    .map_err(|items| {
+                        invalid(format!("{id}: 渲染器无法写出：{}", items.join("；")))
+                    })?;
+            for diagnostic in rendered.diagnostics {
+                let (code, message) = split_diagnostic(&diagnostic);
+                self.warn_owned(code, id, message);
+            }
+            self.layers.push_str(&rendered.xml);
+        } else if kind == LayerKind::Vector {
+            self.warn(
+                "default-style",
+                id,
+                "模型没有该图层的绘制描述，由 QGIS 采用默认样式；未还原源外观",
+            );
+        }
+        if let Some(labeling) = labeling {
+            self.layers.push_str(&labeling);
         }
         write!(
             self.layers,
@@ -499,6 +541,43 @@ fn checked(visible: bool) -> &'static str {
         "Qt::Unchecked"
     }
 }
+
+/// 子模块的诊断形如 `code: 说明`；没有前缀时归入 `style-diagnostic`。
+fn split_diagnostic(diagnostic: &str) -> (&'static str, String) {
+    match diagnostic.split_once(": ") {
+        Some((code, message)) => {
+            // 子模块的码必须在此登记，以保持 `code` 为静态字符串。
+            let known = SUBMODULE_DIAGNOSTIC_CODES
+                .iter()
+                .position(|candidate| *candidate == code);
+            match known {
+                Some(index) => (SUBMODULE_DIAGNOSTIC_CODES[index], message.to_owned()),
+                None => ("style-diagnostic", diagnostic.to_owned()),
+            }
+        }
+        None => ("style-diagnostic", diagnostic.to_owned()),
+    }
+}
+
+/// 子模块诊断码登记表；新增子模块诊断码时同步维护。
+const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
+    "unsupported-color",
+    "unknown-style",
+    "invalid-number",
+    "mixed-symbol-dimensions",
+    "labeling-disabled",
+    "labeling-partial",
+    "label-class-hidden",
+    "font-unavailable",
+    "font-name-unavailable",
+    "font-size-invalid",
+    "font-weight-unspecified",
+    "font-weight-clamped",
+    "font-charset",
+    "expression-engine-unknown",
+    "where-clause-unconverted",
+    "frame-not-selected",
+];
 
 fn write_extent(out: &mut String, e: Extent) {
     write!(
@@ -534,13 +613,20 @@ fn original_properties(
 }
 
 /// 只生成 XML，便于独立测试；输出目录须使用目标平台的绝对路径语法。
-/// 当前明确拒绝多个数据框，不会静默丢弃其他框。
+///
+/// 多数据框时按 `options.frame_selection` 选一个主画布，其余框以未勾选的
+/// 图层树组保留层级并产生 `frame-not-selected` 诊断，不静默丢弃。
 pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::Result<QgsOutput> {
-    if map.frames.len() > 1 {
-        return Err(invalid("暂不支持多个数据框；请由调用方明确选择单框"));
-    }
     // 即使空工程也检查目录语义，避免延迟到首个图层才报错。
     source_path::resolve("probe.shp", &options.source_directory, output_directory)?;
+    let selected = if map.frames.is_empty() {
+        None
+    } else {
+        let (index, frame) =
+            crate::output::qgis_frames::select_frame(map, &options.frame_selection)
+                .map_err(invalid)?;
+        Some((index, frame))
+    };
     let mut b = Builder {
         options,
         output_directory,
@@ -549,16 +635,30 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
         layer_count: 0,
     };
     b.unknown(&map.unknown_fields, "map");
+    let (unselected_groups, frame_diagnostics) = match selected {
+        Some((index, _)) => {
+            let (xml, diagnostics) =
+                crate::output::qgis_frames::unselected_frame_groups_xml(map, index)
+                    .map_err(invalid)?;
+            (xml, diagnostics)
+        }
+        None => (String::new(), Vec::new()),
+    };
+    for diagnostic in frame_diagnostics {
+        let (code, message) = split_diagnostic(&diagnostic);
+        b.warn_owned(code, "map", message);
+    }
     let title = xml(map.name.as_deref().unwrap_or_default())?;
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<qgis version=\"{QGIS_BASELINE_VERSION}\" projectname=\"{title}\"><homePath path=\"\"/><title>{title}</title>"
     );
     let mut tree = String::new();
     let mut project_properties = String::new();
-    if let Some(frame) = map.frames.first() {
-        b.unknown(&frame.unknown_fields, "frame_0");
-        let (srs, known) = b.crs(frame.crs.as_ref(), "frame_0")?;
-        let extent = b.extent(frame.extent, known, "frame_0")?;
+    if let Some((selected_index, frame)) = selected {
+        let frame_location = format!("frame_{selected_index}");
+        b.unknown(&frame.unknown_fields, &frame_location);
+        let (srs, known) = b.crs(frame.crs.as_ref(), &frame_location)?;
+        let extent = b.extent(frame.extent, known, &frame_location)?;
         write!(out, "<projectCrs>{srs}</projectCrs>").unwrap();
         if let Some(e) = extent {
             write!(out, "<ProjectViewSettings rotation=\"0\" UseProjectScales=\"0\"><DefaultViewExtent xmin=\"{}\" ymin=\"{}\" xmax=\"{}\" ymax=\"{}\">{srs}</DefaultViewExtent></ProjectViewSettings>", e.xmin,e.ymin,e.xmax,e.ymax).unwrap();
@@ -582,18 +682,35 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
         } else {
             b.warn(
                 "missing-extent",
-                "frame_0",
+                &frame_location,
                 "未提供主画布范围，交由 QGIS 决定初始视图",
             );
         }
         project_properties.push_str("</properties>");
+        for (index, other) in map.frames.iter().enumerate() {
+            if index != selected_index
+                && crate::output::qgis_frames::frame_crs_differs(frame, other)
+            {
+                b.warn_owned(
+                    "frame-crs-differs",
+                    &format!("frame_{index}"),
+                    "该框的坐标系与主画布不同；未写出其坐标系，图层按数据源自身坐标系加载"
+                        .to_owned(),
+                );
+            }
+        }
         // QGIS readLayerXml 只接受长度大于 10 的 ID，短 ID 会被随机替换。
-        tree = b.nodes(&frame.children, "mxd2qgz_frame_0", 0)?;
+        tree = b.nodes(
+            &frame.children,
+            &format!("mxd2qgz_frame_{selected_index}"),
+            0,
+        )?;
         b.warn(
             "source-order",
-            "frame_0",
+            &frame_location,
             "按模型顺序映射图层树，自上而下；模型未确认此顺序等于源渲染顺序",
         );
+        tree.push_str(&unselected_groups);
     } else {
         out.push_str("<projectCrs><spatialrefsys/></projectCrs>");
         b.warn(

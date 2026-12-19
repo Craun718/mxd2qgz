@@ -4,7 +4,7 @@
 
 本项目采用**零样本逆向工程**路线：不以已有 MXD 对照样本为前提，而是以目标版本原生实现（静态反编译、汇编指令与类型库）作为格式解析规则的主要依据，可控样本仅作辅助核对。遇到尚未闭合的对象或异常分支时返回明确错误，或按流内偏移原样保留未知字节并输出诊断。
 
-`convert` 命令已把 `parse` 解析链与 `output::qgis` 写出层接成端到端转换：可从 MXD 生成含图层树、可见性、Shapefile/FileGDB/栅格数据源、ESRI WKT 坐标系与主画布范围的 QGIS 工程。样式、标注与布局尚未映射，转换结果也尚未在 ArcMap 与 QGIS 中完成人工目视验收。
+`convert` 命令已把 `parse` 解析链与 `output::qgis` 写出层接成端到端转换：可从 MXD 生成含图层树、可见性、Shapefile/FileGDB/栅格数据源、ESRI WKT 坐标系与主画布范围的 QGIS 工程。常用矢量符号（简单点/线/面）、单一符号/唯一值/分级渲染器与标注表达式、字体已接入映射；更复杂的符号、标注放置与布局尚未映射，转换结果也尚未在 ArcMap 与 QGIS 中完成人工目视验收。
 
 ## 适配目标
 
@@ -63,6 +63,9 @@ cargo run -- compare 'before.mxd' 'after.mxd' /Maps
 # 把 MXD 转换为 QGIS 工程（默认禁止覆盖；--overwrite 才替换）
 cargo run -- convert 'map.mxd' 'map.qgz'
 cargo run -- convert 'map.mxd' 'map.qgz' --overwrite
+# 多数据框时选择主画布（默认第一个；其余框以未勾选组保留层级）
+cargo run -- convert 'map.mxd' 'map.qgz' --frame index:0
+cargo run -- convert 'map.mxd' 'map.qgz' --frame 'name:概览'
 ```
 
 ### 命令说明与注意事项
@@ -71,7 +74,7 @@ cargo run -- convert 'map.mxd' 'map.qgz' --overwrite
 - **`version`**：优先按 ArcMap 10.1 头部规则匹配已知文本与 `short` 集合，不满足时回退尝试完整的 10.8 头部；仅当文本与 `short` 精确配对时输出 `esriArcGISVersion` 候选保存索引。
 - **`strings`**：仅按偶/奇两种字节对齐扫描连续 UTF-16LE 字符（保留合法代理对），不解析对象边界，可能存在误报或截断，不能据此直接推断图层数量、完整路径或坐标系。
 - **`compare`**：按相同流内偏移逐字节对比并输出差异半开区间；流内插入或删除字节会导致后续数据整体错位，差异区间不代表对象边界。
-- **`convert`**：复用 `parse` 的 `/Maps`、`/PageLayout`、`/Version` 读取路径，解析失败即失败且不输出部分工程。相对数据路径以 MXD 所在目录为基准解析；Shapefile 与 FileGDB 工作空间按数据集名构造 QGIS 数据源 URI，其余工作空间工厂返回明确错误。样式、标注与布局尚未映射，图层使用 QGIS 默认样式；诊断逐条输出到 stdout。
+- **`convert`**：复用 `parse` 的 `/Maps`、`/PageLayout`、`/Version` 读取路径，解析失败即失败且不输出部分工程。相对数据路径以 MXD 所在目录为基准解析；Shapefile 与 FileGDB 工作空间按数据集名构造 QGIS 数据源 URI，其余工作空间工厂返回明确错误。多数据框用 `--frame first|index:N|name:...` 选择主画布，其余框以未勾选组保留层级并产生 `frame-not-selected` 诊断。已映射的符号、渲染器与标注写出为 QGIS 原生 XML；未映射部分保留诊断，不猜测颜色、SQL 或放置语义。
 - **`extract` / `hex`**：`extract` 在目标文件已存在时报错退出；`hex` 在切片超出流长度或数值溢出时返回明确错误。
 
 ## Python 接口
@@ -102,8 +105,11 @@ Python 扩展仅提供 OLE 数据流枚举与原始字节读取，不解析图�
 ```sh
 cargo fmt --check
 cargo test
+# 需要本机 QGIS Python API 的集成项默认忽略；显式运行：
+cargo test --test output -- --ignored --nocapture
 ```
 
+- **测试组织**：`tests/` 按主题分组为 `cli`、`display`、`layers`、`maps`、`output`、`research/{luna,rounds,terra}`、`stream` 八个集成测试二进制，定向运行用 `cargo test --test <组名> [测试名片段]`。
 - **验证边界**：单元测试与合成容器测试仅验证读取器和写出器的代码契约；转换功能与视觉一致性须在 ArcMap 10.1 与 QGIS 中人工打开并逐项核对图层、数据、坐标系、范围、样式与布局。
 - **数据安全与脱敏**：MXD 通常引用外部空间数据（Shapefile、FileGDB、SDE 等），仅有 MXD 时数据源未必可访问；原始工程、提取的数据流及诊断输出可能包含敏感路径或连接信息，提交或分享前请检查并脱敏。
 

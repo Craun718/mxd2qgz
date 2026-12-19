@@ -1,0 +1,17 @@
+//! 按主题分组的集成测试。
+mod cgl_elements_round2;
+mod display_color;
+mod display_symbol;
+mod element_body;
+mod element_collection;
+mod envelope;
+mod envelope_v0_round2;
+mod geodata_xform;
+mod geometry;
+mod legend_format_text_symbol_independent;
+mod legend_tails;
+mod multi_patch;
+mod number_format;
+mod ole_font;
+mod picture_element;
+mod spatial_reference;
