@@ -36,6 +36,8 @@ fn layer(name: &str, path: &str, visible: bool) -> LayerNode {
             unknown_fields: vec![],
         }),
         raster_band_sources: Vec::new(),
+        drawing: None,
+        labeling: None,
         crs: Some(crs("EPSG:4326")),
         extent: Some(extent()),
         unknown_fields: vec![],

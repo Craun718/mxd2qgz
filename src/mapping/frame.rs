@@ -1,19 +1,16 @@
 //! 从已解析的 Map 对象构造数据框，保留未知范围和诊断。
 
-use super::crs::{MapCoordinates, feature_layer_crs};
+use super::crs::MapCoordinates;
 use super::diagnostics::{feature_layer_successor_note, push_slot_diagnostics};
-use super::layer::body_prefix_node;
+use super::layer::{body_prefix_node, feature_prefix_node};
 use super::raster::{image_server_layer_node, raster_node};
-use super::source::feature_layer_source;
 use super::variant_bool_to_model;
 use crate::layers::fdo_graphics_layer::{AssociatedLayer10_1, ElementCollectionSlot10_1};
 use crate::layers::layer_list::{LayerBodyPrefix10_1, LayerEntryObject};
 use crate::maps::map_object::{
     MapPrefix10_1, MapSuffix10_1, MapSurroundElement10_1, MapTransformationDirection10_1,
 };
-use crate::model::{
-    CoordinateSystem, DataFrame, Extent, Layer, LayerGroup, LayerNode, UnknownField,
-};
+use crate::model::{CoordinateSystem, DataFrame, Extent, LayerGroup, LayerNode, UnknownField};
 use crate::storage::object_refs::ObjectEntry10_1;
 
 pub(crate) fn preserve_maps_tail(maps: &[u8], offset: usize, unknown: &mut Vec<UnknownField>) {
@@ -61,23 +58,8 @@ pub(crate) fn frame_from_body(
         // 体前缀按类分派结果构造图层节点；仅已确认字段进入模型。
         let mut node: Option<LayerNode> = match &entry.parsed {
             Some(LayerBodyPrefix10_1::FeatureLayer(prefix)) => {
-                let (visible, note) = variant_bool_to_model(prefix.visibility_raw, "可见性");
-                if let Some(note) = note {
-                    diagnostics.push(format!("条目 {}：{note}", entry.index + 1));
-                }
                 feature_layer_successor_note(prefix, entry.index, diagnostics);
-                let source = feature_layer_source(prefix, entry.index, diagnostics);
-                let crs = feature_layer_crs(prefix, map_coordinates, entry.index, diagnostics);
-                Some(LayerNode::Layer(Layer {
-                    name: prefix.name.clone(),
-                    visible,
-                    kind: crate::model::LayerKind::Vector,
-                    source,
-                    raster_band_sources: Vec::new(),
-                    crs,
-                    extent: None,
-                    unknown_fields: Vec::new(),
-                }))
+                feature_prefix_node(prefix, entry.index, map_coordinates, diagnostics)
             }
             Some(LayerBodyPrefix10_1::TemporalFeatureLayer(_)) => entry
                 .parsed
@@ -88,11 +70,6 @@ pub(crate) fn frame_from_body(
                 // 源构造节点；委派注记图层只进诊断（第六轮）。
                 match &prefix.associated_layer {
                     AssociatedLayer10_1::FeatureLayer(associated) => {
-                        let (visible, note) =
-                            variant_bool_to_model(associated.visibility_raw, "可见性");
-                        if let Some(note) = note {
-                            diagnostics.push(format!("条目 {}：{note}", entry.index + 1));
-                        }
                         diagnostics.push(format!(
                             "条目 {}：FDOGraphicsLayer（版本 {}，int32={}，short=0x{:04x}）关\
                              联要素图层前缀已解析；{}",
@@ -109,13 +86,6 @@ pub(crate) fn frame_from_body(
                             }
                         ));
                         feature_layer_successor_note(associated, entry.index, diagnostics);
-                        let source = feature_layer_source(associated, entry.index, diagnostics);
-                        let crs = feature_layer_crs(
-                            associated,
-                            map_coordinates,
-                            entry.index,
-                            diagnostics,
-                        );
                         // IElementCollection2 槽（A 轮起 FL 体 TailCompleted 后
                         // 可达）：透传其消费摘要。
                         if let Some(slot) = &prefix.element_collection {
@@ -160,16 +130,7 @@ pub(crate) fn frame_from_body(
                                 delegated.stop
                             ));
                         }
-                        Some(LayerNode::Layer(Layer {
-                            name: associated.name.clone(),
-                            visible,
-                            kind: crate::model::LayerKind::Vector,
-                            source,
-                            raster_band_sources: Vec::new(),
-                            crs,
-                            extent: None,
-                            unknown_fields: Vec::new(),
-                        }))
+                        feature_prefix_node(associated, entry.index, map_coordinates, diagnostics)
                     }
                     other => {
                         let slot = match other {

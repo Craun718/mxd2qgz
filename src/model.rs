@@ -52,9 +52,161 @@ pub struct Layer {
     pub source: Option<DataSource>,
     /// Ordered saved names used to build a composite raster.
     pub raster_band_sources: Vec<RasterBandSource>,
+    /// 源图层的绘制描述（渲染器与符号），仅保留解析器已确认的字段；
+    /// `None` = 解析器未到达渲染器槽、类未闭合或体在槽内停止。
+    pub drawing: Option<Drawing>,
+    /// 标注配置；`None` = 没有可映射的已确认标注信息。
+    pub labeling: Option<Labeling>,
     pub crs: Option<CoordinateSystem>,
     pub extent: Option<Extent>,
     pub unknown_fields: Vec<UnknownField>,
+}
+
+/// 图层绘制描述。当前只覆盖矢量渲染器；栅格渲染器另列。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawing {
+    pub renderer: Renderer,
+    /// 渲染器体或其嵌套符号体内读取器停止后未解释的流内位置与原因，
+    /// 按出现顺序保留；非空时渲染器仍按已读部分映射并附带近似诊断。
+    pub notes: Vec<DrawingNote>,
+}
+
+/// 渲染器体内未闭合位置的说明，不改变已读字段的语义。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawingNote {
+    /// `/Maps` 流内的偏移。
+    pub offset: u64,
+    pub reason: String,
+}
+
+/// 矢量渲染器。几何类型由 [`Symbol`] 的维度决定。
+#[derive(Debug, Clone, PartialEq)]
+pub enum Renderer {
+    /// 单一符号：所有要素使用同一符号。
+    SingleSymbol { symbol: Symbol },
+    /// 唯一值：按 `fields` 的组合值匹配 `classes`；未命中时用 `default`。
+    UniqueValues {
+        fields: Vec<String>,
+        delimiter: String,
+        default: Option<Symbol>,
+        classes: Vec<SymbolClass>,
+    },
+    /// 分级色彩：`field` 的值按升序 `breaks` 分级，每级用 `symbols[i]`。
+    /// `breaks[i]` 是第 `i` 级的上界（含），共 `breaks.len()` 级。
+    ClassBreaks {
+        field: String,
+        breaks: Vec<f64>,
+        symbols: Vec<Symbol>,
+    },
+}
+
+/// 带标签的符号项（唯一值类的值或分级标签）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SymbolClass {
+    pub value: String,
+    pub label: String,
+    pub symbol: Symbol,
+}
+
+/// 已确认字段的符号。符号层按源顺序保留，QGIS 侧按层叠顺序写出。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Symbol {
+    pub layers: Vec<SymbolLayer>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SymbolLayer {
+    Marker(MarkerSymbol),
+    Line(LineSymbol),
+    Fill(FillSymbol),
+    /// 解析器已识别但模型未细化的符号层；写出时按未支持处理。
+    Unsupported {
+        class_id: [u8; 16],
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerSymbol {
+    pub color: Color,
+    /// 点大小（磅）。
+    pub size: f64,
+    /// `esriSimpleMarkerStyle` 原始值。
+    pub style: i32,
+    /// 旋转角度（度，逆时针）。
+    pub angle: f64,
+    pub x_offset: f64,
+    pub y_offset: f64,
+    /// 轮廓宽（磅）；`None` = 源无轮廓。
+    pub outline_width: Option<f64>,
+    pub outline_color: Option<Color>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineSymbol {
+    pub color: Color,
+    /// 线宽（磅）。
+    pub width: f64,
+    /// `esriSimpleLineStyle` 原始值。
+    pub style: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FillSymbol {
+    pub color: Color,
+    /// `esriSimpleFillStyle` 原始值。
+    pub style: i32,
+    /// 轮廓线符号；`None` = 源无轮廓或轮廓不是简单线。
+    pub outline: Option<LineSymbol>,
+}
+
+/// 由 IColor 槽已确认字段换算的颜色。`alpha` 为不透明度：255 完全不透明。
+///
+/// RGB 分支（flag≠0）直接取低三字节；CIELAB 分支（flag=0）与 CMYK 分支
+/// 的色域转换未闭合，保留为 [`Color::Unsupported`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Color {
+    Rgb {
+        r: u8,
+        g: u8,
+        b: u8,
+        alpha: u8,
+    },
+    /// 已读到颜色体但颜色空间未换算；`description` 说明来源。
+    Unsupported {
+        description: &'static str,
+    },
+}
+
+/// 标注配置（仅已确认字段）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Labeling {
+    /// 图层级标注开关（IGeoFeatureLayer::DisplayAnnotation）。
+    pub enabled: bool,
+    pub classes: Vec<LabelClass>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelClass {
+    /// 标注类自身的显示开关。
+    pub visible: bool,
+    /// 标注表达式原文（VBScript 或 JScript，引擎未定）。
+    pub expression: String,
+    pub name: String,
+    pub font: Option<LabelFont>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelFont {
+    /// 字体名称原文；原始字节不是合法 UTF-8 时保留为 `None`。
+    pub name: Option<String>,
+    /// LOGFONT 字符集（`lfCharSet`）。
+    pub charset: u8,
+    /// 字重（`lfWeight`，例如 400 = 常规、700 = 粗体）。
+    pub weight: u32,
+    /// 字号（磅）。
+    pub size_pt: f64,
+    /// `lfItalic` 等样式位：bit0 斜体、bit1 下划线、bit2 删除线。
+    pub style_bits: u8,
 }
 
 /// 源图层类别。栅格图层数据源经 GDAL 打开，矢量图层经 OGR 打开。

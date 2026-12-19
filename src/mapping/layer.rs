@@ -12,7 +12,7 @@ use crate::model::{Layer, LayerGroup, LayerNode};
 ///
 /// 返回 `None` 的情况与图层列表条目级填充一致：CompositeGraphicsLayer 无对应
 /// 节点类型、FDO 关联槽无前缀等，只保留诊断。
-fn feature_prefix_node(
+pub(super) fn feature_prefix_node(
     fl: &crate::layers::feature_layer::FeatureLayerPrefix10_1,
     entry_index: usize,
     map_coordinates: &mut MapCoordinates,
@@ -24,16 +24,53 @@ fn feature_prefix_node(
     }
     let source = feature_layer_source(fl, entry_index, diagnostics);
     let crs = feature_layer_crs(fl, map_coordinates, entry_index, diagnostics);
+    let (drawing, labeling, style_notes) =
+        crate::maps::style_projection::project_layer_style(&fl.renderer, fl.successor.as_ref());
+    for note in style_notes {
+        diagnostics.push(format!("条目 {}：样式投影：{note}", entry_index + 1));
+    }
+    if let Some(drawing) = &drawing {
+        diagnostics.push(format!(
+            "条目 {}：绘制描述已投影到中间模型：{}",
+            entry_index + 1,
+            describe_renderer(&drawing.renderer)
+        ));
+    }
+    if let Some(labeling) = &labeling {
+        diagnostics.push(format!(
+            "条目 {}：标注配置已投影到中间模型：图层开关 {}，标注类 {} 个",
+            entry_index + 1,
+            labeling.enabled,
+            labeling.classes.len()
+        ));
+    }
     Some(LayerNode::Layer(Layer {
         name: fl.name.clone(),
         visible,
         kind: crate::model::LayerKind::Vector,
         source,
         raster_band_sources: Vec::new(),
+        drawing,
+        labeling,
         crs,
         extent: None,
         unknown_fields: Vec::new(),
     }))
+}
+
+fn describe_renderer(renderer: &crate::model::Renderer) -> String {
+    use crate::model::Renderer;
+    match renderer {
+        Renderer::SingleSymbol { symbol } => format!("单一符号（{} 层）", symbol.layers.len()),
+        Renderer::UniqueValues {
+            fields, classes, ..
+        } => {
+            format!("唯一值（字段 {:?}，{} 类）", fields, classes.len())
+        }
+        Renderer::ClassBreaks { field, breaks, .. } => {
+            format!("分级（字段 {field:?}，{} 级）", breaks.len())
+        }
+    }
 }
 
 pub(super) fn body_prefix_node(
@@ -54,22 +91,7 @@ pub(super) fn body_prefix_node(
         }
         LayerBodyPrefix10_1::FdoGraphicsLayer(fdo) => match &fdo.associated_layer {
             AssociatedLayer10_1::FeatureLayer(associated) => {
-                let (visible, note) = variant_bool_to_model(associated.visibility_raw, "可见性");
-                if let Some(note) = note {
-                    diagnostics.push(note);
-                }
-                let source = feature_layer_source(associated, entry_index, diagnostics);
-                let crs = feature_layer_crs(associated, map_coordinates, entry_index, diagnostics);
-                Some(LayerNode::Layer(Layer {
-                    name: associated.name.clone(),
-                    visible,
-                    kind: crate::model::LayerKind::Vector,
-                    source,
-                    raster_band_sources: Vec::new(),
-                    crs,
-                    extent: None,
-                    unknown_fields: Vec::new(),
-                }))
+                feature_prefix_node(associated, entry_index, map_coordinates, diagnostics)
             }
             _ => None,
         },
@@ -168,6 +190,8 @@ pub(super) fn body_prefix_node(
                 kind: crate::model::LayerKind::Vector,
                 source: None,
                 raster_band_sources: Vec::new(),
+                drawing: None,
+                labeling: None,
                 crs,
                 extent: None,
                 unknown_fields: Vec::new(),

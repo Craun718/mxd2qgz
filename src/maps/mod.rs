@@ -21,4 +21,5 @@ pub mod picture_element;
 pub mod print_settings;
 pub mod rectangle_element;
 pub mod standalone_table;
+pub mod style_projection;
 pub mod surround_frame;

@@ -1,0 +1,334 @@
+//! 样式投影模块的单元测试：只验证投影自身契约，不代表 MXD 格式已验证。
+
+use mxd2qgz::maps::style_projection::{
+    flatten_legend_classes, font_from_std, project_color, project_renderer, project_symbol,
+};
+use mxd2qgz::model::{Color, Renderer, SymbolLayer};
+use mxd2qgz::objects::display_color::{
+    ColorBody10_1, ColorSlot10_1, RGB_COLOR_CLASS_ID, RgbColorBody10_1,
+};
+use mxd2qgz::objects::display_symbol::{
+    SIMPLE_FILL_SYMBOL_CLASS_ID, SIMPLE_LINE_SYMBOL_CLASS_ID, SIMPLE_MARKER_SYMBOL_CLASS_ID,
+    SimpleFillSymbolBody10_1, SimpleLineSymbolBody10_1, SimpleMarkerSymbolPrefix10_1,
+    SymbolSlotFull10_1,
+};
+use mxd2qgz::objects::ole_font::StdFontBody10_1;
+
+fn rgb_color(packed: u32, transparency_wire: u8) -> ColorSlot10_1 {
+    ColorSlot10_1::Color {
+        class_id: RGB_COLOR_CLASS_ID,
+        body: ColorBody10_1::Rgb(Box::new(RgbColorBody10_1 {
+            key: 1,
+            version_outer: 1,
+            version_inner: 1,
+            branch_flag: 1,
+            doubles: None,
+            cmyk_raw: Some(packed),
+            trailing_byte: 0,
+            complement_byte_raw: transparency_wire,
+        })),
+    }
+}
+
+#[test]
+fn color_rgb_branch_uses_low_three_bytes_and_opacity() {
+    let mut notes = Vec::new();
+    // 低三字节依次为红、绿、蓝；流内透明字节 0x37 → 不透明度 0xC8。
+    // 方向由原生构造（+0x19 初值 0xff）与 Load（0xff − wire）对位确定。
+    let color = project_color(&rgb_color(0x0056_3412, 0x37), &mut notes).unwrap();
+    assert_eq!(
+        color,
+        Color::Rgb {
+            r: 0x12,
+            g: 0x34,
+            b: 0x56,
+            alpha: 0xC8
+        }
+    );
+    assert!(notes.is_empty());
+}
+
+#[test]
+fn color_lab_branch_is_unsupported() {
+    let mut notes = Vec::new();
+    let slot = ColorSlot10_1::Color {
+        class_id: RGB_COLOR_CLASS_ID,
+        body: ColorBody10_1::Rgb(Box::new(RgbColorBody10_1 {
+            key: 1,
+            version_outer: 1,
+            version_inner: 1,
+            branch_flag: 0,
+            doubles: Some([56.5, 76.9, 68.1]),
+            cmyk_raw: None,
+            trailing_byte: 1,
+            complement_byte_raw: 0,
+        })),
+    };
+    assert!(matches!(
+        project_color(&slot, &mut notes),
+        Some(Color::Unsupported { .. })
+    ));
+}
+
+fn marker() -> SimpleMarkerSymbolPrefix10_1 {
+    SimpleMarkerSymbolPrefix10_1 {
+        key: 36,
+        version: 2,
+        color: rgb_color(0x0000_ff00, 0),
+        size: Some(6.0),
+        int32_a: Some(0),
+        int32_b: Some(13),
+        int32_c: Some(0),
+        doubles: Some([15.0, 1.0, 2.0]),
+        byte_flag: Some(1),
+        double_ratio: Some(1.5),
+        outline_color: Some(rgb_color(0x00ff_0000, 0)),
+        rotate_short: Some(-1),
+        stop: None,
+    }
+}
+
+#[test]
+fn marker_projection_carries_size_style_offset_and_outline() {
+    let mut notes = Vec::new();
+    let symbol = project_symbol(
+        &SymbolSlotFull10_1::SimpleMarkerSymbol(Box::new(marker())),
+        &mut notes,
+    )
+    .unwrap();
+    assert!(notes.is_empty());
+    let Some(SymbolLayer::Marker(marker)) = symbol.layers.first() else {
+        panic!("应为点符号层");
+    };
+    assert_eq!(marker.size, 6.0);
+    assert_eq!(marker.style, 0);
+    assert_eq!(marker.angle, 15.0);
+    assert_eq!((marker.x_offset, marker.y_offset), (1.0, 2.0));
+    assert_eq!(marker.outline_width, Some(1.5));
+    assert_eq!(
+        marker.outline_color,
+        Some(Color::Rgb {
+            r: 0,
+            g: 0,
+            b: 0xff,
+            alpha: 255
+        })
+    );
+}
+
+#[test]
+fn line_projection_uses_width_and_style() {
+    let mut notes = Vec::new();
+    let symbol = project_symbol(
+        &SymbolSlotFull10_1::SimpleLineSymbol(Box::new(SimpleLineSymbolBody10_1 {
+            key: 40,
+            version: 1,
+            color: rgb_color(0x0012_3412, 0),
+            width: Some(2.0),
+            style: Some(1),
+            int32_7c: Some(13),
+            int32_74: Some(0),
+            stop: None,
+        })),
+        &mut notes,
+    )
+    .unwrap();
+    let Some(SymbolLayer::Line(line)) = symbol.layers.first() else {
+        panic!("应为线符号层");
+    };
+    assert_eq!(line.width, 2.0);
+    assert_eq!(line.style, 1);
+}
+
+#[test]
+fn fill_projection_keeps_outline_line() {
+    let mut notes = Vec::new();
+    let outline = SymbolSlotFull10_1::SimpleLineSymbol(Box::new(SimpleLineSymbolBody10_1 {
+        key: 41,
+        version: 1,
+        color: rgb_color(0x0000_0000, 0),
+        width: Some(0.4),
+        style: Some(0),
+        int32_7c: Some(13),
+        int32_74: Some(0),
+        stop: None,
+    }));
+    let symbol = project_symbol(
+        &SymbolSlotFull10_1::SimpleFillSymbol(Box::new(SimpleFillSymbolBody10_1 {
+            key: 42,
+            version: 1,
+            outline,
+            color: Some(rgb_color(0x00ff_ff00, 0)),
+            style: Some(0),
+            int32_74: Some(0),
+            int32_7c: Some(13),
+            int32_c: Some(0),
+            stop: None,
+        })),
+        &mut notes,
+    )
+    .unwrap();
+    let Some(SymbolLayer::Fill(fill)) = symbol.layers.first() else {
+        panic!("应为面符号层");
+    };
+    assert_eq!(fill.style, 0);
+    assert_eq!(fill.outline.as_ref().map(|l| l.width), Some(0.4));
+}
+
+#[test]
+fn unknown_symbol_class_becomes_unsupported_layer() {
+    let mut notes = Vec::new();
+    let symbol = project_symbol(
+        &SymbolSlotFull10_1::Unsupported {
+            class_id: [9; 16],
+            key: 7,
+        },
+        &mut notes,
+    )
+    .unwrap();
+    assert!(matches!(
+        symbol.layers.first(),
+        Some(SymbolLayer::Unsupported { class_id }) if *class_id == [9; 16]
+    ));
+    assert!(!notes.is_empty());
+}
+
+#[test]
+fn class_breaks_projection_requires_matching_symbol_count() {
+    let mut notes = Vec::new();
+    // 空 LegendGroup → 0 个符号，但有 2 个分级，应拒绝投影并说明原因。
+    let result = project_renderer(
+        &mxd2qgz::layers::feature_layer::RendererSlot10_1::ClassBreaksRenderer(Box::new(
+            mxd2qgz::layers::class_breaks_renderer::ClassBreaksRenderer10_1 {
+                key: 1,
+                version: 8,
+                field: "POP".into(),
+                secondary_field: String::new(),
+                breaks: vec![10.0, 20.0],
+                secondary_breaks: Vec::new(),
+                minimum: 0.0,
+                legend_group: None,
+                legend_item: None,
+                legacy_text_before_guid: None,
+                optional_guid: None,
+                raw_short_after_guid: None,
+                number_format: None,
+                legacy_number_format_text: None,
+                label: None,
+                legacy_short_after_label: None,
+                raw_shorts: None,
+                raw_int32s: None,
+                legacy_rotation: None,
+                raw_double: None,
+                fill_symbol: None,
+                raw_int32_after_fill: None,
+                raw_double_after_fill: None,
+                raw_int32_version_four: None,
+                data_exclusion: None,
+                rotation: None,
+                size: None,
+                color_ramp: None,
+                symbol: None,
+                trailing_short: None,
+                stop: None,
+            },
+        )),
+        &mut notes,
+    );
+    assert!(result.is_none());
+    assert!(notes.iter().any(|n| n.contains("数量不一致")));
+}
+
+#[test]
+fn flatten_legend_classes_skips_null_and_back_references() {
+    use mxd2qgz::layers::feature_layer_tail::{
+        LegendClassEntry10_1, LegendClassPrefix10_1, LegendGroupPrefix10_1, LegendGroupSlot10_1,
+    };
+    let class = |key: u32, label: &str| LegendClassPrefix10_1 {
+        key,
+        version: 2,
+        symbol: SymbolSlotFull10_1::Null,
+        label: label.into(),
+        description: String::new(),
+        format: mxd2qgz::layers::feature_layer_tail::LegendClassFormatSlot10_1::Null,
+        int32_1c: None,
+        stop: None,
+    };
+    let groups = vec![
+        LegendGroupSlot10_1::Null,
+        LegendGroupSlot10_1::LegendGroup(Box::new(LegendGroupPrefix10_1 {
+            key: 1,
+            version: 3,
+            heading_short: -1,
+            editable_short: Some(-1),
+            heading: String::new(),
+            class_count: 2,
+            classes: vec![
+                LegendClassEntry10_1::Null,
+                LegendClassEntry10_1::BackReference {
+                    class_id: [0; 16],
+                    key: 5,
+                },
+                LegendClassEntry10_1::NewObject(Box::new(class(11, "A"))),
+                LegendClassEntry10_1::NewObject(Box::new(class(12, "B"))),
+            ],
+            trailing_short: Some(0),
+            stop: None,
+        })),
+    ];
+    let flat = flatten_legend_classes(&groups);
+    assert_eq!(flat.len(), 2);
+    assert_eq!(flat[0].label, "A");
+    assert_eq!(flat[1].label, "B");
+}
+
+#[test]
+fn font_projection_decodes_utf8_name_and_point_size() {
+    let font = StdFontBody10_1 {
+        version: 1,
+        charset: Some(0),
+        flags: 0b0000_0110,
+        weight: 700,
+        size_cy_lo: 120_000,
+        name_bytes: b"Arial".to_vec(),
+    };
+    let projected = font_from_std(&font);
+    assert_eq!(projected.name.as_deref(), Some("Arial"));
+    assert_eq!(projected.charset, 0);
+    assert_eq!(projected.weight, 700);
+    assert_eq!(projected.size_pt, 12.0);
+    // bit1 斜体、bit2 下划线 → 模型 bit0/1。
+    assert_eq!(projected.style_bits, 0b011);
+}
+
+#[test]
+fn font_projection_keeps_non_utf8_name_unknown() {
+    // GBK「宋体」字节，不能当作 UTF-8 解码。
+    let font = StdFontBody10_1 {
+        version: 1,
+        charset: Some(134),
+        flags: 0,
+        weight: 400,
+        size_cy_lo: 160_000,
+        name_bytes: vec![0xcb, 0xce, 0xcc, 0xe5],
+    };
+    let projected = font_from_std(&font);
+    assert_eq!(projected.name, None);
+    assert_eq!(projected.charset, 134);
+    assert_eq!(projected.size_pt, 16.0);
+}
+
+#[test]
+fn null_renderer_slot_does_not_project() {
+    let mut notes = Vec::new();
+    assert!(
+        project_renderer(
+            &mxd2qgz::layers::feature_layer::RendererSlot10_1::Null,
+            &mut notes
+        )
+        .is_none()
+    );
+    assert!(notes.is_empty());
+    // 单一符号的空 ISymbol 槽同样不投影。
+    assert!(project_symbol(&SymbolSlotFull10_1::Null, &mut notes).is_none());
+}
