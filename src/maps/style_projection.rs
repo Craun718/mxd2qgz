@@ -17,11 +17,12 @@
 //!   `alpha = 255 − wire`；不能按「0 为不透明」直接使用流字节。
 //! - 简单点/线/面符号：仅体完整消费（`stop == None`）且标量字段齐全时投影；
 //!   其余符号类保留为 `SymbolLayer::Unsupported`。
-//! - 渲染器：SimpleRenderer 的 ISymbol 槽；UniqueValueRenderer 按图例组展平
-//!   的 LegendClass 顺序与值记录一一配对（原生 `IUniqueValueRenderer` 的
-//!   `Value(i)`/`Symbol(i)` 共用同一索引，见子代理取证记录
-//!   `docs/mxd-10.1-display-style-enums.md`）；ClassBreaksRenderer 的
-//!   LegendClass 序列按 `breaks` 顺序取符号。
+//! - 渲染器：SimpleRenderer 的 ISymbol 槽；UniqueValueRenderer 按值记录自带
+//!   的 `(group_index, class_index, alias)` 定位图例类（原生
+//!   `IUniqueValueRenderer::get_Symbol(value)` `0x6f72eb30` 按值查哈希后
+//!   取 `ILegendGroup::get_Class(class_index)`；别名值共享目标值的图例类，
+//!   见 `docs/mxd-10.1-display-style-enums.md` 第三节）；ClassBreaksRenderer
+//!   的 LegendClass 序列按 `breaks` 顺序取符号。
 //! - 标注：图层级 `DisplayAnnotation`（`short_168`）、LELP 的表达式、类开关、
 //!   类名与 TextSymbol 内 StdFont 的字体字段。
 //!
@@ -349,26 +350,9 @@ pub fn project_renderer(slot: &RendererSlot10_1, notes: &mut Vec<String>) -> Opt
         RendererSlot10_1::UniqueValueRenderer(body) => {
             let fields: Vec<String> = body.fields.iter().map(|(name, _)| name.clone()).collect();
             let default = project_symbol(&body.default_symbol, notes);
-            let mut classes = Vec::new();
-            let flattened = flatten_legend_classes(&body.legend_groups);
-            if flattened.len() != body.values.len() {
-                notes.push(format!(
-                    "UniqueValueRenderer 值记录 {} 条与图例类 {} 条数量不一致，未投影分类",
-                    body.values.len(),
-                    flattened.len()
-                ));
+            let classes = project_unique_values(body, notes);
+            if classes.is_empty() {
                 return None;
-            }
-            for (value, class) in body.values.iter().zip(flattened) {
-                let Some(symbol) = project_symbol(&class.symbol, notes) else {
-                    notes.push(format!("唯一值「{}」的符号不可用，跳过该类", value.value));
-                    continue;
-                };
-                classes.push(SymbolClass {
-                    value: value.value.clone(),
-                    label: class.label.clone(),
-                    symbol,
-                });
             }
             Renderer::UniqueValues {
                 fields,
@@ -419,6 +403,92 @@ pub fn project_renderer(slot: &RendererSlot10_1, notes: &mut Vec<String>) -> Opt
             })
             .collect(),
     })
+}
+
+/// 唯一值记录到模型分类。每条记录的 12 字节为
+/// `(group_index, class_index, alias_flag)`，其后可选 String 为别名目标值。
+///
+/// 原生 `get_Symbol(value)` 先按值查记录，再取
+/// `legend_groups[group_index].classes[class_index]`；别名值递归取目标值
+/// 的记录。QGIS 的 categorized 渲染器按值一一分类，因此别名值也写成独立
+/// 分类并指向与目标相同的符号，不合并（合并会丢失一个源值）。
+fn project_unique_values(
+    body: &crate::layers::unique_value_renderer::UniqueValueRenderer10_1,
+    notes: &mut Vec<String>,
+) -> Vec<SymbolClass> {
+    // 先解析所有非别名记录的 (group, class) → 图例类，供别名值回查。
+    let mut resolved: std::collections::HashMap<
+        String,
+        (LegendClassPrefix10_1, crate::model::Symbol),
+    > = std::collections::HashMap::new();
+    let mut classes: Vec<SymbolClass> = Vec::new();
+    // 第一遍：非别名值。
+    for value in &body.values {
+        if value.optional_string.is_some() {
+            continue;
+        }
+        let Some(class) = legend_class_at(&body.legend_groups, value.raw_values, notes) else {
+            continue;
+        };
+        let Some(symbol) = project_symbol(&class.symbol, notes) else {
+            notes.push(format!("唯一值「{}」的符号不可用，跳过该值", value.value));
+            continue;
+        };
+        resolved.insert(value.value.clone(), (class.clone(), symbol.clone()));
+        classes.push(SymbolClass {
+            value: value.value.clone(),
+            label: class.label.clone(),
+            symbol,
+        });
+    }
+    // 第二遍：别名值复用目标值的图例类。
+    for value in &body.values {
+        let Some(alias) = &value.optional_string else {
+            continue;
+        };
+        let Some((class, symbol)) = resolved.get(alias) else {
+            notes.push(format!(
+                "唯一值「{}」的别名目标 {alias:?} 不在值表或目标自身也是别名，跳过该值",
+                value.value
+            ));
+            continue;
+        };
+        classes.push(SymbolClass {
+            value: value.value.clone(),
+            label: class.label.clone(),
+            symbol: symbol.clone(),
+        });
+    }
+    classes
+}
+
+/// 按 `(group_index, class_index)` 取图例类；越界时记录诊断并返回 `None`。
+fn legend_class_at(
+    groups: &[LegendGroupSlot10_1],
+    indices: [u32; 2],
+    notes: &mut Vec<String>,
+) -> Option<LegendClassPrefix10_1> {
+    let (group_index, class_index) = (indices[0], indices[1]);
+    let group = groups.get(group_index as usize)?;
+    let LegendGroupSlot10_1::LegendGroup(group) = group else {
+        notes.push(format!("唯一值的图例组 {group_index} 为空或回引，跳过该值"));
+        return None;
+    };
+    match group.classes.get(class_index as usize) {
+        Some(LegendClassEntry10_1::NewObject(class)) => Some(*class.clone()),
+        Some(_) => {
+            notes.push(format!(
+                "唯一值的图例类 ({group_index}, {class_index}) 为空或回引，跳过该值"
+            ));
+            None
+        }
+        None => {
+            notes.push(format!(
+                "唯一值的图例类 ({group_index}, {class_index}) 越界，跳过该值"
+            ));
+            None
+        }
+    }
 }
 
 /// 按图例组顺序展平 LegendClass；回引与空条目不在本槽，跳过。
@@ -507,6 +577,7 @@ fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Option<L
     Some(LabelClass {
         visible: body.short_48 != 0,
         expression: body.expression.clone(),
+        where_clause: body.string_b.clone(),
         name: body.name.clone(),
         font,
     })

@@ -3,3 +3,4 @@ temp/
 __pycache__/
 .claude/settings.local.json
 .claude/worktrees/
+/symbology-style.db

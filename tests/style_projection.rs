@@ -8,7 +8,6 @@ use mxd2qgz::objects::display_color::{
     ColorBody10_1, ColorSlot10_1, RGB_COLOR_CLASS_ID, RgbColorBody10_1,
 };
 use mxd2qgz::objects::display_symbol::{
-    SIMPLE_FILL_SYMBOL_CLASS_ID, SIMPLE_LINE_SYMBOL_CLASS_ID, SIMPLE_MARKER_SYMBOL_CLASS_ID,
     SimpleFillSymbolBody10_1, SimpleLineSymbolBody10_1, SimpleMarkerSymbolPrefix10_1,
     SymbolSlotFull10_1,
 };
@@ -307,7 +306,7 @@ fn flatten_legend_classes_skips_null_and_back_references() {
 }
 
 #[test]
-fn unique_values_projection_pairs_values_with_flattened_legend_classes() {
+fn unique_values_projection_resolves_group_and_class_indices() {
     use mxd2qgz::layers::feature_layer::RendererSlot10_1;
     use mxd2qgz::layers::feature_layer_tail::{
         LegendClassEntry10_1, LegendClassPrefix10_1, LegendGroupPrefix10_1, LegendGroupSlot10_1,
@@ -370,7 +369,8 @@ fn unique_values_projection_pairs_values_with_flattened_legend_classes() {
             },
             UniqueValue10_1 {
                 value: "C".into(),
-                raw_values: [0; 2],
+                // 第二个值指向同组的第二个图例类。
+                raw_values: [0, 1],
                 optional_string: None,
             },
         ],
@@ -404,7 +404,7 @@ fn unique_values_projection_pairs_values_with_flattened_legend_classes() {
         (classes[1].value.as_str(), classes[1].label.as_str()),
         ("C", "商业")
     );
-    // 值记录与 LegendClass 按展平顺序一一对应：第一个值取第一个类。
+    // 第一个值取 group[0].class[0]，第二个值取 group[0].class[1]。
     let Some(SymbolLayer::Marker(first)) = classes[0].symbol.layers.first() else {
         panic!("第一类应为点符号");
     };
@@ -412,34 +412,94 @@ fn unique_values_projection_pairs_values_with_flattened_legend_classes() {
 }
 
 #[test]
-fn unique_values_projection_rejects_count_mismatch() {
+fn unique_values_projection_resolves_alias_to_target_class() {
     use mxd2qgz::layers::feature_layer::RendererSlot10_1;
+    use mxd2qgz::layers::feature_layer_tail::{
+        LegendClassEntry10_1, LegendClassPrefix10_1, LegendGroupPrefix10_1, LegendGroupSlot10_1,
+    };
     use mxd2qgz::layers::unique_value_renderer::{UniqueValue10_1, UniqueValueRenderer10_1};
+
+    let class = |key: u32, label: &str| LegendClassPrefix10_1 {
+        key,
+        version: 2,
+        symbol: SymbolSlotFull10_1::SimpleMarkerSymbol(Box::new(SimpleMarkerSymbolPrefix10_1 {
+            key: key + 1,
+            version: 2,
+            color: rgb_color(0x0000_0000, 0),
+            size: Some(4.0),
+            int32_a: Some(0),
+            int32_b: Some(13),
+            int32_c: Some(0),
+            doubles: Some([0.0; 3]),
+            byte_flag: Some(0),
+            double_ratio: Some(1.0),
+            outline_color: None,
+            rotate_short: None,
+            stop: None,
+        })),
+        label: label.into(),
+        description: String::new(),
+        format: mxd2qgz::layers::feature_layer_tail::LegendClassFormatSlot10_1::Null,
+        int32_1c: None,
+        stop: None,
+    };
     let renderer = UniqueValueRenderer10_1 {
         key: 1,
         version: 3,
         fields: vec![("TYPE".into(), [0; 3])],
         delimiter: ",".into(),
         default_symbol: SymbolSlotFull10_1::Null,
-        legend_groups: Vec::new(),
+        legend_groups: vec![LegendGroupSlot10_1::LegendGroup(Box::new(
+            LegendGroupPrefix10_1 {
+                key: 2,
+                version: 3,
+                heading_short: -1,
+                editable_short: Some(-1),
+                heading: String::new(),
+                class_count: 1,
+                classes: vec![LegendClassEntry10_1::NewObject(Box::new(class(
+                    10,
+                    "Lake; Ocean",
+                )))],
+                trailing_short: Some(0),
+                stop: None,
+            },
+        ))],
         legend_item: None,
-        values: vec![UniqueValue10_1 {
-            value: "R".into(),
-            raw_values: [0; 2],
-            optional_string: None,
-        }],
+        values: vec![
+            UniqueValue10_1 {
+                value: "Lake".into(),
+                raw_values: [0, 0],
+                optional_string: None,
+            },
+            // 别名值：目标为 Lake，共享其图例类（10.1 介质实档形态）。
+            UniqueValue10_1 {
+                value: "Ocean".into(),
+                raw_values: [u32::MAX, u32::MAX],
+                optional_string: Some("Lake".into()),
+            },
+        ],
         tail: None,
         stop: None,
     };
     let mut notes = Vec::new();
-    assert!(
-        project_renderer(
-            &RendererSlot10_1::UniqueValueRenderer(Box::new(renderer)),
-            &mut notes
-        )
-        .is_none()
+    let drawing = project_renderer(
+        &RendererSlot10_1::UniqueValueRenderer(Box::new(renderer)),
+        &mut notes,
+    )
+    .expect("应投影唯一值渲染器");
+    assert!(notes.is_empty(), "{notes:?}");
+    let Renderer::UniqueValues { classes, .. } = &drawing.renderer else {
+        panic!("应为唯一值渲染器");
+    };
+    assert_eq!(classes.len(), 2);
+    assert_eq!(classes[0].value, "Lake");
+    assert_eq!(classes[1].value, "Ocean");
+    assert_eq!(classes[0].label, "Lake; Ocean");
+    assert_eq!(
+        classes[1].label, "Lake; Ocean",
+        "别名值共享目标图例类的标签"
     );
-    assert!(notes.iter().any(|n| n.contains("数量不一致")));
 }
 
 #[test]

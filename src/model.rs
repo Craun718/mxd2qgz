@@ -191,6 +191,9 @@ pub struct LabelClass {
     pub visible: bool,
     /// 标注表达式原文（VBScript 或 JScript，引擎未定）。
     pub expression: String,
+    /// 标注类的查询条件原文（`IAnnotateLayerProperties::WhereClause`）。
+    /// SQL 方言未取证，写出层不把它当作 QGIS 表达式。
+    pub where_clause: String,
     pub name: String,
     pub font: Option<LabelFont>,
 }
