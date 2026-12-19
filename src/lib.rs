@@ -1,6 +1,7 @@
 //! Format-independent representation of a map and its unresolved input data.
 
 pub mod layers;
+mod mapping;
 pub mod maps;
 pub mod model;
 pub mod objects;
