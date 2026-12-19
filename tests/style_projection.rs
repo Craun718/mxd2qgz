@@ -49,7 +49,7 @@ fn color_rgb_branch_uses_low_three_bytes_and_opacity() {
 }
 
 #[test]
-fn color_lab_branch_is_unsupported() {
+fn color_lab_branch_converts_to_srgb() {
     let mut notes = Vec::new();
     let slot = ColorSlot10_1::Color {
         class_id: RGB_COLOR_CLASS_ID,
@@ -58,16 +58,40 @@ fn color_lab_branch_is_unsupported() {
             version_outer: 1,
             version_inner: 1,
             branch_flag: 0,
-            doubles: Some([56.5, 76.9, 68.1]),
+            // 样本红色标注的 Lab 值；标准 D65 公式换算为 (255, 43, 6)。
+            doubles: Some([
+                56.547_017_615_341_026,
+                76.899_433_471_346_26,
+                68.103_444_271_380_82,
+            ]),
             cmyk_raw: None,
             trailing_byte: 1,
             complement_byte_raw: 0,
         })),
     };
-    assert!(matches!(
+    assert_eq!(
         project_color(&slot, &mut notes),
-        Some(Color::Unsupported { .. })
-    ));
+        Some(Color::Rgb {
+            r: 255,
+            g: 43,
+            b: 6,
+            alpha: 255
+        })
+    );
+}
+
+#[test]
+fn lab_to_srgb_reference_values() {
+    use mxd2qgz::maps::style_projection::lab_to_srgb;
+    assert_eq!(lab_to_srgb(0.0, 0.0, 0.0), Some([0, 0, 0]));
+    assert_eq!(lab_to_srgb(100.0, 0.0, 0.0), Some([255, 255, 255]));
+    assert_eq!(lab_to_srgb(50.0, 0.0, 0.0), Some([119, 119, 119]));
+    // 同一公式的独立 Python 实现对照值：Lab(50, 40, 60) → rgb(195, 87, 0)。
+    let [r, g, b] = lab_to_srgb(50.0, 40.0, 60.0).unwrap();
+    assert!((r as i32 - 195).abs() <= 1, "r={r}");
+    assert!((g as i32 - 87).abs() <= 1, "g={g}");
+    assert!(b == 0, "b={b}");
+    assert_eq!(lab_to_srgb(f64::NAN, 0.0, 0.0), None);
 }
 
 fn marker() -> SimpleMarkerSymbolPrefix10_1 {

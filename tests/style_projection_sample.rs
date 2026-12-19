@@ -32,9 +32,24 @@ fn sample_style_projection_smoke() {
             if let LayerNode::Layer(layer) = node {
                 if let Some(drawing) = &layer.drawing {
                     vector_layers += 1;
+                    let layer_name = layer.name.clone();
                     match &drawing.renderer {
                         Renderer::SingleSymbol { symbol } => {
                             assert!(!symbol.layers.is_empty());
+                            for (i, layer) in symbol.layers.iter().enumerate() {
+                                if let mxd2qgz::model::SymbolLayer::Marker(marker) = layer {
+                                    println!(
+                                        "layer {:?} marker[{i}]: color={:?} size={} style={} \
+                                         angle={} outline={:?}",
+                                        &layer_name,
+                                        marker.color,
+                                        marker.size,
+                                        marker.style,
+                                        marker.angle,
+                                        marker.outline_width
+                                    );
+                                }
+                            }
                             if let Some(mxd2qgz::model::SymbolLayer::Marker(marker)) =
                                 symbol.layers.first()
                             {

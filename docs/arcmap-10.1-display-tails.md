@@ -341,6 +341,16 @@ IColor 的 UseWindowsDithering 和 Transparency 分别由 getter
 255 减去流内字节。Rust 保留原始编码并提供 Transparency 属性值。
 CMYK v3 缺少该字段，旧版核心和 v4 均可恢复。
 
+补充（2026-12-19）：流内字节与不透明度的方向由构造函数对位确定。
+HlsColor 构造 0x6eb361f0、HsvColor 构造 0x6eb36990 以及 RgbColor 构造
+0x6eb3d400 均把完整对象 +0x19 初始化为 0xff；一个新建颜色（未设置过
+透明度）在界面上是可见的，因此 +0x19 的 0xff 表示完全不透明，而不是
+Esri 属性名所暗示的「255 = 全透明」。核心 Load 把流内字节按 0xff − wire
+存入同一成员，所以流内字节是透明度（0 = 不透明），存储值 +0x19 是不
+透明度。中间模型的 `alpha` 采用存储值语义：`alpha = 255 − wire`。仓库
+参考样本中可见符号的流内透明字节为 0，换算 alpha = 255，与该方向一致；
+这一结论仅来自静态构造/Load 对位与样本观察，未在 ArcMap 10.1 中运行验证。
+
 CmykColor QI 0x6eb343c0 从 0x6ec0b874 比较 IPostScriptColor
 （6060613E-1233-11D3-9F45-00C04F6BC709），返回完整对象 +0x20，
 虚表 0x6ec0b7e4。Overprint 和 SpotColor 位于接口 +0x0c、
