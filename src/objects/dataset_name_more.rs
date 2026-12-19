@@ -85,7 +85,23 @@ use crate::layers::wcs_name::{
     WCS_CONNECTION_NAME_CLASS_ID, WCS_COVERAGE_NAME_CLASS_ID, WMS_CONNECTION_NAME_CLASS_ID,
     WMTS_CONNECTION_NAME_CLASS_ID,
 };
-use crate::maps::map_surround::{
+use crate::maps::standalone_table::{
+    FGDB_TABLE_NAME_CLASS_ID, OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID, TableNameBody10_1,
+    read_fgdb_table_name_body_10_1, read_table_name_body_10_1,
+};
+use crate::objects::ams_dataset_name::{
+    AMS_DATASET_NAME_CLASS_ID, AmsDatasetName10_1, read_ams_dataset_name_10_1,
+};
+use crate::objects::dataset_name::{
+    COVERAGE_NAME_CLASS_ID, FEATURE_DATASET_NAME_CLASS_ID, FeatureDatasetNameBody10_1,
+    FeatureDatasetNameStop10_1, TOPOLOGY_NAME_CLASS_ID, TopologyNameBody10_1,
+    WorkspaceNameSlot10_1, read_coverage_name_body_10_1, read_feature_dataset_name_body_10_1,
+    read_topology_name_body_10_1,
+};
+use crate::objects::envelope::{
+    SpatialReferenceEntry10_1, read_spatial_reference_body_10_1, read_spatial_reference_entry_10_1,
+};
+use crate::objects::gp::{
     BookmarkNameEntry10_1, FILE_NAME_CLASS_ID, GP_COMPOSITE_DATA_TYPE_NAME_CLASS_ID,
     GP_DATA_TYPE_NAME_CLASS_ID, GP_DRAG_DROP_OBJECT_NAME_CLASS_ID, GP_FUNCTION_NAME_CLASS_ID,
     GP_GRAPH_DATA_TABLE_TYPE_NAME_CLASS_ID, GP_IN_MEMORY_TOOLBOX_NAME_CLASS_ID,
@@ -110,22 +126,6 @@ use crate::maps::map_surround::{
     read_ims_service_name_body_10_1, read_las_dataset_name_body_10_1, read_locator_name_body_10_1,
     read_locator_workspace_name_body_10_1, read_representation_class_name_body_10_1,
     read_shortcut_name_body_10_1,
-};
-use crate::maps::standalone_table::{
-    FGDB_TABLE_NAME_CLASS_ID, OBJECT_CLASS_NAME_CLASS_ID, TABLE_NAME_CLASS_ID, TableNameBody10_1,
-    read_fgdb_table_name_body_10_1, read_table_name_body_10_1,
-};
-use crate::objects::ams_dataset_name::{
-    AMS_DATASET_NAME_CLASS_ID, AmsDatasetName10_1, read_ams_dataset_name_10_1,
-};
-use crate::objects::dataset_name::{
-    COVERAGE_NAME_CLASS_ID, FEATURE_DATASET_NAME_CLASS_ID, FeatureDatasetNameBody10_1,
-    FeatureDatasetNameStop10_1, TOPOLOGY_NAME_CLASS_ID, TopologyNameBody10_1,
-    WorkspaceNameSlot10_1, read_coverage_name_body_10_1, read_feature_dataset_name_body_10_1,
-    read_topology_name_body_10_1,
-};
-use crate::objects::envelope::{
-    SpatialReferenceEntry10_1, read_spatial_reference_body_10_1, read_spatial_reference_entry_10_1,
 };
 use crate::objects::query_filter::{
     QueryFilterBody10_1, QueryFilterObject10_1, read_query_filter_slot_10_1,

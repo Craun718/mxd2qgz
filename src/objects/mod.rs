@@ -19,6 +19,7 @@ pub mod fields;
 pub mod geo_transformation;
 pub mod geodata_xform;
 pub mod geometry;
+pub(crate) mod gp;
 pub mod hyperlink;
 pub mod multi_patch;
 pub mod multi_patch_material;
