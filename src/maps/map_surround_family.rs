@@ -61,9 +61,6 @@
 //! 版本门语义沿用 [`read_map_surround_common_prefix_10_1`]。全部结论为
 //! 静态反编译观察，未经目标软件运行验证，不得声称已验证。
 
-use crate::layers::feature_layer_tail::{
-    NumberFormatSlot10_1, read_number_format_body_for_class_10_1,
-};
 use crate::layers::patch::{
     AREA_PATCH_CLASS_ID, LINE_PATCH_CLASS_ID, PatchBody10_1, read_patch_body_10_1,
 };
@@ -83,6 +80,7 @@ use crate::objects::geometry::{POINT_CLASS_ID, PointBody10_1, read_point_body_10
 #[cfg(test)]
 use crate::objects::number_format::NUMERIC_FORMAT_CLASS_ID;
 use crate::objects::number_format::NumericFormatBody10_1;
+use crate::objects::number_format::{NumberFormatSlot10_1, read_number_format_body_for_class_10_1};
 use crate::objects::ole_font::{STDFONT_CLASS_ID, StdFontBody10_1, read_std_font_body_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;

@@ -34,5 +34,6 @@ pub mod spatial_reference;
 pub mod spatial_reference_slots;
 pub mod string_array;
 pub mod symbol_collection;
+pub mod uid;
 pub mod variant_object_branch;
 pub mod workspace_name;

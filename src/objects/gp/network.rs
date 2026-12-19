@@ -1,7 +1,6 @@
 //! ArcMap 10.1 网络数据集、权重与拓扑规则。
 
 use super::*;
-use crate::layers::feature_layer_tail::UidBody10_1;
 use crate::layers::image_server_rules::RuleSlot10_1;
 use crate::objects::envelope::{SpatialReferenceEntry10_1, read_spatial_reference_entry_10_1};
 use crate::objects::network_source_directions::{
@@ -11,6 +10,7 @@ use crate::objects::network_source_directions::{
 };
 use crate::objects::property_set::PropertySetObjectStream10_1;
 use crate::objects::string_array::{StringArraySlot10_1, read_string_array_slot_10_1};
+use crate::objects::uid::UidBody10_1;
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_bstr_string_10_1;
 use crate::stream::native_string::read_string_10_1;

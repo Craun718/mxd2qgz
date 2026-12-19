@@ -7,10 +7,6 @@ use crate::layers::dep_tail::{
     TimeZoneInfoSlot10_1, read_time_body_10_1, read_time_extent_body_10_1,
     read_time_reference_body_10_1, read_time_zone_info_body_10_1,
 };
-use crate::layers::feature_layer_tail::{
-    NumberFormatSlot10_1, UID_CLASS_ID, UidBody10_1, read_number_format_body_for_class_10_1,
-    read_uid_body_10_1, supports_number_format_class,
-};
 use crate::layers::image_server_rules::RuleSlot10_1;
 use crate::layers::raster_dataset_name::{LONG_ARRAY_CLASS_ID, read_long_array_body};
 use crate::layers::raster_renderer::{DOUBLE_ARRAY_CLASS_ID, read_double_array_body};
@@ -36,6 +32,9 @@ use crate::objects::number_format::{
     RATE_FORMAT_CLASS_ID, RateFormatBody10_1, read_fraction_format_body_10_1,
     read_numeric_format_body_10_1, read_percentage_format_body_10_1, read_rate_format_body_10_1,
 };
+use crate::objects::number_format::{
+    NumberFormatSlot10_1, read_number_format_body_for_class_10_1, supports_number_format_class,
+};
 use crate::objects::property_set::{
     PROPERTY_SET_ARRAY_CLASS_ID, PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1,
     PropertyValueObjectStream10_1, VAR_ARRAY_CLASS_ID, VAR_STR_ARRAY_CLASS_ID,
@@ -46,6 +45,7 @@ use crate::objects::spatial_reference_slots::{
     GEOGRAPHIC_COORDINATE_SYSTEM_CLASS_ID, UNKNOWN_COORDINATE_SYSTEM_CLASS_ID,
 };
 use crate::objects::string_array::{STR_ARRAY_CLASS_ID, read_string_array_body_10_1};
+use crate::objects::uid::{UID_CLASS_ID, UidBody10_1, read_uid_body_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};

@@ -22,9 +22,6 @@ use crate::layers::cache_tile_reader::{
     AGS_SERVER_CONNECTION_NAME, AgsServerConnectionName10_1, read_ags_server_connection_name_body,
 };
 use crate::layers::feature_layer::FEATURE_LAYER_CLASS_ID;
-use crate::layers::feature_layer_tail::{
-    UID_CLASS_ID, UnkeyedUidBody10_1, read_unkeyed_uid_body_10_1,
-};
 use crate::layers::layer_list::{
     read_complete_bounded_layer_body_10_1, read_complete_layer_body_10_1,
 };
@@ -49,6 +46,7 @@ use crate::objects::spatial_reference_slots::{
     UNKNOWN_COORDINATE_SYSTEM_CLASS_ID, UnknownCoordinateSystem10_1,
     read_geographic_coordinate_system_10_1, read_unknown_coordinate_system_10_1,
 };
+use crate::objects::uid::{UID_CLASS_ID, UnkeyedUidBody10_1, read_unkeyed_uid_body_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::{native_string::read_string_10_1, reader::Reader};
 use std::io::{self, ErrorKind};

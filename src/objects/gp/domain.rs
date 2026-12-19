@@ -1,9 +1,9 @@
 //! ArcMap 10.1 地理处理值域及拓扑类型。
 
 use super::*;
-use crate::layers::feature_layer_tail::UidBody10_1;
 use crate::layers::image_server_rules::RuleSlot10_1;
 use crate::objects::property_set::{PropertyValueObjectStream10_1, read_variant_object_body_10_1};
+use crate::objects::uid::UidBody10_1;
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;

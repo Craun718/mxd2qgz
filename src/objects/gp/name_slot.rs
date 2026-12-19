@@ -12,7 +12,6 @@ use crate::layers::feature_layer::{
     read_coverage_feature_class_name_body_10_1, read_feature_class_name_body_10_1,
     read_fgdb_feature_class_name_body_10_1,
 };
-use crate::layers::feature_layer_tail::{UID_CLASS_ID, UidBody10_1, read_uid_body_10_1};
 use crate::layers::fgdb_raster_dataset_name::FGDB_RASTER_DATASET_NAME_CLASS_ID;
 use crate::layers::image_server_layer_tail::IMAGE_SERVER_NAME_CLASS_ID;
 use crate::layers::image_server_rules::RuleSlot10_1;
@@ -89,6 +88,7 @@ use crate::objects::route_event_name::{
     RouteEventSourceNameBody10_1, RouteMeasureLocatorName10_1,
     read_route_event_source_name_body_10_1, read_route_measure_locator_name_body_10_1,
 };
+use crate::objects::uid::{UID_CLASS_ID, UidBody10_1, read_uid_body_10_1};
 use crate::objects::workspace_name::WorkspaceNameEntry10_1;
 use crate::objects::workspace_name::{
     WORKSPACE_NAME_CLASS_ID, WorkspaceNamePrefix10_1, read_workspace_name_body_10_1,

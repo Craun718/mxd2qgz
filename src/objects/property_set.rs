@@ -96,10 +96,6 @@ use crate::layers::dep_tail::{
     TimeReferenceBody10_1, TimeZoneInfoSlot10_1, read_time_body_10_1, read_time_extent_body_10_1,
     read_time_reference_body_10_1,
 };
-use crate::layers::feature_layer_tail::{
-    NumberFormatSlot10_1, UID_CLASS_ID, UidBody10_1, read_number_format_body_for_class_10_1,
-    read_uid_body_10_1,
-};
 use crate::layers::image_server_rules::{
     RASTER_COLORMAP, RASTER_HISTOGRAM, RASTER_INFO_CLASS_ID, RASTER_INFOS_CLASS_ID,
     RASTER_STATISTICS, RasterInfoVariantBody10_1, RasterTemplateInput10_1, RasterVariantBody10_1,
@@ -129,7 +125,9 @@ use crate::objects::geometry::{
     GEOMETRY_BAG_CLASS_ID, GeometryBody10_1, MULTIPATCH_CLASS_ID, MULTIPOINT_CLASS_ID,
     POINT_CLASS_ID, POLYGON_CLASS_ID, POLYLINE_CLASS_ID, read_keyed_geometry_body_10_1,
 };
+use crate::objects::number_format::{NumberFormatSlot10_1, read_number_format_body_for_class_10_1};
 use crate::objects::string_array::{STR_ARRAY_CLASS_ID, read_string_array_body_10_1};
+use crate::objects::uid::{UID_CLASS_ID, UidBody10_1, read_uid_body_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_string_10_1;
 use crate::stream::reader::Reader;

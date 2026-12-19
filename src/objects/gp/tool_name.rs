@@ -1,8 +1,8 @@
 //! ArcMap 10.1 地理处理工具箱、工具与数据类型名称。
 
 use super::*;
-use crate::layers::feature_layer_tail::{UID_CLASS_ID, UidBody10_1, read_uid_body_10_1};
 use crate::layers::image_server_rules::RuleSlot10_1;
+use crate::objects::uid::{UID_CLASS_ID, UidBody10_1, read_uid_body_10_1};
 use crate::objects::workspace_name::{
     WORKSPACE_NAME_CLASS_ID, WorkspaceNamePrefix10_1, read_workspace_name_body_10_1,
 };

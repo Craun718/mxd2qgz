@@ -1,7 +1,6 @@
 //! ArcMap 10.1 地理处理值、字段映射与副本。
 
 use super::*;
-use crate::layers::feature_layer_tail::UidBody10_1;
 use crate::layers::image_server_rules::{RasterFunctionArgumentsBody10_1, RuleSlot10_1};
 use crate::objects::envelope::{ENVELOPE_CLASS_ID, SpatialReferenceEntry10_1};
 use crate::objects::fields::{
@@ -11,6 +10,7 @@ use crate::objects::property_set::{
     PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, PropertyValueObjectStream10_1,
     read_padded_variant_object_stream_nested_10_1, read_property_set_object_stream_10_1,
 };
+use crate::objects::uid::UidBody10_1;
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_bstr_string_10_1;
 use crate::stream::native_string::read_string_10_1;

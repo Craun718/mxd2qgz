@@ -1,8 +1,7 @@
 //! ArcMap 10.1 INumberFormat 族全部九类（NumericFormat 锚 + PercentageFormat
 //! / FractionFormat / RateFormat / CurrencyFormat / LatLonFormat / AngleFormat
 //! / ScientificFormat / CustomNumberFormat，SystemCore.dll）对象体的严格读取
-//! 子集；本模块同时提供 NumericFormat 核心体的 objects 层副本（见文末「与
-//! feature_layer_tail 的重复」）。
+//! 子集，包含字段、网格和地图装饰物共用的槽位分派。
 //!
 //! 证据来源：`docs/arcmap-10.1-number-format.md`（两轮研究记录；本轮扩展见
 //! 该文末「同族五类闭合」节）。原生实现均为 **SystemCore.dll 10.1.0.3035**
@@ -131,21 +130,11 @@
 //! 描述、经纬度换算参数、角度格式、科学计数参数、自定义格式串等均为按类
 //! 名与 NumericFormat 既有样本形态的候选）。
 //!
-//! ## 与 feature_layer_tail 的重复
-//!
-//! [`NUMERIC_FORMAT_CLASS_ID`] 与 [`read_numeric_format_body_10_1`]/
-//! [`NumericFormatBody10_1`] 在 `src/layers/feature_layer_tail.rs` 已有语义
-//! 相同的副本（第八轮落位，本模块不反向依赖 layers 层）。两处必须保持同
-//! 步；**迁移建议（写给整合轮）**：删除 feature_layer_tail 的副本、改从本
-//! 模块 `pub use` 重导出（或直接调用），`FieldInfoBody10_1` 的 INumberFormat
-//! 槽分派从四类扩为九类（本模块九个读取器可直接作为槽位分派目标，槽位新
-//! 对象解析成功即整体消费、失败回退语义不变；详见证据文档「同族五类闭合」
-//! 节的接入建议）。
+//! 数字格式体和槽位统一在此定义，feature_layer_tail 重导出原有名称。
 //!
 //! 版本门均为原生有符号 short 比较；负值位模式本读取器一并拒绝（负值版本
 //! 无业务意义，较原生更严）。这是仅覆盖上述分支的严格安全子集：要求完整
-//! 输入，任何失败不推进调用者游标、不修改登记表；未接入 MXD 解析主链，
-//! 人工目视验收未做，不得声称已验证。
+//! 输入，任何失败不推进调用者游标、不修改登记表。未做人工目视验收。
 //!
 //! 未解决问题（详见证据文档）：各类标量/String 字段的业务语义未定性；
 //! Percentage/Rate 内嵌核心调用指针与外壳字段地址相同，但核心字段未覆盖外壳；LatLon/
@@ -334,8 +323,7 @@ fn read_version_short(
 /// 字符串，无停止点：要么完整消费，要么失败（截断/版本超限）。各
 /// int32/short 语义未定（样本形态 0/0/0/12 与 0/6/0/12 + 0/0/0）。
 ///
-/// 本结构与 `feature_layer_tail::NumericFormatBody10_1` 字段完全一致（迁移
-/// 建议见模块文档）；**注意**：作为 Percentage/Rate/LatLon/Angle 的内嵌核
+/// 作为 Percentage/Rate/LatLon/Angle 的内嵌核
 /// 心复用时，流内没有独立对象头与键，`key` 传外层对象的键（同一流内对象）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct NumericFormatBody10_1 {
@@ -872,4 +860,102 @@ pub fn read_custom_number_format_body_10_1(
     };
     *reader = trial;
     Ok(result)
+}
+
+/// FieldInfo 体内 INumberFormat 槽位（请求 IID `{7E4F470D-…}`）条目的分类
+/// 结果（接线轮起为 esriSystem 同族九类全分派，证据：
+/// docs/arcmap-10.1-number-format.md「九类分派接入建议」）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum NumberFormatSlot10_1 {
+    /// 16 字节全零类标识：空引用，无键、无对象体（样本 10/14 条目）。
+    Null,
+    /// 键已见：回引条目，无对象体。类标识原样保留、不校验。
+    BackReference { class_id: [u8; 16], key: u32 },
+    /// 新 NumericFormat 对象（类标识经 [`NUMERIC_FORMAT_CLASS_ID`] 校验）：
+    /// 已解析体。
+    NumericFormat(Box<NumericFormatBody10_1>),
+    /// 新 PercentageFormat 对象（接线轮起同族四类分派；体含版本 ≥2 的
+    /// NumericFormat 内嵌核心；证据：docs/arcmap-10.1-number-format.md）。
+    PercentageFormat(Box<PercentageFormatBody10_1>),
+    /// 新 FractionFormat 对象（恒 10 字节体，无嵌套）。
+    FractionFormat(Box<FractionFormatBody10_1>),
+    /// 新 RateFormat 对象（体含版本 >1 的 NumericFormat 内嵌核心与 String）。
+    RateFormat(Box<RateFormatBody10_1>),
+    /// 新 CurrencyFormat 对象（恒 2 字节体，无嵌套；样本 0 实例，合成测试
+    /// 覆盖；证据：docs/arcmap-10.1-number-format.md「同族五类闭合」）。
+    CurrencyFormat(Box<CurrencyFormatBody10_1>),
+    /// 新 LatLonFormat 对象（体含版本 ≥3 的 NumericFormat 内嵌核心；样本
+    /// 0 实例）。
+    LatLonFormat(Box<LatLonFormatBody10_1>),
+    /// 新 AngleFormat 对象（体含版本 ≥2 的 NumericFormat 内嵌核心；样本
+    /// 0 实例）。
+    AngleFormat(Box<AngleFormatBody10_1>),
+    /// 新 ScientificFormat 对象（体为 short + int32 分支形态；样本 0 实例）。
+    ScientificFormat(Box<ScientificFormatBody10_1>),
+    /// 新 CustomNumberFormat 对象（体为 short 版本 + 格式串；样本 0 实例）。
+    CustomNumberFormat(Box<CustomNumberFormatBody10_1>),
+}
+
+/// 检查 INumberFormat 槽支持的类标识。
+pub(crate) fn supports_number_format_class(class_id: [u8; 16]) -> bool {
+    matches!(
+        class_id,
+        NUMERIC_FORMAT_CLASS_ID
+            | PERCENTAGE_FORMAT_CLASS_ID
+            | FRACTION_FORMAT_CLASS_ID
+            | RATE_FORMAT_CLASS_ID
+            | CURRENCY_FORMAT_CLASS_ID
+            | LATLON_FORMAT_CLASS_ID
+            | ANGLE_FORMAT_CLASS_ID
+            | SCIENTIFIC_FORMAT_CLASS_ID
+            | CUSTOM_NUMBER_FORMAT_CLASS_ID
+    )
+}
+
+pub(crate) fn read_number_format_body_for_class_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    class_id: [u8; 16],
+    key: u32,
+) -> io::Result<Option<NumberFormatSlot10_1>> {
+    Ok(Some(match class_id {
+        NUMERIC_FORMAT_CLASS_ID => {
+            let body = read_numeric_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::NumericFormat(Box::new(body))
+        }
+        PERCENTAGE_FORMAT_CLASS_ID => {
+            let body = read_percentage_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::PercentageFormat(Box::new(body))
+        }
+        FRACTION_FORMAT_CLASS_ID => {
+            let body = read_fraction_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::FractionFormat(Box::new(body))
+        }
+        RATE_FORMAT_CLASS_ID => {
+            let body = read_rate_format_body_10_1(reader, max_bytes, table, key)?;
+            NumberFormatSlot10_1::RateFormat(Box::new(body))
+        }
+        CURRENCY_FORMAT_CLASS_ID => {
+            let body = read_currency_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::CurrencyFormat(Box::new(body))
+        }
+        LATLON_FORMAT_CLASS_ID => {
+            let body = read_latlon_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::LatLonFormat(Box::new(body))
+        }
+        ANGLE_FORMAT_CLASS_ID => {
+            let body = read_angle_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::AngleFormat(Box::new(body))
+        }
+        SCIENTIFIC_FORMAT_CLASS_ID => {
+            let body = read_scientific_format_body_10_1(reader, table, key)?;
+            NumberFormatSlot10_1::ScientificFormat(Box::new(body))
+        }
+        CUSTOM_NUMBER_FORMAT_CLASS_ID => {
+            let body = read_custom_number_format_body_10_1(reader, max_bytes, table, key)?;
+            NumberFormatSlot10_1::CustomNumberFormat(Box::new(body))
+        }
+        _ => return Ok(None),
+    }))
 }
