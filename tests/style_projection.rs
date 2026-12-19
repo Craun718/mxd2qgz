@@ -307,6 +307,142 @@ fn flatten_legend_classes_skips_null_and_back_references() {
 }
 
 #[test]
+fn unique_values_projection_pairs_values_with_flattened_legend_classes() {
+    use mxd2qgz::layers::feature_layer::RendererSlot10_1;
+    use mxd2qgz::layers::feature_layer_tail::{
+        LegendClassEntry10_1, LegendClassPrefix10_1, LegendGroupPrefix10_1, LegendGroupSlot10_1,
+    };
+    use mxd2qgz::layers::unique_value_renderer::{UniqueValue10_1, UniqueValueRenderer10_1};
+    use mxd2qgz::storage::object_refs::ObjectEntry10_1;
+
+    let class = |key: u32, label: &str, style: i32| LegendClassPrefix10_1 {
+        key,
+        version: 2,
+        symbol: SymbolSlotFull10_1::SimpleMarkerSymbol(Box::new(SimpleMarkerSymbolPrefix10_1 {
+            key: key + 1,
+            version: 2,
+            color: rgb_color(0x0000_0000, 0),
+            size: Some(4.0),
+            int32_a: Some(style),
+            int32_b: Some(13),
+            int32_c: Some(0),
+            doubles: Some([0.0; 3]),
+            byte_flag: Some(0),
+            double_ratio: Some(1.0),
+            outline_color: None,
+            rotate_short: None,
+            stop: None,
+        })),
+        label: label.into(),
+        description: String::new(),
+        format: mxd2qgz::layers::feature_layer_tail::LegendClassFormatSlot10_1::Null,
+        int32_1c: None,
+        stop: None,
+    };
+    let renderer = UniqueValueRenderer10_1 {
+        key: 1,
+        version: 3,
+        fields: vec![("TYPE".into(), [0; 3])],
+        delimiter: ",".into(),
+        default_symbol: SymbolSlotFull10_1::Null,
+        legend_groups: vec![LegendGroupSlot10_1::LegendGroup(Box::new(
+            LegendGroupPrefix10_1 {
+                key: 2,
+                version: 3,
+                heading_short: -1,
+                editable_short: Some(-1),
+                heading: String::new(),
+                class_count: 2,
+                classes: vec![
+                    LegendClassEntry10_1::NewObject(Box::new(class(10, "住宅", 0))),
+                    LegendClassEntry10_1::NewObject(Box::new(class(11, "商业", 1))),
+                ],
+                trailing_short: Some(0),
+                stop: None,
+            },
+        ))],
+        legend_item: Some(ObjectEntry10_1::Null),
+        values: vec![
+            UniqueValue10_1 {
+                value: "R".into(),
+                raw_values: [0; 2],
+                optional_string: None,
+            },
+            UniqueValue10_1 {
+                value: "C".into(),
+                raw_values: [0; 2],
+                optional_string: None,
+            },
+        ],
+        tail: None,
+        stop: None,
+    };
+    let mut notes = Vec::new();
+    let drawing = project_renderer(
+        &RendererSlot10_1::UniqueValueRenderer(Box::new(renderer)),
+        &mut notes,
+    )
+    .expect("应投影唯一值渲染器");
+    assert!(notes.is_empty(), "{notes:?}");
+    let Renderer::UniqueValues {
+        fields,
+        delimiter,
+        classes,
+        ..
+    } = &drawing.renderer
+    else {
+        panic!("应为唯一值渲染器");
+    };
+    assert_eq!(fields, &["TYPE".to_string()]);
+    assert_eq!(delimiter, ",");
+    assert_eq!(classes.len(), 2);
+    assert_eq!(
+        (classes[0].value.as_str(), classes[0].label.as_str()),
+        ("R", "住宅")
+    );
+    assert_eq!(
+        (classes[1].value.as_str(), classes[1].label.as_str()),
+        ("C", "商业")
+    );
+    // 值记录与 LegendClass 按展平顺序一一对应：第一个值取第一个类。
+    let Some(SymbolLayer::Marker(first)) = classes[0].symbol.layers.first() else {
+        panic!("第一类应为点符号");
+    };
+    assert_eq!(first.style, 0);
+}
+
+#[test]
+fn unique_values_projection_rejects_count_mismatch() {
+    use mxd2qgz::layers::feature_layer::RendererSlot10_1;
+    use mxd2qgz::layers::unique_value_renderer::{UniqueValue10_1, UniqueValueRenderer10_1};
+    let renderer = UniqueValueRenderer10_1 {
+        key: 1,
+        version: 3,
+        fields: vec![("TYPE".into(), [0; 3])],
+        delimiter: ",".into(),
+        default_symbol: SymbolSlotFull10_1::Null,
+        legend_groups: Vec::new(),
+        legend_item: None,
+        values: vec![UniqueValue10_1 {
+            value: "R".into(),
+            raw_values: [0; 2],
+            optional_string: None,
+        }],
+        tail: None,
+        stop: None,
+    };
+    let mut notes = Vec::new();
+    assert!(
+        project_renderer(
+            &RendererSlot10_1::UniqueValueRenderer(Box::new(renderer)),
+            &mut notes
+        )
+        .is_none()
+    );
+    assert!(notes.iter().any(|n| n.contains("数量不一致")));
+}
+
+#[test]
 fn font_projection_decodes_utf8_name_and_point_size() {
     let font = StdFontBody10_1 {
         version: 1,
