@@ -2123,6 +2123,8 @@
 - [x] 转换布局中的比例尺。
 - [x] 转换布局中的指北针。
 - [x] 转换布局中的文本。
+- [ ] 转换布局中的图片元素：`PictureElement10_1` 的内嵌 StdPicture 位图写出为侧车图片并映射为 QGIS `QgsLayoutItemPicture`（`type="65640"`），位置/大小/旋转按已有几何取证；路径引用、EMF/WMF 与无图数据时保留诊断。
+- [ ] 转换布局中的矩形元素：`RectangleElement10_1` 的几何映射为 QGIS `QgsLayoutItemShape`（矩形），填充符号经已有符号写出链映射；圆/椭圆另立条目。
 - [x] 对无法转换的属性输出对象位置和具体原因：`Layer` 记录图层条目在 `/Maps` 流内的偏移，输出层的未转换诊断（`default-style`、`raster-renderer-unconverted`、`labeling-partial`、`where-clause-unconverted`、`unsupported-color`、`unknown-style`、`raster-renderer-unconverted`、数据源未映射类名等）以 `图层id@0x偏移` 定位并说明具体原因；渲染器体内的停止点另带 `drawing-incomplete` 的流内偏移。组图层与未构造节点的图层类型（Basemap、NA、WMS 等）只有 `parse` 诊断里的条目偏移，不在写出层诊断中。[实现记录](docs/mxd-convert-20261219.md)
 - [x] 对只能近似转换的属性输出对象位置和具体原因：近似项均输出诊断并带同一位置——`labeling-placement-approximate`（Curved/Horizontal 放置模式）、`labeling-scale-approximate`（比例范围方向）、`layout-page-unit-assumed`/`layout-page-origin-assumed`（页面单位与原点）、`layout-item-outside-page`、`layout-surround-partial`、`foreign-path`；每一项的消息说明近似的内容与未取证部分。
 
