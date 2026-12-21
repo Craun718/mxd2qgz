@@ -186,6 +186,40 @@ pub struct Labeling {
     pub classes: Vec<LabelClass>,
 }
 
+/// `ILineLabelPosition` 的放置标志（流内原始 BOOL 已转为 bool）。
+///
+/// 字段顺序与流内一致：Above、Below、OnTop、Left、Right、InLine、AtStart、
+/// AtEnd、Parallel、Perpendicular、Horizontal，其后是版本 ≥2 的
+/// ProduceCurvedLabels。证据见 `docs/mxd-terra-nextpass-expression.md`
+/// 「Line Label Position 字段对位」（LabelPlacement.dll 10.1.0.3035）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineLabelPosition {
+    pub above: bool,
+    pub below: bool,
+    pub on_top: bool,
+    pub left: bool,
+    pub right: bool,
+    pub in_line: bool,
+    pub at_start: bool,
+    pub at_end: bool,
+    pub parallel: bool,
+    pub perpendicular: bool,
+    pub horizontal: bool,
+    /// `ILineLabelPosition::Offset`；单位随标注类的 `units`。
+    pub offset: f64,
+    /// `ProduceCurvedLabels`；`None` = 版本 ≤1（流内没有该字段）。
+    pub curved: Option<bool>,
+}
+
+/// `IAnnotateLayerProperties::LabelWhichFeatures`（esriLabelWhichFeatures，
+/// 10.1 esriCarto.olb 枚举：0 全部要素、1 可见要素、2 选中要素）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelWhichFeatures {
+    AllFeatures,
+    VisibleFeatures,
+    SelectedFeatures,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LabelClass {
     /// 标注类自身的显示开关。
@@ -197,6 +231,25 @@ pub struct LabelClass {
     pub where_clause: String,
     pub name: String,
     pub font: Option<LabelFont>,
+    /// `ILabelEngineLayerProperties::Offset`；单位为 [`Self::units`]。
+    /// `None` = LELP 体在该字段前停止。
+    pub offset: Option<f64>,
+    /// `IAnnotateLayerTransformationProperties::Units` 的原始 `esriUnits`
+    /// 枚举值（10.1 esriSystem.olb）。`None` = 未读到。
+    pub units: Option<i32>,
+    /// `IAnnotateLayerProperties::LabelWhichFeatures`；未知枚举值为 `None`。
+    pub which_features: Option<LabelWhichFeatures>,
+    /// `IAnnotateLayerProperties::Priority`。`None` = 未读到。
+    pub priority: Option<i32>,
+    /// `AnnotationMinimumScale`：标注可见的「最小比例」，即最缩小的 1:N
+    /// 分母（比它更缩小时不显示）；0 表示不限制。
+    pub min_scale: Option<f64>,
+    /// `AnnotationMaximumScale`：标注可见的「最大比例」，即最放大的 1:N
+    /// 分母（比它更放大时不显示）；0 表示不限制。
+    pub max_scale: Option<f64>,
+    /// `IBasicOverposterLayerProperties::LineLabelPosition`；槽为空、回引
+    /// 或停止时为 `None`。
+    pub line_position: Option<LineLabelPosition>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

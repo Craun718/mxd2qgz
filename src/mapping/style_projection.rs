@@ -24,13 +24,15 @@
 //!   见 `docs/mxd-10.1-display-style-enums.md` 第三节）；ClassBreaksRenderer
 //!   的 LegendClass 序列按 `breaks` 顺序取符号。
 //! - 标注：图层级 `DisplayAnnotation`（`short_168`）、LELP 的表达式、类开关、
-//!   类名与 TextSymbol 内 StdFont 的字体字段。
+//!   类名与 TextSymbol 内 StdFont 的字体字段；放置属性（Offset、Units、
+//!   LabelWhichFeatures、Priority、标注比例范围与 LineLabelPosition 各标志）
+//!   只搬运读取器已确认的字段，未读到时保持 `None`。
 //!
 //! 投影结果只在读取器契约内成立；未在 ArcMap 10.1 或 QGIS 中人工验证。
 
 use crate::layers::annotate_props::{
-    AlpcEntrySlot10_1, AnnotatePropsBody10_1, ExpressionEngineSlot10_1, LelpBody10_1,
-    LelpTextSymbolSlot10_1,
+    AlpcEntrySlot10_1, AnnotatePropsBody10_1, BolpSlot10_1, ExpressionEngineSlot10_1, LelpBody10_1,
+    LelpTextSymbolSlot10_1, LineLabelPositionBody10_1, LineLabelPositionSlot10_1,
 };
 use crate::layers::feature_layer::RendererSlot10_1;
 use crate::layers::feature_layer_tail::{
@@ -38,8 +40,8 @@ use crate::layers::feature_layer_tail::{
     LegendGroupSlot10_1,
 };
 use crate::model::{
-    Color, Drawing, DrawingNote, FillSymbol, LabelClass, LabelFont, Labeling, LineSymbol,
-    MarkerSymbol, Renderer, Symbol, SymbolClass, SymbolLayer,
+    Color, Drawing, DrawingNote, FillSymbol, LabelClass, LabelFont, Labeling, LineLabelPosition,
+    LineSymbol, MarkerSymbol, Renderer, Symbol, SymbolClass, SymbolLayer,
 };
 use crate::objects::display_color::{ColorBody10_1, ColorSlot10_1};
 use crate::objects::display_symbol::{
@@ -555,7 +557,8 @@ fn project_label_classes(
     classes
 }
 
-fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Option<LabelClass> {
+/// 单个 LELP 体到模型标注类；放置属性只搬运读取器已确认的字段。
+pub fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Option<LabelClass> {
     let font = match &body.text_symbol {
         LelpTextSymbolSlot10_1::TextSymbol(text) => project_font(text, notes),
         LelpTextSymbolSlot10_1::Null => None,
@@ -574,13 +577,75 @@ fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Option<L
             class_id_hex(class_id)
         ));
     }
+    let line_position = match &body.overposter {
+        BolpSlot10_1::Bolp(overposter) => match &overposter.label_position {
+            LineLabelPositionSlot10_1::Body(position) => {
+                Some(project_line_label_position(position))
+            }
+            LineLabelPositionSlot10_1::Null => None,
+            LineLabelPositionSlot10_1::BackReference { key, .. } => {
+                notes.push(format!(
+                    "标注类 {:?} 的 LineLabelPosition 为回引（键 {key}），线放置标志未投影",
+                    body.name
+                ));
+                None
+            }
+        },
+        BolpSlot10_1::Null => None,
+        BolpSlot10_1::BackReference { key, .. } => {
+            notes.push(format!(
+                "标注类 {:?} 的 BasicOverposterLayerProperties 为回引（键 {key}），\
+                 线放置标志未投影",
+                body.name
+            ));
+            None
+        }
+    };
     Some(LabelClass {
         visible: body.short_48 != 0,
         expression: body.expression.clone(),
         where_clause: body.string_b.clone(),
         name: body.name.clone(),
         font,
+        offset: Some(body.double_54),
+        units: body.units,
+        which_features: match body.int32_60 {
+            0 => Some(crate::model::LabelWhichFeatures::AllFeatures),
+            1 => Some(crate::model::LabelWhichFeatures::VisibleFeatures),
+            2 => Some(crate::model::LabelWhichFeatures::SelectedFeatures),
+            other => {
+                notes.push(format!(
+                    "标注类 {:?} 的 LabelWhichFeatures 值 {other} 不在 10.1 枚举内，未投影",
+                    body.name
+                ));
+                None
+            }
+        },
+        priority: body.int32_2c,
+        min_scale: Some(body.double_34),
+        max_scale: Some(body.double_3c),
+        line_position,
     })
+}
+
+/// `ILineLabelPosition` 体到模型；原始 BOOL（非零即真）转为 bool。
+fn project_line_label_position(body: &LineLabelPositionBody10_1) -> LineLabelPosition {
+    let flag = |index: usize| body.shorts[index] != 0;
+    LineLabelPosition {
+        above: flag(0),
+        below: flag(1),
+        on_top: flag(2),
+        left: flag(3),
+        right: flag(4),
+        in_line: flag(5),
+        at_start: flag(6),
+        at_end: flag(7),
+        parallel: flag(8),
+        perpendicular: flag(9),
+        horizontal: flag(10),
+        offset: body.double,
+        curved: body.tail_short.map(|value| value != 0),
+    }
 }
 
 fn project_font(text: &TextSymbolBody10_1, notes: &mut Vec<String>) -> Option<LabelFont> {

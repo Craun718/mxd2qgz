@@ -1,6 +1,6 @@
 use mxd2qgz::model::{
-    CoordinateSystem, DataFrame, DataSource, Extent, LabelClass, LabelFont, Labeling, Layer,
-    LayerKind, LayerNode, Map,
+    CoordinateSystem, DataFrame, DataSource, Extent, LabelClass, LabelFont, LabelWhichFeatures,
+    Labeling, Layer, LayerKind, LayerNode, LineLabelPosition, Map,
 };
 use mxd2qgz::output::qgis::{WriteOptions, to_qgs};
 use mxd2qgz::output::qgis_labels::labeling_xml;
@@ -24,6 +24,32 @@ fn class(visible: bool, expression: &str, name: &str, font: Option<LabelFont>) -
         where_clause: String::new(),
         name: name.to_owned(),
         font,
+        offset: None,
+        units: None,
+        which_features: None,
+        priority: None,
+        min_scale: None,
+        max_scale: None,
+        line_position: None,
+    }
+}
+
+/// ArcMap 10.1 默认的线放置标志（Above、InLine、Parallel 为真）。
+fn default_line_position() -> LineLabelPosition {
+    LineLabelPosition {
+        above: true,
+        below: false,
+        on_top: false,
+        left: false,
+        right: false,
+        in_line: true,
+        at_start: false,
+        at_end: false,
+        parallel: true,
+        perpendicular: false,
+        horizontal: false,
+        offset: 0.0,
+        curved: Some(false),
     }
 }
 
@@ -85,6 +111,13 @@ fn where_clause_is_preserved_as_a_diagnostic_not_a_filter() {
             where_clause: "TYPE = 1".into(),
             name: "默认".into(),
             font: None,
+            offset: None,
+            units: None,
+            which_features: None,
+            priority: None,
+            min_scale: None,
+            max_scale: None,
+            line_position: None,
         }],
     };
     let (xml, diagnostics) = ok(&labeling);
@@ -355,6 +388,198 @@ fn non_reference_expressions_are_rejected() {
     }
 }
 
+/// 取 `<placement>` 元素。
+fn placement_element<'a>(document: &'a roxmltree::Document<'a>) -> roxmltree::Node<'a, 'a> {
+    document
+        .descendants()
+        .find(|n| n.has_tag_name("placement"))
+        .expect("应有 placement 元素")
+}
+
+fn rendering_element<'a>(document: &'a roxmltree::Document<'a>) -> Option<roxmltree::Node<'a, 'a>> {
+    document.descendants().find(|n| n.has_tag_name("rendering"))
+}
+
+#[test]
+fn placement_without_any_placement_fields_is_not_written() {
+    let labeling = Labeling {
+        enabled: true,
+        classes: vec![class(true, "[A]", "类", None)],
+    };
+    let (xml, diagnostics) = ok(&labeling);
+    assert!(!xml.contains("<placement"), "{xml}");
+    assert!(!xml.contains("<rendering"), "{xml}");
+    assert!(
+        !has(&diagnostics, "labeling-placement"),
+        "无放置字段时不应产生放置诊断：{diagnostics:?}"
+    );
+}
+
+#[test]
+fn line_position_flags_map_to_qgis_placement_flags() {
+    let mut c = class(true, "[A]", "线", None);
+    c.line_position = Some(LineLabelPosition {
+        above: true,
+        below: true,
+        on_top: true,
+        ..default_line_position()
+    });
+    let (xml, diagnostics) = ok(&Labeling {
+        enabled: true,
+        classes: vec![c],
+    });
+    let wrapped = wrap_fragment(&xml);
+    let document = Document::parse(&wrapped).unwrap();
+    let placement = placement_element(&document);
+    // OnLine(1) | AboveLine(2) | BelowLine(4) | MapOrientation(8)。
+    assert_eq!(placement.attribute("placement"), Some("2"));
+    assert_eq!(placement.attribute("placementFlags"), Some("15"));
+    // InLine 与 Parallel 在 ArcMap 默认为真，QGIS 无对应，只诊断。
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.starts_with("labeling-placement-partial")
+                && d.contains("InLine")
+                && d.contains("Parallel")),
+        "{diagnostics:?}"
+    );
+    assert!(
+        !has(&diagnostics, "labeling-placement-approximate"),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn curved_and_horizontal_are_approximate_and_win_over_line_flags() {
+    let mut curved = class(true, "[A]", "曲线", None);
+    let mut position = default_line_position();
+    position.curved = Some(true);
+    curved.line_position = Some(position);
+    let mut horizontal = class(false, "[B]", "水平", None);
+    let mut position = default_line_position();
+    position.curved = Some(false);
+    position.horizontal = true;
+    horizontal.line_position = Some(position);
+    let (xml, diagnostics) = ok(&Labeling {
+        enabled: true,
+        classes: vec![curved, horizontal],
+    });
+    let wrapped = wrap_fragment(&xml);
+    let document = Document::parse(&wrapped).unwrap();
+    let placements: Vec<_> = document
+        .descendants()
+        .filter(|n| n.has_tag_name("placement"))
+        .collect();
+    assert_eq!(placements.len(), 2);
+    assert_eq!(placements[0].attribute("placement"), Some("3"));
+    assert_eq!(placements[1].attribute("placement"), Some("4"));
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|d| d.starts_with("labeling-placement-approximate"))
+            .count(),
+        2,
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn offset_requires_a_confirmed_unit() {
+    let mut points = class(true, "[A]", "磅", None);
+    points.offset = Some(3.0);
+    points.units = Some(2);
+    let mut unknown = class(false, "[B]", "未知单位", None);
+    unknown.offset = Some(3.0);
+    unknown.units = None;
+    let mut degrees = class(false, "[C]", "度", None);
+    degrees.offset = Some(3.0);
+    degrees.units = Some(11);
+    let (xml, diagnostics) = ok(&Labeling {
+        enabled: true,
+        classes: vec![points, unknown, degrees],
+    });
+    let wrapped = wrap_fragment(&xml);
+    let document = Document::parse(&wrapped).unwrap();
+    let placements: Vec<_> = document
+        .descendants()
+        .filter(|n| n.has_tag_name("placement"))
+        .collect();
+    assert_eq!(placements.len(), 1, "只有单位已确认的类写 dist：{xml}");
+    assert_eq!(placements[0].attribute("dist"), Some("3"));
+    assert_eq!(placements[0].attribute("distUnits"), Some("Point"));
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|d| d.starts_with("labeling-placement-units-unknown"))
+            .count(),
+        2,
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn priority_and_scale_range_are_written() {
+    let mut c = class(true, "[A]", "类", None);
+    c.priority = Some(7);
+    // ArcMap：MinimumScale 是最缩小的分母，MaximumScale 是最放大的分母。
+    c.min_scale = Some(25_000.0);
+    c.max_scale = Some(5_000.0);
+    let (xml, _) = ok(&Labeling {
+        enabled: true,
+        classes: vec![c],
+    });
+    let wrapped = wrap_fragment(&xml);
+    let document = Document::parse(&wrapped).unwrap();
+    let placement = placement_element(&document);
+    assert_eq!(placement.attribute("priority"), Some("7"));
+    let rendering = rendering_element(&document).expect("应有 rendering 元素");
+    assert_eq!(rendering.attribute("scaleVisibility"), Some("1"));
+    // QGIS：scaleMin 是最小分母（最放大），scaleMax 是最大分母（最缩小）。
+    assert_eq!(rendering.attribute("scaleMin"), Some("5000"));
+    assert_eq!(rendering.attribute("scaleMax"), Some("25000"));
+}
+
+#[test]
+fn priority_out_of_range_is_clamped_and_zero_scale_range_is_omitted() {
+    let mut c = class(true, "[A]", "类", None);
+    c.priority = Some(99);
+    c.min_scale = Some(0.0);
+    c.max_scale = Some(0.0);
+    let (xml, diagnostics) = ok(&Labeling {
+        enabled: true,
+        classes: vec![c],
+    });
+    let wrapped = wrap_fragment(&xml);
+    let document = Document::parse(&wrapped).unwrap();
+    assert_eq!(
+        placement_element(&document).attribute("priority"),
+        Some("10")
+    );
+    assert!(rendering_element(&document).is_none(), "{xml}");
+    assert!(
+        has(&diagnostics, "labeling-placement-clamped"),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn which_features_other_than_all_is_reported_as_unmapped() {
+    let mut c = class(true, "[A]", "类", None);
+    c.which_features = Some(LabelWhichFeatures::SelectedFeatures);
+    let (xml, diagnostics) = ok(&Labeling {
+        enabled: true,
+        classes: vec![c],
+    });
+    assert!(!xml.contains("<placement"), "{xml}");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.starts_with("labeling-placement-partial")
+                && d.contains("esriSelectedFeatures")),
+        "{diagnostics:?}"
+    );
+}
+
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test qgis_labels qgis_api -- --ignored --nocapture"]
 fn qgis_api_round_trips_labeling_xml() {
@@ -457,6 +682,197 @@ font = rules[1].settings().format().font()
 assert font.weight() == 700 and font.italic() and font.underline() and not font.strikeOut()
 assert rules[1].settings().format().size() == 9.0
 assert int(rules[1].settings().format().sizeUnit()) == 4  # Points
+print("ok", Qgis.QGIS_VERSION)
+"#,
+        )
+        .arg(&path)
+        .env("QT_QPA_PLATFORM", "offscreen")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+/// 用已通过 QGIS 读回验证的工程壳包住一段 `<labeling>`，返回完整 `.qgs`。
+fn render_project_with_layer(labeling: Option<Labeling>) -> mxd2qgz::output::qgis::QgsOutput {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/qgis");
+    let map = Map {
+        name: Some("labeling".to_owned()),
+        frames: vec![DataFrame {
+            name: "主框".to_owned(),
+            secondary_name: None,
+            children: vec![LayerNode::Layer(Layer {
+                name: "points".to_owned(),
+                visible: true,
+                kind: LayerKind::Vector,
+                source: Some(DataSource {
+                    provider: Some("Shapefile".to_owned()),
+                    path: Some("data/points.shp".to_owned()),
+                    connection: None,
+                    workspace_factory: None,
+                    unknown_fields: vec![],
+                }),
+                raster_band_sources: vec![],
+                drawing: None,
+                labeling,
+                crs: Some(CoordinateSystem {
+                    definition: "EPSG:4326".to_owned(),
+                    projected: None,
+                    unknown_fields: vec![],
+                }),
+                extent: Some(Extent {
+                    xmin: 0.,
+                    ymin: 0.,
+                    xmax: 10.,
+                    ymax: 10.,
+                }),
+                unknown_fields: vec![],
+            })],
+            crs: Some(CoordinateSystem {
+                definition: "EPSG:4326".to_owned(),
+                projected: None,
+                unknown_fields: vec![],
+            }),
+            extent: Some(Extent {
+                xmin: 0.,
+                ymin: 0.,
+                xmax: 10.,
+                ymax: 10.,
+            }),
+            unknown_fields: vec![],
+        }],
+        unknown_fields: vec![],
+    };
+    to_qgs(
+        &map,
+        &WriteOptions::new(fixtures.to_str().unwrap()),
+        "/tmp/output",
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// 用 [`render_project_with_layer`] 写出后，把 `labelsEnabled` 打开并插入
+/// 一段 `<labeling>` XML（供 QGIS API 读回）。
+fn project_xml_with_labeling(labeling_xml: &str) -> String {
+    let rendered = render_project_with_layer(None);
+    assert!(rendered.xml.contains("labelsEnabled=\"0\""));
+    rendered
+        .xml
+        .replacen("labelsEnabled=\"0\"", "labelsEnabled=\"1\"", 1)
+        .replacen("</maplayer>", &format!("{labeling_xml}</maplayer>"), 1)
+}
+
+#[test]
+fn label_visibility_combinations_survive_project_write() {
+    let visible = class(true, "[A]", "可见类", None);
+    let hidden = class(false, "[B]", "隐藏类", None);
+    for (layer_enabled, classes, labels_enabled, has_labeling, has_rule, active) in [
+        (false, vec![visible.clone()], "0", false, false, None),
+        (true, vec![visible.clone()], "1", true, false, None),
+        (
+            true,
+            vec![visible.clone(), hidden.clone()],
+            "1",
+            true,
+            true,
+            Some("0"),
+        ),
+        (true, vec![hidden.clone()], "1", true, true, Some("0")),
+    ] {
+        let rendered = render_project_with_layer(Some(Labeling {
+            enabled: layer_enabled,
+            classes,
+        }));
+        assert!(
+            rendered
+                .xml
+                .contains(&format!("labelsEnabled=\"{labels_enabled}\"")),
+            "{labels_enabled:?}\n{}",
+            rendered.xml
+        );
+        assert_eq!(rendered.xml.contains("<labeling"), has_labeling);
+        assert_eq!(rendered.xml.contains("<rule "), has_rule);
+        if let Some(active) = active {
+            assert!(
+                rendered.xml.contains(&format!(" active=\"{active}\"")),
+                "{}",
+                rendered.xml
+            );
+        }
+        let codes: Vec<_> = rendered
+            .diagnostics
+            .iter()
+            .map(|d| d.code)
+            .filter(|code| code.starts_with("labeling") || code.starts_with("label-"))
+            .collect();
+        if !layer_enabled {
+            assert!(codes.contains(&"labeling-disabled"), "{codes:?}");
+        }
+        if has_rule {
+            assert!(codes.contains(&"label-class-hidden"), "{codes:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test output qgis_labels -- --ignored --nocapture"]
+fn qgis_api_round_trips_placement_xml() {
+    let mut line = class(true, "[JZDH]", "线标注", Some(font(Some("Arial"))));
+    line.offset = Some(2.5);
+    line.units = Some(2);
+    line.which_features = Some(LabelWhichFeatures::AllFeatures);
+    line.priority = Some(8);
+    line.min_scale = Some(50_000.0);
+    line.max_scale = Some(5_000.0);
+    line.line_position = Some(LineLabelPosition {
+        above: true,
+        below: true,
+        ..default_line_position()
+    });
+    let (xml, diagnostics) = labeling_xml(&Labeling {
+        enabled: true,
+        classes: vec![line],
+    })
+    .unwrap_or_else(|d| panic!("{d:?}"));
+    let xml = xml.unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.starts_with("labeling-placement-partial")),
+        "{diagnostics:?}"
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("placement.qgs");
+    std::fs::write(&path, project_xml_with_labeling(&xml)).unwrap();
+    let result = std::process::Command::new("/usr/bin/python3")
+        .arg("-c")
+        .arg(
+            r#"
+import sys
+from qgis.core import Qgis, QgsApplication, QgsProject, QgsUnitTypes
+app = QgsApplication([], False)
+app.initQgis()
+project = QgsProject()
+assert project.read(sys.argv[1]), project.error()
+layer = next(iter(project.mapLayers().values()))
+labeling = layer.labeling()
+assert labeling.type() == "simple", labeling.type()
+s = labeling.settings()
+assert s.placement == Qgis.LabelPlacement.Line, s.placement
+flags = s.lineSettings().placementFlags()
+assert flags & Qgis.LabelLinePlacementFlag.AboveLine, flags
+assert flags & Qgis.LabelLinePlacementFlag.BelowLine, flags
+assert flags & Qgis.LabelLinePlacementFlag.MapOrientation, flags
+assert not flags & Qgis.LabelLinePlacementFlag.OnLine, flags
+assert s.dist == 2.5, s.dist
+assert s.distUnits == QgsUnitTypes.RenderUnit.Points, int(s.distUnits)
+assert s.priority == 8, s.priority
+assert s.scaleVisibility, "scaleVisibility 应开启"
+assert s.minimumScale == 50000.0, s.minimumScale  # QGIS: most zoomed out
+assert s.maximumScale == 5000.0, s.maximumScale  # QGIS: most zoomed in
 print("ok", Qgis.QGIS_VERSION)
 "#,
         )

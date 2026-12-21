@@ -1,8 +1,9 @@
 //! 从中间模型 [`Labeling`] 构造 QGIS 图层标注 XML（`<labeling>` 元素）。
 //!
-//! 只映射模型中已确认的字段：标注表达式与字体。颜色、缓冲区、放置等
+//! 只映射模型中已确认的字段：标注表达式、字体与放置属性。颜色、缓冲区等
 //! 模型没有的属性一律不写，由 QGIS 读回时取自身默认值。元素与属性名来自
-//! QGIS 4.4.0-Auckland 的 API 实测（`temp/probe_qgis_labels.py`，不提交）：
+//! QGIS 4.4.0-Auckland 的 API 实测（`temp/probe_qgis_labels.py`、
+//! `temp/h-labels/probe_qgis_placement.py`，不提交）：
 //!
 //! * 单标注类：`<labeling type="simple"><settings>`；
 //! * 多标注类或含隐藏类：`<labeling type="rule-based"><rules><rule>`，规则
@@ -12,8 +13,25 @@
 //!   `fontSizeUnit="Point"`、`fontWeight`、`fontItalic`、`fontUnderline`、
 //!   `fontStrikeout`。`fontWeight` 是 Qt 的 1–1000 数值，与 LOGFONT
 //!   `lfWeight` 同一数值体系（400 常规、700 粗体）。
+//! * 放置属性写在 `<placement>` 与 `<rendering>` 上：
+//!   `placement`（`Qgis.LabelPlacement`：0 AroundPoint、1 OverPoint、
+//!   2 Line、3 Curved、4 Horizontal、5 Free）、`dist`/`distUnits`、
+//!   `placementFlags`（`Qgis.LabelLinePlacementFlag`：1 OnLine、2 AboveLine、
+//!   4 BelowLine、8 MapOrientation）、`priority`（0–10）、
+//!   `scaleVisibility`/`scaleMin`/`scaleMax`、`mergeLines`。
 
-use crate::model::{LabelClass, LabelFont, Labeling};
+use crate::model::{LabelClass, LabelFont, LabelWhichFeatures, Labeling};
+
+/// QGIS `Qgis.LabelLinePlacementFlag` 位值（QGIS 4.4.0-Auckland 实测）。
+const LINE_ON_LINE: u32 = 1;
+const LINE_ABOVE: u32 = 2;
+const LINE_BELOW: u32 = 4;
+const LINE_MAP_ORIENTATION: u32 = 8;
+
+/// QGIS `Qgis.LabelPlacement` 枚举值（QGIS 4.4.0-Auckland 实测）。
+const PLACEMENT_LINE: u8 = 2;
+const PLACEMENT_CURVED: u8 = 3;
+const PLACEMENT_HORIZONTAL: u8 = 4;
 
 /// 单个字段引用 `[FIELD]` 中可接受的字段名字符。
 ///
@@ -146,9 +164,246 @@ fn class_settings(
         // 未转换的表达式不写原文，fieldName 留空。
         None => (" fieldName=\"\"".to_owned(), "0"),
     };
+    let placement = placement_element(class, diagnostics)?;
+    let rendering = rendering_element(class);
+    if !rendering.is_empty() {
+        diagnostics.push(format!(
+            "labeling-scale-approximate: 标注类 {:?} 的比例范围按「ArcMap 最大/最小比例\
+             ↔ QGIS scaleMin/scaleMax」的制图惯例映射；10.1 原生比较逻辑未定位，\
+             方向未经 ArcMap 运行取证",
+            class.name
+        ));
+    }
     Ok(format!(
-        "<settings><text-style{field} isExpression=\"{is_expression}\"{font}/></settings>"
+        "<settings><text-style{field} isExpression=\"{is_expression}\"{font}/>{placement}{rendering}</settings>"
     ))
+}
+
+/// 把 ArcMap 的线放置标志映射为 QGIS `placementFlags` 位与 `placement` 模式。
+///
+/// 逐项结论（ArcMap 属性 → QGIS）：
+///
+/// - `Above` → `AboveLine`(2)，`Below` → `BelowLine`(4)：直接对应。同时
+///   写 `MapOrientation`(8)，使 Above/Below 按地图方向解释（QGIS 4.4 头
+///   文件：省略该位时 Above/Below 按线要素方向解释；QGIS 自身缺省也带
+///   该位）。ArcMap 的 Above/Below 按地图方向理解，这一点未在 ArcMap
+///   运行取证。
+/// - `OnTop` → `OnLine`(1)：直接对应（ArcMap 的「在线上」即 QGIS 的 OnLine）。
+/// - `ProduceCurvedLabels` → `placement="3"`（Curved）：近似。ArcMap 的
+///   曲线是线放置的可选属性，QGIS 的 Curved 是独立放置模式，开启后
+///   不再使用 Above/Below 位。
+/// - `Horizontal` → `placement="4"`（Horizontal）：近似，同上。这两个
+///   模式只对线图层有意义，而模型没有几何类型，所以只在线放置标志
+///   显式开启时写出。
+/// - `Parallel`/`Perpendicular`：无对应。QGIS 线放置总是沿线方向，没有
+///   垂直于线的放置模式。
+/// - `Left`/`Right`/`InLine`/`AtStart`/`AtEnd`：无对应，不写，只诊断。
+/// - `Offset` → `dist`：单位未确认时不写（见 [`offset_attribute`]）。
+///
+/// 模型没有图层几何类型，因此不写点/面放置模式（`AroundPoint`、
+/// `OverPoint`、`Free`），由 QGIS 按图层几何取默认值。
+fn placement_element(class: &LabelClass, diagnostics: &mut Vec<String>) -> Result<String, String> {
+    let mut attributes = String::new();
+    let mut approximate: Vec<&str> = Vec::new();
+    let mut unmapped: Vec<&str> = Vec::new();
+
+    if let Some(which) = class.which_features {
+        if which != LabelWhichFeatures::AllFeatures {
+            // QGIS 的标注总是对全部要素求值（规则过滤器另算）；「仅可见/选中
+            // 要素」没有对应的图层级开关。
+            unmapped.push(match which {
+                LabelWhichFeatures::VisibleFeatures => "LabelWhichFeatures=esriVisibleFeatures",
+                LabelWhichFeatures::SelectedFeatures => "LabelWhichFeatures=esriSelectedFeatures",
+                LabelWhichFeatures::AllFeatures => unreachable!(),
+            });
+        }
+    }
+
+    if let Some(position) = &class.line_position {
+        let mut flags = 0u32;
+        if position.on_top {
+            flags |= LINE_ON_LINE;
+        }
+        if position.above {
+            flags |= LINE_ABOVE;
+        }
+        if position.below {
+            flags |= LINE_BELOW;
+        }
+        if flags & (LINE_ABOVE | LINE_BELOW) != 0 {
+            // 保持 Above/Below 的地图方向语义，与 QGIS 自身缺省一致。
+            flags |= LINE_MAP_ORIENTATION;
+        }
+        // ArcMap 的 Horizontal 与 Curved 是与 Above/Below/OnTop 并列的可选
+        // 位置；QGIS 用独立放置模式表达，故只取其一并按近似处理。
+        let line_mode = if position.curved == Some(true) {
+            approximate.push("ProduceCurvedLabels→placement=Curved");
+            Some(PLACEMENT_CURVED)
+        } else if position.horizontal {
+            approximate.push("Horizontal→placement=Horizontal");
+            Some(PLACEMENT_HORIZONTAL)
+        } else {
+            None
+        };
+        if flags & (LINE_ON_LINE | LINE_ABOVE | LINE_BELOW) != 0 {
+            // ArcMap 默认 Above 与 InLine 同时为真；QGIS 线放置默认也是
+            // 沿线上方，这里显式写出放置模式与标志，读回后不依赖默认值。
+            let mode = line_mode.unwrap_or(PLACEMENT_LINE);
+            attributes.push_str(&attribute("placement", &mode.to_string())?);
+            attributes.push_str(&attribute("placementFlags", &flags.to_string())?);
+        } else if let Some(mode) = line_mode {
+            // 只有 Curved/Horizontal 而没有任何上/下/线上标志时仍写出模式，
+            // 因为这两个 ArcMap 属性本身就决定线放置形态。
+            attributes.push_str(&attribute("placement", &mode.to_string())?);
+        }
+        for (enabled, name) in [
+            (position.left, "Left"),
+            (position.right, "Right"),
+            (position.in_line, "InLine"),
+            (position.at_start, "AtStart"),
+            (position.at_end, "AtEnd"),
+            (position.parallel, "Parallel"),
+            (position.perpendicular, "Perpendicular"),
+        ] {
+            if enabled {
+                unmapped.push(name);
+            }
+        }
+    }
+
+    if let Some(offset) = offset_attribute(class, diagnostics)? {
+        attributes.push_str(&offset);
+    }
+    if let Some(priority) = priority_attribute(class, diagnostics)? {
+        attributes.push_str(&priority);
+    }
+
+    if !approximate.is_empty() {
+        diagnostics.push(format!(
+            "labeling-placement-approximate: 标注类 {:?} 的放置属性为近似映射：{}",
+            class.name,
+            approximate.join("、")
+        ));
+    }
+    if !unmapped.is_empty() {
+        diagnostics.push(format!(
+            "labeling-placement-partial: 标注类 {:?} 的放置属性在 QGIS 无对应，未映射：{}",
+            class.name,
+            unmapped.join("、")
+        ));
+    }
+    if attributes.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!("<placement{attributes}/>"))
+}
+
+/// `Offset` → `dist`。ArcMap 的 Offset 单位由标注类的 `Units` 决定；
+/// 单位未读到或不在已确认的换算表内时不写 `dist`，只诊断。
+fn offset_attribute(
+    class: &LabelClass,
+    diagnostics: &mut Vec<String>,
+) -> Result<Option<String>, String> {
+    let Some(offset) = class.offset else {
+        return Ok(None);
+    };
+    if !offset.is_finite() {
+        diagnostics.push(format!(
+            "labeling-placement-partial: 标注类 {:?} 的 Offset 不是有限数值，未写 dist",
+            class.name
+        ));
+        return Ok(None);
+    }
+    // 只接受与 QGIS `distUnits` 同名的单位；其余单位（码、英里、度等）不换算。
+    let unit = match class.units {
+        Some(1) => Some("Inch"),
+        Some(2) => Some("Point"),
+        Some(3) => Some("Foot"),
+        Some(7) => Some("MM"),
+        Some(8) => Some("CM"),
+        Some(9) => Some("M"),
+        Some(10) => Some("KM"),
+        _ => None,
+    };
+    let Some(unit) = unit else {
+        diagnostics.push(format!(
+            "labeling-placement-units-unknown: 标注类 {:?} 的 Offset {offset} 的单位 {:?} \
+             未确认（esriUnits 4/5/6/11/12 尚未取证与 QGIS 单位的换算），未写 dist",
+            class.name, class.units
+        ));
+        return Ok(None);
+    };
+    Ok(Some(format!(
+        " dist=\"{}\" distUnits=\"{unit}\"",
+        format_number(offset)
+    )))
+}
+
+/// 把 `f64` 写成 QGIS 使用的十进制形式；调用方已排除 NaN 与无穷。
+fn format_number(value: f64) -> String {
+    if value == value.trunc() && value.abs() < 1e15 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+/// `Priority` → `priority`。ArcGIS 与 QGIS 的取值范围都是 0–10（ArcGIS 10.1
+/// 文档与 QGIS 4.4 `QgsPalLayerSettings.priority()` 文档一致），直接写出；
+/// 越界值钳到 0–10 并诊断。
+fn priority_attribute(
+    class: &LabelClass,
+    diagnostics: &mut Vec<String>,
+) -> Result<Option<String>, String> {
+    let Some(priority) = class.priority else {
+        return Ok(None);
+    };
+    let clamped = priority.clamp(0, 10);
+    if clamped != priority {
+        diagnostics.push(format!(
+            "labeling-placement-clamped: 标注类 {:?} 的 Priority {priority} 超出 0–10，\
+             按 {clamped} 写出",
+            class.name
+        ));
+    }
+    Ok(Some(format!(" priority=\"{clamped}\"")))
+}
+
+/// 标注比例范围 → `<rendering>` 的 `scaleVisibility`/`scaleMin`/`scaleMax`。
+///
+/// 两边的「最小/最大比例」都按制图惯例（比例越大越放大）命名，分母方向
+/// 相反：ArcMap `AnnotationMaximumScale`（最放大）对应 QGIS `scaleMin`
+/// （最小分母，`QgsPalLayerSettings::maximumScale`），ArcMap
+/// `AnnotationMinimumScale`（最缩小）对应 QGIS `scaleMax`。QGIS 4.4 头文件
+/// 注明 `maximumScale` 是「most zoomed in」、`minimumScale` 是「most zoomed
+/// out」。ArcMap 一侧的方向依据 ArcObjects 属性文档，10.1 原生比较代码
+/// 未定位。两侧都是 0 表示不限制；任一侧非零时开启 `scaleVisibility`。
+fn rendering_element(class: &LabelClass) -> String {
+    let (zoomed_in, zoomed_out) = match (class.max_scale, class.min_scale) {
+        (Some(zoomed_in), Some(zoomed_out)) => (zoomed_in, zoomed_out),
+        _ => return String::new(),
+    };
+    let (in_finite, out_finite) = (zoomed_in.is_finite(), zoomed_out.is_finite());
+    if !in_finite && !out_finite {
+        return String::new();
+    }
+    let in_visible = in_finite && zoomed_in != 0.0;
+    let out_visible = out_finite && zoomed_out != 0.0;
+    if !in_visible && !out_visible {
+        return String::new();
+    }
+    let format = |value: f64| {
+        if value.is_finite() {
+            format_number(value)
+        } else {
+            "0".to_owned()
+        }
+    };
+    format!(
+        "<rendering scaleVisibility=\"1\" scaleMin=\"{}\" scaleMax=\"{}\"/>",
+        format(zoomed_in),
+        format(zoomed_out)
+    )
 }
 
 /// 单个标注类的 `<rule>` 元素；`filter` 不写，因为模型没有标注类查询条件。
@@ -247,8 +502,12 @@ pub fn labeling_xml(labeling: &Labeling) -> Result<(Option<String>, Vec<String>)
         }
     }
 
-    diagnostics
-        .push("labeling-partial: 仅映射标注表达式与字体；颜色、缓冲区、放置等未映射".to_owned());
+    diagnostics.push(
+        "labeling-partial: 已映射标注表达式、字体与放置属性（线放置标志、偏移、\
+         优先级、比例范围）；颜色、缓冲区、文字背景、点放置优先级与 BOLP 前缀字段\
+         未映射"
+            .to_owned(),
+    );
 
     if rule_based {
         Ok((

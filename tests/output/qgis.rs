@@ -771,6 +771,13 @@ fn qgis_api_loads_constructed_qgs_qgz_and_baseline() {
                     size_pt: 10.0,
                     style_bits: 0,
                 }),
+                offset: None,
+                units: None,
+                which_features: None,
+                priority: None,
+                min_scale: None,
+                max_scale: None,
+                line_position: None,
             }],
         });
     }

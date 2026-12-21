@@ -9,8 +9,11 @@ use mxd2qgz::objects::display_symbol::{
     SymbolSlotFull10_1,
 };
 use mxd2qgz::objects::ole_font::StdFontBody10_1;
+use mxd2qgz::storage::object_refs::RefTable10_1;
+use mxd2qgz::stream::reader::Reader;
 use mxd2qgz::style_projection::{
-    flatten_legend_classes, font_from_std, project_color, project_renderer, project_symbol,
+    flatten_legend_classes, font_from_std, project_color, project_label_class, project_renderer,
+    project_symbol,
 };
 
 fn rgb_color(packed: u32, transparency_wire: u8) -> ColorSlot10_1 {
@@ -27,6 +30,143 @@ fn rgb_color(packed: u32, transparency_wire: u8) -> ColorSlot10_1 {
             complement_byte_raw: transparency_wire,
         })),
     }
+}
+
+/// AfCore `String::Write` 布局：字节数（含终止零）+ UTF-16LE + 终止零。
+fn string_bytes(text: &str) -> Vec<u8> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut bytes = ((units.len() * 2 + 2) as u32).to_le_bytes().to_vec();
+    for unit in units {
+        bytes.extend(unit.to_le_bytes());
+    }
+    bytes.extend(0_u16.to_le_bytes());
+    bytes
+}
+
+fn push_entry_header(bytes: &mut Vec<u8>, class_id: &[u8; 16], key: u32) {
+    bytes.extend_from_slice(class_id);
+    bytes.extend(key.to_le_bytes());
+}
+
+fn push_null_marker(bytes: &mut Vec<u8>) {
+    bytes.extend_from_slice(&[0_u8; 16]);
+}
+
+/// BOLP v6 体：LineLabelPosition 只开 Below 与 OnTop 并开启
+/// ProduceCurvedLabels；两个优先级槽为空标记。
+fn bolp_body_with_line_position() -> Vec<u8> {
+    use mxd2qgz::layers::annotate_props::{
+        BASIC_OVERPOSTER_LAYER_PROPS_CLASS_ID, LINE_LABEL_POSITION_CLASS_ID,
+    };
+    let mut b = Vec::new();
+    push_entry_header(&mut b, &BASIC_OVERPOSTER_LAYER_PROPS_CLASS_ID, 69);
+    b.extend(6_i16.to_le_bytes());
+    for _ in 0..3 {
+        b.extend(0_i16.to_le_bytes());
+    }
+    for value in [0_i32, 3, 1] {
+        b.extend(value.to_le_bytes());
+    }
+    push_entry_header(&mut b, &LINE_LABEL_POSITION_CLASS_ID, 70);
+    b.extend(2_i16.to_le_bytes());
+    // Above=0、Below=-1、OnTop=-1，其余（Left…Horizontal）全为 0。
+    for value in [0_i16, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] {
+        b.extend(value.to_le_bytes());
+    }
+    b.extend(0.5_f64.to_le_bytes());
+    b.extend((-1_i16).to_le_bytes()); // ProduceCurvedLabels
+    push_null_marker(&mut b); // 线放置优先级槽
+    b.extend(0_i16.to_le_bytes());
+    b.extend(0_i32.to_le_bytes());
+    b.extend(0.0_f64.to_le_bytes());
+    b.extend(0_i16.to_le_bytes());
+    push_null_marker(&mut b); // 点放置优先级槽
+    b.extend(0_i32.to_le_bytes());
+    b.extend(0.0_f64.to_le_bytes());
+    b.extend(0_i32.to_le_bytes());
+    b.extend(0.0_f64.to_le_bytes());
+    b.extend(1_i32.to_le_bytes());
+    b.extend(string_bytes(""));
+    b.extend(0_i16.to_le_bytes());
+    b.extend(0_i32.to_le_bytes());
+    b.extend(0_i16.to_le_bytes());
+    b.extend((-1_i16).to_le_bytes());
+    b
+}
+
+/// 构造 LELP v7 体：放置标量取非默认值；`overposter_slot` 为 BOLP 体
+/// （含对象头）或空标记。
+fn lelp_body(overposter_slot: &[u8]) -> Vec<u8> {
+    let mut b = 7_i16.to_le_bytes().to_vec();
+    b.extend(string_bytes("[JZDH]"));
+    b.extend((-1_i16).to_le_bytes()); // IsExpressionSimple
+    b.extend(2.5_f64.to_le_bytes()); // Offset
+    b.extend(1_i32.to_le_bytes()); // LabelWhichFeatures = esriVisibleFeatures
+    b.extend((-1_i16).to_le_bytes()); // CreateUnplacedElements
+    b.extend(0_i16.to_le_bytes()); // FeatureLinked
+    b.extend((-1_i16).to_le_bytes()); // UseOutput
+    b.extend(0_i32.to_le_bytes()); // SymbolID
+    b.extend(5_000_f64.to_le_bytes()); // AnnotationMinimumScale
+    b.extend(25_000_f64.to_le_bytes()); // AnnotationMaximumScale
+    b.extend((-1_i16).to_le_bytes()); // DisplayAnnotation
+    b.extend(string_bytes("默认"));
+    b.extend(string_bytes(""));
+    push_null_marker(&mut b); // TextSymbol 槽
+    b.extend_from_slice(overposter_slot);
+    push_null_marker(&mut b); // 引擎槽
+    push_null_marker(&mut b); // 包络槽
+    b.extend(0.0_f64.to_le_bytes()); // ScaleRatio
+    b.extend(0.0_f64.to_le_bytes()); // ReferenceScale
+    b.extend(2_i32.to_le_bytes()); // Units = esriPoints
+    b.extend(7_i32.to_le_bytes()); // Priority
+    push_null_marker(&mut b); // 容器槽
+    b.extend((-1_i16).to_le_bytes()); // AddUnplacedToGraphicsContainer
+    b.extend(2_i32.to_le_bytes()); // AnnotationClassID
+    b
+}
+
+fn parse_lelp(bytes: &[u8]) -> mxd2qgz::layers::annotate_props::LelpBody10_1 {
+    use mxd2qgz::layers::annotate_props::read_label_engine_props_body_10_1;
+    let mut reader = Reader::new(bytes);
+    let mut table = RefTable10_1::new();
+    let body = read_label_engine_props_body_10_1(&mut reader, 4096, &mut table, 60).unwrap();
+    assert_eq!(body.stop, None);
+    assert_eq!(reader.remaining(), 0);
+    body
+}
+
+#[test]
+fn label_placement_fields_are_projected_from_lelp_and_bolp() {
+    let body = parse_lelp(&lelp_body(&bolp_body_with_line_position()));
+    let mut notes = Vec::new();
+    let class = project_label_class(&body, &mut notes).expect("LELP 应投影为标注类");
+    assert_eq!(class.offset, Some(2.5));
+    assert_eq!(class.units, Some(2));
+    assert_eq!(
+        class.which_features,
+        Some(mxd2qgz::model::LabelWhichFeatures::VisibleFeatures)
+    );
+    assert_eq!(class.priority, Some(7));
+    assert_eq!(class.min_scale, Some(5_000.0));
+    assert_eq!(class.max_scale, Some(25_000.0));
+    let position = class.line_position.expect("BOLP 内应有 LineLabelPosition");
+    assert!(position.below && position.on_top);
+    assert!(!position.above && !position.in_line && !position.parallel);
+    assert_eq!(position.curved, Some(true));
+    assert_eq!(position.offset, 0.5);
+    assert!(notes.is_empty(), "完整 LELP 体不应产生投影诊断：{notes:?}");
+}
+
+#[test]
+fn label_class_without_bolp_keeps_line_position_unknown() {
+    let mut null_slot = Vec::new();
+    push_null_marker(&mut null_slot);
+    let body = parse_lelp(&lelp_body(&null_slot));
+    let mut notes = Vec::new();
+    let class = project_label_class(&body, &mut notes).unwrap();
+    assert_eq!(class.line_position, None);
+    assert_eq!(class.offset, Some(2.5));
+    assert!(notes.is_empty(), "{notes:?}");
 }
 
 #[test]

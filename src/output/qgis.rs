@@ -576,6 +576,11 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "font-charset",
     "expression-engine-unknown",
     "where-clause-unconverted",
+    "labeling-placement-approximate",
+    "labeling-scale-approximate",
+    "labeling-placement-partial",
+    "labeling-placement-units-unknown",
+    "labeling-placement-clamped",
     "frame-not-selected",
 ];
 
