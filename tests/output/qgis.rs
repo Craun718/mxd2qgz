@@ -72,6 +72,7 @@ fn map() -> Map {
             extent: Some(extent()),
             unknown_fields: vec![],
         }],
+        layout: None,
         unknown_fields: vec![],
     }
 }
@@ -683,6 +684,7 @@ fn empty_map_has_explicit_invalid_crs_and_valid_xml() {
     let rendered = render(&Map {
         name: None,
         frames: vec![],
+        layout: None,
         unknown_fields: vec![],
     });
     let doc = Document::parse(&rendered.xml).unwrap();
@@ -727,6 +729,7 @@ fn qgis_api_loads_constructed_qgs_qgz_and_baseline() {
         &Map {
             name: None,
             frames: vec![],
+            layout: None,
             unknown_fields: vec![],
         },
         &temp.path().join("empty.qgz"),

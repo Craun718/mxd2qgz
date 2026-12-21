@@ -13,7 +13,80 @@ pub struct Map {
     pub name: Option<String>,
     /// Data frames in source order.
     pub frames: Vec<DataFrame>,
+    /// 页面布局；`None` = 源没有可解析的 `/PageLayout`、布局未读完或没有
+    /// 可投影的元素。
+    pub layout: Option<Layout>,
     pub unknown_fields: Vec<UnknownField>,
+}
+
+/// 页面布局。仅保留解析器已确认的元素；图例、比例尺、指北针等尚未映射的
+/// 元素不进入模型。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    /// 布局名称；源没有可确认的名称字段时为 `None`。
+    pub name: Option<String>,
+    /// 页面尺寸；源页面扩展或打印设置未读到时为 `None`。
+    pub page: Option<PageSize>,
+    /// 布局元素，按源元素顺序排列。
+    pub items: Vec<LayoutItem>,
+}
+
+/// 页面尺寸与单位。数值保留源页面单位；样本观察为厘米（A4 横向
+/// 29.7 × 21.0），单位本身尚未由 10.1 原生取证确认。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageSize {
+    pub width: f64,
+    pub height: f64,
+    pub unit: PageUnit,
+}
+
+/// 布局页面与元素几何的源单位。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageUnit {
+    /// 样本页面尺寸与元素几何均按厘米解释（A4 横向 29.7 × 21.0 与
+    /// 参考样本相容）；原生 `IPage::Units` 的持久化字段尚未定位。
+    Centimeters,
+}
+
+/// 布局元素。
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayoutItem {
+    MapFrame(MapFrameItem),
+    Text(TextItem),
+}
+
+/// 布局中的地图框。位置与大小为页面单位下的轴对齐包围盒，坐标系原点
+/// 与页面方向按源几何原样保留，写出层负责换成 QGIS 的毫米与左上原点。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapFrameItem {
+    /// 源元素名称；空串表示源没有名称。
+    pub name: String,
+    /// 对应 [`Map::frames`] 的数据框序号；内嵌 Map 无法对应根数据框时为
+    /// `None`。
+    pub map_frame_index: Option<usize>,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// 地图框的显示范围；源没有可确认范围时为 `None`。
+    pub extent: Option<Extent>,
+    /// 地图框的坐标系；源没有可确认坐标系时为 `None`。
+    pub crs: Option<CoordinateSystem>,
+}
+
+/// 布局中的文本。位置与大小为页面单位下的轴对齐包围盒；源几何只有
+/// 锚点（点）时宽高为 0，由写出层按字号与文本长度估算。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextItem {
+    /// 源元素名称；空串表示源没有名称。
+    pub name: String,
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub font: Option<LabelFont>,
+    pub color: Option<Color>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

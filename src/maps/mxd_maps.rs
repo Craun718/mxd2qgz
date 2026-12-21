@@ -52,7 +52,8 @@
 
 use crate::layers::layer_list::LayerList10_1;
 use crate::mapping::{
-    MapCoordinates, cache_map_envelope_crs, frame_from_body, preserve_maps_tail, resolve_map_crs,
+    MapCoordinates, cache_map_envelope_crs, frame_from_body, layout_projection::FrameLookup,
+    preserve_maps_tail, resolve_map_crs,
 };
 use crate::maps::map_object::{
     MAP_CLASS_ID, MapPrefix10_1, MapSuffix10_1, read_map_prefix_object_stream_10_1,
@@ -60,7 +61,7 @@ use crate::maps::map_object::{
 };
 use crate::maps::maps_stream::read_root_prefix_10_1;
 use crate::maps::page_layout_prefix::{PageLayoutElements10_1, read_page_layout_elements_10_1};
-use crate::model::{DataFrame, Map, UnknownField};
+use crate::model::{CoordinateSystem, DataFrame, Extent, Map, UnknownField};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::storage::object_stream::ObjectHeader;
 use crate::stream::reader::Reader;
@@ -529,6 +530,44 @@ pub fn parse_mxd_streams_10_1_with_limits(
         result
     });
 
+    // 布局元素 → 中间模型。只投影已确认的地图框与文本；图例、比例尺、
+    // 指北针等尚未映射的元素不进入模型，按类别在此说明。
+    let layout = page_layout.as_ref().map(|parsed| {
+        let mut notes = Vec::new();
+        // map_indices 的值是 (数据框序号, 对象体长度)；布局只按序号回引。
+        let frame_index_by_key: std::collections::HashMap<u32, usize> = map_indices
+            .iter()
+            .map(|(key, (index, _))| (*key, *index))
+            .collect();
+        let projected = crate::mapping::layout_projection::project_layout(
+            parsed,
+            &frame_index_by_key,
+            frames.len(),
+            &mut FramesLookup { frames: &frames },
+            &mut map_coordinates,
+            &mut notes,
+        );
+        let map_frames = projected
+            .items
+            .iter()
+            .filter(|item| matches!(item, crate::model::LayoutItem::MapFrame(_)))
+            .count();
+        let texts = projected.items.len() - map_frames;
+        diagnostics.push(format!(
+            "布局元素已投影：地图框 {map_frames}，文本 {texts}；图例、比例尺、指北针、\
+             图片、矩形与组容器本身尚未映射，不进入模型"
+        ));
+        for note in notes {
+            match note.key {
+                Some(key) => {
+                    diagnostics.push(format!("布局元素键 {key} 未完整投影：{}", note.reason))
+                }
+                None => diagnostics.push(format!("布局：{}", note.reason)),
+            }
+        }
+        projected
+    });
+
     diagnostics.push(
         "解析仅覆盖显式 10.1 已确认前缀；单元测试不代表目标软件验证，\
          未在 ArcMap 10.1 或 QGIS 中人工目视验证"
@@ -540,6 +579,7 @@ pub fn parse_mxd_streams_10_1_with_limits(
             // 工程名称在 /Maps 中没有已确认字段，保留为未知。
             name: None,
             frames,
+            layout,
             unknown_fields: map_unknown,
         },
         count: root.count,
@@ -550,6 +590,21 @@ pub fn parse_mxd_streams_10_1_with_limits(
         version_candidates: Vec::new(),
         diagnostics,
     })
+}
+
+/// 布局投影用的数据框查询；按 `/Maps` 根循环序号取已构造的数据框。
+struct FramesLookup<'a> {
+    frames: &'a [DataFrame],
+}
+
+impl FrameLookup for FramesLookup<'_> {
+    fn extent(&mut self, index: usize) -> Option<Extent> {
+        self.frames.get(index).and_then(|frame| frame.extent)
+    }
+
+    fn crs(&mut self, index: usize) -> Option<CoordinateSystem> {
+        self.frames.get(index).and_then(|frame| frame.crs.clone())
+    }
 }
 
 /// 从已登记的 Map 对象头之后解析一个数据框。仅完整对象返回下一根字段的偏移。

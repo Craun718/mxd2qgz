@@ -5,6 +5,7 @@ mod crs;
 mod diagnostics;
 mod frame;
 mod layer;
+pub mod layout_projection;
 mod raster;
 pub mod raster_style_projection;
 mod source;

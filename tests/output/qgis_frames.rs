@@ -78,6 +78,7 @@ fn map() -> Map {
             ),
             frame("第三框", vec![], Some("EPSG:3857")),
         ],
+        layout: None,
         unknown_fields: vec![],
     }
 }
@@ -121,6 +122,7 @@ fn selection_errors() {
     let empty = Map {
         name: None,
         frames: vec![],
+        layout: None,
         unknown_fields: vec![],
     };
     assert!(
@@ -146,6 +148,7 @@ fn name_preview_is_escaped_and_truncated() {
     let model = Map {
         name: None,
         frames: vec![frame("甲\n乙", vec![], None), frame(&long, vec![], None)],
+        layout: None,
         unknown_fields: vec![],
     };
     let error = select_frame(&model, &FrameSelection::Name("乙".into())).unwrap_err();
@@ -257,6 +260,7 @@ fn single_frame_has_no_groups_or_diagnostics() {
     let model = Map {
         name: None,
         frames: vec![frame("唯一", vec![], None)],
+        layout: None,
         unknown_fields: vec![],
     };
     let (xml, diagnostics) = unselected_frame_groups_xml(&model, 0).unwrap();
@@ -272,6 +276,7 @@ fn out_of_range_selected_index_is_an_error() {
         &Map {
             name: None,
             frames: vec![],
+            layout: None,
             unknown_fields: vec![],
         },
         0,
@@ -289,6 +294,7 @@ fn nesting_over_limit_is_an_error() {
     let model = Map {
         name: None,
         frames: vec![frame("主", vec![], None), frame("副", vec![node], None)],
+        layout: None,
         unknown_fields: vec![],
     };
     assert!(unselected_frame_groups_xml(&model, 0).is_err());

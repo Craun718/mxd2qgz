@@ -2110,13 +2110,19 @@
 - [x] 转换标注位置/放置属性：`LabelClass` 新增 `offset`/`units`/`which_features`/`priority`/`min_scale`/`max_scale`/`line_position`，写出 QGIS `<placement>` 与 `<rendering>`。Above/Below/OnTop → `placementFlags` 直接对应；ProduceCurvedLabels/Horizontal → `placement` 模式近似并诊断；Priority 钳到 0–10；比例范围按制图惯例映射并输出 `labeling-scale-approximate`；Offset 仅在单位可确认时写出；Left/Right/InLine/AtStart/AtEnd/Parallel/Perpendicular 无对应，只诊断。QGIS 4.4 API 读回验证；10.1 原生比较逻辑与 Units 绑定未取证。[实现记录](docs/mxd-convert-20261219.md#样式标注与多数据框2026-12-19-续)
 - [x] 解析 FeatureLayer 总开关与 LELP 标注类开关的原始值。[原生取证及样本](docs/mxd-terra-nextpass-expression.md#图层与标注类的显示开关)
 - [x] 转换标注可见性：图层 `DisplayAnnotation` 关闭 → 不写 `<labeling>`（诊断 `labeling-disabled`）；标注类关闭 → rule `active="0"`（诊断 `label-class-hidden`）；四种组合经 `to_qgs` 与 QGIS API 读回覆盖。[实现记录](docs/mxd-convert-20261219.md#样式标注与多数据框2026-12-19-续)
-- [ ] 转换布局中的地图框。
+- [x] 转换布局中的地图框。
 - [ ] 转换布局中的图例。
 - [ ] 转换布局中的比例尺。
 - [ ] 转换布局中的指北针。
-- [ ] 转换布局中的文本。
+- [x] 转换布局中的文本。
 - [ ] 对无法转换的属性输出对象位置和具体原因。
 - [ ] 对只能近似转换的属性输出对象位置和具体原因。
+
+### 样式与布局：本轮成果（2026-12-21）
+
+- [x] 布局元素投影：`/PageLayout` 解析结果新增普通 `TextElement`/`PmfTitleTextElement` 元素体（此前落入 `PageFrame::Other` 被丢弃），`PageLayoutElements10_1::text_elements` 保存键与体；`mapping/layout_projection` 把地图框（含组内地图框）与文本（根级与组内）投影为 `model::Layout`/`LayoutItem`。地图框按 `IMap` 槽回引用 `/Maps` 根 Map 键 → 数据框序号，范围与坐标系取该数据框，内嵌 Map 取内嵌范围/坐标系且无序号；位置与大小取几何槽的轴对齐包围盒（样本为 5 点闭合多边形）。文本取 `TextElement` 的文本、名称、StdFont 字体与 TextSymbol 第一个 IColor；点几何按锚点（宽高 0）处理。
+- [x] 布局写出：`output/qgis_layout` 生成 `<Layouts>` 段（QGIS 4.4 实测结构），页面项 `type="65638"`、地图项 `type="65639"`（位置/大小、`<Extent>`、`keepLayerSet` 与 `<LayerSet/>`）、文本项 `type="65641"`（`labelText` 与 `<text-style>` 字体/颜色）。源页面单位按厘米换算为 QGIS 毫米，源坐标按左下原点换算为 QGIS 左上原点；两项均为样本与 ArcObjects 约定支持的推断，写出时输出 `layout-page-unit-assumed`/`layout-page-origin-assumed` 诊断。地图框指向主画布时跟随工程图层树，否则写空图层集并诊断。
+- [x] 布局测试：`tests/output/qgis_layout.rs` 8 项（XML 结构、位置/单位换算、回引序号、缺字段诊断、非法项跳过、XML 非法字符、参考样本冒烟）+ 1 项 QGIS API 读回（`QgsProject.read()` 后核对布局名、页面 297×210 mm、地图项位置/大小/范围与实际渲染像素、文本内容/字体/颜色）。参考样本 `/PageLayout` 7 个元素投影出 1 个地图框（回引数据框 0）与 5 个文本元素。`cargo fmt --check`、全量 `cargo test` 通过；ArcMap 10.1 与 QGIS 界面目视验收仍未完成。
 
 ## 自动验证
 

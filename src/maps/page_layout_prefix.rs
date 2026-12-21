@@ -11,7 +11,7 @@ use crate::maps::rectangle_element::{
     read_rect_shape_element_10_1,
 };
 use crate::objects::element_body::{
-    ElementBody10_1, ParagraphTextElement10_1, read_element_body_of_class_10_1,
+    ElementBody10_1, ParagraphTextElement10_1, TextElementBody10_1, read_element_body_of_class_10_1,
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
@@ -290,6 +290,9 @@ pub struct PageLayoutElements10_1 {
     pub circles_and_ellipses: Vec<([u8; 16], RectShapeElement10_1)>,
     pub frame_elements: Vec<(u32, super::map_frame::BaseFrameElement10_1)>,
     pub paragraphs: Vec<(u32, ParagraphTextElement10_1)>,
+    /// 普通 TextElement 与 PmfTitleTextElement 的元素键与已解析体；与
+    /// `paragraphs` 分列，后者的段落体自带装饰块。
+    pub text_elements: Vec<(u32, TextElementBody10_1)>,
     pub pictures: Vec<(u32, super::picture_element::PictureElement10_1)>,
     pub groups: Vec<super::group_element::GroupElement10_1>,
     pub consumed_elements: u32,
@@ -436,6 +439,7 @@ fn read_page_layout_body(
         circles_and_ellipses: Vec::new(),
         frame_elements: Vec::new(),
         paragraphs: Vec::new(),
+        text_elements: Vec::new(),
         pictures: Vec::new(),
         groups: Vec::new(),
         consumed_elements: 0,
@@ -487,6 +491,7 @@ fn read_page_layout_body(
                     }
                     PageFrame::Base(key, body) => result.frame_elements.push((key, *body)),
                     PageFrame::Paragraph(key, body) => result.paragraphs.push((key, *body)),
+                    PageFrame::Text(key, body) => result.text_elements.push((key, *body)),
                     PageFrame::Picture(key, body) => result.pictures.push((key, *body)),
                     PageFrame::Group(body) => result.groups.push(*body),
                     PageFrame::Other => {}
@@ -526,6 +531,7 @@ enum PageFrame {
     CircleOrEllipse([u8; 16], Box<RectShapeElement10_1>),
     Base(u32, Box<super::map_frame::BaseFrameElement10_1>),
     Paragraph(u32, Box<ParagraphTextElement10_1>),
+    Text(u32, Box<TextElementBody10_1>),
     Picture(u32, Box<super::picture_element::PictureElement10_1>),
     Group(Box<super::group_element::GroupElement10_1>),
     Other,
@@ -692,6 +698,11 @@ fn read_page_frame(
             match body {
                 ElementBody10_1::FrameElement(body) => PageFrame::Base(key, body),
                 ElementBody10_1::ParagraphTextElement(body) => PageFrame::Paragraph(key, body),
+                // 普通文本与 PMF 标题共用 TextElement 体；两者在布局中都
+                // 表现为文本元素，保留同一分派。
+                ElementBody10_1::TextElement(body) | ElementBody10_1::PmfTitleTextElement(body) => {
+                    PageFrame::Text(key, body)
+                }
                 ElementBody10_1::PictureElement(body) => PageFrame::Picture(key, body),
                 _ => PageFrame::Other,
             }

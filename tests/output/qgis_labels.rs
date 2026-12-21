@@ -645,6 +645,7 @@ fn qgis_api_round_trips_labeling_xml() {
             }),
             unknown_fields: vec![],
         }],
+        layout: None,
         unknown_fields: vec![],
     };
     let rendered = to_qgs(
@@ -748,6 +749,7 @@ fn render_project_with_layer(labeling: Option<Labeling>) -> mxd2qgz::output::qgi
             }),
             unknown_fields: vec![],
         }],
+        layout: None,
         unknown_fields: vec![],
     };
     to_qgs(

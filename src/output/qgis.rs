@@ -603,6 +603,17 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "labeling-placement-units-unknown",
     "labeling-placement-clamped",
     "frame-not-selected",
+    "layout-page-unit-assumed",
+    "layout-page-origin-assumed",
+    "layout-page-unavailable",
+    "layout-item-skipped",
+    "layout-map-frame-crs-unavailable",
+    "layout-map-frame-extent-unavailable",
+    "layout-map-frame-index-unavailable",
+    "layout-map-frame-not-selected",
+    "layout-text-font-unavailable",
+    "layout-text-font-name-unavailable",
+    "layout-text-color-unavailable",
 ];
 
 fn write_extent(out: &mut String, e: Extent) {
@@ -746,7 +757,21 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
         );
     }
     // QGIS 4.2 仍以此兼容属性决定是否读取 projectCrs，仅写 projectCrs 不够。
-    write!(out, "<layer-tree-group name=\"\" checked=\"Qt::Checked\" expanded=\"1\">{tree}<custom-order enabled=\"0\"/></layer-tree-group><projectlayers>{}</projectlayers><properties name=\"properties\"><properties name=\"Paths\"><properties name=\"Absolute\" type=\"bool\">false</properties></properties><properties name=\"SpatialRefSys\"><properties name=\"ProjectionsEnabled\" type=\"int\">1</properties></properties>{project_properties}</properties></qgis>\n", b.layers).unwrap();
+    write!(out, "<layer-tree-group name=\"\" checked=\"Qt::Checked\" expanded=\"1\">{tree}<custom-order enabled=\"0\"/></layer-tree-group><projectlayers>{}</projectlayers><properties name=\"properties\"><properties name=\"Paths\"><properties name=\"Absolute\" type=\"bool\">false</properties></properties><properties name=\"SpatialRefSys\"><properties name=\"ProjectionsEnabled\" type=\"int\">1</properties></properties>{project_properties}</properties>", b.layers).unwrap();
+    // 布局段按 QGIS 4.4 实测顺序放在 <properties> 之后；没有布局时不写。
+    let layout = crate::output::qgis_layout::layout_xml_with_diagnostics(
+        map.layout.as_ref(),
+        selected.map(|(index, _)| index),
+    )
+    .map_err(invalid)?;
+    for diagnostic in &layout.diagnostics {
+        let (code, message) = split_diagnostic(diagnostic);
+        b.warn_owned(code, "map", message);
+    }
+    if let Some(layout) = layout.xml {
+        out.push_str(&layout);
+    }
+    out.push_str("</qgis>\n");
     Ok(QgsOutput {
         xml: out,
         diagnostics: b.diagnostics,

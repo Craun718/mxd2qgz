@@ -61,6 +61,7 @@ fn map(children: Vec<LayerNode>) -> Map {
             extent: Some(extent()),
             unknown_fields: vec![],
         }],
+        layout: None,
         unknown_fields: vec![],
     }
 }

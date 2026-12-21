@@ -85,7 +85,8 @@ WKT 解析出有效坐标系：
 2. 图层顺序按模型顺序自上而下映射，与 ArcMap 绘制顺序的对应关系未闭合，
    输出 `source-order` 诊断。
 3. 样式、标注与布局尚未映射，图层使用 QGIS 默认样式（`default-style`）。
-   （样式与标注已由下节闭合；布局仍未映射。）
+   （样式与标注已由下节闭合；布局中的地图框与文本已由「布局元素」一节
+   闭合，图例、比例尺、指北针仍未映射。）
 4. 解析器未构造节点的图层（`CompositeGraphicsLayer`、注记图层、
    `BasemapLayer` 等）不进入工程，原因由 `parse` 诊断给出。
 5. 全部结论基于静态取证、合成测试与 QGIS API 读取；ArcMap 10.1 源工程
@@ -209,3 +210,118 @@ QGIS 4.4.0-Auckland 的 API 实测 XML 为准：
 2. 拉伸类型枚举值的名称对应、min/max、Gamma、直方图与颜色带未映射。
 3. 唯一值、分级、离散颜色、Simple 与 SAI 渲染器未投影。
 4. 未在 ArcMap 10.1 / QGIS 界面中目视检查。
+
+## 布局元素（2026-12-21）
+
+### 解析侧
+
+`/PageLayout` 元素循环此前把普通 `TextElement` 与 `PmfTitleTextElement`
+读完后落入 `PageFrame::Other` 丢弃（参考样本 7 个根元素中有 5 个是
+`TextElement`，类标识 `{204034D3-F6EA-11D0-83AD-080009B996CC}`）。
+`PageLayoutElements10_1` 新增 `text_elements: Vec<(u32, TextElementBody10_1)>`
+保存键与体，`read_page_frame` 把两类文本分派为 `PageFrame::Text`。组元素
+（`GroupElement`）内的文本与地图框本就已解析，只需在投影时遍历。
+
+### 中间模型
+
+`model::Map` 新增 `layout: Option<Layout>`；`Layout { name, page, items }`，
+`LayoutItem::MapFrame(MapFrameItem)` 与 `LayoutItem::Text(TextItem)`。
+位置与大小统一保存为源页面单位下的轴对齐包围盒（`x`/`y`/`width`/
+`height`），文本的点几何按锚点处理（`width` = `height` = 0）。
+
+`mapping/layout_projection` 只搬运已确认字段：
+
+- 地图框：`IMap` 槽回引 `/Maps` 根 Map 时按调用方的键 → 数据框序号映射
+  得到 `map_frame_index`，范围与坐标系取该数据框；内嵌 Map 取内嵌体的
+  显示范围与空间参考，`map_frame_index` 为 `None`。几何取
+  `BaseFrameElement` 几何槽的轴对齐包围盒；样本为 5 点闭合多边形（与矩形
+  元素同形），优先用点集极值、空记录才退回记录包络。几何槽为空、回引、
+  体未解析或 `Multipoint`/`GeometryBag`/`MultiPatch` 时不构造元素并诊断。
+- 文本：文本与名称取自 `TextElement` 体；字体经
+  `style_projection::font_from_std`（StdFont），颜色经
+  `style_projection::project_color` 取 TextSymbol 的第一个 IColor 槽
+  （`color1`，与 `TextSymbol::Color` getter 的底层 FillSymbol 空槽回退对位）。
+  几何为点、Polyline 或 Polygon 时取位置，其余不构造元素并诊断。
+- 页面：尺寸取布局尾段 `Page` 扩展的 `size`（参考样本 v1、纸张编号 7
+  = A4、方向 2、`[29.7, 21.0]`）；未读到或不是有限正数时为 `None`。
+
+### 写出层
+
+`output/qgis_layout` 以 QGIS 4.4.0-Auckland 的 `QgsPrintLayout::writeXml()`
+实测输出为准，并用 `QgsProject.read()` 读回核对（`temp/probe_layout.py`、
+`temp/probe_minimal_layout.py`，未提交）：
+
+- `<Layouts>` 是 `<qgis>` 的直接子元素，位于 `<properties>` 之后、
+  `</qgis>` 之前（实测顺序：`projectMetadata`、`Annotations`、`Layouts`、
+  `ElevationProfiles` …）。
+- `<Layout name="..." printResolution="300" units="mm">`；内部先
+  `<PageCollection>`（页面项 `type="65638"`），再逐个 `<LayoutItem>`。
+- 地图项 `type="65639"`：`position="x,y,mm"`、`size="w,h,mm"`、
+  `<Extent xmax xmin ymax ymin/>`；`keepLayerSet="false"` + `<LayerSet/>`
+  表示跟随工程图层树，`keepLayerSet="true"` + 空 `<LayerSet/>` 为空图层集。
+  地图框指向主画布数据框时用前者，否则用后者并诊断
+  `layout-map-frame-not-selected` / `layout-map-frame-index-unavailable`。
+- 文本项 `type="65641"`：`labelText`、`position`/`size`，字体与颜色写在
+  `<text-style fontFamily fontSize fontSizeUnit="Point" fontWeight
+  fontItalic fontUnderline fontStrikeout textColor="r,g,b,a"/>`。
+  QGIS 文本项不按尺寸裁剪文字（实测 0×0 与 40×8 mm 渲染出的暗像素数相同），
+  点锚点文本写 `size="0,0,mm"`。
+- 读回时 QGIS 按范围保持地图项纵横比（`setExtent` 后项高随范围变化），
+  因此写出前不强制框与范围同比例；源数据若两者不一致，以范围为准。
+- QGIS 读回后 `QgsLayoutItemMap.layers()` 为延迟解析（`keepLayerSet=false`
+  时读回即为空），不能据此判断是否渲染；测试改为渲染页面并统计地图区域
+  暗像素。
+
+坐标换算的两项推断（均输出诊断）：
+
+- **单位**：源页面尺寸 `29.7 × 21.0` 与 A4 横向厘米一致，元素几何与页面
+  尺寸同一数值尺度，按厘米 → 毫米（×10）。原生 `IPage::Units` 的持久化
+  字段尚未定位，诊断 `layout-page-unit-assumed`。
+- **原点**：源坐标按左下原点、Y 向上换算为 QGIS 的左上原点
+  （`y_qgis = page_height − (y + height)`）。依据：参考样本标题「工作底图」
+  位于 y ≈ 20.46/21（版面顶部）、比例「1:5000」与坐标系统说明位于
+  y ≈ 1.9（版面底部）；未由 10.1 原生取证确认，诊断
+  `layout-page-origin-assumed`。
+
+### 样本投影结果
+
+参考样本 `/PageLayout`（v15，7 个元素）：1 个 `MapFrame`（键 2227，
+`IMap` 槽回引 `/Maps` 根 Map 键 29 → 数据框 0，几何为 5 点闭合多边形
+`(2.293, 1.984)–(28.018, 19.355)` cm，范围与坐标系取数据框 0）、1 个
+`GroupElement`（「ZBZ」，内含矩形与 `MarkerElement`，均未映射）、5 个
+`TextElement`（点锚定；文本为图例说明、坐标系统说明、比例、标题与一个
+两空格的占位项；字体 StdFont 名称为 GBK 字节 `[cb ce cc e5]` /
+`[b5 c8 cf df]`，字重 400/700，字号 12/27.75 pt）。页面 29.7 × 21.0 cm。
+
+转出工程在 QGIS 4.4 读回：页面 297 × 210 mm；地图项位置
+`(22.93, 16.45)` mm、大小 `(257.249, 173.71)` mm、范围与数据框一致；5 个
+文本项字体回退为 Sans Serif（字体名不可映射），字号 12/28 pt，颜色一致。
+其中一个文本项「ZDSZB2」（两空格）的源 y = 29.79 cm 超出 21 cm 页高，
+换算后位于页面上方 −87.9 mm；该元素在源工程中的实际位置需在 ArcMap 中
+核对，未做猜测性修正。
+
+### 验证
+
+- `tests/output/qgis_layout.rs`：无布局时不写 `<Layouts>`；地图框与文本的
+  XML 结构、厘米→毫米与 Y 轴换算、`<Extent>` 属性、字体/颜色属性；回引
+  序号缺失、范围缺失、未选主画布的诊断顺序；缺页面尺寸时不换算 Y；非法
+  位置、空文本、零宽地图框被跳过并诊断；字体/颜色不可用的诊断；XML 非法
+  字符拒绝；参考样本冒烟（1 个地图框回引数据框 0、页面 29.7 × 21.0、文本
+  点锚定）。
+- QGIS API 读回（`tests/fixtures/qgis/verify_layout.py`）：布局名、页面
+  297 × 210 mm、地图项位置 `(20, 40)` mm 与大小 `(200, 150)` mm、范围、
+  `keepLayerSet=false`、工程图层集、地图区域实际渲染像素（暗像素 > 20）、
+  文本内容与字体（SimSun 12 pt 粗体斜体）与颜色 `#ff2b06`。
+
+### 未解决问题
+
+1. 页面单位（厘米）与 Y 轴方向（左下原点）是样本与 ArcObjects 约定支持
+   的推断，未由 10.1 原生取证确认。
+2. 字体名称为 GBK 等非 UTF-8 字节时不写 `fontFamily`，QGIS 回退默认字体。
+3. 文本的对齐、换行、字符间距、角度、背景与阴影未映射；地图框的边框、
+   背景、格网与比例锁定未映射。
+4. `ParagraphTextElement`、组内文本已接入投影，但参考样本没有实例，
+   只有单元测试覆盖；`GroupElement` 的变换（位置/旋转）未应用于子元素。
+5. 图例、比例尺、指北针、图片、矩形与标记元素未映射。
+6. 样本中一个文本项的源坐标超出页高，其真实位置需在 ArcMap 中核对。
+7. 未在 ArcMap 10.1 / QGIS 界面中目视检查。
