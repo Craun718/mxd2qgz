@@ -794,7 +794,9 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
         b.warn(
             "source-order",
             &frame_location,
-            "按模型顺序映射图层树，自上而下；模型未确认此顺序等于源渲染顺序",
+            "按模型顺序映射图层树，自上而下；QGIS 4.4 实测默认把树序首项绘制在最上层，\
+             与 ArcMap 目录顺序一致，故不额外反转；源流内顺序是否等于目录顺序仍未经\
+             ArcMap 运行取证",
         );
         tree.push_str(&unselected_groups);
     } else {
