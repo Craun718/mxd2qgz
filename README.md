@@ -4,7 +4,7 @@
 
 本项目采用**零样本逆向工程**路线：不以已有 MXD 对照样本为前提，而是以目标版本原生实现（静态反编译、汇编指令与类型库）作为格式解析规则的主要依据，可控样本仅作辅助核对。遇到尚未闭合的对象或异常分支时返回明确错误，或按流内偏移原样保留未知字节并输出诊断。
 
-`convert` 命令已把 `parse` 解析链与 `output::qgis` 写出层接成端到端转换：可从 MXD 生成含图层树、可见性、Shapefile/FileGDB/栅格数据源、ESRI WKT 坐标系与主画布范围的 QGIS 工程。常用矢量符号（简单点/线/面）、单一符号/唯一值/分级渲染器与标注表达式、字体已接入映射；更复杂的符号、标注放置与布局尚未映射，转换结果也尚未在 ArcMap 与 QGIS 中完成人工目视验收。
+`convert` 命令已把 `parse` 解析链与 `output::qgis` 写出层接成端到端转换：可从 MXD 生成含图层树、可见性、Shapefile/FileGDB/栅格数据源、ESRI WKT 坐标系与主画布范围的 QGIS 工程。常用矢量符号（简单点/线/面）、单一符号/唯一值/分级渲染器、栅格色表/RGB/灰度拉伸、标注表达式/字体/放置与多数据框已接入映射；更复杂的符号、标注查询条件与布局尚未映射，转换结果也尚未在 ArcMap 与 QGIS 中完成人工目视验收。
 
 ## 适配目标
 
@@ -30,8 +30,9 @@
 
 ### 3. 中间模型与 QGIS 工程写出（`model` / `output::qgis`）
 
-- `model::Map` 以格式无关结构保存数据框、图层树（组/叶层级、顺序、可见性、图层类别）、数据源路径/连接/工作空间工厂、组合栅格波段来源、坐标系定义与显示范围，并在各层级保留 `UnknownField`。
-- `output::qgis::to_qgs` 与 `output::qgis::write_project` 可从 `model::Map` 生成 `.qgs` XML 或 `.qgz` 压缩工程（基准版本 `4.2.3-Belém do Pará`），支持单数据框、图层组、按工作空间工厂 CLSID 构造 Shapefile / FileGDB / 栅格数据源 URI、Windows 盘符/UNC/POSIX 词法路径重定位、`EPSG:4326` / `EPSG:3857` 简写与 ESRI WKT 坐标系（根节点 EPSG 授权映射为 `authid`）、主画布范围、同目录临时文件原子发布与默认防覆盖，对断链数据源、未知工厂或未解释字段返回结构化诊断。
+- `model::Map` 以格式无关结构保存数据框、图层树（组/叶层级、顺序、可见性、图层类别）、数据源路径/连接/工作空间工厂、组合栅格波段来源、坐标系定义与显示范围，并在各层级保留 `UnknownField`；`Drawing`/`RasterDrawing` 保存矢量渲染器、符号与栅格渲染器，`Labeling` 保存标注类（表达式、查询条件、字体、放置属性）。
+- `output::qgis::to_qgs` 与 `output::qgis::write_project` 可从 `model::Map` 生成 `.qgs` XML 或 `.qgz` 压缩工程（基准版本 `4.2.3-Belém do Pará`），支持多数据框选主画布、图层组、按工作空间工厂 CLSID 构造 Shapefile / FileGDB / 栅格数据源 URI、Windows 盘符/UNC/POSIX 词法路径重定位、`EPSG:4326` / `EPSG:3857` 简写与 ESRI WKT 坐标系（根节点 EPSG 授权映射为 `authid`）、主画布范围、同目录临时文件原子发布与默认防覆盖，对断链数据源、未知工厂或未解释字段返回结构化诊断。
+- `output::qgis_symbols` / `qgis_renderers` / `qgis_raster` / `qgis_labels` / `qgis_frames` 以 QGIS 4.4 原生 XML 写出简单点/线/面符号、单一符号/唯一值/分级渲染器、栅格色表/RGB/灰度拉伸、标注（simple/rule-based，含放置与比例范围）与多数据框；未映射部分保留诊断，不猜测颜色、SQL、放置或拉伸语义。
 
 ## 命令行用法
 
@@ -126,5 +127,7 @@ cargo test --test output -- --ignored --nocapture
   - [10.1 FeatureLayer 尾段与符号清单](docs/arcmap-10.1-featurelayer-tail.md)
   - [10.1 RasterLayer 尾段与名称族](docs/mxd-10.1-raster-layer-tail.md)
   - [10.1 PageLayout 尾段与打印设置](docs/mxd-page-layout-tail-20261118.md)
+  - [10.1 样式枚举与 UniqueValueRenderer 值绑定](docs/mxd-10.1-display-style-enums.md)
+  - [10.1 中间模型静态核对](docs/arcmap-10.1-model-audit.md)
   - [10.8 `/Version` 写入边界](docs/mxd-10.8-version-write-boundary.md)
   - [MXD → QGIS 工程端到端接线](docs/mxd-convert-20261219.md)
