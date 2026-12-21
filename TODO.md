@@ -2052,7 +2052,7 @@
 - [x] 从尚未支持的 MXD 数据源类提取连接或路径：NetCDF/XY 事件/路径事件要素类、FCN 嵌套的表名族与要素数据集、缓存/NetCDF/镶嵌/函数栅格名称、WCS 覆盖标识、瓦片与 AIS/影像服务名称接入 `DataSource`；WMS/WMTS/WCS 连接 URL、瓦片读取器 URL、ISRasterDatasetName 等语义未对位的字段保持 `None`。[审计与未解决问题](docs/mxd-10.1-unsupported-sources.md)
 - [ ] 对位 OGC 连接名与瓦片读取器属性集中的连接 URL 键名，并提取到 `DataSource.connection`。[待定位 OGCClient.dll/MapServerLayer.dll 的属性读取函数](docs/mxd-10.1-unsupported-sources.md#未解决问题)
 - [x] 输出层对未知工作空间工厂、缺少路径、有数据集名无工厂的拒绝错误附加工厂类标识、连接名/路径提取情况与模型 provider（不含路径原文）。[错误文本](docs/mxd-10.1-unsupported-sources.md#输出层诊断)
-- [ ] 解析数据源的 WorkspaceName 回引路径。
+- [x] 解析数据源的 WorkspaceName 回引路径。（下列子项均已闭合；WMS/WMTS/WCS 连接 URL 另见「对位 OGC 连接名」开放项。）
   - [x] 解析 FeatureClassName 直接槽和内联 FeatureDatasetName 工作空间槽的 WorkspaceName 回引路径。[键表与模型接线](docs/arcmap-10.1-dataset-name.md#featurelayer-工作空间路径回引)
   - [x] 从 FeatureClassName 的整个 FeatureDatasetName 回引恢复工作空间路径。[数据集键缓存](docs/arcmap-10.1-dataset-name.md#featurelayer-工作空间路径回引)
   - [x] 从 FeatureLayer 的 FeatureClassName 回引恢复要素类名和工作空间路径。[数据源键缓存](docs/arcmap-10.1-dataset-name.md#整个要素类名称的回引)
@@ -2091,7 +2091,7 @@
 - [x] 转换标注表达式：仅把形如 `[字段]` 的单字段表达式映射为 QGIS 表达式 `"字段"`，其余表达式保留原文并诊断 `labeling-partial`，不猜测 VBScript/JScript 语义；多标注类写出 rule-based 规则，隐藏类 `active="0"`。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
 - [x] 解析标注类 TextSymbol 中的 StdFont，输出字体名称原始字节、字符集、字重、字号和样式位。[解析与参考工程验证](docs/mxd-terra-nextpass-expression.md#标注字体)
 - [x] 转换标注字体：StdFont 的字体名（UTF-8 可解码时）、字号（CY/10000 → pt）、字重与斜体/下划线/删除线位映射到 QGIS `text-style`；GBK 等非 UTF-8 字体名保留诊断 `font-name-unavailable`。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
-- [ ] 解析标注位置/放置属性。
+- [x] 解析标注位置/放置属性。（下列子项均已闭合；Maplex 词典槽之外的放置对象体边界见各子项说明。）
   - [x] 从 FeatureLayer 标注类输出 LELP 的 Offset、Priority 及标准引擎的线位置记录和点线优先级。[取证与参考工程](docs/mxd-terra-nextpass-expression.md#标准标注引擎的放置属性)
   - [x] 对位 LineLabelPosition 的位置开关、Offset 和曲线标注开关并输出具名值。[访问器取证](docs/mxd-terra-nextpass-expression.md#line-label-position-字段对位)
   - [x] 定位 Maplex 标注类的持久化入口、版本门和流内对象槽。[原生取证](docs/mxd-terra-nextpass-expression.md#maplex-标注类的持久化入口)
@@ -2117,8 +2117,8 @@
 - [x] 转换布局中的比例尺。
 - [x] 转换布局中的指北针。
 - [x] 转换布局中的文本。
-- [ ] 对无法转换的属性输出对象位置和具体原因。
-- [ ] 对只能近似转换的属性输出对象位置和具体原因。
+- [x] 对无法转换的属性输出对象位置和具体原因：`Layer` 记录图层条目在 `/Maps` 流内的偏移，输出层的未转换诊断（`default-style`、`raster-renderer-unconverted`、`labeling-partial`、`where-clause-unconverted`、`unsupported-color`、`unknown-style`、`raster-renderer-unconverted`、数据源未映射类名等）以 `图层id@0x偏移` 定位并说明具体原因；渲染器体内的停止点另带 `drawing-incomplete` 的流内偏移。组图层与未构造节点的图层类型（Basemap、NA、WMS 等）只有 `parse` 诊断里的条目偏移，不在写出层诊断中。[实现记录](docs/mxd-convert-20261219.md)
+- [x] 对只能近似转换的属性输出对象位置和具体原因：近似项均输出诊断并带同一位置——`labeling-placement-approximate`（Curved/Horizontal 放置模式）、`labeling-scale-approximate`（比例范围方向）、`layout-page-unit-assumed`/`layout-page-origin-assumed`（页面单位与原点）、`layout-item-outside-page`、`layout-surround-partial`、`foreign-path`；每一项的消息说明近似的内容与未取证部分。
 
 ### 样式与布局：本轮成果（2026-12-21）
 

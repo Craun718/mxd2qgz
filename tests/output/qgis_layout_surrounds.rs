@@ -802,6 +802,7 @@ fn qgis_api_reads_back_surround_items() {
             secondary_name: None,
             children: vec![LayerNode::Layer(Layer {
                 name: "points".into(),
+                source_offset: None,
                 visible: true,
                 kind: LayerKind::Vector,
                 source: Some(DataSource {

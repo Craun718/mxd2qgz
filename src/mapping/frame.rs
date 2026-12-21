@@ -59,12 +59,25 @@ pub(crate) fn frame_from_body(
         let mut node: Option<LayerNode> = match &entry.parsed {
             Some(LayerBodyPrefix10_1::FeatureLayer(prefix)) => {
                 feature_layer_successor_note(prefix, entry.index, diagnostics);
-                feature_prefix_node(prefix, entry.index, map_coordinates, diagnostics)
+                feature_prefix_node(
+                    prefix,
+                    entry.index,
+                    Some(entry.offset as u64),
+                    map_coordinates,
+                    diagnostics,
+                )
             }
-            Some(LayerBodyPrefix10_1::TemporalFeatureLayer(_)) => entry
-                .parsed
-                .as_ref()
-                .and_then(|body| body_prefix_node(body, entry.index, map_coordinates, diagnostics)),
+            Some(LayerBodyPrefix10_1::TemporalFeatureLayer(_)) => {
+                entry.parsed.as_ref().and_then(|body| {
+                    body_prefix_node(
+                        body,
+                        entry.index,
+                        Some(entry.offset as u64),
+                        map_coordinates,
+                        diagnostics,
+                    )
+                })
+            }
             Some(LayerBodyPrefix10_1::FdoGraphicsLayer(prefix)) => {
                 // FDO 注记图层：以关联要素图层（ILayer 槽）的名称/可见性/数
                 // 源构造节点；委派注记图层只进诊断（第六轮）。
@@ -130,7 +143,13 @@ pub(crate) fn frame_from_body(
                                 delegated.stop
                             ));
                         }
-                        feature_prefix_node(associated, entry.index, map_coordinates, diagnostics)
+                        feature_prefix_node(
+                            associated,
+                            entry.index,
+                            Some(entry.offset as u64),
+                            map_coordinates,
+                            diagnostics,
+                        )
                     }
                     other => {
                         let slot = match other {
@@ -174,9 +193,13 @@ pub(crate) fn frame_from_body(
                             parsed,
                             ..
                         } => {
-                            if let Some(node) =
-                                body_prefix_node(parsed, entry.index, map_coordinates, diagnostics)
-                            {
+                            if let Some(node) = body_prefix_node(
+                                parsed,
+                                entry.index,
+                                Some(entry.offset as u64),
+                                map_coordinates,
+                                diagnostics,
+                            ) {
                                 group_children.push(node);
                             }
                         }
@@ -184,9 +207,13 @@ pub(crate) fn frame_from_body(
                             parsed: Some(parsed),
                             ..
                         } => {
-                            if let Some(node) =
-                                body_prefix_node(parsed, entry.index, map_coordinates, diagnostics)
-                            {
+                            if let Some(node) = body_prefix_node(
+                                parsed,
+                                entry.index,
+                                Some(entry.offset as u64),
+                                map_coordinates,
+                                diagnostics,
+                            ) {
                                 group_children.push(node);
                             }
                         }
@@ -217,9 +244,13 @@ pub(crate) fn frame_from_body(
                 ));
                 None
             }
-            Some(prefix @ LayerBodyPrefix10_1::ProcessLayer(_)) => {
-                body_prefix_node(prefix, entry.index, map_coordinates, diagnostics)
-            }
+            Some(prefix @ LayerBodyPrefix10_1::ProcessLayer(_)) => body_prefix_node(
+                prefix,
+                entry.index,
+                Some(entry.offset as u64),
+                map_coordinates,
+                diagnostics,
+            ),
             Some(LayerBodyPrefix10_1::Graphics3d(layer)) => {
                 diagnostics.push(format!(
                     "条目 {}：三维图形层 {:?}，已读取 {} 个元素",
@@ -230,7 +261,7 @@ pub(crate) fn frame_from_body(
                 None
             }
             Some(LayerBodyPrefix10_1::RasterLayer(raster)) => {
-                raster_node(raster, entry.index, diagnostics)
+                raster_node(raster, entry.index, Some(entry.offset as u64), diagnostics)
             }
             Some(LayerBodyPrefix10_1::WcsLayer(layer)) => {
                 if let ObjectEntry10_1::BackReference {
@@ -243,16 +274,15 @@ pub(crate) fn frame_from_body(
                         .find(|(seen, _)| *seen == key)
                         .map(|(_, layer)| layer.clone())
                 } else {
-                    layer
-                        .raster
-                        .body
-                        .as_deref()
-                        .and_then(|raster| raster_node(raster, entry.index, diagnostics))
+                    layer.raster.body.as_deref().and_then(|raster| {
+                        raster_node(raster, entry.index, Some(entry.offset as u64), diagnostics)
+                    })
                 }
             }
             Some(LayerBodyPrefix10_1::ImageServerLayer(layer)) => Some(image_server_layer_node(
                 &layer.prefix,
                 entry.index,
+                Some(entry.offset as u64),
                 diagnostics,
             )),
             Some(
@@ -277,9 +307,13 @@ pub(crate) fn frame_from_body(
                 LayerBodyPrefix10_1::CadAnnotationLayer(_)
                 | LayerBodyPrefix10_1::CoverageAnnotationLayer(_),
             ) => None,
-            Some(prefix @ LayerBodyPrefix10_1::CadFeatureLayer(_)) => {
-                body_prefix_node(prefix, entry.index, map_coordinates, diagnostics)
-            }
+            Some(prefix @ LayerBodyPrefix10_1::CadFeatureLayer(_)) => body_prefix_node(
+                prefix,
+                entry.index,
+                Some(entry.offset as u64),
+                map_coordinates,
+                diagnostics,
+            ),
             None => None,
         };
         // 回引条目：键命中先前已解析条目时复用同对象节点（原生同一图层对象

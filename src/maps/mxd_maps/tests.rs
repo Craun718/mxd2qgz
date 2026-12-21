@@ -629,7 +629,12 @@ fn reference_sample_associated_layer_crs_reaches_model() {
         with_empty_slots.names.insert(0, empty.clone());
         with_empty_slots.names.push(empty);
         assert_eq!(
-            raster_node(&with_empty_slots, index, &mut Vec::new()),
+            raster_node(
+                &with_empty_slots,
+                index,
+                Some(list.entries[index].offset as u64),
+                &mut Vec::new()
+            ),
             Some(model_node.clone()),
         );
         let mut second_name = with_empty_slots.names[1].clone();
@@ -644,9 +649,12 @@ fn reference_sample_associated_layer_crs_reaches_model() {
         second_name.source_reference = None;
         with_empty_slots.names.push(second_name);
         let mut multi_diagnostics = Vec::new();
-        let Some(LayerNode::Layer(multi)) =
-            raster_node(&with_empty_slots, index, &mut multi_diagnostics)
-        else {
+        let Some(LayerNode::Layer(multi)) = raster_node(
+            &with_empty_slots,
+            index,
+            Some(list.entries[index].offset as u64),
+            &mut multi_diagnostics,
+        ) else {
             panic!("多名称栅格应保留图层节点");
         };
         assert!(multi.source.is_none());
@@ -667,9 +675,12 @@ fn reference_sample_associated_layer_crs_reaches_model() {
         let mut with_legacy_band = raster.clone();
         with_legacy_band.version = 8;
         with_legacy_band.names[0].legacy = Some((1, Some(2)));
-        let Some(LayerNode::Layer(legacy_band)) =
-            raster_node(&with_legacy_band, index, &mut Vec::new())
-        else {
+        let Some(LayerNode::Layer(legacy_band)) = raster_node(
+            &with_legacy_band,
+            index,
+            Some(list.entries[index].offset as u64),
+            &mut Vec::new(),
+        ) else {
             panic!("旧版波段选择应保留图层节点");
         };
         assert!(legacy_band.source.is_none());
@@ -688,9 +699,12 @@ fn reference_sample_associated_layer_crs_reaches_model() {
         };
         band.body = None;
         band.source_reference.as_mut().unwrap().band_name = Some("Band_2".into());
-        let Some(LayerNode::Layer(single_band)) =
-            raster_node(&with_band_reference, index, &mut Vec::new())
-        else {
+        let Some(LayerNode::Layer(single_band)) = raster_node(
+            &with_band_reference,
+            index,
+            Some(list.entries[index].offset as u64),
+            &mut Vec::new(),
+        ) else {
             panic!("波段名称回引应保留图层节点");
         };
         assert!(single_band.source.is_none());
@@ -719,9 +733,12 @@ fn reference_sample_associated_layer_crs_reaches_model() {
             class_id: RASTER_BAND_COLLECTION_NAME_CLASS_ID,
             key: key + 100,
         };
-        let Some(LayerNode::Layer(collection)) =
-            raster_node(&with_collection, index, &mut Vec::new())
-        else {
+        let Some(LayerNode::Layer(collection)) = raster_node(
+            &with_collection,
+            index,
+            Some(list.entries[index].offset as u64),
+            &mut Vec::new(),
+        ) else {
             panic!("波段集合应保留图层节点");
         };
         assert!(collection.source.is_none());

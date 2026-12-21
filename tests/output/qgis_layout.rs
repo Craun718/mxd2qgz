@@ -418,6 +418,7 @@ fn qgis_api_reads_back_layout_items() {
     // 主画布挂一个真实图层，核对地图项跟随工程图层树。
     map.frames[0].children.push(LayerNode::Layer(Layer {
         name: "points".into(),
+        source_offset: None,
         visible: true,
         kind: LayerKind::Vector,
         source: Some(DataSource {

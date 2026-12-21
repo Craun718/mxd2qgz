@@ -174,6 +174,9 @@ pub struct LayerGroup {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layer {
     pub name: String,
+    /// 图层条目在 `/Maps` 流内的字节偏移；`None` = 构造模型或条目未记录。
+    /// 诊断用它定位未转换或近似转换的源对象，不参与写出。
+    pub source_offset: Option<u64>,
     pub visible: bool,
     /// 源图层的类别；决定 QGIS 工程中的 maplayer 类型与数据提供者。
     pub kind: LayerKind,

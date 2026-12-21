@@ -606,6 +606,7 @@ fn qgis_api_round_trips_labeling_xml() {
             secondary_name: None,
             children: vec![LayerNode::Layer(Layer {
                 name: "points".to_owned(),
+                source_offset: None,
                 visible: true,
                 kind: LayerKind::Vector,
                 source: Some(DataSource {
@@ -710,6 +711,7 @@ fn render_project_with_layer(labeling: Option<Labeling>) -> mxd2qgz::output::qgi
             secondary_name: None,
             children: vec![LayerNode::Layer(Layer {
                 name: "points".to_owned(),
+                source_offset: None,
                 visible: true,
                 kind: LayerKind::Vector,
                 source: Some(DataSource {

@@ -421,12 +421,13 @@ impl Builder<'_> {
     }
 
     fn layer(&mut self, layer: &Layer, id: &str) -> io::Result<(String, &'static str)> {
-        self.unknown(&layer.unknown_fields, id);
+        let location = layer_location(id, layer.source_offset);
+        self.unknown(&layer.unknown_fields, &location);
         let source = layer
             .source
             .as_ref()
-            .ok_or_else(|| invalid(format!("{id}: 缺少数据源")))?;
-        self.unknown(&source.unknown_fields, id);
+            .ok_or_else(|| invalid(format!("{location}: 缺少数据源")))?;
+        self.unknown(&source.unknown_fields, &location);
         let dataset_name = source.connection.as_deref().filter(|s| !s.is_empty());
         let availability = source_availability(source);
         let path = source.path.as_deref().ok_or_else(|| {
@@ -440,7 +441,7 @@ impl Builder<'_> {
         };
         // 工作空间工厂命中已知类型时，按「工作空间 + 数据集名」构造 QGIS URI。
         if let Some(factory) = source.workspace_factory {
-            let uri = self.workspace_uri(path, dataset_name, factory, id, &availability)?;
+            let uri = self.workspace_uri(path, dataset_name, factory, &location, &availability)?;
             let provider = match kind {
                 LayerKind::Vector => "ogr",
                 LayerKind::Raster => "gdal",
@@ -450,12 +451,12 @@ impl Builder<'_> {
         }
         if dataset_name.is_some() {
             return Err(invalid(format!(
-                "{id}: 有数据集名但没有已知工作空间工厂，无法确定数据源 URI（{availability}）"
+                "{location}: 有数据集名但没有已知工作空间工厂，无法确定数据源 URI（{availability}）"
             )));
         }
         if source.connection.as_ref().is_some_and(|s| !s.is_empty()) {
             return Err(invalid(format!(
-                "{id}: 不支持连接字符串，不能将其当作 Shapefile 路径"
+                "{location}: 不支持连接字符串，不能将其当作 Shapefile 路径"
             )));
         }
         if source
@@ -463,17 +464,17 @@ impl Builder<'_> {
             .as_ref()
             .is_some_and(|p| !p.eq_ignore_ascii_case("ogr") && !p.eq_ignore_ascii_case("shapefile"))
         {
-            return Err(invalid(format!("{id}: 不支持的数据提供者")));
+            return Err(invalid(format!("{location}: 不支持的数据提供者")));
         }
         if !path.to_ascii_lowercase().ends_with(".shp") {
-            return Err(invalid(format!("{id}: 仅支持 Shapefile 路径")));
+            return Err(invalid(format!("{location}: 仅支持 Shapefile 路径")));
         }
         let resolved =
             source_path::resolve(path, &self.options.source_directory, self.output_directory)?;
         if resolved.foreign {
             self.warn(
                 "foreign-path",
-                id,
+                &location,
                 "保留异平台绝对路径，无法在本机验证或承诺可加载；需在目标平台检查或重定位",
             );
         } else {
@@ -481,14 +482,14 @@ impl Builder<'_> {
             if !path.is_file() {
                 self.warn(
                     "missing-source",
-                    id,
+                    &location,
                     "Shapefile 主文件不存在，仍保留图层与断链路径",
                 );
             } else if !path.with_extension("shx").is_file() || !path.with_extension("dbf").is_file()
             {
                 self.warn(
                     "missing-sidecar",
-                    id,
+                    &location,
                     "未找到同名小写 shx/dbf，数据完整性需由 QGIS 检查",
                 );
             }
@@ -505,6 +506,8 @@ impl Builder<'_> {
         provider: &str,
         kind: LayerKind,
     ) -> io::Result<()> {
+        // 未转换或近似转换的诊断带上源图层条目偏移，便于回到 MXD 定位对象。
+        let location = layer_location(id, layer.source_offset);
         let (srs, known) = self.crs(layer.crs.as_ref(), id)?;
         let extent = self.extent(layer.extent, known, id)?;
         let kind_name = match kind {
@@ -520,7 +523,7 @@ impl Builder<'_> {
                     })?;
                 for diagnostic in diagnostics {
                     let (code, message) = split_diagnostic(&diagnostic);
-                    self.warn_owned(code, id, message);
+                    self.warn_owned(code, &location, message);
                 }
                 xml
             }
@@ -535,7 +538,7 @@ impl Builder<'_> {
             for note in &drawing.notes {
                 self.warn_owned(
                     "drawing-incomplete",
-                    id,
+                    &location,
                     format!("绘制描述含未闭合位置 0x{:x}：{}", note.offset, note.reason),
                 );
             }
@@ -546,7 +549,7 @@ impl Builder<'_> {
                     })?;
             for diagnostic in rendered.diagnostics {
                 let (code, message) = split_diagnostic(&diagnostic);
-                self.warn_owned(code, id, message);
+                self.warn_owned(code, &location, message);
             }
             self.layers.push_str(&rendered.xml);
         } else if let Some(raster_drawing) = &layer.raster_drawing {
@@ -556,21 +559,21 @@ impl Builder<'_> {
             .map_err(|items| invalid(format!("{id}: 栅格渲染器无法写出：{}", items.join("；"))))?;
             for diagnostic in rendered.diagnostics {
                 let (code, message) = split_diagnostic(&diagnostic);
-                self.warn_owned(code, id, message);
+                self.warn_owned(code, &location, message);
             }
             self.layers.push_str(&rendered.xml);
         } else {
             if kind == LayerKind::Raster {
                 self.warn(
                     "raster-renderer-unconverted",
-                    id,
+                    &location,
                     "模型没有该栅格图层的渲染描述（渲染器未识别、未闭合或类别绑定未映射），\
                      由 QGIS 采用默认样式；未还原源外观",
                 );
             } else {
                 self.warn(
                     "default-style",
-                    id,
+                    &location,
                     "模型没有该图层的绘制描述，由 QGIS 采用默认样式；未还原源外观",
                 );
             }
@@ -593,6 +596,14 @@ fn checked(visible: bool) -> &'static str {
         "Qt::Checked"
     } else {
         "Qt::Unchecked"
+    }
+}
+
+/// 诊断位置：图层 id 加源条目偏移（已知时）。
+fn layer_location(id: &str, source_offset: Option<u64>) -> String {
+    match source_offset {
+        Some(offset) => format!("{id}@0x{offset:x}"),
+        None => id.to_owned(),
     }
 }
 

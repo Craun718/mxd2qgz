@@ -9,6 +9,7 @@ use crate::storage::object_refs::ObjectEntry10_1;
 pub(super) fn image_server_layer_node(
     prefix: &crate::layers::image_server_layer::ImageServerLayerPrefix10_1,
     entry_index: usize,
+    source_offset: Option<u64>,
     diagnostics: &mut Vec<String>,
 ) -> LayerNode {
     let (visible, note) = variant_bool_to_model(prefix.visible_raw as u16, "可见性");
@@ -17,6 +18,7 @@ pub(super) fn image_server_layer_node(
     }
     LayerNode::Layer(Layer {
         name: prefix.name.clone(),
+        source_offset,
         visible,
         kind: crate::model::LayerKind::Raster,
         source: None,
@@ -33,6 +35,7 @@ pub(super) fn image_server_layer_node(
 pub(crate) fn raster_node(
     prefix: &crate::layers::raster_layer::RasterLayerPrefix10_1,
     entry_index: usize,
+    source_offset: Option<u64>,
     diagnostics: &mut Vec<String>,
 ) -> Option<LayerNode> {
     let continuation = prefix.continuation.as_ref()?;
@@ -119,6 +122,7 @@ pub(crate) fn raster_node(
     }
     Some(LayerNode::Layer(Layer {
         name: prefix.first_string.clone(),
+        source_offset,
         visible,
         kind: crate::model::LayerKind::Raster,
         source,

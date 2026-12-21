@@ -15,6 +15,7 @@ use crate::model::{Layer, LayerGroup, LayerNode};
 pub(super) fn feature_prefix_node(
     fl: &crate::layers::feature_layer::FeatureLayerPrefix10_1,
     entry_index: usize,
+    source_offset: Option<u64>,
     map_coordinates: &mut MapCoordinates,
     diagnostics: &mut Vec<String>,
 ) -> Option<LayerNode> {
@@ -46,6 +47,7 @@ pub(super) fn feature_prefix_node(
     }
     Some(LayerNode::Layer(Layer {
         name: fl.name.clone(),
+        source_offset,
         visible,
         kind: crate::model::LayerKind::Vector,
         source,
@@ -77,6 +79,7 @@ fn describe_renderer(renderer: &crate::model::Renderer) -> String {
 pub(super) fn body_prefix_node(
     prefix: &LayerBodyPrefix10_1,
     entry_index: usize,
+    source_offset: Option<u64>,
     map_coordinates: &mut MapCoordinates,
     diagnostics: &mut Vec<String>,
 ) -> Option<LayerNode> {
@@ -84,16 +87,21 @@ pub(super) fn body_prefix_node(
         LayerBodyPrefix10_1::TemporalFeatureLayer(layer) => feature_prefix_node(
             &layer.prefix.feature,
             entry_index,
+            source_offset,
             map_coordinates,
             diagnostics,
         ),
         LayerBodyPrefix10_1::FeatureLayer(fl) => {
-            feature_prefix_node(fl, entry_index, map_coordinates, diagnostics)
+            feature_prefix_node(fl, entry_index, source_offset, map_coordinates, diagnostics)
         }
         LayerBodyPrefix10_1::FdoGraphicsLayer(fdo) => match &fdo.associated_layer {
-            AssociatedLayer10_1::FeatureLayer(associated) => {
-                feature_prefix_node(associated, entry_index, map_coordinates, diagnostics)
-            }
+            AssociatedLayer10_1::FeatureLayer(associated) => feature_prefix_node(
+                associated,
+                entry_index,
+                source_offset,
+                map_coordinates,
+                diagnostics,
+            ),
             _ => None,
         },
         LayerBodyPrefix10_1::GroupLayer(_) | LayerBodyPrefix10_1::ProcessLayer(_) => {
@@ -116,9 +124,13 @@ pub(super) fn body_prefix_node(
                         parsed,
                         ..
                     } => {
-                        if let Some(node) =
-                            body_prefix_node(parsed, entry_index, map_coordinates, diagnostics)
-                        {
+                        if let Some(node) = body_prefix_node(
+                            parsed,
+                            entry_index,
+                            source_offset,
+                            map_coordinates,
+                            diagnostics,
+                        ) {
                             children.push(node);
                         }
                     }
@@ -126,9 +138,13 @@ pub(super) fn body_prefix_node(
                         parsed: Some(parsed),
                         ..
                     } => {
-                        if let Some(node) =
-                            body_prefix_node(parsed, entry_index, map_coordinates, diagnostics)
-                        {
+                        if let Some(node) = body_prefix_node(
+                            parsed,
+                            entry_index,
+                            source_offset,
+                            map_coordinates,
+                            diagnostics,
+                        ) {
                             children.push(node);
                         }
                     }
@@ -142,15 +158,18 @@ pub(super) fn body_prefix_node(
                 unknown_fields: Vec::new(),
             }))
         }
-        LayerBodyPrefix10_1::RasterLayer(raster) => raster_node(raster, entry_index, diagnostics),
+        LayerBodyPrefix10_1::RasterLayer(raster) => {
+            raster_node(raster, entry_index, source_offset, diagnostics)
+        }
         LayerBodyPrefix10_1::WcsLayer(layer) => layer
             .raster
             .body
             .as_deref()
-            .and_then(|raster| raster_node(raster, entry_index, diagnostics)),
+            .and_then(|raster| raster_node(raster, entry_index, source_offset, diagnostics)),
         LayerBodyPrefix10_1::ImageServerLayer(layer) => Some(image_server_layer_node(
             &layer.prefix,
             entry_index,
+            source_offset,
             diagnostics,
         )),
         LayerBodyPrefix10_1::BasemapLayer(_)
@@ -187,6 +206,7 @@ pub(super) fn body_prefix_node(
             let crs = feature_layer_crs(base, map_coordinates, entry_index, diagnostics);
             Some(LayerNode::Layer(Layer {
                 name: base.name.clone(),
+                source_offset,
                 visible,
                 kind: crate::model::LayerKind::Vector,
                 source: None,

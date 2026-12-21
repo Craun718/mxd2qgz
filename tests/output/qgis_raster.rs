@@ -31,6 +31,7 @@ fn extent() -> Extent {
 fn raster_layer(name: &str, drawing: RasterDrawing) -> LayerNode {
     LayerNode::Layer(Layer {
         name: name.into(),
+        source_offset: None,
         visible: true,
         kind: LayerKind::Raster,
         source: Some(DataSource {

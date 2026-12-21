@@ -13,6 +13,7 @@ fn crs(definition: &str) -> CoordinateSystem {
 fn layer(name: &str, visible: bool, kind: LayerKind) -> LayerNode {
     LayerNode::Layer(Layer {
         name: name.into(),
+        source_offset: None,
         visible,
         kind,
         source: Some(DataSource {

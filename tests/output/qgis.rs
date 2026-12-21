@@ -26,6 +26,7 @@ fn extent() -> Extent {
 fn layer(name: &str, path: &str, visible: bool) -> LayerNode {
     LayerNode::Layer(Layer {
         name: name.into(),
+        source_offset: None,
         visible,
         kind: LayerKind::Vector,
         source: Some(DataSource {

@@ -225,6 +225,7 @@ fn crs() -> CoordinateSystem {
 fn layer(name: &str, kind: LayerKind, source: Option<DataSource>) -> LayerNode {
     LayerNode::Layer(Layer {
         name: name.into(),
+        source_offset: None,
         visible: true,
         kind,
         source,
