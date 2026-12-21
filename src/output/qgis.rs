@@ -230,6 +230,7 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
         map.layout.as_ref(),
         selected.map(|(index, _)| index),
         &frame_layers,
+        &mut b.images,
     )
     .map_err(invalid)?;
     for diagnostic in &layout.diagnostics {

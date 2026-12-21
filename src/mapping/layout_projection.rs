@@ -20,22 +20,31 @@
 //!   IMapFrame 回引所指向的 MapFrame 的 IMap 槽，三者都要求目标是 `/Maps`
 //!   根循环中的 Map 键。MapTitle、ScaleText、ScaleLine 与无子类的 Scalebar
 //!   不进入模型，仅保留诊断。
+//! - **图片**：几何取 `BaseFrameElement`（版本 ≥3）或旧 `RectShapeElement`
+//!   （版本 ≤2）几何槽的包围盒；图像字节优先取内嵌 StdPicture 槽，其次
+//!   取历史路径的内嵌位图块，魔数识别复用符号层的 `sniff_picture_format`。
+//!   只有路径引用、EMF/WMF、未识别字节或无数据时保留诊断，不回显路径原文。
+//! - **矩形**：几何取 `shape` 的轴对齐包围盒；`fill` 经
+//!   [`super::style_projection::project_symbol`] 投影，符号维度不是填充时
+//!   不写填充并诊断。
 //!
 //! 页面坐标的单位与原点：样本页面扩展 `size = [29.7, 21.0]`、纸张编号 7
 //! （A4）、方向 2，元素几何与页面尺寸同一数值尺度，按厘米解释；元素坐标
 //! 的 Y 轴方向未由 10.1 原生取证确认（ArcObjects 页面坐标为左下原点、Y
 //! 向上），写出层按该约定换算并在诊断中说明。
 
-use super::style_projection::{font_from_std, project_color};
+use super::style_projection::{font_from_std, project_color, project_symbol};
 use crate::maps::group_element::{GroupChild10_1, GroupElement10_1};
 use crate::maps::map_frame::{FrameGeometrySlot10_1, MapFrame10_1};
 use crate::maps::map_object::MapSurroundElement10_1;
 use crate::maps::map_surround::MapSurroundCommonPrefix10_1;
 use crate::maps::page_layout_prefix::PageLayoutElements10_1;
+use crate::maps::picture_element::{PictureElement10_1, PictureElementBase10_1};
+use crate::maps::rectangle_element::RectangleElement10_1;
 use crate::maps::surround_frame::{MapSurroundFrame10_1, SurroundFrameBounds10_1};
 use crate::model::{
     CoordinateSystem, Extent, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem,
-    PageSize, PageUnit, ScaleBarItem, TextItem,
+    PageSize, PageUnit, PictureImage, PictureItem, RectangleItem, ScaleBarItem, Symbol, TextItem,
 };
 use crate::objects::element_body::{
     ElementBody10_1, FontSlot10_1, GeometrySlot10_1, TextElementBody10_1,
@@ -111,6 +120,12 @@ pub(crate) fn project_layout(
         if let Some(text) = &paragraph.text_element {
             project_text(Some(*key), text, &mut items, notes);
         }
+    }
+    for (key, picture) in &layout.pictures {
+        project_picture(Some(*key), picture, &mut items, notes);
+    }
+    for rectangle in &layout.rectangles {
+        project_rectangle(rectangle, &mut items, notes);
     }
     Layout {
         name: None,
@@ -380,10 +395,13 @@ impl<F: FrameLookup> Context<'_, F> {
                             project_text(Some(*key), text, items, notes);
                         }
                     }
+                    ElementBody10_1::PictureElement(picture) => {
+                        project_picture(Some(*key), picture, items, notes)
+                    }
                     _ => {}
                 },
+                GroupChild10_1::Rectangle(rectangle) => project_rectangle(rectangle, items, notes),
                 GroupChild10_1::Indirect(_)
-                | GroupChild10_1::Rectangle(_)
                 | GroupChild10_1::CircleOrEllipse(..)
                 | GroupChild10_1::SurroundFrame(_) => {}
             }
@@ -597,6 +615,187 @@ fn project_text(
         font,
         color,
     }));
+}
+
+/// 图片元素的几何槽：版本 ≥3 为 `BaseFrameElement`，≤2 为旧
+/// `RectShapeElement`；两者共用 [`placement`] 的包围盒逻辑。
+fn picture_placement(base: &PictureElementBase10_1) -> Option<Placement> {
+    match base {
+        PictureElementBase10_1::Frame(frame) => placement(&frame.geometry),
+        PictureElementBase10_1::Legacy { geometry, .. } => placement(&geometry.geometry),
+    }
+}
+
+/// 图片元素到布局图片项：图像字节取内嵌 StdPicture 槽，按魔数识别为可落盘
+/// 的位图；只有路径引用、EMF/WMF、未识别字节或无数据时只保留诊断。
+fn project_picture(
+    key: Option<u32>,
+    picture: &PictureElement10_1,
+    items: &mut Vec<LayoutItem>,
+    notes: &mut Vec<LayoutNote>,
+) {
+    let Some(placement) = picture_placement(&picture.base) else {
+        notes.push(LayoutNote {
+            key,
+            reason: format!(
+                "图片几何槽不可用（{}），未投影",
+                describe_picture_geometry(&picture.base)
+            ),
+        });
+        return;
+    };
+    let name = match &picture.base {
+        PictureElementBase10_1::Frame(frame) => frame.properties.name.clone(),
+        PictureElementBase10_1::Legacy { properties, .. } => properties.name.clone(),
+    };
+    // 元素类（Jpg/Bmp/...）只说明 ArcMap 的元素类，实际编码以字节魔数
+    // 为准；StdPicture 槽为空或体未解析时视为无内嵌数据。
+    let bytes = picture
+        .picture
+        .as_ref()
+        .and_then(|(_, body)| body.as_ref())
+        .filter(|body| !body.image_data.is_empty())
+        .map(|body| &body.image_data[..]);
+    let Some(bytes) = bytes else {
+        let reason = if picture.picture.is_none() {
+            // 嵌入标志未置位：图片以外部文件引用（SavePictureInDocument 为
+            // 假），路径只作为源字符串读取，不复制也不回显。
+            "图片未内嵌在文档中（引用外部文件），未复制外部文件，未投影"
+        } else {
+            "图片内嵌 StdPicture 槽没有图像数据，未投影"
+        };
+        notes.push(LayoutNote {
+            key,
+            reason: format!("layout-picture-image-unavailable: {reason}"),
+        });
+        return;
+    };
+    let Some(format) = super::symbol_layers::sniff_picture_format(bytes) else {
+        notes.push(LayoutNote {
+            key,
+            reason: format!(
+                "layout-picture-format-unsupported: 图片内嵌图像 {} 字节，魔数识别为 {}，\
+                 QGIS 图片项不能按该格式写出，未投影",
+                bytes.len(),
+                super::symbol_layers::sniff_image_format(bytes)
+            ),
+        });
+        return;
+    };
+    items.push(LayoutItem::Picture(PictureItem {
+        name,
+        x: placement.x,
+        y: placement.y,
+        width: placement.width,
+        height: placement.height,
+        image: PictureImage::Bytes {
+            format,
+            data: bytes.to_vec(),
+        },
+        // 图片元素体中没有已对位的旋转字段；旋转后的几何只能从多边形
+        // 几何推得，本轮不猜测。
+        rotation: None,
+    }));
+}
+
+fn describe_picture_geometry(base: &PictureElementBase10_1) -> &'static str {
+    match base {
+        PictureElementBase10_1::Frame(frame) => describe_geometry(&frame.geometry),
+        PictureElementBase10_1::Legacy { geometry, .. } => describe_geometry(&geometry.geometry),
+    }
+}
+
+/// 矩形元素到布局矩形项：几何取 `shape` 的包围盒，填充符号经
+/// [`project_symbol`] 投影；投影结果不是纯填充符号时降级为无填充并诊断。
+fn project_rectangle(
+    rectangle: &RectangleElement10_1,
+    items: &mut Vec<LayoutItem>,
+    notes: &mut Vec<LayoutNote>,
+) {
+    let key = Some(rectangle.key);
+    let Some(placement) = placement(&rectangle.shape.geometry) else {
+        notes.push(LayoutNote {
+            key,
+            reason: format!(
+                "矩形几何槽不可用（{}），未投影",
+                describe_geometry(&rectangle.shape.geometry)
+            ),
+        });
+        return;
+    };
+    let mut fill_notes = Vec::new();
+    let fill = project_symbol(&rectangle.fill, &mut fill_notes);
+    for reason in fill_notes {
+        notes.push(LayoutNote {
+            key,
+            reason: format!("layout-rectangle-fill-partial: 矩形填充符号未完整投影：{reason}"),
+        });
+    }
+    let fill = match fill {
+        Some(symbol) if is_fill_symbol(&symbol) => Some(symbol),
+        Some(symbol) => {
+            notes.push(LayoutNote {
+                key,
+                reason: format!(
+                    "layout-rectangle-fill-unavailable: 矩形填充槽投影为非填充符号（{}），\
+                     写出为无填充",
+                    describe_symbol_layers(&symbol)
+                ),
+            });
+            None
+        }
+        None => {
+            notes.push(LayoutNote {
+                key,
+                reason: "layout-rectangle-fill-unavailable: 矩形填充槽为空或体不可投影，\
+                         写出为无填充"
+                    .to_owned(),
+            });
+            None
+        }
+    };
+    items.push(LayoutItem::Rectangle(RectangleItem {
+        name: rectangle.properties.name.clone(),
+        x: placement.x,
+        y: placement.y,
+        width: placement.width,
+        height: placement.height,
+        fill,
+    }));
+}
+
+/// 符号是否只含填充层（含图片填充）；没有可写出层或含点/线层时为否。
+fn is_fill_symbol(symbol: &Symbol) -> bool {
+    let mut supported = false;
+    for layer in &symbol.layers {
+        match layer {
+            crate::model::SymbolLayer::Fill(_) | crate::model::SymbolLayer::PictureFill(_) => {
+                supported = true;
+            }
+            crate::model::SymbolLayer::Unsupported { .. } => {}
+            _ => return false,
+        }
+    }
+    supported
+}
+
+/// 符号层的类别说明（不含颜色或数值）。
+fn describe_symbol_layers(symbol: &Symbol) -> String {
+    let names: Vec<&str> = symbol
+        .layers
+        .iter()
+        .map(|layer| match layer {
+            crate::model::SymbolLayer::Marker(_) => "点",
+            crate::model::SymbolLayer::FontMarker(_) => "字体标记",
+            crate::model::SymbolLayer::Picture(_) => "图片标记",
+            crate::model::SymbolLayer::Line(_) => "线",
+            crate::model::SymbolLayer::PictureLine(_) => "图片线",
+            crate::model::SymbolLayer::Fill(_) => "面",
+            crate::model::SymbolLayer::PictureFill(_) => "图片面",
+            crate::model::SymbolLayer::Unsupported { .. } => "未支持",
+        })
+        .collect();
+    names.join("、")
 }
 
 /// 页面元素几何槽的轴对齐包围盒；点几何退化为宽高 0 的位置。

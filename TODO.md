@@ -2123,8 +2123,9 @@
 - [x] 转换布局中的比例尺。
 - [x] 转换布局中的指北针。
 - [x] 转换布局中的文本。
-- [ ] 转换布局中的图片元素：`PictureElement10_1` 的内嵌 StdPicture 位图写出为侧车图片并映射为 QGIS `QgsLayoutItemPicture`（`type="65640"`），位置/大小/旋转按已有几何取证；路径引用、EMF/WMF 与无图数据时保留诊断。
-- [ ] 转换布局中的矩形元素：`RectangleElement10_1` 的几何映射为 QGIS `QgsLayoutItemShape`（矩形），填充符号经已有符号写出链映射；圆/椭圆另立条目。
+- [x] 转换布局中的图片元素：`PictureElement10_1` 的内嵌 StdPicture 位图按魔数识别为 PNG/JPEG/BMP 后写出为侧车图片（与符号图片共用 `ImageRegistry` 与 `{主干}_images/`）并映射为 QGIS `QgsLayoutItemPicture`（`type="65640"`，`file` 相对工程目录、`resizeMode="0"` 等比缩放），位置/大小取 BaseFrameElement 或旧 RectShapeElement 的几何包围盒；路径引用、EMF/WMF 与无图数据时保留诊断且不回显路径。合成流 + QGIS 4.4 API 读回渲染。**未闭合**：图片元素体中没有已对位的旋转字段（`envelope_bits`/`source_strings` 语义未定名），旋转未接入；GIF/TIFF/JP2 未嗅探；边框/背景与透明度/亮度/对比度未映射。[实现记录](docs/mxd-convert-20261219.md#布局图片与矩形元素2026-12-22)
+- [x] 转换布局中的矩形元素：`RectangleElement10_1` 的 `shape` 几何映射为 QGIS `QgsLayoutItemShape`（`type="65643"`，`shapeType="1"`），填充符号经 `project_symbol` 与既有符号写出链作为 `<LayoutItem>` 直接子元素 `<symbol type="fill">` 写出；只含填充层时保留，含点/线层或不可投影时降级为透明无填充并诊断。参考样本第 7 个元素（此前记为占位）即白色矩形，已写出。圆/椭圆另立条目。[实现记录](docs/mxd-convert-20261219.md#布局图片与矩形元素2026-12-22)
+- [ ] 转换布局中的圆/椭圆元素：`circles_and_ellipses` 映射为 `QgsLayoutItemShape` 的 Ellipse（QGIS 4.4 实测 `shapeType="0"`；矩形为 `1`），几何、填充与矩形同链；真实样本与 ArcMap/QGIS 目视验收待补。
 - [x] 对无法转换的属性输出对象位置和具体原因：`Layer` 记录图层条目在 `/Maps` 流内的偏移，输出层的未转换诊断（`default-style`、`raster-renderer-unconverted`、`labeling-partial`、`where-clause-unconverted`、`unsupported-color`、`unknown-style`、`raster-renderer-unconverted`、数据源未映射类名等）以 `图层id@0x偏移` 定位并说明具体原因；渲染器体内的停止点另带 `drawing-incomplete` 的流内偏移。组图层与未构造节点的图层类型（Basemap、NA、WMS 等）只有 `parse` 诊断里的条目偏移，不在写出层诊断中。[实现记录](docs/mxd-convert-20261219.md)
 - [x] 对只能近似转换的属性输出对象位置和具体原因：近似项均输出诊断并带同一位置——`labeling-placement-approximate`（Curved/Horizontal 放置模式）、`labeling-scale-approximate`（比例范围方向）、`layout-page-unit-assumed`/`layout-page-origin-assumed`（页面单位与原点）、`layout-item-outside-page`、`layout-surround-partial`、`foreign-path`；每一项的消息说明近似的内容与未取证部分。
 

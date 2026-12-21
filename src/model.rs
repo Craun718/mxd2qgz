@@ -19,8 +19,8 @@ pub struct Map {
     pub unknown_fields: Vec<UnknownField>,
 }
 
-/// 页面布局。仅保留解析器已确认的元素；图片、矩形、比例尺文本、
-/// 比例线、地图标题等尚未映射的元素不进入模型。
+/// 页面布局。仅保留解析器已确认的元素；圆/椭圆、比例尺文本、比例线、
+/// 地图标题等尚未映射的元素不进入模型。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     /// 布局名称；源没有可确认的名称字段时为 `None`。
@@ -56,6 +56,8 @@ pub enum LayoutItem {
     Legend(LegendItem),
     ScaleBar(ScaleBarItem),
     NorthArrow(NorthArrowItem),
+    Picture(PictureItem),
+    Rectangle(RectangleItem),
 }
 
 /// 布局中的地图框。位置与大小为页面单位下的轴对齐包围盒，坐标系原点
@@ -142,6 +144,35 @@ pub struct NorthArrowItem {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+/// 布局中的图片。位置与大小为页面单位下的轴对齐包围盒。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PictureItem {
+    /// 源元素名称（ElementProperties 的名称字段）；空串表示源没有名称。
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// 内嵌图像字节；只承接魔数可识别为 PNG/JPEG/BMP 的位图。
+    pub image: PictureImage,
+    /// 旋转角度（度）。图片元素体中没有已对位的旋转字段，当前恒为
+    /// `None`；保留字段供后续按几何取证接入。
+    pub rotation: Option<f64>,
+}
+
+/// 布局中的矩形。位置与大小为 `shape` 几何的轴对齐包围盒。
+#[derive(Debug, Clone, PartialEq)]
+pub struct RectangleItem {
+    /// 源元素名称（ElementProperties 的名称字段）；空串表示源没有名称。
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// 填充符号；源槽为空或符号体不可投影时为 `None`。
+    pub fill: Option<Symbol>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

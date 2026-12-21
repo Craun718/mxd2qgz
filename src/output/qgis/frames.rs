@@ -140,4 +140,7 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "layout-item-outside-page",
     "layout-surround-partial",
     "layout-xml-invalid-char",
+    "layout-picture-image-unavailable",
+    "layout-rectangle-fill-unavailable",
+    "layout-item-rotation-assumed",
 ];

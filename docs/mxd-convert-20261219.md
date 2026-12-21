@@ -770,3 +770,84 @@ XSeparation/YSeparation 非零时只诊断 `picture-fill-separation-unconverted`
 3. `<Layer>` 的 `provider` + `source` 匹配是 id 失效时的回退路径，未在
    真实 QGIS 工程文件（含相对路径、`|layername=` 等）上验证。
 4. 未在 ArcMap 10.1 / QGIS 界面目视验收。
+
+## 布局图片与矩形元素（2026-12-22）
+
+### 模型
+
+- `LayoutItem::Picture(PictureItem { name, x, y, width, height, image,
+  rotation })`：`image` 复用符号图片的 `PictureImage::Bytes`；`rotation`
+  当前恒为 `None`（图片元素体中没有已对位的旋转字段）。
+- `LayoutItem::Rectangle(RectangleItem { name, x, y, width, height, fill })`：
+  `fill: Option<Symbol>`，无填充或符号不可投影时为 `None`。
+
+### 投影
+
+- **图片**（`PictureElement10_1`）：几何取 `BaseFrameElement`（版本 ≥3）或
+  旧 `RectShapeElement`（版本 ≤2）几何槽的包围盒；图像字节取内嵌
+  StdPicture 槽（`StdPictureBody10_1::image_data`），魔数识别复用符号层的
+  `sniff_picture_format`（PNG/JPEG/BMP）。嵌入标志未置位（引用外部文件）时
+  只保留诊断、不复制也不回显路径；EMF/WMF 与未识别字节按魔数名诊断。
+- **矩形**（`RectangleElement10_1`）：几何取 `shape` 的包围盒；`fill` 经
+  `project_symbol` 投影。投影结果只含填充层（`Fill`/`PictureFill`）时保留；
+  含点/线层或只有 `Unsupported` 层时降级为无填充并诊断。矩形读取器本身
+  要求 IFillSymbol 槽完整，未闭合的填充类会使整个元素被拒绝（沿用既有
+  行为，本轮未改）。
+- 组内（`GroupElement` 子元素）的图片与矩形同样投影。
+
+### 写出层
+
+- `layout_xml_with_diagnostics` 新增 `images: &mut ImageRegistry` 参数：
+  布局图片与符号图片共用同一份登记表、同一去重与同一
+  `{输出文件主干}_images/` 目录。
+- **`QgsLayoutItemPicture`**（`type="65640"`）：`file="layout_images/picture_N.png"`
+  （相对工程目录）、`resizeMode="0"`（Zoom，等比缩放到项框内居中）、
+  `position="x,y,mm"`、`size="w,h,mm"`、`visibility="1"`。省略 `mode`
+  （QGIS 按文件内容判定格式）、`anchorPoint`、`pictureWidth/Height`、
+  `svgFillColor` 等 QGIS 自写时才带的默认值。旋转时写 `itemRotation`，
+  `position` 按 QGIS `setItemRotation` 的约定写成「项中心 + 旋转后的
+  (−w/2, −h/2)」，使项中心不动（实测：未旋转 (20,40) 50×30 旋转 15° →
+  QGIS 自写 `24.7341,34.0406`，与本层公式一致）。
+- **`QgsLayoutItemShape`**（`type="65643"`）：`shapeType="1"`（矩形）、
+  `position`、`size`、`visibility="1"`；填充符号作为 `<LayoutItem>` 的直接
+  子元素 `<symbol type="fill">` 写出，结构（`<data_defined_properties>` +
+  `<layer class="SimpleFill">` + `<Option type="Map">`）与图层符号完全相同，
+  直接复用 `qgis_symbols::symbol_xml_with_images`。无填充时写透明的
+  `SimpleFill`（`color` alpha 0、`style="no"`、`outline_style="no"`），
+  不遮挡下方地图；QGIS 读回为 `#ffffff` alpha 0、`NoPen`。
+
+### 样本结果
+
+参考样本 `/PageLayout` 的 7 个根元素中，此前记为「1 个占位」的那个实为
+`RectangleElement`（解析器已把它收进 `rectangles`，只是投影层没有消费），
+位于地图框右侧（QGIS 坐标 270.127,16.395 mm，10.237×19.474 mm），填充为
+白色 `SimpleFill`、轮廓透明。现在写出为白色矩形项；样本不含布局图片。
+
+### 验证
+
+- 新增 `tests/output/qgis_layout_picture_shape.rs`：合成 `/PageLayout`
+  （5 个图片元素：PNG、EMF、外部路径、空数据、同一 PNG；3 个矩形：蓝色
+  `SimpleFill`、空槽、`LineFillSymbol` 未细化）经真实解析器 → 投影 →
+  `to_qgs` → `write_project`。断言两张同字节图片共用 `picture_0.png`、
+  位置/尺寸/`resizeMode`、蓝色填充颜色、无填充符号与三类诊断。
+- QGIS 4.4.0-Auckland API 读回：2 个图片项绑定侧车 PNG、`resizeMode=Zoom`、
+  `itemRotation=0`、位置与尺寸正确；3 个矩形项形状为 Rectangle、蓝色项
+  颜色 `#0000ff`、其余两项 alpha 0 且 `NoPen`；渲染 108678 个红色像素与
+  501736 个蓝色像素。
+- `cargo fmt --check` 通过；全量 `cargo test` 无失败；
+  `--test output -- --ignored` 13 项 QGIS API 读回全部通过。
+
+### 未解决问题
+
+1. **图片旋转未接入**：`PictureElement10_1` 的 `envelope_bits`（v6 的 32
+   字节 WKSEnvelope）与三个 `source_strings` 的语义未对位，元素旋转角
+   没有已确认的持久化字段；旋转的多边形几何只能推得包围盒。
+2. **页面单位与原点**沿用布局已有假设（厘米、左下原点），未由 10.1 原生
+   取证确认。
+3. `resizeMode` 固定为 Zoom（等比）；ArcMap `IPictureElement` 的
+   `MaintainAspectRatio`、`PictureSwap（前景/背景交换）`、透明度、亮度/
+   对比度未读取或未映射。
+4. 矩形的边框、阴影与 `BaseFrameElement` 的 DraftMode 未映射；图片元素
+   的 BaseFrameElement 边框/背景同样未映射。
+5. GIF/TIFF/JP2/IMG/SID 字节未纳入魔数嗅探，与图片符号一致。
+6. 未在 ArcMap 10.1 / QGIS 界面目视验收；合成流只覆盖代码契约。

@@ -2,10 +2,23 @@
 
 use mxd2qgz::model::*;
 use mxd2qgz::output::qgis::to_qgs;
-use mxd2qgz::output::qgis_layout::layout_xml_with_diagnostics;
 use roxmltree::Document;
 use std::io::Read;
 use std::path::Path;
+
+/// 本文件不含图片项；用空登记表调用四参数入口。
+fn layout_xml_with_diagnostics(
+    layout: Option<&Layout>,
+    selected_frame: Option<usize>,
+    frame_layers: &[Vec<mxd2qgz::output::qgis_frames::FrameLayerRef>],
+) -> Result<mxd2qgz::output::qgis_layout::LayoutXml, String> {
+    mxd2qgz::output::qgis_layout::layout_xml_with_diagnostics(
+        layout,
+        selected_frame,
+        frame_layers,
+        &mut mxd2qgz::output::qgis_symbols::ImageRegistry::default(),
+    )
+}
 
 fn crs() -> CoordinateSystem {
     CoordinateSystem {

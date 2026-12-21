@@ -34,6 +34,16 @@
 //! - 指北针用 `QgsLayoutItemPicture`（`type="65640"`）加 QGIS 内置指北针
 //!   SVG（`mode="2"`），`northMode="0"` 表示不随地图旋转；QGIS 4.4 没有
 //!   `QgsLayoutItemMarker`。
+//! - 图片项同用 `QgsLayoutItemPicture`（`type="65640"`）：`file` 为相对工程
+//!   目录的路径（与符号图片共用 `{主干}_images/` 侧车目录），
+//!   `resizeMode="0"`（Zoom）把图像等比缩放到项框内并居中，`itemRotation`
+//!   为项旋转。4.4 实测：渲染时项围绕 `position`（左上角）顺时针旋转，
+//!   QGIS 自己保存旋转项时把 `position` 写成「项中心 + 旋转后的
+//!   (−w/2, −h/2)」以保持中心不动；写出旋转项时沿用该约定。QGIS 读回时
+//!   按文件内容判定图片格式，不必写 `mode`。
+//! - 矩形用 `QgsLayoutItemShape`（`type="65643"`）：`shapeType="1"` 为矩形，
+//!   符号直接作为 `<LayoutItem>` 的子元素 `<symbol type="fill">` 写出，
+//!   结构与图层符号一致（`qgis_symbols`）。
 //!
 //! 坐标换算：源页面单位按厘米解释（见 [`crate::model::PageUnit`]），QGIS
 //! 布局固定毫米，因此乘以 10；源坐标按左下原点、Y 向上换算为 QGIS 的左上
@@ -44,10 +54,11 @@
 //! 引用它；没有可引用的地图项时省略绑定并输出 `layout-surround-partial`。
 
 use crate::model::{
-    Color, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem, PageUnit, ScaleBarItem,
-    TextItem,
+    Color, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem, PageUnit, PictureImage,
+    PictureItem, RectangleItem, ScaleBarItem, TextItem,
 };
 use crate::output::qgis_frames::FrameLayerRef;
+use crate::output::qgis_symbols::{ImageRegistry, symbol_xml_with_images};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -68,6 +79,7 @@ pub fn layout_xml_with_diagnostics(
     layout: Option<&Layout>,
     selected_frame: Option<usize>,
     frame_layers: &[Vec<FrameLayerRef>],
+    images: &mut ImageRegistry,
 ) -> Result<LayoutXml, String> {
     let Some(layout) = layout else {
         return Ok(LayoutXml {
@@ -181,6 +193,22 @@ pub fn layout_xml_with_diagnostics(
             LayoutItem::NorthArrow(arrow) => {
                 write_north_arrow(&mut xml, &mut diagnostics, arrow, index, page_height)
             }
+            LayoutItem::Picture(picture) => write_picture(
+                &mut xml,
+                &mut diagnostics,
+                picture,
+                index,
+                page_height,
+                images,
+            ),
+            LayoutItem::Rectangle(rectangle) => write_rectangle(
+                &mut xml,
+                &mut diagnostics,
+                rectangle,
+                index,
+                page_height,
+                images,
+            ),
         }
     }
     xml.push_str("</Layout></Layouts>");
@@ -231,6 +259,8 @@ fn outside_page(
         LayoutItem::Legend(item) => (item.x, item.y, item.width, item.height),
         LayoutItem::ScaleBar(item) => (item.x, item.y, item.width, item.height),
         LayoutItem::NorthArrow(item) => (item.x, item.y, item.width, item.height),
+        LayoutItem::Picture(item) => (item.x, item.y, item.width, item.height),
+        LayoutItem::Rectangle(item) => (item.x, item.y, item.width, item.height),
     };
     if ![x, y, width, height].iter().all(|value| value.is_finite()) {
         return;
@@ -618,6 +648,176 @@ fn write_north_arrow(
         item_uuid(index)
     )
     .unwrap();
+}
+
+/// 写出布局图片项（QGIS `QgsLayoutItemPicture`，`type="65640"`）。
+///
+/// 图像字节登记到与符号图片共用的 `images`，`file` 为相对工程目录的路径。
+/// `resizeMode="0"`（Zoom）把图像等比缩放到项框内，对应 ArcMap
+/// `IPictureElement::MaintainAspectRatio` 的默认行为；QGIS 读回时按文件内容
+/// 判定格式，不写 `mode`。
+fn write_picture(
+    xml: &mut String,
+    diagnostics: &mut Vec<String>,
+    picture: &PictureItem,
+    index: usize,
+    page_height: Option<f64>,
+    images: &mut ImageRegistry,
+) {
+    let PictureImage::Bytes { format, data } = &picture.image;
+    if data.is_empty() {
+        diagnostics.push(format!(
+            "layout-picture-image-unavailable: 图片项 {index} 没有图像字节，未写出"
+        ));
+        return;
+    }
+    let Some((x, y, width, height)) = positioned(
+        picture.x,
+        picture.y,
+        picture.width,
+        picture.height,
+        page_height,
+    ) else {
+        diagnostics.push(format!(
+            "layout-item-skipped: 图片项 {index} 的位置或大小不是有限数，未写出"
+        ));
+        return;
+    };
+    if width == "0" || height == "0" {
+        diagnostics.push(format!(
+            "layout-item-skipped: 图片项 {index} 的宽或高为零，未写出"
+        ));
+        return;
+    }
+    let image_file = images.register(*format, data);
+    let (x, y) = match picture.rotation {
+        // QGIS 围绕项框左上角旋转；要保住源元素中心，`position` 须写成
+        // 「中心 + 旋转后的 (−w/2, −h/2)」（QGIS setItemRotation 的约定）。
+        Some(rotation) if rotation.is_finite() && rotation != 0.0 => {
+            let (left, top) = rotated_top_left(&x, &y, &width, &height, rotation);
+            diagnostics.push(format!(
+                "layout-item-rotation-assumed: 图片项 {index} 按顺时针写出旋转角 {}；\
+                 ArcMap 元素旋转的方向与枢轴未由 10.1 原生取证确认",
+                number(rotation)
+            ));
+            (left, top)
+        }
+        Some(_) => {
+            diagnostics.push(format!(
+                "layout-item-rotation-assumed: 图片项 {index} 的旋转角不是有限数，按未旋转写出"
+            ));
+            (x, y)
+        }
+        None => (x, y),
+    };
+    write!(
+        xml,
+        "<LayoutItem type=\"65640\" uuid=\"{}\" file=\"{}\" resizeMode=\"0\"",
+        item_uuid(index),
+        escape(&image_file).unwrap_or_default()
+    )
+    .unwrap();
+    if let Some(rotation) = picture.rotation.filter(|value| value.is_finite()) {
+        write!(xml, " itemRotation=\"{}\"", number(rotation)).unwrap();
+    }
+    write!(
+        xml,
+        " position=\"{x},{y},mm\" size=\"{width},{height},mm\" visibility=\"1\"/>"
+    )
+    .unwrap();
+}
+
+/// 旋转项的 QGIS `position`（毫米）：项中心保持不动，左上角按顺时针角度
+/// 绕中心旋转。输入为未旋转时的左上角与宽高的 QGIS 数值文本。
+fn rotated_top_left(
+    x: &str,
+    y: &str,
+    width: &str,
+    height: &str,
+    rotation: f64,
+) -> (String, String) {
+    let (Ok(x), Ok(y), Ok(width), Ok(height)) = (
+        x.parse::<f64>(),
+        y.parse::<f64>(),
+        width.parse::<f64>(),
+        height.parse::<f64>(),
+    ) else {
+        return (x.to_owned(), y.to_owned());
+    };
+    let theta = rotation.to_radians();
+    let (sin, cos) = theta.sin_cos();
+    let centre_x = x + width / 2.0;
+    let centre_y = y + height / 2.0;
+    (
+        number(centre_x - width / 2.0 * cos + height / 2.0 * sin),
+        number(centre_y - width / 2.0 * sin - height / 2.0 * cos),
+    )
+}
+
+/// 无填充矩形的符号：面样式与轮廓都为 `no`，不遮挡下方的地图与其他元素。
+const EMPTY_FILL_SYMBOL: &str = "<symbol alpha=\"1\" clip_to_extent=\"1\" force_rhr=\"0\" \
+ frame_rate=\"10\" is_animated=\"0\" name=\"\" type=\"fill\"><layer class=\"SimpleFill\" \
+ enabled=\"1\" id=\"{00000000-0000-4000-8000-000000000001}\" locked=\"0\" pass=\"0\">\
+ <Option type=\"Map\"><Option name=\"color\" type=\"QString\" value=\"255,255,255,0\"/>\
+ <Option name=\"outline_style\" type=\"QString\" value=\"no\"/>\
+ <Option name=\"style\" type=\"QString\" value=\"no\"/></Option></layer></symbol>";
+
+/// 写出布局矩形项（QGIS `QgsLayoutItemShape`，`type="65643"`，
+/// `shapeType="1"` 为矩形）；填充符号作为 `<LayoutItem>` 的直接子元素写出。
+fn write_rectangle(
+    xml: &mut String,
+    diagnostics: &mut Vec<String>,
+    rectangle: &RectangleItem,
+    index: usize,
+    page_height: Option<f64>,
+    images: &mut ImageRegistry,
+) {
+    let Some((x, y, width, height)) = positioned(
+        rectangle.x,
+        rectangle.y,
+        rectangle.width,
+        rectangle.height,
+        page_height,
+    ) else {
+        diagnostics.push(format!(
+            "layout-item-skipped: 矩形项 {index} 的位置或大小不是有限数，未写出"
+        ));
+        return;
+    };
+    write!(
+        xml,
+        "<LayoutItem type=\"65643\" shapeType=\"1\" uuid=\"{}\" \
+         position=\"{x},{y},mm\" size=\"{width},{height},mm\" visibility=\"1\">",
+        item_uuid(index)
+    )
+    .unwrap();
+    let mut fill_written = false;
+    if let Some(fill) = &rectangle.fill {
+        match symbol_xml_with_images(fill, "", images) {
+            Ok(rendered) => {
+                xml.push_str(&rendered.xml);
+                fill_written = true;
+                for diagnostic in rendered.diagnostics {
+                    // 符号层只给出码（如 `unknown-style`）；补上布局项位置，
+                    // 由 qgis 的 split_diagnostic 按码归类。
+                    diagnostics.push(format!("{diagnostic}: 矩形项 {index} 的填充符号未完整写出"));
+                }
+            }
+            Err(_) => diagnostics.push(format!(
+                "layout-rectangle-fill-unavailable: 矩形项 {index} 的填充符号没有可写出的\
+                 符号层，写出为无填充"
+            )),
+        }
+    } else {
+        diagnostics.push(format!(
+            "layout-rectangle-fill-unavailable: 矩形项 {index} 没有可映射的填充符号，\
+             写出为无填充"
+        ));
+    }
+    if !fill_written {
+        xml.push_str(EMPTY_FILL_SYMBOL);
+    }
+    xml.push_str("</LayoutItem>");
 }
 
 fn write_text(

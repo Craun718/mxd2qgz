@@ -530,9 +530,9 @@ pub fn parse_mxd_streams_10_1_with_limits(
         result
     });
 
-    // 布局元素 → 中间模型。只投影已确认的地图框、文本、图例、填充比例尺
-    // 与指北针；图片、矩形、地图标题、比例尺文本、比例线等尚未映射的元素
-    // 不进入模型，按类别在此说明。
+    // 布局元素 → 中间模型。只投影已确认的地图框、文本、图例、填充比例尺、
+    // 指北针、图片与矩形；圆/椭圆、地图标题、比例尺文本、比例线等尚未映射
+    // 的元素不进入模型，按类别在此说明。
     let layout = page_layout.as_ref().map(|parsed| {
         let mut notes = Vec::new();
         // map_indices 的值是 (数据框序号, 对象体长度)；布局只按序号回引。
@@ -548,7 +548,7 @@ pub fn parse_mxd_streams_10_1_with_limits(
             &mut map_coordinates,
             &mut notes,
         );
-        let mut counts = [0usize; 5];
+        let mut counts = [0usize; 7];
         for item in &projected.items {
             let slot = match item {
                 crate::model::LayoutItem::MapFrame(_) => 0,
@@ -556,14 +556,16 @@ pub fn parse_mxd_streams_10_1_with_limits(
                 crate::model::LayoutItem::Legend(_) => 2,
                 crate::model::LayoutItem::ScaleBar(_) => 3,
                 crate::model::LayoutItem::NorthArrow(_) => 4,
+                crate::model::LayoutItem::Picture(_) => 5,
+                crate::model::LayoutItem::Rectangle(_) => 6,
             };
             counts[slot] += 1;
         }
         diagnostics.push(format!(
-            "布局元素已投影：地图框 {}，文本 {}，图例 {}，比例尺 {}，指北针 {}；\
-             图片、矩形、地图标题、比例尺文本、比例线与组容器本身尚未映射，\
-             不进入模型",
-            counts[0], counts[1], counts[2], counts[3], counts[4]
+            "布局元素已投影：地图框 {}，文本 {}，图例 {}，比例尺 {}，指北针 {}，\
+             图片 {}，矩形 {}；圆/椭圆、地图标题、比例尺文本、比例线与组容器\
+             本身尚未映射，不进入模型",
+            counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6]
         ));
         for note in notes {
             match note.key {
