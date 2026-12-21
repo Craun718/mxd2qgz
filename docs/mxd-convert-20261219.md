@@ -779,7 +779,8 @@ XSeparation/YSeparation 非零时只诊断 `picture-fill-separation-unconverted`
   rotation })`：`image` 复用符号图片的 `PictureImage::Bytes`；`rotation`
   当前恒为 `None`（图片元素体中没有已对位的旋转字段）。
 - `LayoutItem::Rectangle(RectangleItem { name, x, y, width, height, fill })`：
-  `fill: Option<Symbol>`，无填充或符号不可投影时为 `None`。
+  `fill: Option<Symbol>`，无填充或符号不可投影时为 `None`。该条目在
+  下一节推广为 `LayoutItem::Shape(ShapeItem)`，矩形不再有独立变体。
 
 ### 投影
 
@@ -851,3 +852,65 @@ XSeparation/YSeparation 非零时只诊断 `picture-fill-separation-unconverted`
    的 BaseFrameElement 边框/背景同样未映射。
 5. GIF/TIFF/JP2/IMG/SID 字节未纳入魔数嗅探，与图片符号一致。
 6. 未在 ArcMap 10.1 / QGIS 界面目视验收；合成流只覆盖代码契约。
+
+## 布局圆/椭圆元素（2026-12-22）
+
+### 模型
+
+- `LayoutItem::Shape(ShapeItem { name, x, y, width, height, kind, fill })`
+  取代此前的 `LayoutItem::Rectangle(RectangleItem)`：矩形、圆与椭圆的
+  持久化体在 10.1 读取器里本就是同一个 `RectShapeElement10_1`（同一
+  `read_rect_shape_element_10_1`，只差类标识），几何与填充处理完全相同，
+  因此不复制一份字段相同的结构体，只增加一个两值的 `ShapeKind`。
+- `ShapeKind::{Rectangle, Ellipse}`：`CircleElement` 与 `EllipseElement`
+  都映射为 `Ellipse`。QGIS 4.4 的 `QgsLayoutItemShape` 只有
+  Ellipse=0/Rectangle=1/Triangle=2，没有独立的圆；包围盒为正方形时
+  椭圆即为圆。
+
+### 投影
+
+- `project_shape(element, kind, …)` 由原 `project_rectangle` 泛化：
+  几何取 `shape` 的包围盒，`fill` 经 `project_symbol`；只含填充层时
+  保留，含点/线层或只有 `Unsupported` 层时降级为无填充并诊断。
+- 根级 `circles_and_ellipses` 与组内 `GroupChild10_1::CircleOrEllipse`
+  都经 `project_circle_or_ellipse` 按类标识分派；类标识不属于已确认的
+  两类时只留诊断，不投影。
+- 填充缺口诊断按类别派生（`ShapeKind::fill_diagnostic`，投影与写出层
+  共用同一来源）：矩形沿用 `layout-rectangle-fill-partial` /
+  `layout-rectangle-fill-unavailable`，圆/椭圆使用
+  `layout-ellipse-fill-partial` / `layout-ellipse-fill-unavailable`。
+  `layout-rectangle-fill-partial` 此前未在 `split_diagnostic` 登记、会被
+  归入 `style-diagnostic`，本次一并登记。
+
+### 写出层
+
+- `write_shape` 按模型 `kind` 写 `shapeType`（`ShapeKind::qgis_shape_type`：
+  Ellipse → `0`、Rectangle → `1`），其余与矩形一致：`type="65643"`、
+  `position`/`size`、填充符号作为 `<LayoutItem>` 直接子元素，无填充时写
+  透明 `SimpleFill`。
+
+### 验证
+
+- 扩展 `tests/output/qgis_layout_picture_shape.rs`：合成 `/PageLayout`
+  追加 `CircleElement`（绿色 `SimpleFill`，5×5 cm 正方形包围盒）与
+  `EllipseElement`（空填充槽，6×3 cm），经真实解析器 → 投影 →
+  `to_qgs` → `write_project`。断言 `kind == Ellipse`、位置与尺寸、
+  `shapeType="0"`、绿色填充与无填充符号，以及
+  `layout-ellipse-fill-unavailable` 诊断。
+- QGIS 4.4.0-Auckland API 读回：5 个形状项中 2 个
+  `shapeType() == QgsLayoutItemShape.Ellipse`；圆项 (20, 30) mm、
+  50×50 mm 中心渲染出 2304 个绿色像素，包围盒左上角 6×6 mm 区域为 0
+  个绿色像素，证明按椭圆而非矩形渲染；无填充椭圆不遮挡页面背景。
+- `cargo fmt --check` 通过；全量 `cargo test` 与
+  `--test output -- --ignored` 见提交说明。
+
+### 未解决问题
+
+1. 圆元素的包围盒非正方形时按椭圆写出；ArcMap 10.1 对非正方形包围盒
+   圆元素的实际绘制（取内切圆还是椭圆）未取证。
+2. 参考 `/PageLayout` 样本与介质模板都没有圆/椭圆实例，只有合成流与
+   QGIS API 读回覆盖；组内圆/椭圆的投影分支与根级共用同一函数，未单独
+   以合成组流覆盖写出。
+3. 圆/椭圆的边框、阴影、`BaseFrameElement` 的 DraftMode 与旋转未映射，
+   与矩形一致。
+4. 未在 ArcMap 10.1 / QGIS 界面目视验收。

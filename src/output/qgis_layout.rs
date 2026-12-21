@@ -55,7 +55,7 @@
 
 use crate::model::{
     Color, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem, PageUnit, PictureImage,
-    PictureItem, RectangleItem, ScaleBarItem, TextItem,
+    PictureItem, ScaleBarItem, ShapeItem, TextItem,
 };
 use crate::output::qgis_frames::FrameLayerRef;
 use crate::output::qgis_symbols::{ImageRegistry, symbol_xml_with_images};
@@ -201,10 +201,10 @@ pub fn layout_xml_with_diagnostics(
                 page_height,
                 images,
             ),
-            LayoutItem::Rectangle(rectangle) => write_rectangle(
+            LayoutItem::Shape(shape) => write_shape(
                 &mut xml,
                 &mut diagnostics,
-                rectangle,
+                shape,
                 index,
                 page_height,
                 images,
@@ -260,7 +260,7 @@ fn outside_page(
         LayoutItem::ScaleBar(item) => (item.x, item.y, item.width, item.height),
         LayoutItem::NorthArrow(item) => (item.x, item.y, item.width, item.height),
         LayoutItem::Picture(item) => (item.x, item.y, item.width, item.height),
-        LayoutItem::Rectangle(item) => (item.x, item.y, item.width, item.height),
+        LayoutItem::Shape(item) => (item.x, item.y, item.width, item.height),
     };
     if ![x, y, width, height].iter().all(|value| value.is_finite()) {
         return;
@@ -754,7 +754,8 @@ fn rotated_top_left(
     )
 }
 
-/// 无填充矩形的符号：面样式与轮廓都为 `no`，不遮挡下方的地图与其他元素。
+/// 无填充形状（矩形/椭圆）的符号：面样式与轮廓都为 `no`，不遮挡下方的
+/// 地图与其他元素。
 const EMPTY_FILL_SYMBOL: &str = "<symbol alpha=\"1\" clip_to_extent=\"1\" force_rhr=\"0\" \
  frame_rate=\"10\" is_animated=\"0\" name=\"\" type=\"fill\"><layer class=\"SimpleFill\" \
  enabled=\"1\" id=\"{00000000-0000-4000-8000-000000000001}\" locked=\"0\" pass=\"0\">\
@@ -762,37 +763,36 @@ const EMPTY_FILL_SYMBOL: &str = "<symbol alpha=\"1\" clip_to_extent=\"1\" force_
  <Option name=\"outline_style\" type=\"QString\" value=\"no\"/>\
  <Option name=\"style\" type=\"QString\" value=\"no\"/></Option></layer></symbol>";
 
-/// 写出布局矩形项（QGIS `QgsLayoutItemShape`，`type="65643"`，
-/// `shapeType="1"` 为矩形）；填充符号作为 `<LayoutItem>` 的直接子元素写出。
-fn write_rectangle(
+/// 写出布局形状项（QGIS `QgsLayoutItemShape`，`type="65643"`；`shapeType`
+/// `0` 为椭圆、`1` 为矩形）；填充符号作为 `<LayoutItem>` 的直接子元素写出。
+fn write_shape(
     xml: &mut String,
     diagnostics: &mut Vec<String>,
-    rectangle: &RectangleItem,
+    shape: &ShapeItem,
     index: usize,
     page_height: Option<f64>,
     images: &mut ImageRegistry,
 ) {
-    let Some((x, y, width, height)) = positioned(
-        rectangle.x,
-        rectangle.y,
-        rectangle.width,
-        rectangle.height,
-        page_height,
-    ) else {
+    let (label, _, unavailable_code) = shape.kind.fill_diagnostic();
+    let Some((x, y, width, height)) =
+        positioned(shape.x, shape.y, shape.width, shape.height, page_height)
+    else {
         diagnostics.push(format!(
-            "layout-item-skipped: 矩形项 {index} 的位置或大小不是有限数，未写出"
+            "layout-item-skipped: {}项 {index} 的位置或大小不是有限数，未写出",
+            label
         ));
         return;
     };
     write!(
         xml,
-        "<LayoutItem type=\"65643\" shapeType=\"1\" uuid=\"{}\" \
+        "<LayoutItem type=\"65643\" shapeType=\"{}\" uuid=\"{}\" \
          position=\"{x},{y},mm\" size=\"{width},{height},mm\" visibility=\"1\">",
+        shape.kind.qgis_shape_type(),
         item_uuid(index)
     )
     .unwrap();
     let mut fill_written = false;
-    if let Some(fill) = &rectangle.fill {
+    if let Some(fill) = &shape.fill {
         match symbol_xml_with_images(fill, "", images) {
             Ok(rendered) => {
                 xml.push_str(&rendered.xml);
@@ -800,18 +800,19 @@ fn write_rectangle(
                 for diagnostic in rendered.diagnostics {
                     // 符号层只给出码（如 `unknown-style`）；补上布局项位置，
                     // 由 qgis 的 split_diagnostic 按码归类。
-                    diagnostics.push(format!("{diagnostic}: 矩形项 {index} 的填充符号未完整写出"));
+                    diagnostics.push(format!(
+                        "{diagnostic}: {label}项 {index} 的填充符号未完整写出"
+                    ));
                 }
             }
             Err(_) => diagnostics.push(format!(
-                "layout-rectangle-fill-unavailable: 矩形项 {index} 的填充符号没有可写出的\
-                 符号层，写出为无填充"
+                "{unavailable_code}: {label}项 {index} 的填充符号没有可写出的符号层，\
+                 写出为无填充"
             )),
         }
     } else {
         diagnostics.push(format!(
-            "layout-rectangle-fill-unavailable: 矩形项 {index} 没有可映射的填充符号，\
-             写出为无填充"
+            "{unavailable_code}: {label}项 {index} 没有可映射的填充符号，写出为无填充"
         ));
     }
     if !fill_written {

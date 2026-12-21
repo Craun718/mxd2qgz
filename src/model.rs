@@ -19,8 +19,8 @@ pub struct Map {
     pub unknown_fields: Vec<UnknownField>,
 }
 
-/// 页面布局。仅保留解析器已确认的元素；圆/椭圆、比例尺文本、比例线、
-/// 地图标题等尚未映射的元素不进入模型。
+/// 页面布局。仅保留解析器已确认的元素；比例尺文本、比例线、地图
+/// 标题等尚未映射的元素不进入模型。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     /// 布局名称；源没有可确认的名称字段时为 `None`。
@@ -57,7 +57,7 @@ pub enum LayoutItem {
     ScaleBar(ScaleBarItem),
     NorthArrow(NorthArrowItem),
     Picture(PictureItem),
-    Rectangle(RectangleItem),
+    Shape(ShapeItem),
 }
 
 /// 布局中的地图框。位置与大小为页面单位下的轴对齐包围盒，坐标系原点
@@ -162,15 +162,54 @@ pub struct PictureItem {
     pub rotation: Option<f64>,
 }
 
-/// 布局中的矩形。位置与大小为 `shape` 几何的轴对齐包围盒。
+/// 布局形状元素的几何种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeKind {
+    /// QGIS `QgsLayoutItemShape` 没有单独的圆：`CircleElement` 与
+    /// `EllipseElement` 都按椭圆写出，正方形包围盒的椭圆即为圆。
+    Ellipse,
+    Rectangle,
+}
+
+impl ShapeKind {
+    /// 填充符号缺口的诊断文案类别名，以及部分投影与不可用两个诊断码；
+    /// 投影层与写出层共用，保证同一类别只对应一组码。
+    pub fn fill_diagnostic(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Rectangle => (
+                "矩形",
+                "layout-rectangle-fill-partial",
+                "layout-rectangle-fill-unavailable",
+            ),
+            Self::Ellipse => (
+                "圆/椭圆",
+                "layout-ellipse-fill-partial",
+                "layout-ellipse-fill-unavailable",
+            ),
+        }
+    }
+
+    /// QGIS `QgsLayoutItemShape` 的 `shapeType` 取值（QGIS 4.4 实测：
+    /// Ellipse=0、Rectangle=1）。
+    pub fn qgis_shape_type(self) -> u8 {
+        match self {
+            Self::Ellipse => 0,
+            Self::Rectangle => 1,
+        }
+    }
+}
+
+/// 布局中的矩形、圆或椭圆。位置与大小为 `shape` 几何的轴对齐包围盒。
 #[derive(Debug, Clone, PartialEq)]
-pub struct RectangleItem {
+pub struct ShapeItem {
     /// 源元素名称（ElementProperties 的名称字段）；空串表示源没有名称。
     pub name: String,
     pub x: f64,
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    /// 形状类别；决定 QGIS `QgsLayoutItemShape` 的 `shapeType`。
+    pub kind: ShapeKind,
     /// 填充符号；源槽为空或符号体不可投影时为 `None`。
     pub fill: Option<Symbol>,
 }

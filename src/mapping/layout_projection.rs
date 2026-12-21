@@ -40,11 +40,14 @@ use crate::maps::map_object::MapSurroundElement10_1;
 use crate::maps::map_surround::MapSurroundCommonPrefix10_1;
 use crate::maps::page_layout_prefix::PageLayoutElements10_1;
 use crate::maps::picture_element::{PictureElement10_1, PictureElementBase10_1};
-use crate::maps::rectangle_element::RectangleElement10_1;
+use crate::maps::rectangle_element::{
+    CIRCLE_ELEMENT_CLASS_ID, ELLIPSE_ELEMENT_CLASS_ID, RectShapeElement10_1,
+};
 use crate::maps::surround_frame::{MapSurroundFrame10_1, SurroundFrameBounds10_1};
 use crate::model::{
     CoordinateSystem, Extent, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem,
-    PageSize, PageUnit, PictureImage, PictureItem, RectangleItem, ScaleBarItem, Symbol, TextItem,
+    PageSize, PageUnit, PictureImage, PictureItem, ScaleBarItem, ShapeItem, ShapeKind, Symbol,
+    TextItem,
 };
 use crate::objects::element_body::{
     ElementBody10_1, FontSlot10_1, GeometrySlot10_1, TextElementBody10_1,
@@ -125,7 +128,10 @@ pub(crate) fn project_layout(
         project_picture(Some(*key), picture, &mut items, notes);
     }
     for rectangle in &layout.rectangles {
-        project_rectangle(rectangle, &mut items, notes);
+        project_shape(rectangle, ShapeKind::Rectangle, &mut items, notes);
+    }
+    for (class_id, shape) in &layout.circles_and_ellipses {
+        project_circle_or_ellipse(class_id, shape, &mut items, notes);
     }
     Layout {
         name: None,
@@ -400,10 +406,13 @@ impl<F: FrameLookup> Context<'_, F> {
                     }
                     _ => {}
                 },
-                GroupChild10_1::Rectangle(rectangle) => project_rectangle(rectangle, items, notes),
-                GroupChild10_1::Indirect(_)
-                | GroupChild10_1::CircleOrEllipse(..)
-                | GroupChild10_1::SurroundFrame(_) => {}
+                GroupChild10_1::Rectangle(rectangle) => {
+                    project_shape(rectangle, ShapeKind::Rectangle, items, notes);
+                }
+                GroupChild10_1::CircleOrEllipse(class_id, shape) => {
+                    project_circle_or_ellipse(class_id, shape, items, notes);
+                }
+                GroupChild10_1::Indirect(_) | GroupChild10_1::SurroundFrame(_) => {}
             }
         }
     }
@@ -705,30 +714,33 @@ fn describe_picture_geometry(base: &PictureElementBase10_1) -> &'static str {
     }
 }
 
-/// 矩形元素到布局矩形项：几何取 `shape` 的包围盒，填充符号经
+/// 矩形、圆与椭圆元素到布局形状项：几何取 `shape` 的包围盒，填充符号经
 /// [`project_symbol`] 投影；投影结果不是纯填充符号时降级为无填充并诊断。
-fn project_rectangle(
-    rectangle: &RectangleElement10_1,
+/// 三者共用同一读取体，只由类标识决定 [`ShapeKind`]。
+fn project_shape(
+    element: &RectShapeElement10_1,
+    kind: ShapeKind,
     items: &mut Vec<LayoutItem>,
     notes: &mut Vec<LayoutNote>,
 ) {
-    let key = Some(rectangle.key);
-    let Some(placement) = placement(&rectangle.shape.geometry) else {
+    let (label, partial_code, unavailable_code) = kind.fill_diagnostic();
+    let key = Some(element.key);
+    let Some(placement) = placement(&element.shape.geometry) else {
         notes.push(LayoutNote {
             key,
             reason: format!(
-                "矩形几何槽不可用（{}），未投影",
-                describe_geometry(&rectangle.shape.geometry)
+                "{label}几何槽不可用（{}），未投影",
+                describe_geometry(&element.shape.geometry)
             ),
         });
         return;
     };
     let mut fill_notes = Vec::new();
-    let fill = project_symbol(&rectangle.fill, &mut fill_notes);
+    let fill = project_symbol(&element.fill, &mut fill_notes);
     for reason in fill_notes {
         notes.push(LayoutNote {
             key,
-            reason: format!("layout-rectangle-fill-partial: 矩形填充符号未完整投影：{reason}"),
+            reason: format!("{partial_code}: {label}填充符号未完整投影：{reason}"),
         });
     }
     let fill = match fill {
@@ -737,8 +749,7 @@ fn project_rectangle(
             notes.push(LayoutNote {
                 key,
                 reason: format!(
-                    "layout-rectangle-fill-unavailable: 矩形填充槽投影为非填充符号（{}），\
-                     写出为无填充",
+                    "{unavailable_code}: {label}填充槽投影为非填充符号（{}），写出为无填充",
                     describe_symbol_layers(&symbol)
                 ),
             });
@@ -747,21 +758,44 @@ fn project_rectangle(
         None => {
             notes.push(LayoutNote {
                 key,
-                reason: "layout-rectangle-fill-unavailable: 矩形填充槽为空或体不可投影，\
-                         写出为无填充"
-                    .to_owned(),
+                reason: format!("{unavailable_code}: {label}填充槽为空或体不可投影，写出为无填充"),
             });
             None
         }
     };
-    items.push(LayoutItem::Rectangle(RectangleItem {
-        name: rectangle.properties.name.clone(),
+    items.push(LayoutItem::Shape(ShapeItem {
+        name: element.properties.name.clone(),
         x: placement.x,
         y: placement.y,
         width: placement.width,
         height: placement.height,
+        kind,
         fill,
     }));
+}
+
+/// `circles_and_ellipses` 的类标识到形状类别；两个类都按椭圆写出。
+fn circle_or_ellipse_kind(class_id: &[u8; 16]) -> Option<ShapeKind> {
+    match *class_id {
+        CIRCLE_ELEMENT_CLASS_ID | ELLIPSE_ELEMENT_CLASS_ID => Some(ShapeKind::Ellipse),
+        _ => None,
+    }
+}
+
+/// 圆/椭圆元素到布局形状项；类标识不属于已确认两类时保留诊断。
+fn project_circle_or_ellipse(
+    class_id: &[u8; 16],
+    element: &RectShapeElement10_1,
+    items: &mut Vec<LayoutItem>,
+    notes: &mut Vec<LayoutNote>,
+) {
+    match circle_or_ellipse_kind(class_id) {
+        Some(kind) => project_shape(element, kind, items, notes),
+        None => notes.push(LayoutNote {
+            key: Some(element.key),
+            reason: "形状元素的类标识不是已确认的 CircleElement/EllipseElement，未投影".to_owned(),
+        }),
+    }
 }
 
 /// 符号是否只含填充层（含图片填充）；没有可写出层或含点/线层时为否。

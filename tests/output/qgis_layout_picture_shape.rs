@@ -1,16 +1,20 @@
-//! 布局图片与矩形元素：合成 `/PageLayout` 流经真实解析器、投影、`to_qgs`
-//! 与 `write_project`，以及 QGIS 4.4 API 读回与渲染。
+//! 布局图片与形状元素（矩形、圆、椭圆）：合成 `/PageLayout` 流经真实
+//! 解析器、投影、`to_qgs` 与 `write_project`，以及 QGIS 4.4 API 读回与渲染。
 //!
-//! 参考样本与介质模板都没有布局图片/矩形实例，这里用合成流覆盖代码
+//! 参考样本没有布局图片/圆/椭圆实例（只有 1 个矩形），介质模板也没有，
+//! 这里用合成流覆盖代码
 //! 契约：图片元素（v9，BaseFrameElement v2 + Envelope 几何 + 内嵌
 //! StdPicture）与矩形元素（v1，`shape` 几何 + SimpleFillSymbol 填充），
-//! 以及只有路径引用、EMF 字节与无图数据的诊断分支。字段序依据
+//! 以及圆/椭圆元素（与矩形同体、类标识不同），还有只有路径引用、EMF
+//! 字节与无图数据的诊断分支。字段序依据
 //! `docs/mxd-page-layout-surround-20261118.md`「图片元素的普通对象体」与
 //! `src/maps/rectangle_element.rs`；合成输入不代表格式已在目标软件中验证。
 
 use mxd2qgz::maps::page_layout_prefix::PAGE_LAYOUT_CLASS_ID;
 use mxd2qgz::maps::picture_element::PICTURE_ELEMENT_CLASS_ID;
-use mxd2qgz::maps::rectangle_element::RECTANGLE_ELEMENT_CLASS_ID;
+use mxd2qgz::maps::rectangle_element::{
+    CIRCLE_ELEMENT_CLASS_ID, ELLIPSE_ELEMENT_CLASS_ID, RECTANGLE_ELEMENT_CLASS_ID,
+};
 use mxd2qgz::model::*;
 use mxd2qgz::objects::display_color::RGB_COLOR_CLASS_ID;
 use mxd2qgz::objects::display_symbol::SIMPLE_FILL_SYMBOL_CLASS_ID;
@@ -162,9 +166,16 @@ fn simple_fill_slot(key: u32, packed: u32) -> Vec<u8> {
     bytes
 }
 
-/// 矩形元素（版本 1）：`shape` 几何 + 属性 + 填充符号槽。
-fn rectangle_element(key: u32, name: &str, coords: [f64; 4], fill: &[u8]) -> Vec<u8> {
-    let mut bytes = entry(&RECTANGLE_ELEMENT_CLASS_ID, key);
+/// 形状元素（版本 1）：`shape` 几何 + 属性 + 填充符号槽；矩形、圆与椭圆
+/// 共用同一布局，只差类标识。
+fn shape_element(
+    class_id: &[u8; 16],
+    key: u32,
+    name: &str,
+    coords: [f64; 4],
+    fill: &[u8],
+) -> Vec<u8> {
+    let mut bytes = entry(class_id, key);
     bytes.extend(1_u16.to_le_bytes());
     bytes.extend(rect_geometry(key + 100, coords));
     bytes.extend(properties_v0(name));
@@ -183,15 +194,18 @@ const PAGE_PICTURE_KEY: u32 = 31_000;
 // 对象键与样本 /Maps 共享登记表：矩形用独立键段，避免与图片的 StdPicture
 // 及 Envelope 键撞号（同键会被识别为回引）。
 const PAGE_RECTANGLE_KEY: u32 = 32_000;
+const PAGE_CIRCLE_KEY: u32 = 33_000;
 
-/// 合成 `/PageLayout`：5 个图片元素（PNG、EMF、路径引用、空数据、PNG）
-/// 与 3 个矩形元素（蓝色填充、空填充槽、非填充符号）。
+/// 合成 `/PageLayout`：5 个图片元素（PNG、EMF、路径引用、空数据、PNG）、
+/// 3 个矩形元素（蓝色填充、空填充槽、非填充符号）与 2 个圆/椭圆元素
+/// （绿色填充的圆、空填充槽的椭圆）。参考样本与介质模板都没有圆/椭圆
+/// 实例，这两项只由这里的合成流覆盖。
 fn page_stream() -> Vec<u8> {
     let mut page = PAGE_LAYOUT_CLASS_ID.to_vec();
     page.extend(1_u32.to_le_bytes());
     page.extend(9_u16.to_le_bytes());
     page.extend([0; 4]);
-    page.extend(8_u32.to_le_bytes());
+    page.extend(10_u32.to_le_bytes());
     push_element(
         &mut page,
         &picture_element(
@@ -239,7 +253,8 @@ fn page_stream() -> Vec<u8> {
     );
     push_element(
         &mut page,
-        &rectangle_element(
+        &shape_element(
+            &RECTANGLE_ELEMENT_CLASS_ID,
             PAGE_RECTANGLE_KEY,
             "蓝色矩形",
             [2.0, 6.0, 12.0, 11.0],
@@ -248,7 +263,8 @@ fn page_stream() -> Vec<u8> {
     );
     push_element(
         &mut page,
-        &rectangle_element(
+        &shape_element(
+            &RECTANGLE_ELEMENT_CLASS_ID,
             PAGE_RECTANGLE_KEY + 4,
             "无填充矩形",
             [13.0, 6.0, 20.0, 10.0],
@@ -257,7 +273,8 @@ fn page_stream() -> Vec<u8> {
     );
     push_element(
         &mut page,
-        &rectangle_element(
+        &shape_element(
+            &RECTANGLE_ELEMENT_CLASS_ID,
             PAGE_RECTANGLE_KEY + 8,
             "线填充矩形",
             [21.0, 6.0, 27.0, 10.0],
@@ -285,6 +302,27 @@ fn page_stream() -> Vec<u8> {
                 bytes.extend(0_i32.to_le_bytes()); // MapLevel
                 bytes
             },
+        ),
+    );
+    push_element(
+        &mut page,
+        &shape_element(
+            &CIRCLE_ELEMENT_CLASS_ID,
+            PAGE_CIRCLE_KEY,
+            "绿色圆",
+            // 正方形包围盒：QGIS 没有圆形状，写出为椭圆即为圆。
+            [2.0, 13.0, 7.0, 18.0],
+            &simple_fill_slot(PAGE_CIRCLE_KEY + 1, 0x00_ff_00),
+        ),
+    );
+    push_element(
+        &mut page,
+        &shape_element(
+            &ELLIPSE_ELEMENT_CLASS_ID,
+            PAGE_CIRCLE_KEY + 4,
+            "无填充椭圆",
+            [8.0, 13.0, 14.0, 16.0],
+            &null_slot(),
         ),
     );
     page
@@ -318,12 +356,12 @@ fn pictures(layout: &Layout) -> Vec<&PictureItem> {
         .collect()
 }
 
-fn rectangles(layout: &Layout) -> Vec<&RectangleItem> {
+fn shapes(layout: &Layout) -> Vec<&ShapeItem> {
     layout
         .items
         .iter()
         .filter_map(|item| match item {
-            LayoutItem::Rectangle(item) => Some(item),
+            LayoutItem::Shape(item) => Some(item),
             _ => None,
         })
         .collect()
@@ -367,16 +405,32 @@ fn picture_and_rectangle_projection_from_synthetic_page() {
     }
     // 第二个 PNG 与第一个字节相同：写出时共用同一侧车文件。
     assert_eq!(pics[1].name, "第二个徽标");
-    let rects = rectangles(layout);
-    assert_eq!(rects.len(), 3);
-    assert_eq!(rects[0].name, "蓝色矩形");
+    let shapes = shapes(layout);
+    assert_eq!(shapes.len(), 5);
+    assert_eq!(shapes[0].name, "蓝色矩形");
+    assert_eq!(shapes[0].kind, ShapeKind::Rectangle);
     assert_eq!(
-        (rects[0].x, rects[0].y, rects[0].width, rects[0].height),
+        (shapes[0].x, shapes[0].y, shapes[0].width, shapes[0].height),
         (2.0, 6.0, 10.0, 5.0)
     );
-    assert!(rects[0].fill.is_some(), "蓝色矩形应有填充符号");
-    assert!(rects[1].fill.is_none(), "空填充槽应为无填充");
-    assert!(rects[2].fill.is_none(), "非填充符号应降级为无填充");
+    assert!(shapes[0].fill.is_some(), "蓝色矩形应有填充符号");
+    assert!(shapes[1].fill.is_none(), "空填充槽应为无填充");
+    assert!(shapes[2].fill.is_none(), "非填充符号应降级为无填充");
+    // 圆与椭圆共用矩形的投影链，只由类标识区分形状类别。
+    assert_eq!(shapes[3].name, "绿色圆");
+    assert_eq!(shapes[3].kind, ShapeKind::Ellipse);
+    assert_eq!(
+        (shapes[3].x, shapes[3].y, shapes[3].width, shapes[3].height),
+        (2.0, 13.0, 5.0, 5.0)
+    );
+    assert!(shapes[3].fill.is_some(), "绿色圆应有填充符号");
+    assert_eq!(shapes[4].name, "无填充椭圆");
+    assert_eq!(shapes[4].kind, ShapeKind::Ellipse);
+    assert_eq!(
+        (shapes[4].x, shapes[4].y, shapes[4].width, shapes[4].height),
+        (8.0, 13.0, 6.0, 3.0)
+    );
+    assert!(shapes[4].fill.is_none(), "空填充槽应为无填充");
     // 诊断分支：EMF、路径引用、空数据与三类填充缺口。
     let joined = report.diagnostics.join("\n");
     assert!(
@@ -391,11 +445,16 @@ fn picture_and_rectangle_projection_from_synthetic_page() {
         "{joined}"
     );
     assert!(
+        joined.contains("layout-ellipse-fill-unavailable"),
+        "{joined}"
+    );
+    assert!(
         joined.contains("layout-rectangle-fill-unavailable"),
         "{joined}"
     );
     assert!(joined.contains("图片 2"), "{joined}");
     assert!(joined.contains("矩形 3"), "{joined}");
+    assert!(joined.contains("圆/椭圆 2"), "{joined}");
 }
 
 #[test]
@@ -442,12 +501,43 @@ fn picture_and_rectangle_write_qgis_xml_and_sidecar() {
         .descendants()
         .filter(|node| node.has_tag_name("LayoutItem") && node.attribute("type") == Some("65643"))
         .collect();
-    assert_eq!(shapes.len(), 3);
+    assert_eq!(shapes.len(), 5);
     assert!(
         shapes
             .iter()
-            .all(|shape| shape.attribute("shapeType") == Some("1"))
+            .filter(|shape| shape.attribute("shapeType") == Some("1"))
+            .count()
+            == 3
     );
+    let ellipses: Vec<_> = shapes
+        .iter()
+        .filter(|shape| shape.attribute("shapeType") == Some("0"))
+        .collect();
+    assert_eq!(ellipses.len(), 2, "{ellipses:?}");
+    assert!(
+        shapes
+            .iter()
+            .all(|shape| matches!(shape.attribute("shapeType"), Some("0") | Some("1"))),
+        "形状项的 shapeType 只能是椭圆 0 或矩形 1"
+    );
+    // 圆：(2, 13) 5×5 cm → (20, 30) mm（21 − 18）、50×50 mm。
+    let circle = ellipses
+        .iter()
+        .find(|shape| shape.attribute("position") == Some("20,30,mm"))
+        .unwrap();
+    assert_eq!(circle.attribute("size"), Some("50,50,mm"));
+    assert!(
+        circle.descendants().any(|node| node.has_tag_name("Option")
+            && node.attribute("name") == Some("color")
+            && node.attribute("value") == Some("0,255,0,255")),
+        "绿色圆应写出 SimpleFill 的 color"
+    );
+    // 椭圆：(8, 13) 6×3 cm → (80, 50) mm（21 − 16）、60×30 mm。
+    let ellipse = ellipses
+        .iter()
+        .find(|shape| shape.attribute("position") == Some("80,50,mm"))
+        .unwrap();
+    assert_eq!(ellipse.attribute("size"), Some("60,30,mm"));
     // 蓝色矩形：填充色写出为 QGIS 颜色，轮廓样式由符号层给出。
     let blue = shapes
         .iter()
@@ -463,7 +553,7 @@ fn picture_and_rectangle_write_qgis_xml_and_sidecar() {
         .expect("蓝色矩形应写出 SimpleFill 的 color");
     assert!(color.parent().is_some());
     // 空填充槽与非填充符号：写出无填充符号（style=no，透明）。
-    for position in ["130,110,mm", "210,110,mm"] {
+    for position in ["130,110,mm", "210,110,mm", "80,50,mm"] {
         let shape = shapes
             .iter()
             .find(|shape| shape.attribute("position") == Some(position))
@@ -477,6 +567,7 @@ fn picture_and_rectangle_write_qgis_xml_and_sidecar() {
     }
     let codes: Vec<_> = diagnostics.iter().map(|d| d.code).collect();
     assert!(codes.contains(&"layout-rectangle-fill-unavailable"));
+    assert!(codes.contains(&"layout-ellipse-fill-unavailable"));
     assert!(
         !codes.contains(&"layout-picture-image-unavailable"),
         "写出层不应重复投影层的缺口：{codes:?}"
@@ -488,7 +579,8 @@ fn picture_and_rectangle_write_qgis_xml_and_sidecar() {
 }
 
 /// QGIS API 实测：读回后图片项绑定侧车文件并渲染出红色像素，矩形项渲染
-/// 出蓝色填充。需要 `/usr/bin/python3` 的 QGIS 4.x；运行
+/// 出蓝色填充，圆项按椭圆渲染（包围盒角落无填充）。需要
+/// `/usr/bin/python3` 的 QGIS 4.x；运行
 /// `cargo test --test output qgis_api -- --ignored --nocapture`。
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test output qgis_api -- --ignored --nocapture"]
