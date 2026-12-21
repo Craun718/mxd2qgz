@@ -424,6 +424,24 @@ pub struct LabelClass {
     /// `IBasicOverposterLayerProperties::LineLabelPosition`；槽为空、回引
     /// 或停止时为 `None`。
     pub line_position: Option<LineLabelPosition>,
+    /// `ITextSymbol::Color`（TextSymbol 颜色槽 #1）；槽为空、回引或体在
+    /// 未知处停止时为 `None`。
+    pub color: Option<Color>,
+    /// `IMask` 光晕；`MaskStyle` 为 `esriMSNone`、体在遮罩字段前停止或
+    /// 遮罩符号不可投影时为 `None`。
+    pub halo: Option<LabelHalo>,
+}
+
+/// `IMask` 的文字光晕。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelHalo {
+    /// `IMask::MaskSize`，单位为点（与字号同单位）。
+    pub size_pt: f64,
+    /// `IMask::MaskSymbol` 填充符号的颜色。
+    pub color: Color,
+    /// `IMask::MaskStyle` 原始值（10.1 esriDisplay.olb：0 `esriMSNone`、
+    /// 1 `esriMSHalo`）。投影只在值为 1 时构造光晕，原值保留供诊断。
+    pub style: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

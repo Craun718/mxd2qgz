@@ -26,7 +26,9 @@
 //! - 标注：图层级 `DisplayAnnotation`（`short_168`）、LELP 的表达式、类开关、
 //!   类名与 TextSymbol 内 StdFont 的字体字段；放置属性（Offset、Units、
 //!   LabelWhichFeatures、Priority、标注比例范围与 LineLabelPosition 各标志）
-//!   只搬运读取器已确认的字段，未读到时保持 `None`。
+//!   只搬运读取器已确认的字段，未读到时保持 `None`；文字颜色取 TextSymbol
+//!   颜色槽 #1（`ITextSymbol::Color`），光晕取 `IMask` 三项（MaskStyle 为
+//!   `esriMSHalo` 时，MaskSize 与 MaskSymbol 填充色进入模型）。
 //!
 //! 投影结果只在读取器契约内成立；未在 ArcMap 10.1 或 QGIS 中人工验证。
 
@@ -40,8 +42,8 @@ use crate::layers::feature_layer_tail::{
     LegendGroupSlot10_1,
 };
 use crate::model::{
-    Color, Drawing, DrawingNote, FillSymbol, LabelClass, LabelFont, Labeling, LineLabelPosition,
-    LineSymbol, MarkerSymbol, Renderer, Symbol, SymbolClass, SymbolLayer,
+    Color, Drawing, DrawingNote, FillSymbol, LabelClass, LabelFont, LabelHalo, Labeling,
+    LineLabelPosition, LineSymbol, MarkerSymbol, Renderer, Symbol, SymbolClass, SymbolLayer,
 };
 use crate::objects::display_color::{ColorBody10_1, ColorSlot10_1};
 use crate::objects::display_symbol::{
@@ -559,17 +561,24 @@ fn project_label_classes(
 
 /// 单个 LELP 体到模型标注类；放置属性只搬运读取器已确认的字段。
 pub fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Option<LabelClass> {
-    let font = match &body.text_symbol {
-        LelpTextSymbolSlot10_1::TextSymbol(text) => project_font(text, notes),
-        LelpTextSymbolSlot10_1::Null => None,
+    let mut font = None;
+    let mut color = None;
+    let mut halo = None;
+    match &body.text_symbol {
+        // 空槽是合法状态（旧工程或不带符号的标注类），不产生诊断。
+        LelpTextSymbolSlot10_1::Null => {}
         LelpTextSymbolSlot10_1::BackReference { key, .. } => {
             notes.push(format!(
-                "标注类 {:?} 的文字符号为回引（键 {key}），字体未投影",
+                "标注类 {:?} 的文字符号为回引（键 {key}），字体、文字颜色与光晕未投影",
                 body.name
             ));
-            None
         }
-    };
+        LelpTextSymbolSlot10_1::TextSymbol(text) => {
+            font = project_font(text, notes);
+            color = project_label_color(text, notes);
+            halo = project_label_halo(text, &body.name, notes);
+        }
+    }
     if let ExpressionEngineSlot10_1::Unsupported { class_id, key } = &body.engine {
         notes.push(format!(
             "标注类 {:?} 的表达式引擎类 {} 未闭合（键 {key}）",
@@ -625,8 +634,87 @@ pub fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Opti
         min_scale: Some(body.double_34),
         max_scale: Some(body.double_3c),
         line_position,
+        color,
+        halo,
     })
 }
+
+/// TextSymbol 颜色槽 #1（`ITextSymbol::Color`）到模型；不猜测未知颜色类。
+fn project_label_color(text: &TextSymbolBody10_1, notes: &mut Vec<String>) -> Option<Color> {
+    project_color(&text.color1, notes)
+}
+
+/// `IMask` 三项到模型光晕。
+///
+/// 10.1 esriDisplay.olb 的 `esriMaskStyle` 只有两个成员：0 `esriMSNone`、
+/// 1 `esriMSHalo`。流内 MaskSize 的单位与字号同为点（MaskSize setter
+/// `0x6ebcc340` 原样存储，不做换算；ArcObjects 属性文档注明单位为点）。
+/// 遮罩颜色取 `MaskSymbol` 填充符号的主色：原生光晕以遮罩符号绘制文字
+/// 轮廓，填充样式（实心/图案）不进入模型。
+fn project_label_halo(
+    text: &TextSymbolBody10_1,
+    class_name: &str,
+    notes: &mut Vec<String>,
+) -> Option<LabelHalo> {
+    // 体在遮罩字段前停止时三个访问器均为 None，不按默认值投影。
+    let style = text.mask_style()?;
+    let size_pt = text.mask_size()?;
+    let symbol = text.mask_symbol()?;
+    if style != MASK_STYLE_HALO {
+        if style != MASK_STYLE_NONE {
+            notes.push(format!(
+                "标注类 {class_name:?} 的 MaskStyle 原始值 {style} 不在 10.1 \
+                 esriMaskStyle 枚举内（0 esriMSNone、1 esriMSHalo），未写光晕"
+            ));
+        }
+        return None;
+    }
+    if matches!(symbol, SymbolSlotFull10_1::Null) {
+        notes.push(format!(
+            "标注类 {class_name:?} 的 MaskStyle 为 esriMSHalo 但遮罩符号槽为空，未写光晕"
+        ));
+        return None;
+    }
+    let symbol = match project_symbol(symbol, notes) {
+        Some(Symbol { layers }) if layers.len() == 1 => match &layers[0] {
+            SymbolLayer::Fill(fill) => fill.clone(),
+            SymbolLayer::Marker(marker) => {
+                notes.push(format!(
+                    "标注类 {class_name:?} 的遮罩符号是点符号而非填充符号，\
+                     按点符号主色写光晕"
+                ));
+                FillSymbol {
+                    color: marker.color,
+                    style: 0,
+                    outline: None,
+                }
+            }
+            SymbolLayer::Line(line) => {
+                notes.push(format!(
+                    "标注类 {class_name:?} 的遮罩符号是线符号而非填充符号，\
+                     按线符号主色写光晕"
+                ));
+                FillSymbol {
+                    color: line.color,
+                    style: 0,
+                    outline: None,
+                }
+            }
+            SymbolLayer::Unsupported { .. } => return None,
+        },
+        _ => return None,
+    };
+    Some(LabelHalo {
+        size_pt,
+        color: symbol.color,
+        style: Some(style),
+    })
+}
+
+/// 10.1 esriDisplay.olb `esriMaskStyle`：无遮罩。
+const MASK_STYLE_NONE: i32 = 0;
+/// 10.1 esriDisplay.olb `esriMaskStyle`：光晕。
+const MASK_STYLE_HALO: i32 = 1;
 
 /// `ILineLabelPosition` 体到模型；原始 BOOL（非零即真）转为 bool。
 fn project_line_label_position(body: &LineLabelPositionBody10_1) -> LineLabelPosition {

@@ -634,6 +634,7 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "mixed-symbol-dimensions",
     "labeling-disabled",
     "labeling-partial",
+    "labeling-halo",
     "label-class-hidden",
     "font-unavailable",
     "font-name-unavailable",

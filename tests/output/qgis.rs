@@ -784,6 +784,8 @@ fn qgis_api_loads_constructed_qgs_qgz_and_baseline() {
                 min_scale: None,
                 max_scale: None,
                 line_position: None,
+                color: None,
+                halo: None,
             }],
         });
     }

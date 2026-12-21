@@ -169,6 +169,234 @@ fn label_class_without_bolp_keeps_line_position_unknown() {
     assert!(notes.is_empty(), "{notes:?}");
 }
 
+/// TextSymbol v4 体：颜色槽 #1 为 RGB 颜色（键 80），`mask_style`、
+/// `mask_size` 与遮罩符号槽由调用者指定；字体槽为空标记。
+fn text_symbol_body(mask_style: i32, mask_size: f64, mask_symbol: &[u8], text_rgb: u32) -> Vec<u8> {
+    let mut b = 4_u16.to_le_bytes().to_vec();
+    // 颜色槽 #1：RgbColor flag≠0 分支（packed RGB + 透明字节 0 → 不透明）。
+    let mut color = Vec::new();
+    push_entry_header(&mut color, &RGB_COLOR_CLASS_ID, 80);
+    color.extend(1_u16.to_le_bytes());
+    color.extend(1_u16.to_le_bytes());
+    color.push(1); // flag≠0：packed RGB
+    color.extend(text_rgb.to_le_bytes());
+    color.push(0); // 透明度 wire 0 → 不透明
+    color.push(0);
+    b.extend(color);
+    // 字段 3..6。
+    for value in [-1_i32, 3, 1] {
+        b.extend(value.to_le_bytes());
+    }
+    b.extend([0_u8; 2]);
+    for _ in 0..3 {
+        b.extend(0_f64.to_le_bytes());
+    }
+    for value in [13_i32, 0] {
+        b.extend(value.to_le_bytes());
+    }
+    // 颜色槽 #2（ShadowColor）：空标记。
+    push_null_marker(&mut b);
+    // 字段 8..11。
+    for _ in 0..2 {
+        b.extend(0_f64.to_le_bytes());
+    }
+    for _ in 0..2 {
+        b.extend(0_i32.to_le_bytes());
+    }
+    for value in [0_f64, 100.0, 100.0] {
+        b.extend(value.to_le_bytes());
+    }
+    b.push(1);
+    b.extend(0_f64.to_le_bytes());
+    b.extend(0_i32.to_le_bytes());
+    b.extend(90_f64.to_le_bytes());
+    b.push(1);
+    b.extend(mxd2qgz::objects::element_body::TEXT_SYMBOL_CLASS_ID);
+    push_null_marker(&mut b); // ITextBackground
+    push_null_marker(&mut b); // ISymbol #1
+    b.extend(string_bytes(""));
+    b.extend(8_f64.to_le_bytes());
+    b.extend(mask_style.to_le_bytes());
+    b.extend(mask_size.to_le_bytes());
+    b.extend_from_slice(mask_symbol);
+    push_null_marker(&mut b); // IFontDisp
+    // 版本门尾段：版本 4 读 short、16 字节 CLSID、short。
+    b.extend(0_u16.to_le_bytes());
+    b.extend([0_u8; 16]);
+    b.extend(0_u16.to_le_bytes());
+    b
+}
+
+/// 简单填充符号遮罩（SimpleFillSymbol v1，空轮廓，填充色为 packed RGB）。
+fn fill_mask_symbol(packed: u32) -> Vec<u8> {
+    use mxd2qgz::objects::display_symbol::SIMPLE_FILL_SYMBOL_CLASS_ID;
+    let mut b = Vec::new();
+    push_entry_header(&mut b, &SIMPLE_FILL_SYMBOL_CLASS_ID, 90);
+    b.extend(1_u16.to_le_bytes());
+    push_null_marker(&mut b); // 轮廓槽
+    push_entry_header(&mut b, &RGB_COLOR_CLASS_ID, 91);
+    b.extend(1_u16.to_le_bytes());
+    b.extend(1_u16.to_le_bytes());
+    b.push(1);
+    b.extend(packed.to_le_bytes());
+    b.push(0);
+    b.push(0);
+    b.extend(0_i32.to_le_bytes());
+    b.extend(0_i32.to_le_bytes());
+    b.extend(0_i32.to_le_bytes());
+    b
+}
+
+/// 未闭合符号类的对象头（体在类标识处停止）。
+fn unclosed_mask_symbol() -> Vec<u8> {
+    let mut b = Vec::new();
+    push_entry_header(&mut b, &[0x61; 16], 90);
+    b
+}
+
+/// 与 [`parse_lelp`] 相同，但不要求体完整消费：遮罩符号未闭合时 TextSymbol
+/// 体会停在槽头，这是第三个测试要构造的状态。
+fn parse_lelp_lenient(bytes: &[u8]) -> mxd2qgz::layers::annotate_props::LelpBody10_1 {
+    use mxd2qgz::layers::annotate_props::read_label_engine_props_body_10_1;
+    let mut reader = Reader::new(bytes);
+    let mut table = RefTable10_1::new();
+    read_label_engine_props_body_10_1(&mut reader, 4096, &mut table, 60).unwrap()
+}
+
+fn lelp_with_text_symbol(text_symbol: &[u8]) -> mxd2qgz::layers::annotate_props::LelpBody10_1 {
+    use mxd2qgz::objects::element_body::TEXT_SYMBOL_CLASS_ID;
+    let mut slot = Vec::new();
+    push_entry_header(&mut slot, &TEXT_SYMBOL_CLASS_ID, 70);
+    slot.extend_from_slice(text_symbol);
+    parse_lelp_lenient(&lelp_body_with_text_symbol(&slot))
+}
+
+/// 与 [`lelp_body`] 相同，但 TextSymbol 槽由调用者给出。
+fn lelp_body_with_text_symbol(text_symbol_slot: &[u8]) -> Vec<u8> {
+    let mut b = 7_i16.to_le_bytes().to_vec();
+    b.extend(string_bytes("[JZDH]"));
+    b.extend((-1_i16).to_le_bytes());
+    b.extend(2.5_f64.to_le_bytes());
+    b.extend(0_i32.to_le_bytes());
+    b.extend((-1_i16).to_le_bytes());
+    b.extend(0_i16.to_le_bytes());
+    b.extend((-1_i16).to_le_bytes());
+    b.extend(0_i32.to_le_bytes());
+    b.extend(0_f64.to_le_bytes());
+    b.extend(0_f64.to_le_bytes());
+    b.extend((-1_i16).to_le_bytes());
+    b.extend(string_bytes("默认"));
+    b.extend(string_bytes(""));
+    b.extend_from_slice(text_symbol_slot);
+    push_null_marker(&mut b); // BOLP 槽
+    push_null_marker(&mut b); // 引擎槽
+    push_null_marker(&mut b); // 包络槽
+    for _ in 0..2 {
+        b.extend(0_f64.to_le_bytes());
+    }
+    b.extend(2_i32.to_le_bytes());
+    b.extend(7_i32.to_le_bytes());
+    push_null_marker(&mut b);
+    b.extend((-1_i16).to_le_bytes());
+    b.extend(2_i32.to_le_bytes());
+    b
+}
+
+#[test]
+fn label_color_and_halo_are_projected_from_text_symbol() {
+    // 文字颜色低三字节 R,G,B = 0x12,0x34,0x56；遮罩填充色 0xFF00FF。
+    let body = lelp_with_text_symbol(&text_symbol_body(
+        1,
+        2.0,
+        &fill_mask_symbol(0xff_00ff),
+        0x0056_3412,
+    ));
+    let mut notes = Vec::new();
+    let class = project_label_class(&body, &mut notes).expect("LELP 应投影为标注类");
+    assert_eq!(
+        class.color,
+        Some(Color::Rgb {
+            r: 0x12,
+            g: 0x34,
+            b: 0x56,
+            alpha: 255
+        })
+    );
+    let halo = class.halo.expect("MaskStyle=esriMSHalo 应产出光晕");
+    assert_eq!(halo.style, Some(1));
+    assert_eq!(halo.size_pt, 2.0);
+    assert_eq!(
+        halo.color,
+        Color::Rgb {
+            r: 255,
+            g: 0,
+            b: 255,
+            alpha: 255
+        }
+    );
+    // 合成体的字体槽为空标记，只应产生字体诊断，不应有颜色或遮罩诊断。
+    assert!(notes.iter().all(|note| note.contains("字体")), "{notes:?}");
+}
+
+#[test]
+fn label_mask_style_none_projects_no_halo() {
+    let body = lelp_with_text_symbol(&text_symbol_body(
+        0,
+        2.0,
+        &fill_mask_symbol(0xff_00ff),
+        0x0056_3412,
+    ));
+    let mut notes = Vec::new();
+    let class = project_label_class(&body, &mut notes).unwrap();
+    assert!(class.halo.is_none());
+    assert!(class.color.is_some());
+    assert!(
+        notes.iter().all(|note| note.contains("字体")),
+        "esriMSNone 不应产生遮罩诊断：{notes:?}"
+    );
+}
+
+#[test]
+fn label_halo_with_unclosed_mask_symbol_is_skipped_with_note() {
+    // 未闭合遮罩符号使 TextSymbol 在槽头停止；三个遮罩访问器均为 None，
+    // 不按默认值投影，文字颜色已读过仍保留。
+    let body = lelp_with_text_symbol(&text_symbol_body(
+        1,
+        2.0,
+        &unclosed_mask_symbol(),
+        0x0056_3412,
+    ));
+    assert!(
+        matches!(
+            &body.stop,
+            Some(
+                mxd2qgz::layers::annotate_props::LelpStop10_1::TextSymbolBody {
+                    reason:
+                        mxd2qgz::objects::element_body::ElementBodyStop10_1::NestedObjectNotClosed {
+                            slot: "ISymbol 符号槽 #2",
+                            ..
+                        },
+                    ..
+                }
+            )
+        ),
+        "{:?}",
+        body.stop
+    );
+    let mut notes = Vec::new();
+    let class = project_label_class(&body, &mut notes).unwrap();
+    assert!(class.halo.is_none());
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("字体") || note.contains("符号")),
+        "{notes:?}"
+    );
+    // 体在遮罩字段前停止：颜色槽 #1 在停止点之前，文字颜色仍投影；三个
+    // 遮罩访问器均为 None，不按默认值投影光晕。
+    assert!(class.color.is_some());
+}
+
 #[test]
 fn color_rgb_branch_uses_low_three_bytes_and_opacity() {
     let mut notes = Vec::new();

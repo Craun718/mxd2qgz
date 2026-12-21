@@ -128,6 +128,25 @@ ISimpleMarkerSymbol::Style 的类型：
 未知枚举值（setter 不校验，文件中可能出现）应保留原始 int32 并输出诊断，
 不要静默落入某个已知样式。
 
+### 2.4 IMask 的 MaskStyle 枚举（标注光晕）
+
+同一份 esriDisplay.olb（10.1.0.3035，解析方法同上）中 `IMask`
+（`ITextSymbol` 的遮罩接口，TypeInfo 210）的 `MaskStyle` 参数类型为
+`esriMaskStyle`（TypeInfo 211），枚举只有两个成员：
+
+| 名称 | 值 | 证据 |
+| --- | ---: | --- |
+| esriMSNone | 0 | 类型库 |
+| esriMSHalo | 1 | 类型库 |
+
+对应实现：`TextSymbolBody10_1::int_4`（`IMask::MaskStyle` 存储对位见
+[`docs/mxd-terra-round9-text.md`](mxd-terra-round9-text.md)）。投影层
+只在值为 1 时构造光晕；其他数值不在 10.1 枚举内，不写光晕并诊断。
+`MaskSize` setter `0x6ebcc340` 原样存储、不做换算，单位按 ArcObjects
+属性文档取点；光晕颜色取 `MaskSymbol` 填充符号主色，是 ArcObjects
+接口约定（`MaskSymbol` 为 `IFillSymbol`），10.1 绘制路径中 IMask 的
+调用均为经 QI 的间接调用，静态导出未定位到光晕绘制分支。
+
 ## 三、UniqueValueRenderer 值绑定
 
 ### 3.1 结论
@@ -228,5 +247,7 @@ UVR key=117 ver=5 fields=[("TYPE", [1, 0, 0])]
   `<all other values>` 等特殊值的记录形态未见实档。
 - `get_Value(i)` 的 `StringArray` 顺序与 Save 写出顺序一致，但
   `RemoveValue` 后的空洞行为未查。
+- `esriMaskStyle` 之外的非零值是否也被原生当作光晕绘制未取证；光晕
+  颜色取遮罩填充色、`MaskSize` 单位为点均未经 10.1 运行取证。
 - 实档只覆盖 10.1 Desktop 介质的 8 份工程（均为同一 Basemap 图层），
   不覆盖任意 MXD；全部结论未在 ArcMap 10.1 或 QGIS 中人工验收。

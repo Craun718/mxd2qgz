@@ -1,9 +1,10 @@
 //! 从中间模型 [`Labeling`] 构造 QGIS 图层标注 XML（`<labeling>` 元素）。
 //!
-//! 只映射模型中已确认的字段：标注表达式、字体与放置属性。颜色、缓冲区等
-//! 模型没有的属性一律不写，由 QGIS 读回时取自身默认值。元素与属性名来自
-//! QGIS 4.4.0-Auckland 的 API 实测（`temp/probe_qgis_labels.py`、
-//! `temp/h-labels/probe_qgis_placement.py`，不提交）：
+//! 只映射模型中已确认的字段：标注表达式、字体、文字颜色、光晕与放置属性。
+//! 文字背景、点放置优先级等模型没有的属性一律不写，由 QGIS 读回时取自身
+//! 默认值。元素与属性名来自 QGIS 4.4.0-Auckland 的 API 实测
+//! （`temp/probe_qgis_labels.py`、`temp/h-labels/probe_qgis_placement.py`，
+//! 不提交）：
 //!
 //! * 单标注类：`<labeling type="simple"><settings>`；
 //! * 多标注类或含隐藏类：`<labeling type="rule-based"><rules><rule>`，规则
@@ -13,6 +14,12 @@
 //!   `fontSizeUnit="Point"`、`fontWeight`、`fontItalic`、`fontUnderline`、
 //!   `fontStrikeout`。`fontWeight` 是 Qt 的 1–1000 数值，与 LOGFONT
 //!   `lfWeight` 同一数值体系（400 常规、700 粗体）。
+//! * 文字颜色是 `<text-style>` 的 `textColor="r,g,b,a"`（第四位为不透明度，
+//!   `rgb:` 后缀可省略）。
+//! * 光晕是 `<text-style>` 之后的 `<text-buffer>`：启用必须写
+//!   `bufferDraw="1"`（只写颜色不启用），`bufferSize`、
+//!   `bufferSizeUnits="Point"`、`bufferColor="r,g,b,a"`。QGIS 4.4 没有
+//!   `bufferColorAlpha` 属性，alpha 直接写在 `bufferColor` 第四位。
 //! * 放置属性写在 `<placement>` 与 `<rendering>` 上：
 //!   `placement`（`Qgis.LabelPlacement`：0 AroundPoint、1 OverPoint、
 //!   2 Line、3 Curved、4 Horizontal、5 Free）、`dist`/`distUnits`、
@@ -20,7 +27,7 @@
 //!   4 BelowLine、8 MapOrientation）、`priority`（0–10）、
 //!   `scaleVisibility`/`scaleMin`/`scaleMax`、`mergeLines`。
 
-use crate::model::{LabelClass, LabelFont, LabelWhichFeatures, Labeling};
+use crate::model::{Color, LabelClass, LabelFont, LabelWhichFeatures, Labeling};
 
 /// QGIS `Qgis.LabelLinePlacementFlag` 位值（QGIS 4.4.0-Auckland 实测）。
 const LINE_ON_LINE: u32 = 1;
@@ -98,6 +105,83 @@ fn attribute(name: &str, value: &str) -> Result<String, String> {
     Ok(format!(" {name}=\"{}\"", escape_attribute(value)?))
 }
 
+/// QGIS 颜色语法 `r,g,b,a`（`a` 为不透明度，255 不透明）。
+fn color_value(color: &Color) -> Option<String> {
+    match color {
+        Color::Rgb { r, g, b, alpha } => Some(format!("{r},{g},{b},{alpha}")),
+        Color::Unsupported { .. } => None,
+    }
+}
+
+/// `ITextSymbol::Color` → `<text-style>` 的 `textColor`。
+///
+/// `color` 为 `None` 时不写（QGIS 取默认黑色）；颜色空间未换算时不写并
+/// 诊断 `unsupported-color`。
+fn text_color_attribute(
+    class: &LabelClass,
+    diagnostics: &mut Vec<String>,
+) -> Result<Option<String>, String> {
+    let Some(color) = &class.color else {
+        return Ok(None);
+    };
+    match color_value(color) {
+        Some(value) => Ok(Some(attribute("textColor", &value)?)),
+        None => {
+            if let Color::Unsupported { description } = color {
+                diagnostics.push(format!(
+                    "unsupported-color: 标注类 {:?} 的文字颜色未换算（{description}），\
+                     未写 textColor",
+                    class.name
+                ));
+            }
+            Ok(None)
+        }
+    }
+}
+
+/// `IMask` 光晕 → `<text-buffer>`。
+///
+/// ArcMap 的光晕以 `MaskSymbol` 的颜色沿文字轮廓绘制，QGIS 对应
+/// `QgsTextBufferSettings`。大小按点写出（`bufferSizeUnits="Point"`），
+/// 颜色 alpha 写在 `bufferColor` 第四位。遮罩大小不是有限非负数时不写
+/// 光晕并诊断 `invalid-number`；光晕颜色未换算时诊断 `unsupported-color`。
+fn buffer_element(class: &LabelClass, diagnostics: &mut Vec<String>) -> Result<String, String> {
+    let Some(halo) = &class.halo else {
+        return Ok(String::new());
+    };
+    if !halo.size_pt.is_finite() || halo.size_pt < 0.0 {
+        diagnostics.push(format!(
+            "invalid-number: 标注类 {:?} 的 MaskSize {} 不是有限非负数，未写光晕",
+            class.name, halo.size_pt
+        ));
+        return Ok(String::new());
+    }
+    let Some(color) = color_value(&halo.color) else {
+        let Color::Unsupported { description } = &halo.color else {
+            unreachable!("color_value 只对 Unsupported 返回 None");
+        };
+        diagnostics.push(format!(
+            "unsupported-color: 标注类 {:?} 的光晕颜色未换算（{description}），\
+             未写 text-buffer",
+            class.name
+        ));
+        return Ok(String::new());
+    };
+    if let Some(style) = halo.style {
+        diagnostics.push(format!(
+            "labeling-halo: 标注类 {:?} 的光晕按 MaskStyle 原始值 {style} 写出\
+             （10.1 esriMaskStyle：0 esriMSNone、1 esriMSHalo）；遮罩符号的填充\
+             样式与轮廓未映射",
+            class.name
+        ));
+    }
+    Ok(format!(
+        "<text-buffer bufferDraw=\"1\" bufferSize=\"{}\" bufferSizeUnits=\"Point\" \
+         bufferColor=\"{color}\"/>",
+        format_number(halo.size_pt)
+    ))
+}
+
 /// 字体属性；`font` 为 `None` 时返回空串并记录诊断。
 fn font_attributes(
     font: Option<&LabelFont>,
@@ -158,6 +242,7 @@ fn class_settings(
     diagnostics: &mut Vec<String>,
 ) -> Result<String, String> {
     let font = font_attributes(class.font.as_ref(), &class.name, diagnostics)?;
+    let text_color = text_color_attribute(class, diagnostics)?;
     let (field, is_expression) = match field_name {
         // 单个字段引用映射为 QGIS 表达式（带双引号），由表达式引擎求值。
         Some(expression) => (attribute("fieldName", expression)?, "1"),
@@ -166,6 +251,7 @@ fn class_settings(
     };
     let placement = placement_element(class, diagnostics)?;
     let rendering = rendering_element(class);
+    let buffer = buffer_element(class, diagnostics)?;
     if !rendering.is_empty() {
         diagnostics.push(format!(
             "labeling-scale-approximate: 标注类 {:?} 的比例范围按「ArcMap 最大/最小比例\
@@ -174,8 +260,10 @@ fn class_settings(
             class.name
         ));
     }
+    let text_color = text_color.unwrap_or_default();
     Ok(format!(
-        "<settings><text-style{field} isExpression=\"{is_expression}\"{font}/>{placement}{rendering}</settings>"
+        "<settings><text-style{field} isExpression=\"{is_expression}\"{font}{text_color}/>\
+         {buffer}{placement}{rendering}</settings>"
     ))
 }
 
@@ -503,9 +591,9 @@ pub fn labeling_xml(labeling: &Labeling) -> Result<(Option<String>, Vec<String>)
     }
 
     diagnostics.push(
-        "labeling-partial: 已映射标注表达式、字体与放置属性（线放置标志、偏移、\
-         优先级、比例范围）；颜色、缓冲区、文字背景、点放置优先级与 BOLP 前缀字段\
-         未映射"
+        "labeling-partial: 已映射标注表达式、字体、文字颜色、光晕与放置属性\
+         （线放置标志、偏移、优先级、比例范围）；文字背景、点放置优先级与 \
+         BOLP 前缀字段未映射"
             .to_owned(),
     );
 

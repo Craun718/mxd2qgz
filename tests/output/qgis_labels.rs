@@ -31,6 +31,8 @@ fn class(visible: bool, expression: &str, name: &str, font: Option<LabelFont>) -
         min_scale: None,
         max_scale: None,
         line_position: None,
+        color: None,
+        halo: None,
     }
 }
 
@@ -118,6 +120,8 @@ fn where_clause_is_preserved_as_a_diagnostic_not_a_filter() {
             min_scale: None,
             max_scale: None,
             line_position: None,
+            color: None,
+            halo: None,
         }],
     };
     let (xml, diagnostics) = ok(&labeling);
@@ -702,7 +706,9 @@ print("ok", Qgis.QGIS_VERSION)
     );
 }
 /// 用已通过 QGIS 读回验证的工程壳包住一段 `<labeling>`，返回完整 `.qgs`。
-fn render_project_with_layer(labeling: Option<Labeling>) -> mxd2qgz::output::qgis::QgsOutput {
+pub(crate) fn render_project_with_layer(
+    labeling: Option<Labeling>,
+) -> mxd2qgz::output::qgis::QgsOutput {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/qgis");
     let map = Map {
         name: Some("labeling".to_owned()),
@@ -764,7 +770,7 @@ fn render_project_with_layer(labeling: Option<Labeling>) -> mxd2qgz::output::qgi
 
 /// 用 [`render_project_with_layer`] 写出后，把 `labelsEnabled` 打开并插入
 /// 一段 `<labeling>` XML（供 QGIS API 读回）。
-fn project_xml_with_labeling(labeling_xml: &str) -> String {
+pub(crate) fn project_xml_with_labeling(labeling_xml: &str) -> String {
     let rendered = render_project_with_layer(None);
     assert!(rendered.xml.contains("labelsEnabled=\"0\""));
     rendered
