@@ -6,6 +6,7 @@ mod diagnostics;
 mod frame;
 mod layer;
 mod raster;
+pub mod raster_style_projection;
 mod source;
 pub mod style_projection;
 

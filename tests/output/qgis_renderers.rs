@@ -428,6 +428,7 @@ fn renderer_xml_dispatches_by_variant() {
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test qgis_renderers qgis_api -- --ignored --nocapture"]
 fn qgis_api_reads_back_constructed_renderers() {
+    let _guard = super::QGIS_API_LOCK.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let categorized = renderer_xml(&Renderer::UniqueValues {
         fields: vec!["a".into(), "b".into()],
@@ -504,6 +505,7 @@ fn qgis_api_reads_back_constructed_renderers() {
         .arg(&script)
         .arg(temp.path())
         .env("QT_QPA_PLATFORM", "offscreen")
+        .env("QGIS_CUSTOM_CONFIG_PATH", temp.path().join("qgis-config"))
         .output()
         .unwrap();
     assert!(

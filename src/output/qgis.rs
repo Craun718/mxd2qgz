@@ -476,7 +476,7 @@ impl Builder<'_> {
             LayerKind::Vector => "vector",
             LayerKind::Raster => "raster",
         };
-        // 标注与渲染器只对矢量图层有意义；栅格图层的渲染器尚未进入模型。
+        // 标注与矢量渲染器只对矢量图层有意义；栅格渲染器另走 `raster_drawing`。
         let labeling = match (kind, &layer.labeling) {
             (LayerKind::Vector, Some(labeling)) => {
                 let (xml, diagnostics) = crate::output::qgis_labels::labeling_xml(labeling)
@@ -514,12 +514,31 @@ impl Builder<'_> {
                 self.warn_owned(code, id, message);
             }
             self.layers.push_str(&rendered.xml);
-        } else if kind == LayerKind::Vector {
-            self.warn(
-                "default-style",
-                id,
-                "模型没有该图层的绘制描述，由 QGIS 采用默认样式；未还原源外观",
-            );
+        } else if let Some(raster_drawing) = &layer.raster_drawing {
+            let rendered = crate::output::qgis_raster::raster_renderer_xml_with_diagnostics(
+                &raster_drawing.renderer,
+            )
+            .map_err(|items| invalid(format!("{id}: 栅格渲染器无法写出：{}", items.join("；"))))?;
+            for diagnostic in rendered.diagnostics {
+                let (code, message) = split_diagnostic(&diagnostic);
+                self.warn_owned(code, id, message);
+            }
+            self.layers.push_str(&rendered.xml);
+        } else {
+            if kind == LayerKind::Raster {
+                self.warn(
+                    "raster-renderer-unconverted",
+                    id,
+                    "模型没有该栅格图层的渲染描述（渲染器未识别、未闭合或类别绑定未映射），\
+                     由 QGIS 采用默认样式；未还原源外观",
+                );
+            } else {
+                self.warn(
+                    "default-style",
+                    id,
+                    "模型没有该图层的绘制描述，由 QGIS 采用默认样式；未还原源外观",
+                );
+            }
         }
         if let Some(labeling) = labeling {
             self.layers.push_str(&labeling);
@@ -564,6 +583,8 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "unsupported-color",
     "unknown-style",
     "invalid-number",
+    "invalid-band",
+    "stretch-unconverted",
     "mixed-symbol-dimensions",
     "labeling-disabled",
     "labeling-partial",

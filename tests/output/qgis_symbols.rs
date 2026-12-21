@@ -413,6 +413,7 @@ fn non_finite_numbers_are_written_as_zero_and_diagnosed() {
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test qgis_symbols qgis_api -- --ignored --nocapture"]
 fn qgis_api_reads_back_marker_line_and_fill_renderers() {
+    let _guard = super::QGIS_API_LOCK.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
     for (name, xml) in [
         (
@@ -441,6 +442,7 @@ fn qgis_api_reads_back_marker_line_and_fill_renderers() {
         .arg(temp.path().join("verify_symbols_api.py"))
         .arg(temp.path())
         .env("QT_QPA_PLATFORM", "offscreen")
+        .env("QGIS_CUSTOM_CONFIG_PATH", temp.path().join("qgis-config"))
         .output()
         .unwrap();
     assert!(

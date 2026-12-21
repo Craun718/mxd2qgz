@@ -3,6 +3,7 @@
 pub mod qgis;
 pub mod qgis_frames;
 pub mod qgis_labels;
+pub mod qgis_raster;
 pub mod qgis_renderers;
 pub mod qgis_symbols;
 pub mod source_path;

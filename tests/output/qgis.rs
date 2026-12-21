@@ -37,6 +37,7 @@ fn layer(name: &str, path: &str, visible: bool) -> LayerNode {
         }),
         raster_band_sources: Vec::new(),
         drawing: None,
+        raster_drawing: None,
         labeling: None,
         crs: Some(crs("EPSG:4326")),
         extent: Some(extent()),
@@ -708,6 +709,7 @@ fn recursion_limit_returns_error() {
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test qgis qgis_api -- --ignored --nocapture"]
 fn qgis_api_loads_constructed_qgs_qgz_and_baseline() {
+    let _guard = super::QGIS_API_LOCK.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
     for ext in ["qgs", "qgz"] {
         write_project(
@@ -786,6 +788,7 @@ fn qgis_api_loads_constructed_qgs_qgz_and_baseline() {
         .arg(fixtures().join("verify_api.py"))
         .arg(temp.path())
         .env("QT_QPA_PLATFORM", "offscreen")
+        .env("QGIS_CUSTOM_CONFIG_PATH", temp.path().join("qgis-config"))
         .output()
         .unwrap();
     assert!(

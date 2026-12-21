@@ -21,6 +21,7 @@ pub(super) fn image_server_layer_node(
         source: None,
         raster_band_sources: Vec::new(),
         drawing: None,
+        raster_drawing: None,
         labeling: None,
         crs: None,
         extent: None,
@@ -37,6 +38,20 @@ pub(crate) fn raster_node(
     let (visible, note) = variant_bool_to_model(continuation.fixed_shorts[0], "可见性");
     if let Some(note) = note {
         diagnostics.push(format!("条目 {}：{note}", entry_index + 1));
+    }
+    let (raster_drawing, style_notes) = match &prefix.renderer {
+        Some(slot) => crate::mapping::raster_style_projection::project_raster_drawing(slot),
+        None => (None, Vec::new()),
+    };
+    for note in &style_notes {
+        diagnostics.push(format!("条目 {}：栅格样式投影：{note}", entry_index + 1));
+    }
+    if let Some(drawing) = &raster_drawing {
+        diagnostics.push(format!(
+            "条目 {}：栅格绘制描述已投影到中间模型：{}",
+            entry_index + 1,
+            describe_raster_renderer(&drawing.renderer)
+        ));
     }
     let mut source = None;
     let mut raster_band_sources = Vec::new();
@@ -108,11 +123,21 @@ pub(crate) fn raster_node(
         source,
         raster_band_sources,
         drawing: None,
+        raster_drawing,
         labeling: None,
         crs: None,
         extent: None,
         unknown_fields: Vec::new(),
     }))
+}
+
+/// 诊断用的栅格渲染器摘要。
+fn describe_raster_renderer(renderer: &crate::model::RasterRenderer) -> &'static str {
+    match renderer {
+        crate::model::RasterRenderer::Colormap { .. } => "色表渲染器",
+        crate::model::RasterRenderer::Rgb { .. } => "RGB 渲染器",
+        crate::model::RasterRenderer::Stretch { .. } => "拉伸渲染器",
+    }
 }
 
 fn raster_name_source(

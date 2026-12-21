@@ -24,6 +24,7 @@ fn layer(name: &str, visible: bool, kind: LayerKind) -> LayerNode {
         }),
         raster_band_sources: Vec::new(),
         drawing: None,
+        raster_drawing: None,
         labeling: None,
         crs: None,
         extent: None,
@@ -313,6 +314,7 @@ fn crs_difference_ignores_case_and_whitespace() {
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test qgis_frames qgis_api -- --ignored --nocapture"]
 fn qgis_api_keeps_unselected_frame_groups() {
+    let _guard = super::QGIS_API_LOCK.lock().unwrap();
     let model = map();
     let (groups, diagnostics) = unselected_frame_groups_xml(&model, 0).unwrap();
     assert_eq!(diagnostics.len(), 2);
@@ -376,6 +378,7 @@ app.exitQgis()
         .arg(&script)
         .arg(&path)
         .env("QT_QPA_PLATFORM", "offscreen")
+        .env("QGIS_CUSTOM_CONFIG_PATH", temp.path().join("qgis-config"))
         .output()
         .unwrap();
     assert!(

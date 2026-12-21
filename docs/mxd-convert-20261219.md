@@ -148,3 +148,64 @@ QGIS 4.4.0-Auckland 的 API 实测 XML 为准：
    各自对全部要素求值，可能重复标注。
 4. 未选框图层只保留层级，不构造数据源 URI。
 5. 未在 ArcMap 10.1 / QGIS 界面中目视检查。
+
+## 栅格渲染器（2026-12-21）
+
+### 中间模型
+
+`model.rs` 新增 `RasterDrawing { renderer, notes }`、`RasterRenderer`
+（`Colormap { entries }` / `Rgb { red_band, green_band, blue_band }` /
+`Stretch { band, stretch_type }`）与 `RasterColorEntry { value, color, label }`；
+`Layer` 增加 `raster_drawing`，与矢量 `drawing` 分列。波段一律保留原生
+零基索引，由写出层换成一基。
+
+`mapping/raster_style_projection` 由 `mapping/raster.rs::raster_node` 调用，
+只搬运读取器已确认字段：
+
+- 色表：原生 Load `0x7c962350` 把 ILegendGroup 数组读入渲染器 `+0x4c`、
+  色值 LONG 数组读入 `+0x194`（Save `0x7c962500` 对称）。ArcObjects 的
+  IRasterColormapRenderer 以等长 Values/Colors/Labels 暴露色表，投影按同一
+  序号把色值与展平后的图例类配对，颜色取图例类符号的第一个可用颜色。
+  参考样本 256 个色值与 256 个图例类按序一一对应（标签与色值一致）作为
+  辅助观察；该配对未由运行取证确认。未命中或颜色不可用的条目跳过并记录。
+- RGB：tag 1/2/3（现代体）或前三个 int32（v1–v3 旧体）为红、绿、蓝的
+  零基波段索引。
+- 拉伸：tag 1 为波段索引（`+0x2c`）、tag 3 为拉伸类型原值（`+0x1b8`）。
+  其余 double/int32（`+0x1bc`/`+0x1e4`/`+0x1dc`）的属性语义未由访问器
+  取证闭合，不投影。
+- SimpleRasterRenderer、SAIRenderer、RasterDiscreteColorRenderer、唯一值与
+  分级渲染器：显示语义或类别/断点绑定未闭合，保留说明，不投影。
+
+### 写出层
+
+`output/qgis_raster` 以 QGIS 4.4.0-Auckland 的 API 实测为准：
+
+- 色表 → `<rasterrenderer type="paletted">`，条目为
+  `<colorPalette><paletteEntry value color label alpha/></colorPalette>`。
+  `singlebandpseudocolor` 也能表达离散值 → RGBA，但需要 `minimumValue` /
+  `maximumValue` 并按区间插值；`paletted` 的语义与 ArcMap 色表一致，且半
+  透明条目读回的 alpha 与写出值相同，因此选它。
+- RGB → `type="multibandcolor"`，`redBand` / `greenBand` / `blueBand` 为
+  QGIS 一基波段号（源零基 `+1`）。
+- 拉伸 → `type="singlebandgray"`，`grayBand` `+1`；不写
+  `<contrastEnhancement>`，诊断 `stretch-unconverted`。
+- `<minMaxOrigin>`、`nodataColor` 省略后读回为 QGIS 默认值。
+- `qgis.rs::write_maplayer` 在 `kind == Raster && raster_drawing.is_some()`
+  时写出 `<rasterrenderer>`；`raster_drawing` 为 `None` 时诊断
+  `raster-renderer-unconverted`，不再输出 `default-style`。
+
+### 验证
+
+- `tests/output/qgis_raster.rs`：色表条目、波段 `+1`、颜色字符串、
+  未支持颜色与负波段拒绝、`maplayer` 直接子元素、无渲染描述的诊断；
+  样本投影冒烟（色表 256 条、值 0–255、RGB `[0,1,2]`）。
+- QGIS API 读回：`paletted`（2 条，alpha 0/128、颜色 `#000000`/`#12ab34`）、
+  `multibandcolor`（1/2/3）、`singlebandgray`（grayBand 3）。
+
+### 未解决问题
+
+1. 色表「色值序号 → 图例类序号」的配对是按 ArcObjects 接口形状与样本观察
+   推断的，未由 10.1 原生渲染路径或运行取证确认。
+2. 拉伸类型枚举值的名称对应、min/max、Gamma、直方图与颜色带未映射。
+3. 唯一值、分级、离散颜色、Simple 与 SAI 渲染器未投影。
+4. 未在 ArcMap 10.1 / QGIS 界面中目视检查。

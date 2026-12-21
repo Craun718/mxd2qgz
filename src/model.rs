@@ -55,6 +55,10 @@ pub struct Layer {
     /// 源图层的绘制描述（渲染器与符号），仅保留解析器已确认的字段；
     /// `None` = 解析器未到达渲染器槽、类未闭合或体在槽内停止。
     pub drawing: Option<Drawing>,
+    /// 栅格图层的渲染描述，仅保留解析器已确认的字段；与矢量 `drawing`
+    /// 分列，避免符号维度与栅格波段混淆。`None` = 没有可映射的已确认
+    /// 渲染器（槽为空、体未闭合或类未识别）。
+    pub raster_drawing: Option<RasterDrawing>,
     /// 标注配置；`None` = 没有可映射的已确认标注信息。
     pub labeling: Option<Labeling>,
     pub crs: Option<CoordinateSystem>,
@@ -77,6 +81,45 @@ pub struct DrawingNote {
     /// `/Maps` 流内的偏移。
     pub offset: u64,
     pub reason: String,
+}
+
+/// 栅格渲染描述。仅覆盖已确认字段能可靠映射到 QGIS 的渲染器类；
+/// 其余类在投影时保留诊断，不进入模型。
+#[derive(Debug, Clone, PartialEq)]
+pub struct RasterDrawing {
+    pub renderer: RasterRenderer,
+    /// 投影过程中丢弃或未解释的已读字段说明，按出现顺序保留。
+    pub notes: Vec<String>,
+}
+
+/// 栅格渲染器。波段号一律保留原生零基索引，写出层负责换成 QGIS 的一基。
+#[derive(Debug, Clone, PartialEq)]
+pub enum RasterRenderer {
+    /// 色表渲染器：离散像元值 → 颜色。`entries` 按源色值数组顺序，
+    /// `value` 是色表索引（色表 LONG 数组原值），颜色取自同一序号的
+    /// 图例类符号。
+    Colormap { entries: Vec<RasterColorEntry> },
+    /// RGB 合成：红、绿、蓝波段的零基索引。
+    Rgb {
+        red_band: i32,
+        green_band: i32,
+        blue_band: i32,
+    },
+    /// 灰度拉伸：单个波段的零基索引。`stretch_type` 是原生拉伸类型原值
+    /// （Load `0x7c97f0d0` 的 tag 3，对象成员 `+0x1b8`）；枚举值的名称对应
+    /// 未由类型库取证闭合，写出层不解释。min/max 等其余字段的原生成员
+    /// 语义同样未闭合，不投影。
+    Stretch { band: i32, stretch_type: i32 },
+}
+
+/// 色表条目。
+#[derive(Debug, Clone, PartialEq)]
+pub struct RasterColorEntry {
+    /// 色表索引原值（原生 LONG 数组元素）。
+    pub value: i32,
+    pub color: Color,
+    /// 图例类标签；源为空串时保留为空。
+    pub label: String,
 }
 
 /// 矢量渲染器。几何类型由 [`Symbol`] 的维度决定。
