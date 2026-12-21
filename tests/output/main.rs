@@ -7,6 +7,7 @@ mod qgis_layout;
 mod qgis_layout_surrounds;
 mod qgis_raster;
 mod qgis_renderers;
+mod qgis_sources;
 mod qgis_symbols;
 mod style_projection;
 mod style_projection_sample;

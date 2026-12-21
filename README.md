@@ -75,7 +75,7 @@ cargo run -- convert 'map.mxd' 'map.qgz' --frame 'name:概览'
 - **`version`**：优先按 ArcMap 10.1 头部规则匹配已知文本与 `short` 集合，不满足时回退尝试完整的 10.8 头部；仅当文本与 `short` 精确配对时输出 `esriArcGISVersion` 候选保存索引。
 - **`strings`**：仅按偶/奇两种字节对齐扫描连续 UTF-16LE 字符（保留合法代理对），不解析对象边界，可能存在误报或截断，不能据此直接推断图层数量、完整路径或坐标系。
 - **`compare`**：按相同流内偏移逐字节对比并输出差异半开区间；流内插入或删除字节会导致后续数据整体错位，差异区间不代表对象边界。
-- **`convert`**：复用 `parse` 的 `/Maps`、`/PageLayout`、`/Version` 读取路径，解析失败即失败且不输出部分工程。相对数据路径以 MXD 所在目录为基准解析；Shapefile 与 FileGDB 工作空间按数据集名构造 QGIS 数据源 URI，其余工作空间工厂返回明确错误。多数据框用 `--frame first|index:N|name:...` 选择主画布，其余框以未勾选组保留层级并产生 `frame-not-selected` 诊断。已映射的符号、渲染器与标注写出为 QGIS 原生 XML；未映射部分保留诊断，不猜测颜色、SQL 或放置语义。
+- **`convert`**：复用 `parse` 的 `/Maps`、`/PageLayout`、`/Version` 读取路径，解析失败即失败且不输出部分工程。相对数据路径以 MXD 所在目录为基准解析；Shapefile 与 FileGDB 工作空间按数据集名构造 QGIS 数据源 URI，其余工作空间工厂（SDE、NetCDF 等）返回明确错误，错误中给出工厂类标识以及是否已从 MXD 提取到连接名或路径，不回显路径原文；NetCDF 要素类、XY/路径事件源、缓存/NetCDF/镶嵌栅格、WCS 覆盖、瓦片与影像服务名称的连接或路径已进入中间模型，但尚不能转换为 QGIS 数据源。多数据框用 `--frame first|index:N|name:...` 选择主画布，其余框以未勾选组保留层级并产生 `frame-not-selected` 诊断。已映射的符号、渲染器与标注写出为 QGIS 原生 XML；未映射部分保留诊断，不猜测颜色、SQL 或放置语义。
 - **`extract` / `hex`**：`extract` 在目标文件已存在时报错退出；`hex` 在切片超出流长度或数值溢出时返回明确错误。
 
 ## Python 接口
@@ -129,5 +129,6 @@ cargo test --test output -- --ignored --nocapture
   - [10.1 PageLayout 尾段与打印设置](docs/mxd-page-layout-tail-20261118.md)
   - [10.1 样式枚举与 UniqueValueRenderer 值绑定](docs/mxd-10.1-display-style-enums.md)
   - [10.1 中间模型静态核对](docs/arcmap-10.1-model-audit.md)
+  - [10.1 尚未支持的数据源类提取审计](docs/mxd-10.1-unsupported-sources.md)
   - [10.8 `/Version` 写入边界](docs/mxd-10.8-version-write-boundary.md)
   - [MXD → QGIS 工程端到端接线](docs/mxd-convert-20261219.md)

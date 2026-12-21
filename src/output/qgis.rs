@@ -123,6 +123,36 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(ErrorKind::InvalidInput, message.into())
 }
 
+/// 拒绝构造数据源 URI 时，说明模型中已提取到的数据源要素。
+///
+/// 只报告连接名/路径是否存在以及模型给出的 provider，不输出路径或连接
+/// 内容本身，避免把敏感信息写进错误与诊断。
+fn source_availability(source: &DataSource) -> String {
+    let connection = if source
+        .connection
+        .as_deref()
+        .is_some_and(|value| !value.is_empty())
+    {
+        "已提取连接名或服务名"
+    } else {
+        "未提取连接名或服务名"
+    };
+    let path = if source
+        .path
+        .as_deref()
+        .is_some_and(|value| !value.is_empty())
+    {
+        "已提取路径"
+    } else {
+        "未提取路径"
+    };
+    let provider = match source.provider.as_deref() {
+        Some(provider) if !provider.is_empty() => format!("模型 provider 为 {provider:?}"),
+        _ => "模型未给出 provider".to_owned(),
+    };
+    format!("{connection}；{path}；{provider}")
+}
+
 /// 同时用于文本和属性，拒绝 XML 1.0 不允许的控制字符；属性空白不被规范化。
 fn xml(value: &str) -> io::Result<String> {
     let mut result = String::new();
@@ -185,10 +215,13 @@ impl Builder<'_> {
         dataset_name: Option<&str>,
         factory: [u8; 16],
         id: &str,
+        availability: &str,
     ) -> io::Result<String> {
         let Some(name) = dataset_name else {
             return Err(invalid(format!(
-                "{id}: 工作空间路径没有数据集名，无法构造数据源 URI"
+                "{id}: 工作空间路径没有数据集名，无法构造数据源 URI（工厂 {}；\
+                 {availability}）",
+                crate::storage::class_id_hex(&factory)
             )));
         };
         let resolved =
@@ -238,7 +271,7 @@ impl Builder<'_> {
             return Ok(file.qgis);
         }
         Err(invalid(format!(
-            "{id}: 不支持的工作空间工厂 {}",
+            "{id}: 不支持的工作空间工厂 {}（{availability}），未构造数据源 URI",
             crate::storage::class_id_hex(&factory)
         )))
     }
@@ -395,17 +428,19 @@ impl Builder<'_> {
             .ok_or_else(|| invalid(format!("{id}: 缺少数据源")))?;
         self.unknown(&source.unknown_fields, id);
         let dataset_name = source.connection.as_deref().filter(|s| !s.is_empty());
-        let path = source
-            .path
-            .as_deref()
-            .ok_or_else(|| invalid(format!("{id}: 缺少路径")))?;
+        let availability = source_availability(source);
+        let path = source.path.as_deref().ok_or_else(|| {
+            invalid(format!(
+                "{id}: 缺少路径（{availability}），无法构造数据源 URI"
+            ))
+        })?;
         let kind = match layer.kind {
             crate::model::LayerKind::Vector => LayerKind::Vector,
             crate::model::LayerKind::Raster => LayerKind::Raster,
         };
         // 工作空间工厂命中已知类型时，按「工作空间 + 数据集名」构造 QGIS URI。
         if let Some(factory) = source.workspace_factory {
-            let uri = self.workspace_uri(path, dataset_name, factory, id)?;
+            let uri = self.workspace_uri(path, dataset_name, factory, id, &availability)?;
             let provider = match kind {
                 LayerKind::Vector => "ogr",
                 LayerKind::Raster => "gdal",
@@ -415,7 +450,7 @@ impl Builder<'_> {
         }
         if dataset_name.is_some() {
             return Err(invalid(format!(
-                "{id}: 有数据集名但没有已知工作空间工厂，无法确定数据源 URI"
+                "{id}: 有数据集名但没有已知工作空间工厂，无法确定数据源 URI（{availability}）"
             )));
         }
         if source.connection.as_ref().is_some_and(|s| !s.is_empty()) {
