@@ -2035,8 +2035,8 @@
 - [x] 新增 `parse` 命令（`mxd_maps` 模块）接入显式 10.1 读取器：`/Maps` 根前缀（数量、首对象头、尾部原始值）、Map 对象体前缀（版本 ≤51、双名称、嵌套 PCS）与后缀（图层列表、基本图形层、MapSurround、WKSEnvelope、IEnvelope、书签循环）填充中间模型 `Map`/`DataFrame`：数据框名称/第二名称/WKT，图层条目顺序与体前缀（FeatureLayer 名称/可见性/数据源要素类名、GroupLayer 名称/可见性；回引复用同对象节点）→ children，WKSEnvelope → extent；`/Version` 识别候选并入输出。遇到未闭合的 Map 体停止根循环，未解析体与停止点之后的字节全部保留为未知字段并输出诊断，PCS 域字符串/标志/double 不写入模型。仓库参考样本前缀逐项吻合仅为辅助观察；单元测试覆盖合成正常与异常输入（截断、负数量、非 Map/非 PCS 类、限额、空头、条目/槽位停止点），仅验证代码自身契约，未在 ArcMap 10.1 或 QGIS 中人工目视验证。
 - [ ] 扩展 `parse` 至对象体（当前对象体开放项尚未接入）。
 - [x] 对已完整消费的 Map 顺序接续后续数据框，使用同一键表识别回引；10.1 安装介质 MilitaryPortrait/Utilities 分别读完 2/3 个不同的 Map 键和根尾值。尚有未知 Map 对象体分支，见 [根循环复核](docs/mxd-luna-next-map-root-20261118.md)。
-- [ ] 结合 Ghidra 反编译和原生指令证据核对中间模型的图层树（静态核对；人工目视见「人工验收」）。
-- [ ] 结合 Ghidra 反编译和原生指令证据核对中间模型的属性（静态核对；人工目视见「人工验收」）。
+- [x] 结合 Ghidra 反编译和原生指令证据核对中间模型的图层树（静态核对；人工目视见「人工验收」）：Map::Load `0x794035f0` 逐条调用 `0x79410040`，后者深度优先递归子图层后把图层加入 `+0x454` 集合，原生图层序列是流内顺序的深度优先展平；模型以树形 `children` 保留层级且不冒充渲染顺序。可见性 getter `0x6f6dd420` 把 `+0x128` 归一化为 VARIANT_BOOL；名称成员由 Load/Save 对称与样本值推断。[静态核对](docs/arcmap-10.1-model-audit.md)
+- [x] 结合 Ghidra 反编译和原生指令证据核对中间模型的属性（静态核对；人工目视见「人工验收」）：`DataSource.path` ← WorkspaceName 体（GdbCore `0x709b7c90`/`0x709b7d50`）、`connection` ← FeatureClassName 名称、`CoordinateSystem.definition` ← PCS 体 WKT（`0x719d3230`/`0x719d3690`，pe.dll 生成）、`Extent` ← WKSEnvelope `[XMin,YMin,XMax,YMax]`（AfCore `0x68abe9d0..0x68abeac0`、`QueryCoords 0x68abf530`）。`ILayer::get_Name` 访问器地址未定位，名称身份依赖推断。[静态核对](docs/arcmap-10.1-model-audit.md)
 
 ## QGZ 生成
 
