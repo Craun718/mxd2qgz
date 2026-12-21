@@ -23,14 +23,15 @@
 use crate::layers::feature_layer_tail::LegendGroupSlot10_1;
 use crate::layers::raster_renderer::{RasterRendererPrefix10_1, RasterRendererSlot10_1};
 use crate::model::{
-    Color, FillSymbol, LineSymbol, MarkerSymbol, RasterColorEntry, RasterDrawing, RasterRenderer,
-    Symbol, SymbolLayer,
+    Color, FillSymbol, FontMarker, LineSymbol, MarkerSymbol, RasterColorEntry, RasterDrawing,
+    RasterRenderer, Symbol, SymbolLayer,
 };
 
 /// 从符号层序列取第一个可用的颜色；没有可用颜色时返回 `None`。
 fn symbol_color(symbol: &Symbol) -> Option<Color> {
     symbol.layers.iter().find_map(|layer| match layer {
         SymbolLayer::Marker(MarkerSymbol { color, .. })
+        | SymbolLayer::FontMarker(FontMarker { color, .. })
         | SymbolLayer::Line(LineSymbol { color, .. })
         | SymbolLayer::Fill(FillSymbol { color, .. }) => match color {
             Color::Rgb { .. } => Some(*color),

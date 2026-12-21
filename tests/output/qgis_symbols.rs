@@ -1,5 +1,6 @@
 use mxd2qgz::model::{
-    Color, FillSymbol, LineSymbol, MarkerSymbol, Symbol, SymbolLayer, SymbolLayer::Unsupported,
+    Color, FillSymbol, FontMarker, LabelFont, LineSymbol, MarkerSymbol, Symbol, SymbolLayer,
+    SymbolLayer::Unsupported,
 };
 use mxd2qgz::output::qgis_symbols::{
     SymbolDimension, fill_style_name, line_style_name, marker_style_name,
@@ -46,6 +47,25 @@ fn fill() -> FillSymbol {
             width: 3.0,
             style: 2,
         }),
+    }
+}
+
+fn font_marker() -> FontMarker {
+    FontMarker {
+        color: rgb(255, 0, 0),
+        font: LabelFont {
+            name: Some("Arial".into()),
+            charset: 0,
+            weight: 400,
+            size_pt: 12.0,
+            style_bits: 0,
+        },
+        // 'A'
+        character_index: 65,
+        size_pt: 12.0,
+        angle: 30.0,
+        x_offset: 1.0,
+        y_offset: -2.0,
     }
 }
 
@@ -411,6 +431,107 @@ fn non_finite_numbers_are_written_as_zero_and_diagnosed() {
 }
 
 #[test]
+fn font_marker_writes_font_character_size_color_angle_and_offset() {
+    let result =
+        symbol_xml_with_diagnostics(&symbol(SymbolLayer::FontMarker(font_marker())), "0").unwrap();
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let doc = Document::parse(&result.xml).unwrap();
+    assert_eq!(doc.root_element().attribute("type"), Some("marker"));
+    let props = properties(&doc, "FontMarker");
+    assert_eq!(value(&props, "font"), "Arial");
+    // QGIS 的 `chr` 是字面字符，不是码点。
+    assert_eq!(value(&props, "chr"), "A");
+    assert_eq!(value(&props, "font_style"), "Normal");
+    assert_eq!(value(&props, "color"), "255,0,0,255");
+    assert_mm(value(&props, "size"), 12.0 * 25.4 / 72.0);
+    assert_eq!(value(&props, "size_unit"), "MM");
+    assert_eq!(value(&props, "angle"), "30");
+    let offset: Vec<&str> = value(&props, "offset").split(',').collect();
+    assert_mm(offset[0], 25.4 / 72.0);
+    assert_mm(offset[1], -2.0 * 25.4 / 72.0);
+    assert_eq!(value(&props, "offset_unit"), "MM");
+}
+
+#[test]
+fn multi_layer_symbol_keeps_layer_order_and_marker_dimension() {
+    let symbol = Symbol {
+        layers: vec![
+            SymbolLayer::FontMarker(font_marker()),
+            SymbolLayer::Marker(marker()),
+            Unsupported { class_id: [7; 16] },
+        ],
+    };
+    assert_eq!(symbol_dimension(&symbol), Some(SymbolDimension::Marker));
+    let result = symbol_xml_with_diagnostics(&symbol, "0").unwrap();
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let doc = Document::parse(&result.xml).unwrap();
+    let classes: Vec<&str> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("layer"))
+        .filter_map(|n| n.attribute("class"))
+        .collect();
+    // 未支持层不写出，但其余层保持源顺序。
+    assert_eq!(classes, vec!["FontMarker", "SimpleMarker"]);
+}
+
+#[test]
+fn font_marker_reports_unavailable_font_character_and_partial_style() {
+    let variant = FontMarker {
+        font: LabelFont {
+            name: None,
+            weight: 700,
+            style_bits: 0b110,
+            ..font_marker().font
+        },
+        // U+1F600：代理对字符按字面写出。
+        character_index: 0x1F600,
+        ..font_marker()
+    };
+    let result =
+        symbol_xml_with_diagnostics(&symbol(SymbolLayer::FontMarker(variant)), "0").unwrap();
+    assert_eq!(
+        result.diagnostics,
+        vec!["font-marker-font-unavailable", "font-marker-style-partial"]
+    );
+    let doc = Document::parse(&result.xml).unwrap();
+    let props = properties(&doc, "FontMarker");
+    assert!(!has(&props, "font"));
+    assert_eq!(value(&props, "chr"), "\u{1F600}");
+    assert_eq!(value(&props, "font_style"), "Normal");
+
+    // 孤立代理码点不是合法标量：省略 `chr` 并诊断。
+    let variant = FontMarker {
+        character_index: 0xD800,
+        ..font_marker()
+    };
+    let result =
+        symbol_xml_with_diagnostics(&symbol(SymbolLayer::FontMarker(variant)), "0").unwrap();
+    assert_eq!(
+        result.diagnostics,
+        vec!["font-marker-character-unavailable"]
+    );
+    let doc = Document::parse(&result.xml).unwrap();
+    assert!(!has(&properties(&doc, "FontMarker"), "chr"));
+
+    // 斜体映射为 `font_style=Italic`；字重 400 与无下划线/删除线不产生诊断。
+    let variant = FontMarker {
+        font: LabelFont {
+            style_bits: 0b001,
+            ..font_marker().font
+        },
+        ..font_marker()
+    };
+    let result =
+        symbol_xml_with_diagnostics(&symbol(SymbolLayer::FontMarker(variant)), "0").unwrap();
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let doc = Document::parse(&result.xml).unwrap();
+    assert_eq!(
+        value(&properties(&doc, "FontMarker"), "font_style"),
+        "Italic"
+    );
+}
+
+#[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test qgis_symbols qgis_api -- --ignored --nocapture"]
 fn qgis_api_reads_back_marker_line_and_fill_renderers() {
     let _guard = super::QGIS_API_LOCK.lock().unwrap();
@@ -433,6 +554,28 @@ fn qgis_api_reads_back_marker_line_and_fill_renderers() {
             single_symbol_renderer_xml_with_diagnostics(&symbol(SymbolLayer::Fill(fill())))
                 .unwrap()
                 .xml,
+        ),
+        (
+            "fontmarker",
+            single_symbol_renderer_xml_with_diagnostics(&symbol(SymbolLayer::FontMarker(
+                FontMarker {
+                    character_index: 0x4E2D,
+                    ..font_marker()
+                },
+            )))
+            .unwrap()
+            .xml,
+        ),
+        (
+            "multi",
+            single_symbol_renderer_xml_with_diagnostics(&Symbol {
+                layers: vec![
+                    SymbolLayer::FontMarker(font_marker()),
+                    SymbolLayer::Marker(marker()),
+                ],
+            })
+            .unwrap()
+            .xml,
         ),
     ] {
         std::fs::write(temp.path().join(format!("{name}.xml")), xml).unwrap();
@@ -473,11 +616,19 @@ app = QgsApplication([], False)
 app.initQgis()
 root = Path(sys.argv[1])
 
-GEOMETRY = {"marker": "point", "line": "linestring", "fill": "polygon"}
+GEOMETRY = {
+    "marker": "point",
+    "line": "linestring",
+    "fill": "polygon",
+    "fontmarker": "point",
+    "multi": "point",
+}
 SYMBOL_TYPE = {
     "marker": QgsSymbol.SymbolType.Marker,
     "line": QgsSymbol.SymbolType.Line,
     "fill": QgsSymbol.SymbolType.Fill,
+    "fontmarker": QgsSymbol.SymbolType.Marker,
+    "multi": QgsSymbol.SymbolType.Marker,
 }
 
 
@@ -505,12 +656,14 @@ def build(name, renderer_xml):
     return next(iter(layers.values()))
 
 
-for name in ("marker", "line", "fill"):
+for name in ("marker", "line", "fill", "fontmarker", "multi"):
     layer = build(name, (root / f"{name}.xml").read_text())
     renderer = layer.renderer()
     assert type(renderer).__name__ == "QgsSingleSymbolRenderer", type(renderer).__name__
     symbol = renderer.symbol()
     assert symbol.type() == SYMBOL_TYPE[name], symbol.type()
+    if name in ("fontmarker", "multi"):
+        continue
     assert symbol.symbolLayerCount() == 1, symbol.symbolLayerCount()
     symbol_layer = symbol.symbolLayer(0)
     print(name, type(symbol_layer).__name__, symbol_layer.properties())
@@ -538,6 +691,27 @@ for name in ("marker", "line", "fill"):
         assert symbol_layer.strokeColor().name() == "#090807"
         assert symbol_layer.strokeStyle() == Qt.PenStyle.DotLine
         close(symbol_layer.strokeWidth(), 3.0 * 25.4 / 72.0)
+
+
+layer = build("fontmarker", (root / "fontmarker.xml").read_text())
+symbol = layer.renderer().symbol()
+assert symbol.symbolLayerCount() == 1, symbol.symbolLayerCount()
+font_layer = symbol.symbolLayer(0)
+assert type(font_layer).__name__ == "QgsFontMarkerSymbolLayer", type(font_layer).__name__
+assert font_layer.fontFamily() == "Arial", font_layer.fontFamily()
+assert font_layer.character() == "\u4e2d", repr(font_layer.character())
+close(font_layer.size(), 12.0 * 25.4 / 72.0)
+assert font_layer.color().name() == "#ff0000", font_layer.color().name()
+close(font_layer.angle(), 30.0)
+offset = font_layer.offset()
+close(offset.x(), 25.4 / 72.0)
+close(offset.y(), -2.0 * 25.4 / 72.0)
+
+layer = build("multi", (root / "multi.xml").read_text())
+symbol = layer.renderer().symbol()
+assert symbol.symbolLayerCount() == 2, symbol.symbolLayerCount()
+assert type(symbol.symbolLayer(0)).__name__ == "QgsFontMarkerSymbolLayer"
+assert type(symbol.symbolLayer(1)).__name__ == "QgsSimpleMarkerSymbolLayer"
 
 print("QGIS_API_SYMBOLS_OK")
 "##;

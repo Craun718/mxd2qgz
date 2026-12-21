@@ -536,11 +536,18 @@ impl Builder<'_> {
         }
         if let Some(drawing) = &layer.drawing {
             for note in &drawing.notes {
-                self.warn_owned(
-                    "drawing-incomplete",
-                    &location,
-                    format!("绘制描述含未闭合位置 0x{:x}：{}", note.offset, note.reason),
-                );
+                // 投影层用「code: 说明」标出可独立归类的缺口（如图片符号
+                // 未转换）；其余说明仍归入 drawing-incomplete。
+                let (code, message) = split_diagnostic(&note.reason);
+                if code == "style-diagnostic" {
+                    self.warn_owned(
+                        "drawing-incomplete",
+                        &location,
+                        format!("绘制描述含未闭合位置 0x{:x}：{}", note.offset, note.reason),
+                    );
+                } else {
+                    self.warn_owned(code, &location, format!("绘制描述：{message}"));
+                }
             }
             let rendered =
                 crate::output::qgis_renderers::renderer_xml_with_diagnostics(&drawing.renderer)
@@ -629,6 +636,10 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "unsupported-color",
     "unknown-style",
     "invalid-number",
+    "font-marker-character-unavailable",
+    "font-marker-font-unavailable",
+    "font-marker-style-partial",
+    "picture-symbol-unconverted",
     "invalid-band",
     "stretch-unconverted",
     "mixed-symbol-dimensions",

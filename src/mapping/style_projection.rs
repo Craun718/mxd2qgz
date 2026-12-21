@@ -23,6 +23,10 @@
 //!   取 `ILegendGroup::get_Class(class_index)`；别名值共享目标值的图例类，
 //!   见 `docs/mxd-10.1-display-style-enums.md` 第三节）；ClassBreaksRenderer
 //!   的 LegendClass 序列按 `breaks` 顺序取符号。
+//! - 多层、字体标记与图片符号：见子模块 [`symbol_layers`]（成员层按源
+//!   顺序递归投影并展平；CharacterMarker →
+//!   [`SymbolLayer::FontMarker`](crate::model::SymbolLayer::FontMarker)；
+//!   Picture* 保留 `Unsupported` 并给出 `picture-symbol-unconverted` 说明）。
 //! - 标注：图层级 `DisplayAnnotation`（`short_168`）、LELP 的表达式、类开关、
 //!   类名与 TextSymbol 内 StdFont 的字体字段；放置属性（Offset、Units、
 //!   LabelWhichFeatures、Priority、标注比例范围与 LineLabelPosition 各标志）
@@ -194,6 +198,15 @@ pub fn project_symbol(slot: &SymbolSlotFull10_1, notes: &mut Vec<String>) -> Opt
         SymbolSlotFull10_1::SimpleFillSymbol(body) => Some(Symbol {
             layers: vec![project_fill(body, notes)],
         }),
+        SymbolSlotFull10_1::MultiLayerMarkerSymbol(_)
+        | SymbolSlotFull10_1::MultiLayerLineSymbol(_)
+        | SymbolSlotFull10_1::MultiLayerFillSymbol(_)
+        | SymbolSlotFull10_1::CharacterMarkerSymbol(_)
+        | SymbolSlotFull10_1::PictureMarkerSymbol(_)
+        | SymbolSlotFull10_1::PictureLineSymbol(_)
+        | SymbolSlotFull10_1::PictureFillSymbol(_) => {
+            super::symbol_layers::project_compound_symbol(slot, notes)
+        }
         other => {
             let (class_id, kind) = symbol_slot_identity(other);
             notes.push(format!(
@@ -696,6 +709,17 @@ fn project_label_halo(
                 ));
                 FillSymbol {
                     color: line.color,
+                    style: 0,
+                    outline: None,
+                }
+            }
+            SymbolLayer::FontMarker(font_marker) => {
+                notes.push(format!(
+                    "标注类 {class_name:?} 的遮罩符号是字体标记而非填充符号，\
+                     按字体标记主色写光晕"
+                ));
+                FillSymbol {
+                    color: font_marker.color,
                     style: 0,
                     outline: None,
                 }

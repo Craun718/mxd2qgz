@@ -143,8 +143,10 @@ QGIS 4.4.0-Auckland 的 API 实测 XML 为准：
 
 1. 标记符号旋转方向按 ArcObjects 与 QGIS 公开文档均为顺时针的假设直通，
    未由 10.1 原生取证确认。
-2. MultiLayer、CharacterMarker、Picture* 等符号类已识别但未细化，写出时
-   按未支持处理并保留诊断。
+2. MultiLayer 与 CharacterMarker 已在「多层与字体标记符号」一节细化；
+   Picture*、ArrowMarker、LineFill/MarkerFill/GradientFill/DotDensityFill、
+   MarkerLine/CartographicLine/HashLine 仍未细化，写出时按未支持处理并
+   保留诊断。
 3. 标注的颜色、缓冲区、放置属性与 `WhereClause` 未映射；多标注类规则会
    各自对全部要素求值，可能重复标注。
 4. 未选框图层只保留层级，不构造数据源 URI。
@@ -423,3 +425,94 @@ QGIS 4.4 实测结构（探测脚本未提交）：
 4. 指北针固定用 QGIS 内置箭头，源 MarkerNorthArrow 的标记符号、尺寸与
    角度未映射。
 5. 全部为合成输入与 QGIS API 读回，未在 ArcMap 10.1 / QGIS 界面目视检查。
+
+## 多层与字体标记符号（2026-12-21）
+
+### 模型
+
+- `SymbolLayer::FontMarker(FontMarker)`：`color`、`font: LabelFont`、
+  `character_index`、`size_pt`、`angle`、`x_offset`、`y_offset`。
+- 多层符号不引入独立变体：`MultiLayer{Marker,Line,Fill}Symbol` 的成员层
+  递归投影后展平进 `Symbol.layers`，保持源顺序；嵌套多层同样展开。
+
+### 投影
+
+- 投影实现位于 `src/mapping/symbol_layers.rs`（`project_symbol` 对六类
+  复合符号分派到 `project_compound_symbol`），`style_projection.rs` 保持
+  1000 行上限内。
+- 字段对位沿用解析器文档（`docs/arcmap-10.1-display-symbols-round2.md`
+  「字符标记的几何属性与字体大小」）：`int32_c0` 为 CharacterIndex
+  （getter `0x6eb9a710`），六个 double 依次为 Angle、Size、XOffset、
+  YOffset、XScale、YScale。XScale/YScale 不投影。
+- 字体优先取 v>3 的重写 StdFont 槽（Save 恒写该槽），其次 v<3 的字体
+  对象，都没有时由 v≥3 的字体描述符重建：名 + Bold/Italic/Underline/
+  Strikethrough 四个 BOOL + Weight/Charset + CY Size。Bold 不入样式位，
+  由字重表达。
+- 字号采用符号 Size；与字体字号相差超过 0.01 pt 时给出说明。
+- 字体名不可解码（GBK 等非 UTF-8 字节）或为空时**不写**字体标记层：
+  QGIS 4.4 的 `FontMarker` 省略 `font` 时默认族为 Dingbats（符号字体），
+  会把普通字符渲染成无关符号。
+- 体在成员层或颜色槽处停止、颜色不可用、CharacterIndex 为负时保留
+  `Unsupported`；成员层中的未知类保留为 `Unsupported`（不跳过）。
+- `PictureMarkerSymbol` 保留 `Unsupported`，说明以
+  `picture-symbol-unconverted: ` 开头，只描述图像来源形态（版本、图像
+  类型、内嵌块字节数、按魔数识别的 PNG/JPEG/BMP/EMF/WMF、StdPicture
+  是否含数据），不输出路径原文。`PictureLineSymbol`（附内嵌
+  PictureFill 槽状态）与 `PictureFillSymbol`（附图像类型与旧式位图块
+  字节数）以同一码说明。
+
+### 写出层
+
+QGIS 4.4.0-Auckland 实测 `QgsFontMarkerSymbolLayer`：
+
+| 属性 | 取值 |
+| --- | --- |
+| `font` | 字体族名（`fontFamily()`） |
+| `chr` | **字面字符**（UTF-8，不是码点；代理对字符如 emoji 直接以原字符写出并读回） |
+| `font_style` | 只接受 `Normal` / `Italic` / `Oblique`（`QFont::Style`） |
+| `size` / `size_unit` | mm / `MM`（源 pt × 25.4 / 72） |
+| `angle` | 度，直通（方向假设同 SimpleMarker） |
+| `color` | `r,g,b,alpha` |
+| `offset` / `offset_unit` | `"x,y"` mm / `MM` |
+| `outline_*` | 源无轮廓：白色、宽度 0（不绘制） |
+
+QGIS 的 FontMarker 没有粗体、字重、下划线或删除线属性：源字重 ≠ 400
+或样式位含下划线/删除线时产生 `font-marker-style-partial`。字体名不可用
+时写出层省略 `font` 并诊断 `font-marker-font-unavailable`（投影层已
+拦截，正常路径不达）；孤立代理等非法标量省略 `chr` 并诊断
+`font-marker-character-unavailable`。
+
+多层符号按 `Symbol.layers` 顺序循环写出，维度以首个可支持层为准
+（`FontMarker` 计为点维度）。`picture-symbol-unconverted` 经
+`drawing.notes` 进入输出层诊断时按前缀分流为独立码，其余投影说明仍归
+`drawing-incomplete`。
+
+### 样本结果
+
+参考样本 `/Maps` 只有单层 SimpleMarker/SimpleFill：三个要素图层均为
+「单一符号（1 层）」，不出现 MultiLayer、CharacterMarker 或
+PictureMarker。样本冒烟断言记录这一现状。
+
+### 验证
+
+- `tests/output/symbol_layer_projection.rs`（10 项）：合成流经真实解析器
+  读出后投影，覆盖多层保持层序与层数、未知成员保留不跳过、体停止、
+  CharacterMarker 的描述符字体与 v5 StdFont 槽优先、字体名不可用、
+  PictureMarker 的 PNG 魔数识别、PictureLine/PictureFill 的未转换说明、
+  样本冒烟。
+- `tests/output/qgis_symbols.rs`：`FontMarker` 的 XML 属性、多层顺序与
+  维度、三种诊断分支；`qgis_api` 读回断言 `fontFamily()`、`character()`、
+  `size()`、`color()`、`angle()`、`offset()` 与多层类序。
+- 未在 ArcMap 10.1 / QGIS 界面目视检查；代理对字符的实际渲染未验证。
+
+### 未解决问题
+
+1. 角度方向、`font_style` 的 `Oblique` 触发条件未由 10.1 原生取证确认。
+2. 字重 700 的粗体在 QGIS FontMarker 中无法表达，只能诊断。
+3. `PictureMarkerSymbol` 未转换：QGIS 4.4 `RasterMarker.imageFile` 是图像
+   文件路径而非内嵌 base64，MXD 内嵌图像（StdPicture / 全局内存块 /
+   路径引用）到输出文件的写出与相对路径未取证。
+4. MultiLayer 各 int 数组、字符串向量的业务语义仍未定名，不参与投影。
+5. 合成流的 StdFont 名字为 ASCII；参考样本不含 CharacterMarker，其 GBK
+   字体名只出现在标注与布局文本，字体标记语境下非 ASCII 字体名无样本
+   字节佐证。

@@ -39,8 +39,15 @@
 //! `QgsMarkerSymbolLayer::setAngle` 的公开文档均为顺时针；10.1 反编译成果中
 //! 角度 getter `0x6eb5d310` 只转发存储值，绘制时的旋转方向尚未定位，因此
 //! 该同向假设未由 10.1 原生取证确认。
+//!
+//! 字体标记（`FontMarker`，QGIS `QgsFontMarkerSymbolLayer`）的属性键名与
+//! 取值同样经 QGIS 4.4.0 实测：字体族写在 `font`，字符写在 `chr`，值为
+//! 字面字符（UTF-8，不是码点；代理对字符直接以原字符写出），`font_style`
+//! 只接受 `Normal`/`Italic`/`Oblique`（`QFont::Style`），没有粗体、字重、
+//! 下划线或删除线属性。源字体的这些属性无法表达时产生
+//! `font-marker-style-partial` 诊断。
 
-use crate::model::{Color, FillSymbol, LineSymbol, MarkerSymbol, Symbol, SymbolLayer};
+use crate::model::{Color, FillSymbol, FontMarker, LineSymbol, MarkerSymbol, Symbol, SymbolLayer};
 use std::fmt::Write as _;
 
 /// 磅换算为毫米：1 pt = 25.4 / 72 mm。QGIS 的尺寸与线宽单位字段均为 `MM`。
@@ -177,7 +184,7 @@ pub enum SymbolDimension {
 /// 多层符号以第一个已支持的层为准；没有层或全为 `Unsupported` 时返回 `None`。
 pub fn symbol_dimension(symbol: &Symbol) -> Option<SymbolDimension> {
     symbol.layers.iter().find_map(|layer| match layer {
-        SymbolLayer::Marker(_) => Some(SymbolDimension::Marker),
+        SymbolLayer::Marker(_) | SymbolLayer::FontMarker(_) => Some(SymbolDimension::Marker),
         SymbolLayer::Line(_) => Some(SymbolDimension::Line),
         SymbolLayer::Fill(_) => Some(SymbolDimension::Fill),
         SymbolLayer::Unsupported { .. } => None,
@@ -186,6 +193,81 @@ pub fn symbol_dimension(symbol: &Symbol) -> Option<SymbolDimension> {
 
 fn data_defined_xml() -> String {
     EMPTY_DATA_DEFINED.to_string()
+}
+
+/// 把 Unicode 码点写成 QGIS `chr` 的字面字符；非法标量或控制字符不写出。
+fn character_xml(character_index: u32, diagnostics: &mut Vec<String>) -> Option<String> {
+    match char::from_u32(character_index) {
+        Some(c) if c.is_control() => {
+            diagnostics.push("font-marker-character-unavailable".into());
+            None
+        }
+        Some(c) => Some(xml(&c.to_string())),
+        None => {
+            diagnostics.push("font-marker-character-unavailable".into());
+            None
+        }
+    }
+}
+
+/// 写出一个 `FontMarker` 层（源 CharacterMarkerSymbol）。
+fn font_marker_layer_xml(marker: &FontMarker, diagnostics: &mut Vec<String>) -> String {
+    let mut properties: Vec<(&str, String)> = vec![
+        // 角度方向同 SimpleMarker：按两者均为顺时针的假设直通。
+        ("angle", degrees(marker.angle, diagnostics)),
+        ("horizontal_anchor_point", "1".into()),
+        ("joinstyle", "miter".into()),
+        (
+            "offset",
+            format!(
+                "{},{}",
+                points_to_mm(marker.x_offset, diagnostics),
+                points_to_mm(marker.y_offset, diagnostics)
+            ),
+        ),
+        ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_unit", "MM".into()),
+        // 源无轮廓属性；QGIS 默认白色描边宽度 0 即不绘制。
+        ("outline_color", "255,255,255,255".into()),
+        ("outline_width", "0".into()),
+        ("outline_width_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("outline_width_unit", "MM".into()),
+        ("size_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("size_unit", "MM".into()),
+        ("vertical_anchor_point", "1".into()),
+    ];
+    if let Some(character) = character_xml(marker.character_index, diagnostics) {
+        properties.push(("chr", character));
+    }
+    if let Some(color) = color_xml(&marker.color, diagnostics) {
+        properties.push(("color", color));
+    }
+    match marker.font.name.as_deref() {
+        Some(name) if !name.is_empty() => properties.push(("font", name.into())),
+        Some(_) | None => {
+            // 字体名为空或不是合法 UTF-8（如 GBK 字节）：不猜测字体族，
+            // 省略 `font` 交给 QGIS 默认值并由诊断说明。
+            diagnostics.push("font-marker-font-unavailable".into());
+        }
+    }
+    // `font_style` 只表达斜体；粗体/字重、下划线、删除线没有对应属性。
+    let italic = marker.font.style_bits & 0b001 != 0;
+    let mut style_partial = false;
+    if marker.font.weight != 400 && marker.font.weight != 0 {
+        style_partial = true;
+    }
+    if marker.font.style_bits & 0b110 != 0 {
+        style_partial = true;
+    }
+    if style_partial {
+        diagnostics.push("font-marker-style-partial".into());
+    }
+    properties.push((
+        "font_style",
+        if italic { "Italic" } else { "Normal" }.into(),
+    ));
+    properties.push(("size", points_to_mm(marker.size_pt, diagnostics)));
+    layer_xml("FontMarker", &mut properties)
 }
 
 /// 写出一个 `SimpleMarker` 层。
@@ -361,6 +443,7 @@ fn layer_id(class: &str) -> String {
     let stem = match class {
         "SimpleMarker" => "0a1b2c3d",
         "SimpleLine" => "1b2c3d4e",
+        "FontMarker" => "3d4e5f60",
         _ => "2c3d4e5f",
     };
     format!("{{{stem}-0000-4000-8000-000000000000}}")
@@ -377,7 +460,10 @@ pub struct SymbolXml {
 ///
 /// 致命错误（`Err`）只有没有可写出的层（`no-supported-layer`）。
 /// 诊断（`Ok` 内）：`unsupported-color`（省略了颜色属性）、`unknown-style`
-/// （已回退到默认样式）、`invalid-number`（已按 `0` 写出）。
+/// （已回退到默认样式）、`invalid-number`（已按 `0` 写出）、字体标记的
+/// `font-marker-character-unavailable`（省略 `chr`）、
+/// `font-marker-font-unavailable`（回退 `Arial`）与
+/// `font-marker-style-partial`（字重/下划线/删除线未写出）。
 pub fn symbol_xml_with_diagnostics(symbol: &Symbol, name: &str) -> Result<SymbolXml, Vec<String>> {
     let Some(dimension) = symbol_dimension(symbol) else {
         return Err(vec!["no-supported-layer".into()]);
@@ -400,6 +486,9 @@ pub fn symbol_xml_with_diagnostics(symbol: &Symbol, name: &str) -> Result<Symbol
         match layer {
             SymbolLayer::Marker(marker) => {
                 out.push_str(&marker_layer_xml(marker, &mut diagnostics))
+            }
+            SymbolLayer::FontMarker(marker) => {
+                out.push_str(&font_marker_layer_xml(marker, &mut diagnostics))
             }
             SymbolLayer::Line(line) => out.push_str(&line_layer_xml(line, &mut diagnostics)),
             SymbolLayer::Fill(fill) => out.push_str(&fill_layer_xml(fill, &mut diagnostics)),

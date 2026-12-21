@@ -291,6 +291,8 @@ pub struct Symbol {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SymbolLayer {
     Marker(MarkerSymbol),
+    /// 字体标记（CharacterMarkerSymbol）：以字体里的一个字符作为点符号。
+    FontMarker(FontMarker),
     Line(LineSymbol),
     Fill(FillSymbol),
     /// 解析器已识别但模型未细化的符号层；写出时按未支持处理。
@@ -314,6 +316,21 @@ pub struct MarkerSymbol {
     /// 轮廓宽（磅）；`None` = 源无轮廓。
     pub outline_width: Option<f64>,
     pub outline_color: Option<Color>,
+}
+
+/// 字体标记符号层（`ICharacterMarkerSymbol`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontMarker {
+    pub color: Color,
+    pub font: LabelFont,
+    /// `ICharacterMarkerSymbol::CharacterIndex`；写出时按 Unicode 码点转成字符。
+    pub character_index: u32,
+    /// 字符大小（磅，`IMarkerSymbol::Size`）。
+    pub size_pt: f64,
+    /// 旋转角度（度）；方向语义同 [`MarkerSymbol::angle`]。
+    pub angle: f64,
+    pub x_offset: f64,
+    pub y_offset: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

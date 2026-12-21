@@ -10,6 +10,7 @@ mod raster;
 pub mod raster_style_projection;
 mod source;
 pub mod style_projection;
+mod symbol_layers;
 
 #[cfg(test)]
 pub(crate) use crs::envelope_reference_to_model;
