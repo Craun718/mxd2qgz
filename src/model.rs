@@ -19,8 +19,8 @@ pub struct Map {
     pub unknown_fields: Vec<UnknownField>,
 }
 
-/// 页面布局。仅保留解析器已确认的元素；图例、比例尺、指北针等尚未映射的
-/// 元素不进入模型。
+/// 页面布局。仅保留解析器已确认的元素；图片、矩形、比例尺文本、
+/// 比例线、地图标题等尚未映射的元素不进入模型。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     /// 布局名称；源没有可确认的名称字段时为 `None`。
@@ -53,6 +53,9 @@ pub enum PageUnit {
 pub enum LayoutItem {
     MapFrame(MapFrameItem),
     Text(TextItem),
+    Legend(LegendItem),
+    ScaleBar(ScaleBarItem),
+    NorthArrow(NorthArrowItem),
 }
 
 /// 布局中的地图框。位置与大小为页面单位下的轴对齐包围盒，坐标系原点
@@ -87,6 +90,58 @@ pub struct TextItem {
     pub height: f64,
     pub font: Option<LabelFont>,
     pub color: Option<Color>,
+}
+
+/// 布局中的图例。位置与大小为页面单位下的轴对齐包围盒。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegendItem {
+    /// 源元素名称（MapSurround 共同前缀的名称字段）；空串表示源没有名称。
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// 图例关联的数据框序号（装饰物共同前缀的 IMap 回引）；槽为空、
+    /// 回引不在 `/Maps` 根循环中或体未解析时为 `None`。
+    pub map_frame_index: Option<usize>,
+    /// 图例标题（Legend 体的标题字段）；体未读到标题时为 `None`。
+    pub title: Option<String>,
+}
+
+/// 布局中的比例尺。位置与大小为页面单位下的轴对齐包围盒。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScaleBarItem {
+    /// 源元素名称（MapSurround 共同前缀的名称字段）；空串表示源没有名称。
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// 比例尺关联的数据框序号（装饰物共同前缀的 IMap 回引）；不可用时
+    /// 为 `None`。
+    pub map_frame_index: Option<usize>,
+    /// 比例尺子类基类段的 Divisions 字段（短整型原值）；只有填充比例尺
+    /// 子类的字段序已确认名称，其余类为 `None`。
+    pub divisions: Option<u32>,
+    /// `IScaleBar::Units` 的 `esriUnits` 枚举名称（如 `esriMeters`）；
+    /// 未读到或枚举值不在 10.1 类型库中时为 `None`。
+    pub units: Option<String>,
+    /// `IScaleBar::UnitLabel` 的单位标签原文；未读到时为 `None`。
+    pub unit_label: Option<String>,
+    /// `IScaleBar::Division`（每个分划的地图单位数）；未读到时为 `None`。
+    pub division: Option<f64>,
+}
+
+/// 布局中的指北针。位置与大小为页面单位下的轴对齐包围盒；QGIS 侧用
+/// 内置指北针 SVG 的图片项表达。
+#[derive(Debug, Clone, PartialEq)]
+pub struct NorthArrowItem {
+    /// 源元素名称（MapSurround 共同前缀的名称字段）；空串表示源没有名称。
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

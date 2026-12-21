@@ -11,6 +11,15 @@
 //!   [`super::style_projection::font_from_std`]，颜色经
 //!   [`super::style_projection::project_color`] 取 TextSymbol 的第一个
 //!   IColor 槽。几何为点时 `width`/`height` 为 0，表示锚点而非包围盒。
+//! - **图例 / 比例尺 / 指北针**：按 `MapSurroundFrame` 的 IMapSurround 槽
+//!   体分派（Legend、四个填充比例尺子类、MarkerNorthArrow）；名称取
+//!   `BaseFrameElement` 的元素名称，为空时回退到装饰物共同前缀的名称。
+//!   位置与大小优先取装饰框自己的 `bounds` 槽（版本 <2 为几何、≥2 为
+//!   IEnvelope），不可用时回退到 `BaseFrameElement` 几何槽。关联数据框按
+//!   装饰物共同前缀的 IMap 回引解析；该槽为空时依次尝试内嵌 MapFrame 与
+//!   IMapFrame 回引所指向的 MapFrame 的 IMap 槽，三者都要求目标是 `/Maps`
+//!   根循环中的 Map 键。MapTitle、ScaleText、ScaleLine 与无子类的 Scalebar
+//!   不进入模型，仅保留诊断。
 //!
 //! 页面坐标的单位与原点：样本页面扩展 `size = [29.7, 21.0]`、纸张编号 7
 //! （A4）、方向 2，元素几何与页面尺寸同一数值尺度，按厘米解释；元素坐标
@@ -20,13 +29,18 @@
 use super::style_projection::{font_from_std, project_color};
 use crate::maps::group_element::{GroupChild10_1, GroupElement10_1};
 use crate::maps::map_frame::{FrameGeometrySlot10_1, MapFrame10_1};
+use crate::maps::map_object::MapSurroundElement10_1;
+use crate::maps::map_surround::MapSurroundCommonPrefix10_1;
 use crate::maps::page_layout_prefix::PageLayoutElements10_1;
+use crate::maps::surround_frame::{MapSurroundFrame10_1, SurroundFrameBounds10_1};
 use crate::model::{
-    CoordinateSystem, Extent, Layout, LayoutItem, MapFrameItem, PageSize, PageUnit, TextItem,
+    CoordinateSystem, Extent, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem,
+    PageSize, PageUnit, ScaleBarItem, TextItem,
 };
 use crate::objects::element_body::{
     ElementBody10_1, FontSlot10_1, GeometrySlot10_1, TextElementBody10_1,
 };
+use crate::objects::envelope::Envelope10_1;
 use crate::objects::geometry::{GeometryBody10_1, PointBody10_1, ShapeRecord10_1};
 use crate::storage::object_refs::ObjectEntry10_1;
 use std::collections::HashMap;
@@ -72,11 +86,23 @@ pub(crate) fn project_layout(
         map_coordinates,
     };
     let mut items = Vec::new();
+    // MapFrame 对象键 → 其 IMap 槽回引的 Map 键，供装饰框的 IMapFrame 回引
+    // 解析到数据框。
+    let mut frame_key_to_map_key = HashMap::new();
+    for frame in &layout.map_frames {
+        remember_frame_key(frame, &mut frame_key_to_map_key);
+    }
+    for group in &layout.groups {
+        remember_group_frame_keys(group, &mut frame_key_to_map_key);
+    }
     for frame in &layout.map_frames {
         context.map_frame(frame, &mut items, notes);
     }
     for group in &layout.groups {
         context.group(group, &mut items, notes);
+    }
+    for frame in &layout.surround_frames {
+        context.surround_frame(frame, &frame_key_to_map_key, &mut items, notes);
     }
     for (key, text) in &layout.text_elements {
         project_text(Some(*key), text, &mut items, notes);
@@ -90,6 +116,23 @@ pub(crate) fn project_layout(
         name: None,
         page: project_page(layout, notes),
         items,
+    }
+}
+
+/// 记录 MapFrame 对象键与其 IMap 槽回引的 Map 键。
+fn remember_frame_key(frame: &MapFrame10_1, keys: &mut HashMap<u32, u32>) {
+    if let ObjectEntry10_1::BackReference { key: map_key, .. } = frame.prefix.map {
+        keys.insert(frame.prefix.frame_key, map_key);
+    }
+}
+
+fn remember_group_frame_keys(group: &GroupElement10_1, keys: &mut HashMap<u32, u32>) {
+    for child in &group.children {
+        match child {
+            GroupChild10_1::MapFrame(frame) => remember_frame_key(frame, keys),
+            GroupChild10_1::Group(nested) => remember_group_frame_keys(nested, keys),
+            _ => {}
+        }
     }
 }
 
@@ -128,6 +171,120 @@ struct Context<'a, F: FrameLookup> {
 }
 
 impl<F: FrameLookup> Context<'_, F> {
+    fn surround_frame(
+        &mut self,
+        frame: &MapSurroundFrame10_1,
+        frame_key_to_map_key: &HashMap<u32, u32>,
+        items: &mut Vec<LayoutItem>,
+        notes: &mut Vec<LayoutNote>,
+    ) {
+        let key = frame.key;
+        let Some(body) = frame.surround_body.as_ref() else {
+            notes.push(LayoutNote {
+                key: Some(key),
+                reason: format!(
+                    "IMapSurround 槽{}，装饰物体不可用，未投影",
+                    describe_surround_slot(&frame.surround)
+                ),
+            });
+            return;
+        };
+        let Some(placement) =
+            surround_placement(&frame.bounds).or_else(|| placement(&frame.base.geometry))
+        else {
+            notes.push(LayoutNote {
+                key: Some(key),
+                reason: format!(
+                    "装饰框几何不可用（bounds {}，BaseFrameElement {}），未投影",
+                    describe_surround_bounds(&frame.bounds),
+                    describe_geometry(&frame.base.geometry)
+                ),
+            });
+            return;
+        };
+        let common = surround_common(body);
+        let name = if frame.base.properties.name.is_empty() {
+            common.name.clone()
+        } else {
+            frame.base.properties.name.clone()
+        };
+        let (index, unresolved) = resolve_surround_map(
+            frame,
+            common,
+            frame_key_to_map_key,
+            self.map_index_by_key,
+            self.frame_count,
+        );
+        if let Some(reason) = unresolved {
+            notes.push(LayoutNote {
+                key: Some(key),
+                reason,
+            });
+        }
+        match body {
+            MapSurroundElement10_1::Legend(legend) => {
+                items.push(LayoutItem::Legend(LegendItem {
+                    name,
+                    x: placement.x,
+                    y: placement.y,
+                    width: placement.width,
+                    height: placement.height,
+                    map_frame_index: index,
+                    title: Some(legend.title.clone()),
+                }));
+            }
+            MapSurroundElement10_1::ScalebarSubclass(element) => {
+                let body = &element.body;
+                // base_shorts[0] 是 IScaleBar.Divisions（填充比例尺子类基类段
+                // 的字段序已由 docs/arcmap-10.1-legend-family.md 确认）。
+                let divisions = u32::from(body.base_shorts[0]);
+                let units = esri_units_name(body.base_int32_a).map(str::to_owned);
+                if units.is_none() {
+                    notes.push(LayoutNote {
+                        key: Some(key),
+                        reason: format!(
+                            "比例尺 IScaleBar.Units 值 {} 不在 10.1 esriUnits 枚举中，单位未投影",
+                            body.base_int32_a
+                        ),
+                    });
+                }
+                items.push(LayoutItem::ScaleBar(ScaleBarItem {
+                    name,
+                    x: placement.x,
+                    y: placement.y,
+                    width: placement.width,
+                    height: placement.height,
+                    map_frame_index: index,
+                    divisions: Some(divisions),
+                    units,
+                    unit_label: Some(body.base_number_string.clone()),
+                    division: body.division(),
+                }));
+            }
+            MapSurroundElement10_1::MarkerNorthArrow(_) => {
+                items.push(LayoutItem::NorthArrow(NorthArrowItem {
+                    name,
+                    x: placement.x,
+                    y: placement.y,
+                    width: placement.width,
+                    height: placement.height,
+                }));
+            }
+            MapSurroundElement10_1::MapTitle(_)
+            | MapSurroundElement10_1::Scalebar(_)
+            | MapSurroundElement10_1::ScaleText(_)
+            | MapSurroundElement10_1::ScaleLine(_) => {
+                notes.push(LayoutNote {
+                    key: Some(key),
+                    reason: format!(
+                        "{} 尚未映射到中间模型，不进入布局",
+                        describe_surround_body(body)
+                    ),
+                });
+            }
+        }
+    }
+
     fn map_frame(
         &mut self,
         frame: &MapFrame10_1,
@@ -231,6 +388,152 @@ impl<F: FrameLookup> Context<'_, F> {
                 | GroupChild10_1::SurroundFrame(_) => {}
             }
         }
+    }
+}
+
+/// 装饰物体所属的 MapSurround 族共同前缀。
+fn surround_common(body: &MapSurroundElement10_1) -> &MapSurroundCommonPrefix10_1 {
+    match body {
+        MapSurroundElement10_1::Legend(legend) => &legend.common,
+        MapSurroundElement10_1::MapTitle(title) => &title.common,
+        MapSurroundElement10_1::Scalebar(scalebar) => &scalebar.common,
+        MapSurroundElement10_1::ScaleText(text) => &text.common,
+        MapSurroundElement10_1::MarkerNorthArrow(arrow) => &arrow.common,
+        MapSurroundElement10_1::ScalebarSubclass(element) => &element.body.common,
+        MapSurroundElement10_1::ScaleLine(line) => &line.common,
+    }
+}
+
+/// 装饰框关联的数据框：装饰物共同前缀的 IMap 回引 → 内嵌 MapFrame 的
+/// IMap 槽 → IMapFrame 回引所指 MapFrame 的 IMap 槽。返回解析到的序号与
+/// 首个「有引用但无法解析」的原因。
+fn resolve_surround_map(
+    frame: &MapSurroundFrame10_1,
+    common: &MapSurroundCommonPrefix10_1,
+    frame_key_to_map_key: &HashMap<u32, u32>,
+    map_index_by_key: &HashMap<u32, usize>,
+    frame_count: usize,
+) -> (Option<usize>, Option<String>) {
+    if let Some(entry) = common.map_entry.as_ref() {
+        return match map_index_by_key.get(&entry.key).copied() {
+            Some(index) if index < frame_count => (Some(index), None),
+            _ => (
+                None,
+                Some(format!(
+                    "装饰物 IMap 回引键 {} 不在 /Maps 根循环中，关联数据框保留为空",
+                    entry.key
+                )),
+            ),
+        };
+    }
+    let map_key = if let Some(inline) = frame.map_frame_body.as_deref() {
+        match &inline.prefix.map {
+            ObjectEntry10_1::BackReference { key, .. } => Some(*key),
+            _ => None,
+        }
+    } else {
+        match &frame.map_frame {
+            ObjectEntry10_1::BackReference { key, .. } => frame_key_to_map_key.get(key).copied(),
+            _ => None,
+        }
+    };
+    match map_key {
+        Some(map_key) => match map_index_by_key.get(&map_key).copied() {
+            Some(index) if index < frame_count => (Some(index), None),
+            _ => (
+                None,
+                Some(format!(
+                    "装饰框 IMapFrame 回引解析到的 Map 键 {map_key} 不在 /Maps 根循环中，\
+                     关联数据框保留为空"
+                )),
+            ),
+        },
+        None => (None, None),
+    }
+}
+
+/// 装饰框自身 bounds 槽的轴对齐包围盒。
+fn surround_placement(bounds: &SurroundFrameBounds10_1) -> Option<Placement> {
+    match bounds {
+        SurroundFrameBounds10_1::Geometry(geometry) => placement(geometry),
+        SurroundFrameBounds10_1::Envelope { body, .. } => {
+            body.as_deref().and_then(envelope_placement)
+        }
+    }
+}
+
+fn envelope_placement(envelope: &Envelope10_1) -> Option<Placement> {
+    let [xmin, ymin, xmax, ymax] = envelope.coords;
+    from_bounds(xmin, ymin, xmax, ymax)
+}
+
+/// `esriUnits` 枚举名（10.1 esriSystem.olb，`LoadTypeLibEx` 解析）；超出
+/// 枚举范围返回 `None`。
+fn esri_units_name(value: i32) -> Option<&'static str> {
+    Some(match value {
+        0 => "esriUnknownUnits",
+        1 => "esriInches",
+        2 => "esriPoints",
+        3 => "esriFeet",
+        4 => "esriYards",
+        5 => "esriMiles",
+        6 => "esriNauticalMiles",
+        7 => "esriMillimeters",
+        8 => "esriCentimeters",
+        9 => "esriMeters",
+        10 => "esriKilometers",
+        11 => "esriDecimalDegrees",
+        12 => "esriDecimeters",
+        13 => "esriUnitsLast",
+        _ => return None,
+    })
+}
+
+fn describe_surround_slot(entry: &ObjectEntry10_1) -> &'static str {
+    match entry {
+        ObjectEntry10_1::Null => "为空",
+        ObjectEntry10_1::BackReference { .. } => "为回引",
+        ObjectEntry10_1::NewObject { .. } => "体未解析",
+    }
+}
+
+fn describe_surround_bounds(bounds: &SurroundFrameBounds10_1) -> &'static str {
+    match bounds {
+        SurroundFrameBounds10_1::Geometry(geometry) => match geometry.body.as_deref() {
+            Some(GeometryBody10_1::Envelope(_)) => "Envelope",
+            Some(GeometryBody10_1::Polygon(_)) => "Polygon",
+            Some(GeometryBody10_1::Polyline(_)) => "Polyline",
+            Some(GeometryBody10_1::Point(_)) => "Point",
+            Some(GeometryBody10_1::Multipoint(_)) => "Multipoint",
+            Some(GeometryBody10_1::GeometryBag(_)) => "GeometryBag",
+            Some(GeometryBody10_1::MultiPatch(_)) => "MultiPatch",
+            None => "体未解析",
+        },
+        SurroundFrameBounds10_1::Envelope { body: None, .. } => "Envelope 体未解析",
+        SurroundFrameBounds10_1::Envelope { body: Some(_), .. } => "Envelope",
+    }
+}
+
+fn describe_surround_body(body: &MapSurroundElement10_1) -> &'static str {
+    match body {
+        MapSurroundElement10_1::Legend(_) => "Legend",
+        MapSurroundElement10_1::MapTitle(_) => "MapTitle",
+        MapSurroundElement10_1::Scalebar(_) => "Scalebar",
+        MapSurroundElement10_1::ScaleText(_) => "ScaleText",
+        MapSurroundElement10_1::MarkerNorthArrow(_) => "MarkerNorthArrow",
+        MapSurroundElement10_1::ScalebarSubclass(element) => match element.kind {
+            crate::maps::map_surround_family::ScalebarSubclassKind10_1::Hollow => "HollowScaleBar",
+            crate::maps::map_surround_family::ScalebarSubclassKind10_1::SingleDivision => {
+                "SingleDivisionScaleBar"
+            }
+            crate::maps::map_surround_family::ScalebarSubclassKind10_1::Alternating => {
+                "AlternatingScaleBar"
+            }
+            crate::maps::map_surround_family::ScalebarSubclassKind10_1::DoubleAlternating => {
+                "DoubleAlternatingScaleBar"
+            }
+        },
+        MapSurroundElement10_1::ScaleLine(_) => "ScaleLine",
     }
 }
 

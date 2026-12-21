@@ -4,6 +4,7 @@ mod qgis;
 mod qgis_frames;
 mod qgis_labels;
 mod qgis_layout;
+mod qgis_layout_surrounds;
 mod qgis_raster;
 mod qgis_renderers;
 mod qgis_symbols;

@@ -322,6 +322,104 @@ QGIS 4.4.0-Auckland 的 API 实测 XML 为准：
    背景、格网与比例锁定未映射。
 4. `ParagraphTextElement`、组内文本已接入投影，但参考样本没有实例，
    只有单元测试覆盖；`GroupElement` 的变换（位置/旋转）未应用于子元素。
-5. 图例、比例尺、指北针、图片、矩形与标记元素未映射。
+5. 图例、比例尺、指北针见下一节；图片、矩形与标记元素未映射。
 6. 样本中一个文本项的源坐标超出页高，其真实位置需在 ArcMap 中核对。
 7. 未在 ArcMap 10.1 / QGIS 界面中目视检查。
+
+## 布局装饰项（2026-12-21）
+
+闭合「转换布局中的图例 / 比例尺 / 指北针」。参考样本 `/PageLayout` 没有
+MapSurroundFrame 元素（7 个根元素为 1 个地图框、5 个文本与 1 个占位），
+全部结论来自解析器的合成输入与 QGIS 4.4.0-Auckland API 实测，未在 ArcMap
+10.1 中核对。
+
+### 中间模型
+
+`LayoutItem` 新增三个变体：
+
+- `Legend(LegendItem { name, x/y/width/height, map_frame_index, title })`；
+- `ScaleBar(ScaleBarItem { name, x/y/width/height, map_frame_index, divisions,
+  units, unit_label, division })`；
+- `NorthArrow(NorthArrowItem { name, x/y/width/height })`。
+
+`units` 保存 `IScaleBar::Units` 的 `esriUnits` 枚举名（10.1 esriSystem.olb，
+`LoadTypeLibEx` 解析：0 Unknown、1 Inches、2 Points、3 Feet、4 Yards、
+5 Miles、6 NauticalMiles、7 Millimeters、8 Centimeters、9 Meters、
+10 Kilometers、11 DecimalDegrees、12 Decimeters）。
+
+### 投影
+
+`mapping/layout_projection` 遍历 `PageLayoutElements10_1::surround_frames`，
+按 IMapSurround 槽体分派：`Legend` → `LegendItem`（标题取 Legend 体的标题
+字段）、四个填充比例尺子类 → `ScaleBarItem`（`base_shorts[0]` Divisions、
+`base_int32_a` Units、`base_number_string` UnitLabel、`division()` 取基类
+double 或 v4 起的覆盖值）、`MarkerNorthArrow` → `NorthArrowItem`。MapTitle、
+ScaleText、ScaleLine 与无子类的 Scalebar 不进入模型，只保留诊断。
+
+关联数据框按三条 10.1 已确认字段依次解析：装饰物共同前缀的 IMap 回引 →
+内嵌 MapFrame 的 IMap 槽 → IMapFrame 回引所指 MapFrame 的 IMap 槽；三者
+都要求目标是 `/Maps` 根循环中的 Map 键。名称取 `BaseFrameElement` 的元素
+名称，为空时回退到装饰物名称；位置与大小优先取装饰框自身的 `bounds`
+槽（版本 <2 几何、≥2 IEnvelope），不可用时回退 `BaseFrameElement` 几何槽。
+组内装饰框（`GroupChild10_1::SurroundFrame`）尚未遍历。
+
+### 写出层
+
+QGIS 4.4 实测结构（探测脚本未提交）：
+
+- 图例 `type="65642"`：`map_uuid`（下划线）绑定地图项，`syncMode` 取
+  `AllProjectLayers`（0，QGIS 新建图例的默认值）、`VisibleLayers`（1）或
+  省略（2，Manual）；`resizeToContents="0"` 保留源框大小；`title` 为标题。
+- 比例尺 `type="65646"`：`mapUuid`（驼峰）绑定地图项；`unitType` 取
+  `meters`/`km`/`feet`/`mi`/`nautical`/`in`/`cm`/`mm`/`degrees`/`unknown`；
+  `unitLabelString`、`numSegments`、`numSegmentsLeft`、`numSubdivisions`、
+  `numUnitsPerSegment`、`numMapUnitsPerScaleBarUnit`、`segmentSizeMode`
+  （0 固定、1 适应宽度）。`esriPoints`/`esriYards`/`esriDecimeters` 在 QGIS
+  距离单位中没有对应项，不写 `unitType`。
+- 指北针：QGIS 4.4 没有 `QgsLayoutItemMarker`，用 `QgsLayoutItemPicture`
+  （`type="65640"`）加内置 `:/images/north_arrows/layout_default_north_arrow.svg`
+  （`mode="2"`），`northMode="0"` 表示不随地图旋转、`"1"` 跟随真北。
+
+地图项现在写出确定性 `uuid`（固定前缀 + 布局序号），图例与比例尺通过
+`map_uuid`/`mapUuid` 引用；没有可引用的地图项时省略绑定并输出
+`layout-surround-partial`。源单位为 `esriUnknownUnits`（按地图单位显示）时
+`IScaleBar::Division` 直接写为固定分划（`segmentSizeMode="0"`，
+`numMapUnitsPerScaleBarUnit="1"`）；其余单位下 Division 以地图单位保存，
+换算为比例尺单位需要地图坐标系的单位，写出层拿不到，改按适应宽度
+（`segmentSizeMode="1"`）交由 QGIS 按地图比例取整，并附诊断。
+
+新增 `layout-item-outside-page`：任一写出项的位置或包围盒超出页面矩形
+（`x<0`、`y<0`、`x+width>page_width`、`y+height>page_height`，页面尺寸未知
+时跳过）即诊断，位置按源值原样写出。
+
+### 样本投影结果
+
+参考样本没有装饰框，三类元素均不出现。样本中源 y = 29.79 cm 的文本项写出
+后位于页面之上，现在附带 `layout-item-outside-page` 诊断。
+
+### 验证
+
+- `tests/output/qgis_layout_surrounds.rs`：合成 `/PageLayout`（样本 `/Maps`
+  + 1 个地图框 + 图例/填充比例尺/指北针三个装饰框）经真实解析器投影，核对
+  两条数据框解析路径、名称、标题、分划数、单位与标签；三类元素的 XML
+  类型、`uuid` 绑定、位置换算；缺绑定、无对应单位、空标题、非法标题与
+  非法位置的诊断；越界诊断不改写位置；样本无装饰框的冒烟。
+- QGIS API 读回（`tests/fixtures/qgis/verify_layout_surrounds.py`）：图例
+  绑定地图项、标题、同步模式与图层列表；比例尺绑定、单位、分划数与适应宽度
+  模式；指北针 SVG 路径与朝向模式；三者在渲染页上均有暗像素。地图项没有
+  范围时 QGIS 无法计算比例，比例尺分划保持未定（`nan`），因此绑定地图项
+  的范围是比例尺可用的前提。
+
+### 未解决问题
+
+1. 组内装饰框、MapTitle、ScaleText、ScaleLine 与无子类 Scalebar 未映射。
+2. 图例只绑定图层集与标题，图例项、列数、字体、补丁与 LegendFormat 的
+   间距/位置未映射；`syncMode` 固定为 `AllProjectLayers`。
+3. 比例尺仅在源单位为「地图单位」时写出固定分划，其余单位由 QGIS 取整；
+   `DivisionsBeforeZero`/`Subdivisions`、标签频率与位置、单位标签位置、
+   条高与刻度符号未写出；单位为 Points/Yards/Decimeters 时无 QGIS 对应。
+   `esriUnknownUnits`「按地图单位显示」的语义按 ArcObjects 约定处理，未由
+   10.1 原生取证确认。
+4. 指北针固定用 QGIS 内置箭头，源 MarkerNorthArrow 的标记符号、尺寸与
+   角度未映射。
+5. 全部为合成输入与 QGIS API 读回，未在 ArcMap 10.1 / QGIS 界面目视检查。

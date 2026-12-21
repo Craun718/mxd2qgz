@@ -614,6 +614,9 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "layout-text-font-unavailable",
     "layout-text-font-name-unavailable",
     "layout-text-color-unavailable",
+    "layout-item-outside-page",
+    "layout-surround-partial",
+    "layout-xml-invalid-char",
 ];
 
 fn write_extent(out: &mut String, e: Extent) {

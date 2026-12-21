@@ -14,13 +14,34 @@
 //!   `<text-style>`（`fontFamily`、`fontSize`、`fontSizeUnit="Point"`、
 //!   `fontWeight`、`fontItalic`、`fontUnderline`、`fontStrikeout`、
 //!   `textColor="r,g,b,a"`）。文本项不裁剪文字，点锚点文本可写 0×0 尺寸。
+//! - 图例 `type="65642"`：`map_uuid` 绑定地图项，`syncMode="AllProjectLayers"`
+//!   让图例列出工程图层树（QGIS 新建图例的默认同步模式），
+//!   `resizeToContents="0"` 保留源框大小，`title` 写图例标题。
+//! - 比例尺 `type="65646"`：`mapUuid` 绑定地图项，`unitType` 由
+//!   `esriUnits` 映射，`numSegments`/`numSegmentsLeft`/`numSubdivisions`
+//!   写分划数。源单位为 `esriUnknownUnits`（按地图单位显示）时
+//!   `IScaleBar::Division` 直接写为固定分划（`segmentSizeMode="0"` +
+//!   `numUnitsPerSegment`，`numMapUnitsPerScaleBarUnit="1"`）；其余单位下
+//!   Division 以**地图单位**保存，换算成比例尺单位需要地图坐标系的单位，
+//!   写出层拿不到，改按适应宽度（`segmentSizeMode="1"`）交由 QGIS 按地图
+//!   比例取整，并附诊断。
+//! - 指北针用 `QgsLayoutItemPicture`（`type="65640"`）加 QGIS 内置指北针
+//!   SVG（`mode="2"`），`northMode="0"` 表示不随地图旋转；QGIS 4.4 没有
+//!   `QgsLayoutItemMarker`。
 //!
 //! 坐标换算：源页面单位按厘米解释（见 [`crate::model::PageUnit`]），QGIS
 //! 布局固定毫米，因此乘以 10；源坐标按左下原点、Y 向上换算为 QGIS 的左上
 //! 原点：`y_qgis = page_height - (y + height)`。这两项都是样本与
 //! ArcObjects 公开约定支持的推断，写出时各附一条诊断。
+//!
+//! 地图项写出固定格式的 `uuid`，图例与比例尺通过 `map_uuid`/`mapUuid`
+//! 引用它；没有可引用的地图项时省略绑定并输出 `layout-surround-partial`。
 
-use crate::model::{Color, Layout, LayoutItem, MapFrameItem, PageUnit, TextItem};
+use crate::model::{
+    Color, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem, PageUnit, ScaleBarItem,
+    TextItem,
+};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 /// 布局 XML 与诊断；`xml` 为 `None` 表示模型没有可写出的布局。
@@ -53,7 +74,7 @@ pub fn layout_xml_with_diagnostics(
         escape(name)?
     )
     .unwrap();
-    let page_height = match layout.page {
+    let (page_width, page_height) = match layout.page {
         Some(page) if matches!(page.unit, PageUnit::Centimeters) => {
             write!(
                 xml,
@@ -67,22 +88,51 @@ pub fn layout_xml_with_diagnostics(
                  厘米解释来自参考样本（A4 横向 29.7×21.0），原生 IPage::Units 持久化字段未定位"
                     .to_owned(),
             );
-            Some(page.height)
+            (Some(page.width), Some(page.height))
         }
-        Some(_) => None,
+        Some(_) => (None, None),
         None => {
             diagnostics.push(
                 "layout-page-unavailable: 源页面尺寸未读到，未写出页面项，QGIS 采用默认页面；\
                  元素纵向位置无法换算，按源坐标原样写出"
                     .to_owned(),
             );
-            None
+            (None, None)
         }
     };
+    // 第一遍：为会写出的地图项分配 uuid，并记录「数据框序号 → uuid」，供
+    // 图例与比例尺绑定。同一数据框有多个地图项时取序号最小者；无效地图项
+    // （位置非有限或宽高为零）不参与绑定。
+    let mut map_uuid_by_frame: HashMap<usize, String> = HashMap::new();
+    let mut map_uuid_by_item: HashMap<usize, &str> = HashMap::new();
+    let uuids: Vec<String> = (0..layout.items.len()).map(item_uuid).collect();
+    layout
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| match item {
+            LayoutItem::MapFrame(frame)
+                if frame.map_frame_index.is_some() && map_frame_writable(frame, page_height) =>
+            {
+                Some((index, frame.map_frame_index?))
+            }
+            _ => None,
+        })
+        .for_each(|(index, frame_index)| {
+            map_uuid_by_item.insert(index, uuids[index].as_str());
+            map_uuid_by_frame
+                .entry(frame_index)
+                .or_insert_with(|| uuids[index].clone());
+        });
     let mut skipped = 0usize;
     for (index, item) in layout.items.iter().enumerate() {
+        outside_page(item, index, page_width, page_height, &mut diagnostics);
         match item {
             LayoutItem::MapFrame(frame) => {
+                let uuid = map_uuid_by_item
+                    .get(&index)
+                    .copied()
+                    .unwrap_or(&uuids[index]);
                 write_map_frame(
                     &mut xml,
                     &mut diagnostics,
@@ -90,6 +140,7 @@ pub fn layout_xml_with_diagnostics(
                     index,
                     selected_frame,
                     page_height,
+                    uuid,
                 )
                 .map_err(|reason| format!("layout-xml-invalid-char: {reason}"))?;
             }
@@ -99,6 +150,25 @@ pub fn layout_xml_with_diagnostics(
                     Ok(false) => skipped += 1,
                     Err(reason) => return Err(format!("layout-xml-invalid-char: {reason}")),
                 }
+            }
+            LayoutItem::Legend(legend) => write_legend(
+                &mut xml,
+                &mut diagnostics,
+                legend,
+                index,
+                &map_uuid_by_frame,
+                page_height,
+            ),
+            LayoutItem::ScaleBar(scalebar) => write_scalebar(
+                &mut xml,
+                &mut diagnostics,
+                scalebar,
+                index,
+                &map_uuid_by_frame,
+                page_height,
+            ),
+            LayoutItem::NorthArrow(arrow) => {
+                write_north_arrow(&mut xml, &mut diagnostics, arrow, index, page_height)
             }
         }
     }
@@ -122,6 +192,54 @@ pub fn layout_xml_with_diagnostics(
     })
 }
 
+/// 地图项是否会被写出（位置有限且宽高非零）；决定它能否被装饰项绑定。
+fn map_frame_writable(frame: &MapFrameItem, page_height: Option<f64>) -> bool {
+    positioned(frame.x, frame.y, frame.width, frame.height, page_height)
+        .is_some_and(|(_, _, width, height)| width != "0" && height != "0")
+}
+
+/// 布局项的确定性 uuid：固定前缀 + 布局中的序号。
+fn item_uuid(index: usize) -> String {
+    format!("{{5d2a7b1c-0000-4000-8000-{index:012x}}}")
+}
+
+/// 位置或包围盒超出页面矩形时输出诊断；页面尺寸未知时不检查。
+fn outside_page(
+    item: &LayoutItem,
+    index: usize,
+    page_width: Option<f64>,
+    page_height: Option<f64>,
+    diagnostics: &mut Vec<String>,
+) {
+    let Some((page_width, page_height)) = page_width.zip(page_height) else {
+        return;
+    };
+    let (x, y, width, height) = match item {
+        LayoutItem::MapFrame(item) => (item.x, item.y, item.width, item.height),
+        LayoutItem::Text(item) => (item.x, item.y, item.width, item.height),
+        LayoutItem::Legend(item) => (item.x, item.y, item.width, item.height),
+        LayoutItem::ScaleBar(item) => (item.x, item.y, item.width, item.height),
+        LayoutItem::NorthArrow(item) => (item.x, item.y, item.width, item.height),
+    };
+    if ![x, y, width, height].iter().all(|value| value.is_finite()) {
+        return;
+    }
+    let outside = x < 0.0 || y < 0.0 || x + width > page_width || y + height > page_height;
+    if outside {
+        diagnostics.push(format!(
+            "layout-item-outside-page: 布局项 {index} 的源几何（x {}、y {}、宽 {}、高 {}）\
+             超出页面（{} × {}），可能属于组变换未应用或页面单位假设不成立；位置按源语义\
+             原样写出",
+            number(x),
+            number(y),
+            number(width),
+            number(height),
+            number(page_width),
+            number(page_height)
+        ));
+    }
+}
+
 fn write_map_frame(
     xml: &mut String,
     diagnostics: &mut Vec<String>,
@@ -129,6 +247,7 @@ fn write_map_frame(
     index: usize,
     selected_frame: Option<usize>,
     page_height: Option<f64>,
+    uuid: &str,
 ) -> Result<(), String> {
     let Some((x, y, width, height)) =
         positioned(frame.x, frame.y, frame.width, frame.height, page_height)
@@ -147,8 +266,8 @@ fn write_map_frame(
     let selected = frame.map_frame_index.is_some() && frame.map_frame_index == selected_frame;
     write!(
         xml,
-        "<LayoutItem type=\"65639\" position=\"{x},{y},mm\" size=\"{width},{height},mm\" \
-         visibility=\"1\" keepLayerSet=\"{}\" frame=\"true\">",
+        "<LayoutItem type=\"65639\" uuid=\"{uuid}\" position=\"{x},{y},mm\" \
+         size=\"{width},{height},mm\" visibility=\"1\" keepLayerSet=\"{}\" frame=\"true\">",
         if selected { "false" } else { "true" }
     )
     .unwrap();
@@ -188,6 +307,272 @@ fn write_map_frame(
         ));
     }
     Ok(())
+}
+
+/// 装饰项关联地图项的 uuid；`map_frame_index` 存在但布局中没有对应地图项
+/// 时输出部分转换诊断。
+fn linked_map_uuid(
+    map_frame_index: Option<usize>,
+    kind: &str,
+    index: usize,
+    map_uuid_by_frame: &HashMap<usize, String>,
+    diagnostics: &mut Vec<String>,
+) -> Option<String> {
+    let Some(frame_index) = map_frame_index else {
+        diagnostics.push(format!(
+            "layout-surround-partial: {kind} {index} 没有关联数据框，未绑定地图项"
+        ));
+        return None;
+    };
+    match map_uuid_by_frame.get(&frame_index) {
+        Some(uuid) => Some(uuid.clone()),
+        None => {
+            diagnostics.push(format!(
+                "layout-surround-partial: {kind} {index} 指向数据框 {frame_index}，但布局中\
+                 没有可用的地图项，未绑定地图项"
+            ));
+            None
+        }
+    }
+}
+
+/// 装饰项的位置与大小；无效时诊断并返回 `None`。
+fn surround_position(
+    kind: &str,
+    index: usize,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    page_height: Option<f64>,
+    diagnostics: &mut Vec<String>,
+) -> Option<(String, String, String, String)> {
+    let Some(placement) = positioned(x, y, width, height, page_height) else {
+        diagnostics.push(format!(
+            "layout-item-skipped: {kind} {index} 的位置或大小不是有限数，未写出"
+        ));
+        return None;
+    };
+    Some(placement)
+}
+
+fn write_legend(
+    xml: &mut String,
+    diagnostics: &mut Vec<String>,
+    legend: &LegendItem,
+    index: usize,
+    map_uuid_by_frame: &HashMap<usize, String>,
+    page_height: Option<f64>,
+) {
+    let Some((x, y, width, height)) = surround_position(
+        "图例",
+        index,
+        legend.x,
+        legend.y,
+        legend.width,
+        legend.height,
+        page_height,
+        diagnostics,
+    ) else {
+        return;
+    };
+    let map_uuid = linked_map_uuid(
+        legend.map_frame_index,
+        "图例",
+        index,
+        map_uuid_by_frame,
+        diagnostics,
+    );
+    write!(
+        xml,
+        "<LayoutItem type=\"65642\" uuid=\"{}\" position=\"{x},{y},mm\" \
+         size=\"{width},{height},mm\" resizeToContents=\"0\" visibility=\"1\"",
+        item_uuid(index)
+    )
+    .unwrap();
+    if let Some(map_uuid) = map_uuid {
+        write!(
+            xml,
+            " map_uuid=\"{map_uuid}\" syncMode=\"AllProjectLayers\""
+        )
+        .unwrap();
+    }
+    if let Some(title) = legend.title.as_deref().filter(|title| !title.is_empty()) {
+        match escape(title) {
+            Ok(title) => write!(xml, " title=\"{title}\"").unwrap(),
+            Err(reason) => diagnostics.push(format!(
+                "layout-xml-invalid-char: 图例 {index} 的标题含 XML 1.0 不允许的字符，未写标题（{reason}）"
+            )),
+        }
+    }
+    xml.push_str("/>");
+}
+
+fn write_scalebar(
+    xml: &mut String,
+    diagnostics: &mut Vec<String>,
+    scalebar: &ScaleBarItem,
+    index: usize,
+    map_uuid_by_frame: &HashMap<usize, String>,
+    page_height: Option<f64>,
+) {
+    let Some((x, y, width, height)) = surround_position(
+        "比例尺",
+        index,
+        scalebar.x,
+        scalebar.y,
+        scalebar.width,
+        scalebar.height,
+        page_height,
+        diagnostics,
+    ) else {
+        return;
+    };
+    let map_uuid = linked_map_uuid(
+        scalebar.map_frame_index,
+        "比例尺",
+        index,
+        map_uuid_by_frame,
+        diagnostics,
+    );
+    write!(
+        xml,
+        "<LayoutItem type=\"65646\" uuid=\"{}\" position=\"{x},{y},mm\" \
+         size=\"{width},{height},mm\" visibility=\"1\"",
+        item_uuid(index)
+    )
+    .unwrap();
+    if let Some(map_uuid) = map_uuid {
+        write!(xml, " mapUuid=\"{map_uuid}\"").unwrap();
+    }
+    if let Some(divisions) = scalebar.divisions {
+        write!(xml, " numSegments=\"{divisions}\"").unwrap();
+    }
+    if let Some(unit_label) = scalebar.unit_label.as_deref() {
+        match escape(unit_label) {
+            Ok(unit_label) => {
+                write!(xml, " unitLabelString=\"{unit_label}\"").unwrap();
+            }
+            Err(reason) => diagnostics.push(format!(
+                "layout-xml-invalid-char: 比例尺 {index} 的单位标签含 XML 1.0 不允许的字符，\
+                 未写 unitLabelString（{reason}）"
+            )),
+        }
+    }
+    let valid_division = scalebar
+        .division
+        .filter(|division| division.is_finite() && *division > 0.0);
+    // `esriUnknownUnits` 表示比例尺按地图单位显示（ArcObjects 约定，未由
+    // 10.1 原生取证确认）；此时 Division 可直接作为固定分划写出。具体单位
+    // 需要把地图单位换算成比例尺单位，写出层拿不到地图坐标系的单位，改用
+    // 适应宽度由 QGIS 取整。
+    let fixed_division = match scalebar.units.as_deref() {
+        Some("esriUnknownUnits") => valid_division,
+        _ => None,
+    };
+    let mut division_note = None;
+    match scalebar.units.as_deref().and_then(esri_units_to_qgis) {
+        Some(unit_type) => {
+            write!(xml, " unitType=\"{unit_type}\"").unwrap();
+            match fixed_division {
+                Some(division) => write!(
+                    xml,
+                    " segmentSizeMode=\"0\" numUnitsPerSegment=\"{}\" \
+                     numMapUnitsPerScaleBarUnit=\"1\"",
+                    number(division)
+                )
+                .unwrap(),
+                None => {
+                    write!(xml, " segmentSizeMode=\"1\"").unwrap();
+                    division_note = Some(if valid_division.is_some() {
+                        format!(
+                            "源分划长度 {}（地图单位）需按地图坐标系单位换算为单位 {unit_type}",
+                            number(valid_division.unwrap_or_default())
+                        )
+                    } else {
+                        "源分划长度未读到或不是有限正数".to_owned()
+                    });
+                }
+            }
+        }
+        None => {
+            let reason = match scalebar.units.as_deref() {
+                Some(units) => format!("源单位 {units} 没有 QGIS 对应单位"),
+                None => "源单位未读到".to_owned(),
+            };
+            diagnostics.push(format!(
+                "layout-surround-partial: 比例尺 {index} 的{reason}，未写 unitType，\
+                 QGIS 按米显示"
+            ));
+            write!(xml, " segmentSizeMode=\"1\"").unwrap();
+            division_note = Some(if valid_division.is_some() {
+                format!(
+                    "源分划长度 {}（地图单位）需按地图坐标系单位换算",
+                    number(valid_division.unwrap_or_default())
+                )
+            } else {
+                "源分划长度未读到或不是有限正数".to_owned()
+            });
+        }
+    }
+    xml.push_str("/>");
+    if let Some(reason) = division_note {
+        diagnostics.push(format!(
+            "layout-surround-partial: 比例尺 {index} 的{reason}，未写固定分划；按适应宽度\
+             模式由 QGIS 取整分划值"
+        ));
+    }
+}
+
+/// `esriUnits` 名称 → QGIS `unitType` 编码。
+///
+/// 枚举值与名称来自 10.1 esriSystem.olb（`LoadTypeLibEx` 解析），
+/// `unitType` 字符串来自 QGIS 4.4 `QgsLayoutItemScaleBar::writeXml()` 实测。
+/// `esriPoints`/`esriYards`/`esriDecimeters` 在 QGIS 距离单位中没有对应项，返回 `None`。
+fn esri_units_to_qgis(units: &str) -> Option<&'static str> {
+    Some(match units {
+        "esriUnknownUnits" => "unknown",
+        "esriInches" => "in",
+        "esriFeet" => "feet",
+        "esriMiles" => "mi",
+        "esriNauticalMiles" => "nautical",
+        "esriMillimeters" => "mm",
+        "esriCentimeters" => "cm",
+        "esriMeters" => "meters",
+        "esriKilometers" => "km",
+        "esriDecimalDegrees" => "degrees",
+        _ => return None,
+    })
+}
+
+fn write_north_arrow(
+    xml: &mut String,
+    diagnostics: &mut Vec<String>,
+    arrow: &NorthArrowItem,
+    index: usize,
+    page_height: Option<f64>,
+) {
+    let Some((x, y, width, height)) = surround_position(
+        "指北针",
+        index,
+        arrow.x,
+        arrow.y,
+        arrow.width,
+        arrow.height,
+        page_height,
+        diagnostics,
+    ) else {
+        return;
+    };
+    write!(
+        xml,
+        "<LayoutItem type=\"65640\" uuid=\"{}\" \
+         file=\":/images/north_arrows/layout_default_north_arrow.svg\" mode=\"2\" \
+         northMode=\"0\" resizeMode=\"0\" position=\"{x},{y},mm\" \
+         size=\"{width},{height},mm\" visibility=\"1\"/>",
+        item_uuid(index)
+    )
+    .unwrap();
 }
 
 fn write_text(
