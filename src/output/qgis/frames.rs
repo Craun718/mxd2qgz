@@ -70,7 +70,15 @@ pub(super) fn split_diagnostic(diagnostic: &str) -> (&'static str, String) {
                 None => ("style-diagnostic", diagnostic.to_owned()),
             }
         }
-        None => ("style-diagnostic", diagnostic.to_owned()),
+        None => match SUBMODULE_DIAGNOSTIC_CODES
+            .iter()
+            .position(|candidate| *candidate == diagnostic)
+        {
+            // 符号写出层只给出码（如 `unknown-style`），没有说明文字；按
+            // 登记的码归类，说明沿用码本身。
+            Some(index) => (SUBMODULE_DIAGNOSTIC_CODES[index], diagnostic.to_owned()),
+            None => ("style-diagnostic", diagnostic.to_owned()),
+        },
     }
 }
 
@@ -88,6 +96,14 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "picture-symbol-path-ignored",
     "picture-symbol-effect-unconverted",
     "picture-symbol-size-invalid",
+    "picture-fill-size-assumed",
+    "picture-fill-size-unavailable",
+    "picture-fill-geometry-invalid",
+    "picture-fill-effect-unconverted",
+    "picture-fill-size-invalid",
+    "picture-fill-separation-unconverted",
+    "picture-line-width-invalid",
+    "picture-line-fill-partial",
     "invalid-band",
     "raster-stretch-unconverted",
     "mixed-symbol-dimensions",

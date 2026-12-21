@@ -14,8 +14,7 @@ use mxd2qgz::objects::display_symbol::{
 };
 use mxd2qgz::objects::ole_font::{STDFONT_CLASS_ID, STDPICTURE_CLASS_ID};
 use mxd2qgz::objects::picture_fill_symbol::{
-    PICTURE_FILL_SYMBOL_CLASS_ID, PictureFillImage10_1, PictureFillSymbolBody10_1,
-    PictureFillSymbolSlot10_1,
+    PictureFillImage10_1, PictureFillSymbolBody10_1, PictureFillSymbolSlot10_1,
 };
 use mxd2qgz::storage::object_refs::RefTable10_1;
 use mxd2qgz::stream::reader::Reader;
@@ -751,7 +750,7 @@ fn sample_contains_no_multi_layer_or_font_marker_symbols() {
 }
 
 #[test]
-fn picture_line_and_fill_symbols_report_unconverted() {
+fn picture_line_without_fill_slot_reports_unconverted() {
     let mut notes = Vec::new();
     let symbol = project_symbol(
         &SymbolSlotFull10_1::PictureLineSymbol(Box::new(
@@ -778,24 +777,36 @@ fn picture_line_and_fill_symbols_report_unconverted() {
         "{}",
         notes[0]
     );
-    assert!(
-        notes[0].contains("内嵌 PictureFillSymbol 空标记"),
-        "{}",
-        notes[0]
-    );
+    assert!(notes[0].contains("空标记"), "{}", notes[0]);
+}
 
+/// 内嵌块只有魔数、读不出像素尺寸时：图像仍投影为图片填充层，尺寸按
+/// 0 保留并说明（写出层再给出 `picture-fill-size-invalid`）。
+#[test]
+fn picture_fill_with_unreadable_size_projects_with_note() {
     let mut notes = Vec::new();
+    // PNG 魔数后没有 IHDR：格式可识别，但读不出像素尺寸。
+    let mut header_only = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    header_only.extend([0_u8; 8]);
     let symbol = project_symbol(
         &SymbolSlotFull10_1::PictureFillSymbol(Box::new(PictureFillSymbolBody10_1 {
             key: 92,
             version: 8,
             image_type: 2,
             raw_int32: 0,
-            image: PictureFillImage10_1::Blob(Some(vec![0x89; 16])),
+            image: PictureFillImage10_1::Blob(Some(header_only.clone())),
             legacy_bitmap: None,
             colors: [None, None, None],
             outline: None,
-            doubles: [0; 7],
+            doubles: [
+                0.0_f64.to_bits(),
+                1.0_f64.to_bits(),
+                1.0_f64.to_bits(),
+                0,
+                0,
+                0,
+                0,
+            ],
             discard_doubles: [0; 2],
             tail_int32s: [0; 2],
             tail_byte: 0,
@@ -805,15 +816,21 @@ fn picture_line_and_fill_symbols_report_unconverted() {
         &mut notes,
     )
     .unwrap();
-    assert!(matches!(
-        &symbol.layers[..],
-        [SymbolLayer::Unsupported { class_id }] if *class_id == PICTURE_FILL_SYMBOL_CLASS_ID
-    ));
+    let Some(SymbolLayer::PictureFill(fill)) = symbol.layers.first() else {
+        panic!("应为图片填充层：{symbol:?}");
+    };
+    assert_eq!(
+        fill.image,
+        PictureImage::Bytes {
+            format: PictureFormat::Png,
+            data: header_only,
+        }
+    );
+    assert_eq!((fill.image_width, fill.image_height), (0.0, 0.0));
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(
-        notes[0].starts_with("picture-symbol-unconverted: PictureFillSymbol"),
+        notes[0].starts_with("picture-fill-size-unavailable: PictureFillSymbol"),
         "{}",
         notes[0]
     );
-    assert!(notes[0].contains("图像类型 2"), "{}", notes[0]);
 }

@@ -6,6 +6,7 @@ mod qgis_label_style;
 mod qgis_labels;
 mod qgis_layout;
 mod qgis_layout_surrounds;
+mod qgis_picture_fills;
 mod qgis_pictures;
 mod qgis_raster;
 mod qgis_renderers;

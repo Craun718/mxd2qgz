@@ -606,7 +606,105 @@ QGZ 读回都按**工程文件所在目录**解析（QGZ 以 `.qgz` 所在目录
    路径基准目录均未取证。
 5. 覆盖已有工程时，若某张图片在替换旧文件后、后续图片写入失败，被替换
    的旧图片不会恢复（工程文件本身未发布）。
-6. `PictureLineSymbol` / `PictureFillSymbol` 未转换，另见 TODO 独立条目。
+6. `PictureLineSymbol` / `PictureFillSymbol` 见下节「图片填充与图片线符号」。
+
+## 图片填充与图片线符号（2026-12-21）
+
+### 模型
+
+- `SymbolLayer::PictureFill(PictureFillSymbol)`：`image`（与图片标记共用
+  `PictureImage::Bytes`）、`image_width`/`image_height`（图片原始尺寸，磅）、
+  `x_scale`/`y_scale`、`angle`、`x_offset`/`y_offset`、
+  `x_separation`/`y_separation`。
+- `SymbolLayer::PictureLine(PictureLineSymbol)`：`fill: PictureFillSymbol`
+  （内嵌 PictureFillSymbol 的图像与图块几何）、`width`（线宽，磅）、
+  `offset`（线偏移，磅）、`rotate`（Rotate 原始字节是否非零）。图片线不
+  展开为填充层：它是独立的线维度符号（QGIS 线符号不能包含填充层），且
+  外层 Width/Offset/Rotate 没有填充语义。
+
+### 投影
+
+- `project_picture_fill` 从 `PictureFillSymbolBody10_1` 取图像：v8 类型 2
+  位图块、类型 3 与旧路径的 StdPicture 槽、版本 7 附加位图块；魔数识别
+  与图片标记共用（PNG/JPEG/BMP）。路径引用（类型 1 / 非空路径串）保留
+  `Unsupported` 并诊断 `picture-symbol-path-unconverted`（不复制外部文件、
+  不输出路径原文）；EMF/WMF 与未识别字节诊断
+  `picture-symbol-format-unsupported`。
+- 图片原始尺寸优先取 Save 写入流、Load 读后即弃的两个 double（DisplayCore
+  `0x6eb73580` 按 HIMETRIC 或 96 dpi 像素换算为磅）；为 0 或非法时按文件头
+  像素尺寸（PNG IHDR / BMP 信息头 / JPEG SOF）与 96 dpi 推算并诊断
+  `picture-fill-size-assumed`；文件头也读不出时尺寸为 0 并诊断
+  `picture-fill-size-unavailable`。
+- 七个 double 按 getter 对位（见
+  `docs/arcmap-10.1-display-symbols-round2.md`「图片填充的几何属性」）依次
+  为 Angle、XScale、YScale、XOffset、YOffset、XSeparation、YSeparation；缩放
+  非正或非有限按 1.0、其余非有限按 0 写出并诊断
+  `picture-fill-geometry-invalid`。三个颜色槽、前景背景交换与透明度/亮度/
+  对比度任一非默认值时诊断 `picture-fill-effect-unconverted`。
+- 轮廓符号槽（`IFillSymbol::Outline`）存在且投影为线层时，线层紧随图片
+  填充层写出（QGIS 面符号可叠加线层）。
+- `project_picture_line` 取外层 Rotate、Offset、Width（对位见「图片线的
+  标量属性」）；内嵌 PictureFillSymbol 槽为空标记/回引时保留
+  `Unsupported`；Width/Offset 非有限时不投影；Rotate 非零时只记录说明，
+  写出层不映射（该标志的绘制含义未由 10.1 原生取证确认）。
+
+### 写出层
+
+QGIS 4.4.0-Auckland 实测：
+
+| 层 | 属性 | 行为 |
+| --- | --- | --- |
+| `RasterFill` | `alpha angle coordinate_mode height imageFile offset offset_map_unit_scale offset_unit width width_map_unit_scale width_unit` | 图像拉伸到 `width`×`height` 图块并在面内重复平铺；`angle` 旋转整个图案（45° 时周期变为 √2 倍）；`offset` 平移图案原点（+y 在画面上向下）；`width_unit` 写 `MM`（默认 `Pixel`）；`coordinate_mode=0`（Feature） |
+| `RasterLine` | `alpha capstyle imageFile joinstyle line_width line_width_unit offset offset_map_unit_scale offset_unit width_map_unit_scale` | 图像拉伸到线宽并沿线重复（图案画刷）；`line_width=0` 不绘制 |
+
+选型：`PointPatternFill` 嵌 `RasterMarker` 只有一个 `size`，`fixedAspectRatio`
+实测不改变像素宽高比，无法表达 XScale/YScale 的独立缩放，也不支持图案
+整体旋转，故选 `RasterFill`；`LinePatternFill` 是线填充，与图片无关。
+映射：图块 `width = image_width × XScale`、`height = image_height ×
+YScale`（磅 → 毫米）；`angle` 直通；`offset = (XOffset, YOffset)`（QGIS 的
++y 向下与 ArcObjects 的向上为正相反，方向未由原生取证确认，按原值直通）。
+**图块间距无 QGIS 对应**：`RasterFill` 的图像总是填满图块，
+XSeparation/YSeparation 非零时只诊断 `picture-fill-separation-unconverted`。
+图片线：`line_width = Width`、`offset = Offset`；内嵌填充的缩放/间距/角度/
+偏移或 Rotate 非默认值时诊断 `picture-line-fill-partial`。图块尺寸 ≤ 0
+（QGIS 退化为拉伸到面边界）与线宽 ≤ 0（QGIS 不绘制）分别诊断
+`picture-fill-size-invalid`、`picture-line-width-invalid`。侧车图片与图片标记
+共用 `ImageRegistry`（同字节去重）。
+
+另修正 `qgis::frames::split_diagnostic`：符号写出层只给出码（如
+`unknown-style`）的诊断此前因没有 `code: 说明` 形式而全部归入
+`style-diagnostic`，现按登记表识别为各自的码。
+
+### 样本结果
+
+参考样本 `/Maps` 不含图片填充与图片线，`convert` 输出无 `RasterFill`/
+`RasterLine`，不生成 `_images` 目录。
+
+### 验证
+
+- `tests/output/qgis_picture_fills.rs`：合成 v8 PictureFillSymbol（类型 2
+  位图块、类型 3 StdPicture 槽、版本 7 旧路径与附加位图块、类型 1 路径、
+  EMF）与 PictureLineSymbol（内嵌填充、Rotate、空槽、非有限 Width）经真实
+  解析器读出后投影，覆盖几何对位、尺寸回退（PNG/BMP/JPEG 文件头）、轮廓
+  线层、效果/几何诊断；`to_qgs` 的 `RasterFill`/`RasterLine` 属性与单位换算、
+  侧车图片去重、诊断码登记；`write_project` 的侧车图片落盘；QGIS API 读回
+  `RasterFill`/`RasterLine` 并渲染（面与线均出现红色像素）。
+- `tests/output/symbol_layer_projection.rs` 改为覆盖内嵌块只有魔数、读不出
+  像素尺寸的情形。
+- `cargo fmt --check` 通过；全量 `cargo test` 1952 通过、0 失败；
+  `--test output -- --ignored` 12 项 QGIS API 读回通过。
+- 未在 ArcMap 10.1 / QGIS 界面目视验收。
+
+### 未解决问题
+
+1. 字段单位按 ArcObjects 约定取磅，图块尺寸 = 图片尺寸 × 缩放、间距为
+   图块间空隙的绘制语义未由 10.1 绘制路径（`0x6eb71ee0`）逐项确认；QGIS
+   无图块间距，间距非零时平铺密度与 ArcMap 不同。
+2. `Rotate` 的绘制含义、YOffset 方向、`discard_doubles` 与 HIMETRIC 尺寸在
+   运行期的关系未由原生运行取证确认。
+3. 三个颜色槽、前景背景交换、透明度/亮度/对比度未映射；图片线的内嵌填充
+   缩放/间距/角度/偏移在 QGIS `RasterLine` 中无对应。
+4. 路径引用、EMF/WMF 与未识别字节不转换；GIF/TIFF 未取证。
 
 ## 多数据框真实图层与布局绑定（2026-12-21）
 

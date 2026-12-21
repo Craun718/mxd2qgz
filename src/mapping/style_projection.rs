@@ -26,7 +26,13 @@
 //! - 多层、字体标记与图片符号：见子模块 [`symbol_layers`]（成员层按源
 //!   顺序递归投影并展平；CharacterMarker →
 //!   [`SymbolLayer::FontMarker`](crate::model::SymbolLayer::FontMarker)；
-//!   Picture* 保留 `Unsupported` 并给出 `picture-symbol-unconverted` 说明）。
+//!   PictureMarker →
+//!   [`SymbolLayer::Picture`](crate::model::SymbolLayer::Picture)、
+//!   PictureFill →
+//!   [`SymbolLayer::PictureFill`](crate::model::SymbolLayer::PictureFill)、
+//!   PictureLine →
+//!   [`SymbolLayer::PictureLine`](crate::model::SymbolLayer::PictureLine)；
+//!   不可写出的来源形态保留 `Unsupported` 并给出诊断）。
 //! - 标注：图层级 `DisplayAnnotation`（`short_168`）、LELP 的表达式、类开关、
 //!   类名与 TextSymbol 内 StdFont 的字体字段；放置属性（Offset、Units、
 //!   LabelWhichFeatures、Priority、标注比例范围与 LineLabelPosition 各标志）
@@ -727,6 +733,12 @@ fn project_label_halo(
             SymbolLayer::Picture(_) => {
                 notes.push(format!(
                     "标注类 {class_name:?} 的遮罩符号是图片标记，没有可取的主色，未写光晕"
+                ));
+                return None;
+            }
+            SymbolLayer::PictureFill(_) | SymbolLayer::PictureLine(_) => {
+                notes.push(format!(
+                    "标注类 {class_name:?} 的遮罩符号是图片填充或图片线，没有可取的主色，未写光晕"
                 ));
                 return None;
             }

@@ -314,6 +314,11 @@ pub enum SymbolLayer {
     /// 图片标记（PictureMarkerSymbol 的内嵌位图）：写出为 QGIS `RasterMarker`，
     /// 图像字节由写出层登记为侧车文件。
     Picture(PictureSymbol),
+    /// 图片填充（PictureFillSymbol 的内嵌位图）：写出为 QGIS `RasterFill`，
+    /// 图块按 `width`×`height` 平铺。
+    PictureFill(PictureFillSymbol),
+    /// 图片线（PictureLineSymbol）：沿线的图片填充，写出为 QGIS `RasterLine`。
+    PictureLine(PictureLineSymbol),
     Line(LineSymbol),
     Fill(FillSymbol),
     /// 解析器已识别但模型未细化的符号层；写出时按未支持处理。
@@ -364,6 +369,47 @@ pub struct PictureSymbol {
     pub angle: f64,
     pub x_offset: f64,
     pub y_offset: f64,
+}
+
+/// 图片填充符号层（`IPictureFillSymbol` 的内嵌图像）。
+///
+/// 几何字段按 DisplayCore.dll 10.1 的 getter 对位（见
+/// `docs/arcmap-10.1-display-symbols-round2.md`「图片填充的几何属性」）：
+/// 流内七个 double 依次为 Angle、XScale、YScale、XOffset、YOffset、
+/// XSeparation、YSeparation；单位按 ArcObjects 约定取磅，未由 10.1 绘制
+/// 路径逐项确认。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PictureFillSymbol {
+    pub image: PictureImage,
+    /// 图片的原始宽高（磅）：取 Save 时由 DisplayCore `0x6eb73580` 计算
+    /// 并写入流、Load 读后即弃的两个 double；为 0 或非法时按 96 dpi 的
+    /// 像素尺寸推算。
+    pub image_width: f64,
+    pub image_height: f64,
+    /// 图块 X/Y 缩放（`XScale`/`YScale`，1.0 为原始尺寸）。
+    pub x_scale: f64,
+    pub y_scale: f64,
+    /// 图块角度（`Angle`，度）。方向语义同 [`MarkerSymbol::angle`]。
+    pub angle: f64,
+    /// 图块原点的 X/Y 偏移（`XOffset`/`YOffset`）。
+    pub x_offset: f64,
+    pub y_offset: f64,
+    /// 图块间 X/Y 间距（`XSeparation`/`YSeparation`）。
+    pub x_separation: f64,
+    pub y_separation: f64,
+}
+
+/// 图片线符号层（`IPictureLineSymbol`）：沿折线平铺内嵌的图片填充。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PictureLineSymbol {
+    /// 内嵌的图片填充（图像与图块几何）。
+    pub fill: PictureFillSymbol,
+    /// 线宽（`Width`，磅）。
+    pub width: f64,
+    /// 线偏移（`Offset`，磅）。
+    pub offset: f64,
+    /// `Rotate` 原始字节是否非零；绘制含义未由原生取证确认，只保留不映射。
+    pub rotate: bool,
 }
 
 /// 图片标记的图像来源；目前只承接流内嵌的字节块。

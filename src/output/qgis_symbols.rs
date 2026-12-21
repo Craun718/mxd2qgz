@@ -54,10 +54,24 @@
 //! 内嵌 base64）；写成相对工程文件所在目录的路径（`目录/picture_N.ext`）
 //! 时，QGS 与 QGZ 读回后都按工程文件所在目录解析并正常渲染。内嵌图像字节
 //! 由 [`ImageRegistry`] 登记为侧车文件，同一字节只登记一次。
+//!
+//! 图片填充（`PictureFill`，QGIS `QgsRasterFillSymbolLayer`）与图片线
+//! （`PictureLine`，QGIS `QgsRasterLineSymbolLayer`）同样经 QGIS 4.4.0 实测：
+//!
+//! - `RasterFill` 属性为 `alpha angle coordinate_mode height imageFile offset
+//!   offset_map_unit_scale offset_unit width width_map_unit_scale width_unit`。
+//!   图像被拉伸到 `width`×`height` 的图块并在面内重复平铺（不是拉伸到面的
+//!   边界），`angle` 旋转整个平铺图案，`offset` 平移图案原点（+y 在画面上
+//!   向下）。没有「图块间距」属性：图像总是填满图块，XSeparation/
+//!   YSeparation 无对应，只能诊断。`width_unit` 写 `MM`（QGIS 默认 `Pixel`）。
+//! - `RasterLine` 属性为 `alpha capstyle imageFile joinstyle line_width
+//!   line_width_unit offset offset_map_unit_scale offset_unit
+//!   width_map_unit_scale`。图像被拉伸到线宽并沿线重复（图案画刷），`offset`
+//!   为线偏移；`line_width` 为 0 时不绘制。没有旋转、缩放与间距属性。
 
 use crate::model::{
-    Color, FillSymbol, FontMarker, LineSymbol, MarkerSymbol, PictureFormat, PictureImage,
-    PictureSymbol, Symbol, SymbolLayer,
+    Color, FillSymbol, FontMarker, LineSymbol, MarkerSymbol, PictureFillSymbol, PictureFormat,
+    PictureImage, PictureLineSymbol, PictureSymbol, Symbol, SymbolLayer,
 };
 use std::fmt::Write as _;
 
@@ -195,9 +209,10 @@ pub enum SymbolDimension {
 /// 多层符号以第一个已支持的层为准；没有层或全为 `Unsupported` 时返回 `None`。
 pub fn symbol_dimension(symbol: &Symbol) -> Option<SymbolDimension> {
     symbol.layers.iter().find_map(|layer| match layer {
-        SymbolLayer::Marker(_) | SymbolLayer::FontMarker(_) | SymbolLayer::Picture(_) => {
-            Some(SymbolDimension::Marker)
-        }
+        SymbolLayer::Marker(_) | SymbolLayer::FontMarker(_) => Some(SymbolDimension::Marker),
+        SymbolLayer::Picture(_) => Some(SymbolDimension::Marker),
+        SymbolLayer::PictureLine(_) => Some(SymbolDimension::Line),
+        SymbolLayer::PictureFill(_) => Some(SymbolDimension::Fill),
         SymbolLayer::Line(_) => Some(SymbolDimension::Line),
         SymbolLayer::Fill(_) => Some(SymbolDimension::Fill),
         SymbolLayer::Unsupported { .. } => None,
@@ -427,6 +442,93 @@ fn picture_layer_xml(
     layer_xml("RasterMarker", &mut properties)
 }
 
+/// 写出一个 `RasterFill` 层（源 PictureFillSymbol）；图像字节登记到
+/// `images`，图块尺寸为图片原始尺寸 × XScale/YScale（磅 → 毫米）。
+fn picture_fill_layer_xml(
+    fill: &PictureFillSymbol,
+    images: &mut ImageRegistry,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    let PictureImage::Bytes { format, data } = &fill.image;
+    let image_file = images.register(*format, data);
+    let width = fill.image_width * fill.x_scale;
+    let height = fill.image_height * fill.y_scale;
+    // QGIS 对尺寸 ≤ 0 的图块退化为「拉伸到面的边界」，不是平铺；保留原值
+    // 并说明。
+    if !(width > 0.0 && height > 0.0) {
+        diagnostics.push("picture-fill-size-invalid".into());
+    }
+    if fill.x_separation != 0.0 || fill.y_separation != 0.0 {
+        diagnostics.push("picture-fill-separation-unconverted".into());
+    }
+    let mut properties: Vec<(&str, String)> = vec![
+        ("alpha", "1".into()),
+        // 角度直通（方向假设同 SimpleMarker）。
+        ("angle", degrees(fill.angle, diagnostics)),
+        // 0 = Feature：图案锚定在要素/地图坐标上（QGIS 默认）。
+        ("coordinate_mode", "0".into()),
+        ("height", points_to_mm(height, diagnostics)),
+        ("imageFile", image_file),
+        (
+            "offset",
+            format!(
+                "{},{}",
+                points_to_mm(fill.x_offset, diagnostics),
+                // QGIS 的图案偏移 +y 在画面上向下；ArcObjects 的 YOffset 按
+                // 同为「向上为正」的约定直通，方向未由原生取证确认。
+                points_to_mm(fill.y_offset, diagnostics)
+            ),
+        ),
+        ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_unit", "MM".into()),
+        ("width", points_to_mm(width, diagnostics)),
+        ("width_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("width_unit", "MM".into()),
+    ];
+    layer_xml("RasterFill", &mut properties)
+}
+
+/// 写出一个 `RasterLine` 层（源 PictureLineSymbol）：图像拉伸到线宽并沿
+/// 线重复；线宽与偏移由外层标量给出，内嵌填充的缩放/间距/角度/偏移在
+/// `RasterLine` 中没有对应属性。
+fn picture_line_layer_xml(
+    line: &PictureLineSymbol,
+    images: &mut ImageRegistry,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    let PictureImage::Bytes { format, data } = &line.fill.image;
+    let image_file = images.register(*format, data);
+    // QGIS 对 line_width ≤ 0 的线层不绘制；保留原值并说明。
+    if !(line.width > 0.0) {
+        diagnostics.push("picture-line-width-invalid".into());
+    }
+    let fill = &line.fill;
+    if fill.x_scale != 1.0
+        || fill.y_scale != 1.0
+        || fill.x_separation != 0.0
+        || fill.y_separation != 0.0
+        || fill.angle != 0.0
+        || fill.x_offset != 0.0
+        || fill.y_offset != 0.0
+        || line.rotate
+    {
+        diagnostics.push("picture-line-fill-partial".into());
+    }
+    let mut properties: Vec<(&str, String)> = vec![
+        ("alpha", "1".into()),
+        ("capstyle", "round".into()),
+        ("imageFile", image_file),
+        ("joinstyle", "round".into()),
+        ("line_width", points_to_mm(line.width, diagnostics)),
+        ("line_width_unit", "MM".into()),
+        ("offset", points_to_mm(line.offset, diagnostics)),
+        ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_unit", "MM".into()),
+        ("width_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+    ];
+    layer_xml("RasterLine", &mut properties)
+}
+
 /// 写出一个 `SimpleLine` 层。
 fn line_layer_xml(line: &LineSymbol, diagnostics: &mut Vec<String>) -> String {
     let (style, known) = line_style_name(line.style);
@@ -546,6 +648,8 @@ fn layer_id(class: &str) -> String {
         "SimpleLine" => "1b2c3d4e",
         "FontMarker" => "3d4e5f60",
         "RasterMarker" => "4e5f6071",
+        "RasterFill" => "5f607182",
+        "RasterLine" => "60718293",
         _ => "2c3d4e5f",
     };
     format!("{{{stem}-0000-4000-8000-000000000000}}")
@@ -566,7 +670,12 @@ pub struct SymbolXml {
 /// `font-marker-character-unavailable`（省略 `chr`）、
 /// `font-marker-font-unavailable`（回退 `Arial`）与
 /// `font-marker-style-partial`（字重/下划线/删除线未写出）、图片标记的
-/// `picture-symbol-size-invalid`（尺寸 ≤ 0，QGIS 不绘制）。
+/// `picture-symbol-size-invalid`（尺寸 ≤ 0，QGIS 不绘制）、图片填充的
+/// `picture-fill-size-invalid`（图块尺寸 ≤ 0，QGIS 退化为拉伸到面边界）与
+/// `picture-fill-separation-unconverted`（图块间距无 QGIS 对应）、图片线的
+/// `picture-line-width-invalid`（线宽 ≤ 0，QGIS 不绘制）与
+/// `picture-line-fill-partial`（内嵌填充的缩放/间距/角度/偏移或 Rotate 未
+/// 写出）。
 ///
 /// 本入口不收集图片字节：含 `Picture` 层的符号请用
 /// [`symbol_xml_with_images`]，否则 `imageFile` 指向的文件不会被写出。
@@ -608,6 +717,12 @@ pub fn symbol_xml_with_images(
             }
             SymbolLayer::Picture(picture) => {
                 out.push_str(&picture_layer_xml(picture, images, &mut diagnostics))
+            }
+            SymbolLayer::PictureFill(fill) => {
+                out.push_str(&picture_fill_layer_xml(fill, images, &mut diagnostics))
+            }
+            SymbolLayer::PictureLine(line) => {
+                out.push_str(&picture_line_layer_xml(line, images, &mut diagnostics))
             }
             SymbolLayer::Line(line) => out.push_str(&line_layer_xml(line, &mut diagnostics)),
             SymbolLayer::Fill(fill) => out.push_str(&fill_layer_xml(fill, &mut diagnostics)),
