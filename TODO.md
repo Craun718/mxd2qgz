@@ -2107,9 +2107,9 @@
   - [x] 对位 Maplex 旋转的五个持久化属性及 RotationType 枚举。[访问器与枚举](docs/mxd-terra-nextpass-expression.md#maplex-旋转字段与角度类型)
   - [x] 接入 Maplex 放置属性 v8–v13 的旧词典槽和共享引用键。[词典槽取证](docs/mxd-terra-nextpass-expression.md#maplex-放置属性的旧词典槽)
   - [x] 从 `parse` 输出 Maplex 放置对象及已读子属性的诊断。[命令行与介质核对](docs/mxd-terra-nextpass-expression.md#maplex-放置属性诊断)
-- [ ] 转换标注位置/放置属性。
+- [x] 转换标注位置/放置属性：`LabelClass` 新增 `offset`/`units`/`which_features`/`priority`/`min_scale`/`max_scale`/`line_position`，写出 QGIS `<placement>` 与 `<rendering>`。Above/Below/OnTop → `placementFlags` 直接对应；ProduceCurvedLabels/Horizontal → `placement` 模式近似并诊断；Priority 钳到 0–10；比例范围按制图惯例映射并输出 `labeling-scale-approximate`；Offset 仅在单位可确认时写出；Left/Right/InLine/AtStart/AtEnd/Parallel/Perpendicular 无对应，只诊断。QGIS 4.4 API 读回验证；10.1 原生比较逻辑与 Units 绑定未取证。[实现记录](docs/mxd-convert-20261219.md#样式标注与多数据框2026-12-19-续)
 - [x] 解析 FeatureLayer 总开关与 LELP 标注类开关的原始值。[原生取证及样本](docs/mxd-terra-nextpass-expression.md#图层与标注类的显示开关)
-- [ ] 转换标注可见性。
+- [x] 转换标注可见性：图层 `DisplayAnnotation` 关闭 → 不写 `<labeling>`（诊断 `labeling-disabled`）；标注类关闭 → rule `active="0"`（诊断 `label-class-hidden`）；四种组合经 `to_qgs` 与 QGIS API 读回覆盖。[实现记录](docs/mxd-convert-20261219.md#样式标注与多数据框2026-12-19-续)
 - [ ] 转换布局中的地图框。
 - [ ] 转换布局中的图例。
 - [ ] 转换布局中的比例尺。
