@@ -2136,6 +2136,7 @@
 ## 自动验证
 
 - [x] 介质样本 `convert` 鲁棒性：10.1 Desktop 介质 63 份 MXD 全部转换成功、无 panic；模板的图层树均为空（无数据源），布局段投影出 63 个布局、50 个地图项与 77 个文本项，`layout-page-unit-assumed`/`layout-page-origin-assumed` 各一条。仅为代码契约检查，不证明布局位置与 ArcMap 一致；未在 ArcMap/QGIS 界面验证。
+- [x] 介质样本 QGIS 批量读回：63 份转出的 QGZ 全部被 QGIS 4.4 `QgsProject.read()` 成功加载（0 失败），共 63 个布局；图层数为 0 是模板无数据源的预期结果。仅为读回契约检查，不是目视验收。
 - [x] 参考样本布局导出检查：用 QGIS 4.4 `QgsLayoutExporter` 以 72 dpi 导出布局 PNG，页面边界、标题「工作底图」、红色说明文本、坐标系说明与 `1:5000` 均可见；地图框因源数据不在本机而空白（预期）；一个源坐标越界的文本项被裁切（已有 `layout-item-outside-page` 诊断）；长行文本按源换行显示但横向超出页面，源文本本身超宽。仅为渲染冒烟，不是与 ArcMap 的逐项目视比对。
 
 - [x] 样式/标注/多框输出轮：新增 `tests/output`（qgis 18 项 + 3 项 QGIS API 忽略项、qgis_symbols 13+1、qgis_renderers、qgis_labels 13+1、qgis_frames 9+1）与 `style_projection` 14 项、样本投影冒烟 2 项；QGIS 4.4 API 读回验证单一符号（颜色/尺寸/线宽/样式/角度）、唯一值与分级渲染器、simple/rule-based 标注与字体、多框未勾选组。测试目录按主题重组为 10 个集成测试二进制（原 101 个）。仅验证代码契约与 QGIS 读取链，ArcMap 10.1 源工程与 QGIS 目视仍未验证。
