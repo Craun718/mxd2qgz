@@ -485,6 +485,7 @@ fn surround_items_write_xml_bound_to_map_item() {
             LayoutItem::NorthArrow(north_arrow_item()),
         ])),
         Some(0),
+        &[],
     )
     .unwrap();
     let wrapped = format!("<root>{}</root>", rendered.xml.unwrap());
@@ -565,6 +566,7 @@ fn missing_binding_units_and_title_report_partial() {
             LayoutItem::Legend(untitled),
         ])),
         Some(0),
+        &[],
     )
     .unwrap();
     let codes: Vec<_> = rendered
@@ -626,6 +628,7 @@ fn outside_page_is_reported_without_changing_position() {
             LayoutItem::Legend(legend_item()),
         ])),
         Some(0),
+        &[],
     )
     .unwrap();
     let outside: Vec<_> = rendered
@@ -653,6 +656,7 @@ fn outside_page_is_reported_without_changing_position() {
             items: vec![LayoutItem::NorthArrow(north_arrow_item())],
         }),
         Some(0),
+        &[],
     )
     .unwrap();
     assert!(
@@ -668,9 +672,12 @@ fn outside_page_is_reported_without_changing_position() {
 fn invalid_surround_position_is_skipped() {
     let mut item = scalebar_item();
     item.width = f64::NAN;
-    let rendered =
-        layout_xml_with_diagnostics(Some(&layout(vec![LayoutItem::ScaleBar(item)])), Some(0))
-            .unwrap();
+    let rendered = layout_xml_with_diagnostics(
+        Some(&layout(vec![LayoutItem::ScaleBar(item)])),
+        Some(0),
+        &[],
+    )
+    .unwrap();
     assert!(
         rendered
             .diagnostics
@@ -686,9 +693,12 @@ fn invalid_surround_position_is_skipped() {
 fn map_unit_scalebar_writes_fixed_division() {
     let mut item = scalebar_item();
     item.units = Some("esriUnknownUnits".into());
-    let rendered =
-        layout_xml_with_diagnostics(Some(&layout(vec![LayoutItem::ScaleBar(item)])), Some(0))
-            .unwrap();
+    let rendered = layout_xml_with_diagnostics(
+        Some(&layout(vec![LayoutItem::ScaleBar(item)])),
+        Some(0),
+        &[],
+    )
+    .unwrap();
     let xml = rendered.xml.unwrap();
     assert!(xml.contains("unitType=\"unknown\""));
     assert!(xml.contains("segmentSizeMode=\"0\""));
@@ -706,9 +716,12 @@ fn map_unit_scalebar_writes_fixed_division() {
     let mut item = scalebar_item();
     item.units = Some("esriUnknownUnits".into());
     item.division = Some(0.0);
-    let rendered =
-        layout_xml_with_diagnostics(Some(&layout(vec![LayoutItem::ScaleBar(item)])), Some(0))
-            .unwrap();
+    let rendered = layout_xml_with_diagnostics(
+        Some(&layout(vec![LayoutItem::ScaleBar(item)])),
+        Some(0),
+        &[],
+    )
+    .unwrap();
     assert!(
         rendered
             .xml
@@ -730,7 +743,7 @@ fn invalid_legend_title_is_reported() {
     let mut item = legend_item();
     item.title = Some("\u{1}".into());
     let rendered =
-        layout_xml_with_diagnostics(Some(&layout(vec![LayoutItem::Legend(item)])), Some(0))
+        layout_xml_with_diagnostics(Some(&layout(vec![LayoutItem::Legend(item)])), Some(0), &[])
             .unwrap();
     assert!(
         rendered

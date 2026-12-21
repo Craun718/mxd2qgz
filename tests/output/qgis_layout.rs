@@ -71,6 +71,30 @@ fn text(name: &str, text: &str) -> TextItem {
     }
 }
 
+/// 以真实 Shapefile 为数据源的点图层。
+fn points_layer(name: &str) -> LayerNode {
+    LayerNode::Layer(Layer {
+        name: name.into(),
+        source_offset: None,
+        visible: true,
+        kind: LayerKind::Vector,
+        source: Some(DataSource {
+            provider: Some("Shapefile".into()),
+            path: Some("data/points.shp".into()),
+            connection: None,
+            workspace_factory: None,
+            unknown_fields: vec![],
+        }),
+        raster_band_sources: vec![],
+        drawing: None,
+        raster_drawing: None,
+        labeling: None,
+        crs: Some(crs()),
+        extent: Some(extent()),
+        unknown_fields: vec![],
+    })
+}
+
 fn layout(items: Vec<LayoutItem>) -> Layout {
     Layout {
         name: Some("布局 <一>".into()),
@@ -213,6 +237,7 @@ fn frame_reference_diagnostics_cover_missing_index_extent_and_selection() {
             LayoutItem::MapFrame(map_frame(Some(3), None)),
         ])),
         Some(0),
+        &[],
     )
     .unwrap();
     assert_eq!(
@@ -243,6 +268,110 @@ fn frame_reference_diagnostics_cover_missing_index_extent_and_selection() {
     for frame in frames {
         assert!(frame.descendants().any(|n| n.has_tag_name("LayerSet")));
     }
+    assert!(
+        rendered
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.contains(
+                "layout-map-frame-not-selected: 地图框 1 指向的数据框不是主画布，\
+                 该框没有可写出图层的工程图层，地图项按空图层集写出"
+            )),
+        "{:?}",
+        rendered.diagnostics
+    );
+}
+
+#[test]
+fn unselected_frame_map_item_binds_frame_layers_by_id_provider_and_source() {
+    let mut map = map_with_layout(Some(layout(vec![
+        LayoutItem::MapFrame(map_frame(Some(0), Some(extent()))),
+        LayoutItem::MapFrame({
+            let mut item = map_frame(Some(1), Some(extent()));
+            item.x = 16.0;
+            item
+        }),
+    ])));
+    map.frames[0].children = vec![points_layer("主点")];
+    map.frames.push(DataFrame {
+        name: "概览".into(),
+        secondary_name: None,
+        children: vec![
+            points_layer("概览点"),
+            LayerNode::Group(LayerGroup {
+                name: "组".into(),
+                visible: true,
+                children: vec![points_layer("组内点")],
+                unknown_fields: vec![],
+            }),
+        ],
+        crs: Some(crs()),
+        extent: Some(extent()),
+        unknown_fields: vec![],
+    });
+    let rendered = to_qgs(
+        &map,
+        &mxd2qgz::output::qgis::WriteOptions::new(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/qgis")
+                .to_str()
+                .unwrap(),
+        ),
+        "/tmp/output",
+    )
+    .unwrap();
+    let document = Document::parse(&rendered.xml).unwrap();
+    let map_items: Vec<_> = document
+        .descendants()
+        .filter(|n| n.has_tag_name("LayoutItem") && n.attribute("type") == Some("65639"))
+        .collect();
+    assert_eq!(map_items.len(), 2);
+    // 选中框跟随工程图层树，不写图层集。
+    assert_eq!(map_items[0].attribute("keepLayerSet"), Some("false"));
+    assert!(!map_items[0].descendants().any(|n| n.has_tag_name("Layer")));
+
+    // 未选框按「图层 id + provider + source」绑定该框全部真实图层。
+    assert_eq!(map_items[1].attribute("keepLayerSet"), Some("true"));
+    let bound: Vec<_> = map_items[1]
+        .descendants()
+        .filter(|n| n.has_tag_name("Layer"))
+        .collect();
+    let ids = mxd2qgz::output::qgis::frame_layer_ids(&map.frames[1], 1);
+    assert_eq!(
+        bound.iter().map(|n| n.text().unwrap()).collect::<Vec<_>>(),
+        ids
+    );
+    assert_eq!(ids, ["mxd2qgz_frame_1_0", "mxd2qgz_frame_1_1_0"]);
+    assert_eq!(bound[0].attribute("name"), Some("概览点"));
+    assert_eq!(bound[0].attribute("provider"), Some("ogr"));
+    assert_eq!(bound[1].attribute("name"), Some("组内点"));
+    for entry in &bound {
+        let source = entry.attribute("source").unwrap();
+        assert!(source.ends_with("points.shp"), "{source}");
+        let datasource = document
+            .descendants()
+            .find(|n| {
+                n.has_tag_name("maplayer")
+                    && n.children()
+                        .any(|child| child.has_tag_name("id") && child.text() == entry.text())
+            })
+            .and_then(|n| n.children().find(|child| child.has_tag_name("datasource")))
+            .unwrap()
+            .text()
+            .unwrap();
+        assert_eq!(source, datasource);
+    }
+    let diagnostic = rendered
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "layout-map-frame-not-selected")
+        .unwrap();
+    assert!(
+        diagnostic
+            .message
+            .contains("地图项绑定该框的 2 个图层（工程中位于未勾选组）"),
+        "{}",
+        diagnostic.message
+    );
 }
 
 #[test]
@@ -254,6 +383,7 @@ fn missing_page_keeps_source_y_without_conversion() {
             items: vec![LayoutItem::Text(text("备注", "无页面"))],
         }),
         Some(0),
+        &[],
     )
     .unwrap();
     assert!(
@@ -283,6 +413,7 @@ fn invalid_items_are_skipped_with_diagnostics() {
             LayoutItem::MapFrame(zero),
         ])),
         Some(0),
+        &[],
     )
     .unwrap();
     let codes: Vec<_> = rendered
@@ -312,7 +443,8 @@ fn unavailable_font_and_color_are_reported() {
         description: "CmykColor",
     });
     let rendered =
-        layout_xml_with_diagnostics(Some(&layout(vec![LayoutItem::Text(item)])), Some(0)).unwrap();
+        layout_xml_with_diagnostics(Some(&layout(vec![LayoutItem::Text(item)])), Some(0), &[])
+            .unwrap();
     let codes: Vec<_> = rendered
         .diagnostics
         .iter()
@@ -330,6 +462,7 @@ fn xml_invalid_character_is_rejected() {
     let rendered = layout_xml_with_diagnostics(
         Some(&layout(vec![LayoutItem::Text(text("坏", "\u{1}"))])),
         Some(0),
+        &[],
     );
     assert!(rendered.unwrap_err().starts_with("layout-xml-invalid-char"));
 }

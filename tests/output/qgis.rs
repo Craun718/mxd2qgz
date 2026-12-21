@@ -622,6 +622,25 @@ fn multiple_frames_select_first_and_keep_others_as_unchecked_groups() {
         "{xml}"
     );
     assert!(xml.contains("id=\"mxd2qgz_frame_0_"), "{xml}");
+    // 未选框的图层同样是真实 maplayer，id 前缀与图层树条目一致。
+    for id in frame_layer_ids(&m.frames[1], 1) {
+        assert!(xml.contains(&format!("<id>{id}</id>")), "{xml}");
+        assert!(xml.contains(&format!("id=\"{id}\"")), "{xml}");
+    }
+    assert_eq!(
+        frame_layer_ids(&m.frames[1], 1),
+        [
+            "mxd2qgz_frame_1_0_0",
+            "mxd2qgz_frame_1_0_1_0",
+            "mxd2qgz_frame_1_1"
+        ]
+    );
+    assert!(
+        output.iter().any(|d| d.code == "frame-not-selected"
+            && d.message
+                .contains("该框图层已作为真实图层写出，位于未勾选组")),
+        "{output:?}"
+    );
 }
 
 #[test]

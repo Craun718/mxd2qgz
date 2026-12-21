@@ -10,6 +10,12 @@
 //! - 地图项 `type="65639"`，位置/大小为 `position="x,y,mm"`、
 //!   `size="w,h,mm"`，范围写 `<Extent xmax xmin ymax ymin/>`，
 //!   `keepLayerSet="false"` + `<LayerSet/>` 表示跟随工程图层树；
+//!   `keepLayerSet="true"` 时 `<LayerSet>` 内每个图层写
+//!   `<Layer name provider source>图层id</Layer>`（QGIS 4.4 `writeXml()` 的形态）。
+//!   读回时以文本中的 id 定位工程图层；id 短于 10 字符会被 QGIS 替换，
+//!   此时改按 `provider` + `source` 匹配，同源图层无法区分。`name` 不参与
+//!   匹配，但保持与工程图层一致。即使图层位于未勾选的图层树组，地图项
+//!   仍按图层集渲染。
 //! - 文本项 `type="65641"`，`labelText` 为文本，字体与颜色写在
 //!   `<text-style>`（`fontFamily`、`fontSize`、`fontSizeUnit="Point"`、
 //!   `fontWeight`、`fontItalic`、`fontUnderline`、`fontStrikeout`、
@@ -41,6 +47,7 @@ use crate::model::{
     Color, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem, PageUnit, ScaleBarItem,
     TextItem,
 };
+use crate::output::qgis_frames::FrameLayerRef;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -53,11 +60,14 @@ pub struct LayoutXml {
 
 /// 生成 `<Layouts>...</Layouts>` 段。
 ///
-/// `selected_frame` 是主画布数据框序号；地图框指向它时跟随工程图层树，
-/// 指向其他框时写出空图层集（工程中没有该框的图层）并诊断。
+/// `selected_frame` 是主画布数据框序号；地图框指向它时跟随工程图层树
+/// （`keepLayerSet="false"`），指向其他框时按 `frame_layers` 写出该框的
+/// 图层集（`keepLayerSet="true"`）。`frame_layers` 按数据框序号给出每个框
+/// 在工程中实际生成的图层引用。
 pub fn layout_xml_with_diagnostics(
     layout: Option<&Layout>,
     selected_frame: Option<usize>,
+    frame_layers: &[Vec<FrameLayerRef>],
 ) -> Result<LayoutXml, String> {
     let Some(layout) = layout else {
         return Ok(LayoutXml {
@@ -139,6 +149,7 @@ pub fn layout_xml_with_diagnostics(
                     frame,
                     index,
                     selected_frame,
+                    frame_layers,
                     page_height,
                     uuid,
                 )
@@ -246,6 +257,7 @@ fn write_map_frame(
     frame: &MapFrameItem,
     index: usize,
     selected_frame: Option<usize>,
+    frame_layers: &[Vec<FrameLayerRef>],
     page_height: Option<f64>,
     uuid: &str,
 ) -> Result<(), String> {
@@ -264,10 +276,15 @@ fn write_map_frame(
         return Ok(());
     }
     let selected = frame.map_frame_index.is_some() && frame.map_frame_index == selected_frame;
+    let bound_layers = match frame.map_frame_index {
+        Some(frame_index) if !selected => frame_layers.get(frame_index),
+        _ => None,
+    };
     write!(
         xml,
         "<LayoutItem type=\"65639\" uuid=\"{uuid}\" position=\"{x},{y},mm\" \
          size=\"{width},{height},mm\" visibility=\"1\" keepLayerSet=\"{}\" frame=\"true\">",
+        // 选中框跟随工程图层树；其余框固定为该框图层集（可为空）。
         if selected { "false" } else { "true" }
     )
     .unwrap();
@@ -294,17 +311,45 @@ fn write_map_frame(
              使用工程默认视图"
         )),
     }
-    xml.push_str("<LayerSet/></LayoutItem>");
+    let bound_layers: Vec<&FrameLayerRef> = bound_layers.into_iter().flatten().collect();
+    // 空图层集保持自闭合写法，单框工程输出不因本次改动变化。
+    match bound_layers.as_slice() {
+        [] => xml.push_str("<LayerSet/>"),
+        layers => {
+            xml.push_str("<LayerSet>");
+            for layer in layers {
+                write!(
+                    xml,
+                    "<Layer name=\"{}\" provider=\"{}\" source=\"{}\">{}</Layer>",
+                    escape(&layer.name)?,
+                    layer.provider,
+                    escape(&layer.source)?,
+                    escape(&layer.id)?
+                )
+                .unwrap();
+            }
+            xml.push_str("</LayerSet>");
+        }
+    }
+    xml.push_str("</LayoutItem>");
     if frame.map_frame_index.is_none() {
         diagnostics.push(format!(
             "layout-map-frame-index-unavailable: 地图框 {index} 引用内嵌 Map，工程图层树中\
              没有对应数据框，地图项按空图层集写出"
         ));
     } else if !selected {
-        diagnostics.push(format!(
-            "layout-map-frame-not-selected: 地图框 {index} 指向的数据框不是主画布，工程中\
-             没有它的图层，地图项按空图层集写出"
-        ));
+        if bound_layers.is_empty() {
+            diagnostics.push(format!(
+                "layout-map-frame-not-selected: 地图框 {index} 指向的数据框不是主画布，\
+                 该框没有可写出图层的工程图层，地图项按空图层集写出"
+            ));
+        } else {
+            let count = bound_layers.len();
+            diagnostics.push(format!(
+                "layout-map-frame-not-selected: 地图框 {index} 指向的数据框不是主画布，\
+                 地图项绑定该框的 {count} 个图层（工程中位于未勾选组）"
+            ));
+        }
     }
     Ok(())
 }

@@ -31,8 +31,8 @@
 ### 3. 中间模型与 QGIS 工程写出（`model` / `output::qgis`）
 
 - `model::Map` 以格式无关结构保存数据框、图层树（组/叶层级、顺序、可见性、图层类别）、数据源路径/连接/工作空间工厂、组合栅格波段来源、坐标系定义与显示范围，并在各层级保留 `UnknownField`；`Drawing`/`RasterDrawing` 保存矢量渲染器、符号与栅格渲染器，`Labeling` 保存标注类（表达式、查询条件、字体、放置属性），`Layout` 保存页面尺寸与布局中的地图框、文本、图例、比例尺与指北针项。
-- `output::qgis::to_qgs` 与 `output::qgis::write_project` 可从 `model::Map` 生成 `.qgs` XML 或 `.qgz` 压缩工程（基准版本 `4.2.3-Belém do Pará`），支持多数据框选主画布、图层组、按工作空间工厂 CLSID 构造 Shapefile / FileGDB / 栅格数据源 URI、Windows 盘符/UNC/POSIX 词法路径重定位、`EPSG:4326` / `EPSG:3857` 简写与 ESRI WKT 坐标系（根节点 EPSG 授权映射为 `authid`）、主画布范围、同目录临时文件原子发布与默认防覆盖，对断链数据源、未知工厂或未解释字段返回结构化诊断。
-- `output::qgis_symbols` / `qgis_renderers` / `qgis_raster` / `qgis_labels` / `qgis_frames` 以 QGIS 4.4 原生 XML 写出简单点/线/面符号、单一符号/唯一值/分级渲染器、栅格色表/RGB/灰度拉伸、标注（simple/rule-based，含放置与比例范围）与多数据框；未映射部分保留诊断，不猜测颜色、SQL、放置或拉伸语义。
+- `output::qgis::to_qgs` 与 `output::qgis::write_project` 可从 `model::Map` 生成 `.qgs` XML 或 `.qgz` 压缩工程（基准版本 `4.2.3-Belém do Pará`），支持多数据框（所有框都生成真实图层，未选框在未勾选组）、图层组、按工作空间工厂 CLSID 构造 Shapefile / FileGDB / 栅格数据源 URI、Windows 盘符/UNC/POSIX 词法路径重定位、`EPSG:4326` / `EPSG:3857` 简写与 ESRI WKT 坐标系（根节点 EPSG 授权映射为 `authid`）、主画布范围、同目录临时文件原子发布与默认防覆盖，对断链数据源、未知工厂或未解释字段返回结构化诊断。
+- `output::qgis_symbols` / `qgis_renderers` / `qgis_raster` / `qgis_labels` / `qgis_frames` / `qgis_layout` 以 QGIS 4.4 原生 XML 写出简单点/线/面符号、单一符号/唯一值/分级渲染器、栅格色表/RGB/灰度拉伸、标注（simple/rule-based，含放置与比例范围）、多数据框与布局（地图项按数据框绑定图层集）；未映射部分保留诊断，不猜测颜色、SQL、放置或拉伸语义。
 
 ## 命令行用法
 
@@ -64,7 +64,7 @@ cargo run -- compare 'before.mxd' 'after.mxd' /Maps
 # 把 MXD 转换为 QGIS 工程（默认禁止覆盖；--overwrite 才替换）
 cargo run -- convert 'map.mxd' 'map.qgz'
 cargo run -- convert 'map.mxd' 'map.qgz' --overwrite
-# 多数据框时选择主画布（默认第一个；其余框以未勾选组保留层级）
+# 多数据框时选择主画布（默认第一个；其余框的图层在未勾选组中，勾选即可显示）
 cargo run -- convert 'map.mxd' 'map.qgz' --frame index:0
 cargo run -- convert 'map.mxd' 'map.qgz' --frame 'name:概览'
 ```
@@ -75,7 +75,7 @@ cargo run -- convert 'map.mxd' 'map.qgz' --frame 'name:概览'
 - **`version`**：优先按 ArcMap 10.1 头部规则匹配已知文本与 `short` 集合，不满足时回退尝试完整的 10.8 头部；仅当文本与 `short` 精确配对时输出 `esriArcGISVersion` 候选保存索引。
 - **`strings`**：仅按偶/奇两种字节对齐扫描连续 UTF-16LE 字符（保留合法代理对），不解析对象边界，可能存在误报或截断，不能据此直接推断图层数量、完整路径或坐标系。
 - **`compare`**：按相同流内偏移逐字节对比并输出差异半开区间；流内插入或删除字节会导致后续数据整体错位，差异区间不代表对象边界。
-- **`convert`**：复用 `parse` 的 `/Maps`、`/PageLayout`、`/Version` 读取路径，解析失败即失败且不输出部分工程。相对数据路径以 MXD 所在目录为基准解析；Shapefile 与 FileGDB 工作空间按数据集名构造 QGIS 数据源 URI，其余工作空间工厂（SDE、NetCDF 等）返回明确错误，错误中给出工厂类标识以及是否已从 MXD 提取到连接名或路径，不回显路径原文；NetCDF 要素类、XY/路径事件源、缓存/NetCDF/镶嵌栅格、WCS 覆盖、瓦片与影像服务名称的连接或路径已进入中间模型，但尚不能转换为 QGIS 数据源。多数据框用 `--frame first|index:N|name:...` 选择主画布，其余框以未勾选组保留层级并产生 `frame-not-selected` 诊断。已映射的符号、渲染器与标注写出为 QGIS 原生 XML；未映射部分保留诊断，不猜测颜色、SQL 或放置语义。
+- **`convert`**：复用 `parse` 的 `/Maps`、`/PageLayout`、`/Version` 读取路径，解析失败即失败且不输出部分工程。相对数据路径以 MXD 所在目录为基准解析；Shapefile 与 FileGDB 工作空间按数据集名构造 QGIS 数据源 URI，其余工作空间工厂（SDE、NetCDF 等）返回明确错误，错误中给出工厂类标识以及是否已从 MXD 提取到连接名或路径，不回显路径原文；NetCDF 要素类、XY/路径事件源、缓存/NetCDF/镶嵌栅格、WCS 覆盖、瓦片与影像服务名称的连接或路径已进入中间模型，但尚不能转换为 QGIS 数据源。多数据框用 `--frame first|index:N|name:...` 选择主画布，所有框的图层都生成为真实图层，其余框整体位于未勾选组并产生 `frame-not-selected` 诊断；布局地图项按数据框绑定图层集。已映射的符号、渲染器与标注写出为 QGIS 原生 XML；未映射部分保留诊断，不猜测颜色、SQL 或放置语义。
 - **`extract` / `hex`**：`extract` 在目标文件已存在时报错退出；`hex` 在切片超出流长度或数值溢出时返回明确错误。
 
 ## Python 接口

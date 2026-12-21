@@ -119,6 +119,58 @@ pub struct QgsOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// 按模型计算数据框全部叶图层的工程 id，规则与写出层一致。
+pub fn frame_layer_ids(frame: &DataFrame, index: usize) -> Vec<String> {
+    crate::output::qgis_frames::frame_layer_ids(frame, index)
+}
+
+/// 写出全部数据框的图层：选中框的树直接进入根图层树，未选框的树各自包进
+/// 未勾选组并产生 `frame-not-selected` 诊断。返回根图层树 XML 与每个数据框
+/// 的真实图层引用（按数据框序号；占位条目不计入，供布局地图项绑定）。
+fn write_frames(
+    b: &mut Builder<'_>,
+    map: &Map,
+    selected_index: usize,
+) -> io::Result<(String, Vec<Vec<crate::output::qgis_frames::FrameLayerRef>>)> {
+    let mut tree = String::new();
+    let mut frames = Vec::with_capacity(map.frames.len());
+    for (index, frame) in map.frames.iter().enumerate() {
+        b.layer_refs.clear();
+        let diagnostic_start = b.diagnostics.len();
+        let (frame_tree, degraded) = b.nodes(
+            &frame.children,
+            &crate::output::qgis_frames::frame_layer_prefix(index),
+            0,
+            index != selected_index,
+        )?;
+        let refs = std::mem::take(&mut b.layer_refs);
+        if index == selected_index {
+            tree.push_str(&frame_tree);
+        } else {
+            let (group, diagnostic) = crate::output::qgis_frames::unselected_frame_group_xml(
+                frame,
+                index,
+                &frame_tree,
+                degraded,
+            )
+            .map_err(invalid)?;
+            tree.push_str(&group);
+            let (code, message) = split_diagnostic(&diagnostic);
+            // 框级汇总排在该框的图层诊断之前。
+            b.diagnostics.insert(
+                diagnostic_start,
+                Diagnostic {
+                    code,
+                    location: "map".into(),
+                    message,
+                },
+            );
+        }
+        frames.push(refs);
+    }
+    Ok((tree, frames))
+}
+
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(ErrorKind::InvalidInput, message.into())
 }
@@ -184,6 +236,9 @@ struct Builder<'a> {
     diagnostics: Vec<Diagnostic>,
     layers: String,
     layer_count: usize,
+    /// 当前数据框已生成的真实图层引用（布局地图项绑定用）；每框写完后由
+    /// 调用方取走。
+    layer_refs: Vec<crate::output::qgis_frames::FrameLayerRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -387,11 +442,23 @@ impl Builder<'_> {
         Ok(Some(e))
     }
 
-    fn nodes(&mut self, nodes: &[LayerNode], parent: &str, depth: usize) -> io::Result<String> {
+    /// 写出一个数据框的图层树，并把叶图层引用追加到 `layer_refs`。
+    ///
+    /// `degrade` 为真（未选框）时，无法构造数据源的叶图层不中断整个工程：
+    /// 回滚该图层失败前已写入的输出与诊断，改以 `source=""` 的占位条目保留
+    /// 层级并计入返回的占位数；主画布沿用原规则直接报错。
+    fn nodes(
+        &mut self,
+        nodes: &[LayerNode],
+        parent: &str,
+        depth: usize,
+        degrade: bool,
+    ) -> io::Result<(String, usize)> {
         if depth > 128 {
             return Err(invalid("图层树嵌套超过 128 层"));
         }
         let mut tree = String::new();
+        let mut degraded = 0usize;
         for (index, node) in nodes.iter().enumerate() {
             let id = format!("{parent}_{index}");
             match node {
@@ -404,7 +471,10 @@ impl Builder<'_> {
                         checked(group.visible)
                     )
                     .unwrap();
-                    tree.push_str(&self.nodes(&group.children, &id, depth + 1)?);
+                    let (inner, inner_degraded) =
+                        self.nodes(&group.children, &id, depth + 1, degrade)?;
+                    tree.push_str(&inner);
+                    degraded += inner_degraded;
                     tree.push_str("</layer-tree-group>");
                 }
                 LayerNode::Layer(layer) => {
@@ -412,12 +482,41 @@ impl Builder<'_> {
                     if self.layer_count > 100_000 {
                         return Err(invalid("图层数超过 100000"));
                     }
-                    let (path, provider) = self.layer(layer, &id)?;
+                    // 失败回滚点：`layer()` 可能在中途已写入警告或半个 maplayer。
+                    let checkpoint = (self.layers.len(), self.diagnostics.len());
+                    let (path, provider) = match self.layer(layer, &id) {
+                        Ok(resolved) => resolved,
+                        Err(error) if degrade => {
+                            self.layers.truncate(checkpoint.0);
+                            self.diagnostics.truncate(checkpoint.1);
+                            self.layer_count -= 1;
+                            degraded += 1;
+                            self.warn_owned(
+                                "frame-layer-degraded",
+                                &layer_location(&id, layer.source_offset),
+                                format!("未选框图层无法构造数据源，仅保留占位条目：{error}"),
+                            );
+                            let provider = match layer.kind {
+                                crate::model::LayerKind::Vector => "ogr",
+                                crate::model::LayerKind::Raster => "gdal",
+                            };
+                            write!(tree, "<layer-tree-layer id=\"{id}\" name=\"{}\" checked=\"{}\" expanded=\"1\" providerKey=\"{provider}\" source=\"\"/>", xml(&layer.name)?, checked(layer.visible)).unwrap();
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    };
                     write!(tree, "<layer-tree-layer id=\"{id}\" name=\"{}\" checked=\"{}\" expanded=\"1\" providerKey=\"{provider}\" source=\"{}\"/>", xml(&layer.name)?, checked(layer.visible), xml(&path)?).unwrap();
+                    self.layer_refs
+                        .push(crate::output::qgis_frames::FrameLayerRef {
+                            id: id.clone(),
+                            name: layer.name.clone(),
+                            provider,
+                            source: path.clone(),
+                        });
                 }
             }
         }
-        Ok(tree)
+        Ok((tree, degraded))
     }
 
     fn layer(&mut self, layer: &Layer, id: &str) -> io::Result<(String, &'static str)> {
@@ -661,6 +760,7 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "labeling-placement-units-unknown",
     "labeling-placement-clamped",
     "frame-not-selected",
+    "frame-layer-degraded",
     "layout-page-unit-assumed",
     "layout-page-origin-assumed",
     "layout-page-unavailable",
@@ -712,8 +812,9 @@ fn original_properties(
 
 /// 只生成 XML，便于独立测试；输出目录须使用目标平台的绝对路径语法。
 ///
-/// 多数据框时按 `options.frame_selection` 选一个主画布，其余框以未勾选的
-/// 图层树组保留层级并产生 `frame-not-selected` 诊断，不静默丢弃。
+/// 多数据框时按 `options.frame_selection` 选一个主画布；其余框的图层同样
+/// 生成为真实 `maplayer`，放入未勾选的图层树组并产生 `frame-not-selected`
+/// 诊断，不静默丢弃。布局地图项按数据框绑定这些图层（见 `qgis_layout`）。
 pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::Result<QgsOutput> {
     // 即使空工程也检查目录语义，避免延迟到首个图层才报错。
     source_path::resolve("probe.shp", &options.source_directory, output_directory)?;
@@ -731,27 +832,16 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
         diagnostics: Vec::new(),
         layers: String::new(),
         layer_count: 0,
+        layer_refs: Vec::new(),
     };
     b.unknown(&map.unknown_fields, "map");
-    let (unselected_groups, frame_diagnostics) = match selected {
-        Some((index, _)) => {
-            let (xml, diagnostics) =
-                crate::output::qgis_frames::unselected_frame_groups_xml(map, index)
-                    .map_err(invalid)?;
-            (xml, diagnostics)
-        }
-        None => (String::new(), Vec::new()),
-    };
-    for diagnostic in frame_diagnostics {
-        let (code, message) = split_diagnostic(&diagnostic);
-        b.warn_owned(code, "map", message);
-    }
     let title = xml(map.name.as_deref().unwrap_or_default())?;
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<qgis version=\"{QGIS_BASELINE_VERSION}\" projectname=\"{title}\"><homePath path=\"\"/><title>{title}</title>"
     );
     let mut tree = String::new();
     let mut project_properties = String::new();
+    let mut frame_layers: Vec<Vec<crate::output::qgis_frames::FrameLayerRef>> = Vec::new();
     if let Some((selected_index, frame)) = selected {
         let frame_location = format!("frame_{selected_index}");
         b.unknown(&frame.unknown_fields, &frame_location);
@@ -797,12 +887,11 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
                 );
             }
         }
-        // QGIS readLayerXml 只接受长度大于 10 的 ID，短 ID 会被随机替换。
-        tree = b.nodes(
-            &frame.children,
-            &format!("mxd2qgz_frame_{selected_index}"),
-            0,
-        )?;
+        // 所有数据框都生成真实 maplayer；QGIS readLayerXml 只接受长度大于
+        // 10 的 ID（`mxd2qgz_frame_0_0` 满足），短 ID 会被随机替换。
+        let (frame_tree, layers) = write_frames(&mut b, map, selected_index)?;
+        tree = frame_tree;
+        frame_layers = layers;
         b.warn(
             "source-order",
             &frame_location,
@@ -810,7 +899,6 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
              与 ArcMap 目录顺序一致，故不额外反转；源流内顺序是否等于目录顺序仍未经\
              ArcMap 运行取证",
         );
-        tree.push_str(&unselected_groups);
     } else {
         out.push_str("<projectCrs><spatialrefsys/></projectCrs>");
         b.warn(
@@ -825,6 +913,7 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
     let layout = crate::output::qgis_layout::layout_xml_with_diagnostics(
         map.layout.as_ref(),
         selected.map(|(index, _)| index),
+        &frame_layers,
     )
     .map_err(invalid)?;
     for diagnostic in &layout.diagnostics {

@@ -2076,7 +2076,7 @@
 - [x] 构造模型路径已可生成 QGIS 可打开的 QGZ（独立写入器，本机 QGIS 4.2.3 实机加载验证，见「自动验证」节；人工目视仍未验证）。
 - [x] 从 MXD 解析结果端到端生成 QGZ（`convert` 接线；样本生成 3 个 OGR 矢量层与 2 个 GDAL 栅格层，QGIS API 可打开，图层因源数据不在本机而无效）。
 - [x] 映射图层组到 QGIS 图层组。
-- [x] 映射多数据框到 QGIS：`--frame first|index:N|name:...` 选择主画布，其余框以未勾选图层树组保留层级并产生 `frame-not-selected` 诊断；未选框的图层只保留名称/勾选/层级，不构造数据源 URI。[实现与验证](docs/mxd-convert-20261219.md)
+- [x] 映射多数据框到 QGIS：`--frame first|index:N|name:...` 选择主画布；所有数据框的图层都生成为真实 `maplayer`（含数据源 URI、渲染器、标注与诊断），未选框整体放入未勾选图层树组并产生 `frame-not-selected` 诊断，主画布只显示选中框；布局地图项按数据框绑定图层集（选中框跟随图层树，其余框写 `<LayerSet>`），未选框地图项照常渲染。[实现与验证](docs/mxd-convert-20261219.md#多数据框真实图层与布局绑定2026-12-21)
 - [x] 映射其他数据源类型（Shapefile 之外）：FileGDB 以 `|layername=` 指定要素类，RasterWorkspace 以目录 + 文件名定位；SDE、WMS 等其余工作空间工厂仍拒绝并诊断。
 
 ## 样式与布局
@@ -2129,6 +2129,8 @@
 - [x] 布局写出：`output/qgis_layout` 生成 `<Layouts>` 段（QGIS 4.4 实测结构），页面项 `type="65638"`、地图项 `type="65639"`（位置/大小、`<Extent>`、`keepLayerSet` 与 `<LayerSet/>`）、文本项 `type="65641"`（`labelText` 与 `<text-style>` 字体/颜色）。源页面单位按厘米换算为 QGIS 毫米，源坐标按左下原点换算为 QGIS 左上原点；两项均为样本与 ArcObjects 约定支持的推断，写出时输出 `layout-page-unit-assumed`/`layout-page-origin-assumed` 诊断。地图框指向主画布时跟随工程图层树，否则写空图层集并诊断。
 - [x] 布局测试：`tests/output/qgis_layout.rs` 8 项（XML 结构、位置/单位换算、回引序号、缺字段诊断、非法项跳过、XML 非法字符、参考样本冒烟）+ 1 项 QGIS API 读回（`QgsProject.read()` 后核对布局名、页面 297×210 mm、地图项位置/大小/范围与实际渲染像素、文本内容/字体/颜色）。参考样本 `/PageLayout` 7 个元素投影出 1 个地图框（回引数据框 0）与 5 个文本元素。`cargo fmt --check`、全量 `cargo test` 通过；ArcMap 10.1 与 QGIS 界面目视验收仍未完成。
 - [x] 布局装饰项：`LayoutItem` 新增 `Legend`/`ScaleBar`/`NorthArrow`，`mapping/layout_projection` 按 `MapSurroundFrame` 的 IMapSurround 体分派（Legend、四个填充比例尺子类、MarkerNorthArrow），关联数据框依次取装饰物 IMap 回引、内嵌 MapFrame 的 IMap 槽与 IMapFrame 回引所指地图框的 IMap 槽；`output/qgis_layout` 写出 QGIS 4.4 实测的 `type="65642"`（图例，`map_uuid` + `syncMode="AllProjectLayers"`）、`type="65646"`（比例尺，`unitType` 由 10.1 `esriUnits` 映射；源单位为地图单位时写固定分划，否则适应宽度）、`type="65640"`（指北针，内置指北针 SVG 图片项），地图项写出确定性 `uuid` 供绑定，缺绑定/单位/分划输出 `layout-surround-partial`；新增 `layout-item-outside-page` 越界诊断。参考样本没有装饰框，投影用合成流经真实解析器覆盖；QGIS API 读回核对绑定、标题、单位、分划与三者渲染像素。组内装饰框、MapTitle/ScaleText/ScaleLine 未映射，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-convert-20261219.md#布局装饰项2026-12-21)
+
+- [x] 多数据框真实图层与布局绑定：`output/qgis::write_frames` 对每个数据框调用 `Builder::nodes`，所有框的图层都生成为真实 `maplayer`（数据源 URI、渲染器、标注与诊断齐全），未选框的树包进 `checked="Qt::Unchecked" expanded="0"` 的组；`frame-not-selected` 文案改为「图层已作为真实图层写出，位于未勾选组，勾选即可显示」。未选框中无法构造数据源的叶图层回滚该图层已写入的输出与诊断、改留占位条目并产生 `frame-layer-degraded`，不让一个坏图层拖垮整个工程；主画布沿用报错规则。布局地图项：选中框 `keepLayerSet="false"` 跟随工程图层树；非选中框 `keepLayerSet="true"`，按 QGIS 4.4 `writeXml()` 实测写 `<LayerSet><Layer name provider source>图层id</Layer></LayerSet>`（读回以 id 定位，id 短于 10 字符时改按 provider+source 匹配，同源图层无法区分；属性缺失时静默丢弃），实测图层树组未勾选时地图项仍渲染，首个 `<Layer>` 在最上层。新增 `qgis::frame_layer_ids` / `qgis_frames::frame_layer_ids` 与 `FrameLayerRef`。单框参考样本输出与改动前逐字节一致。`tests/output/qgis_frames.rs` 重写为 8 项 + 1 项 QGIS API 读回（双框图层均加载、未选框 `isVisible()` 为假、绑定地图项渲染出该框颜色像素）、`qgis_layout.rs` 新增 LayerSet 结构断言；`cargo fmt --check`、全量 `cargo test`（1920 通过）与 `--test output -- --ignored`（10 项）通过。未解决：地图项按工程坐标系解释 `<Extent>`，未选框 CRS 与主画布不同时的范围语义未验证；未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-convert-20261219.md#多数据框真实图层与布局绑定2026-12-21)
 
 ## 自动验证
 

@@ -1,10 +1,11 @@
 //! 多数据框的 QGIS 输出辅助。
 //!
 //! QGIS 工程只有一个图层树和一个画布，多个数据框没有直接对应物。本模块让
-//! 调用方明确选择一个主数据框，其余框以未勾选的图层树组保留层级，避免静默
-//! 丢弃。未选框的图层只生成占位条目，不构造数据源 URI。
+//! 调用方明确选择一个主数据框；其余框的图层同样经 `output::qgis` 生成为真实
+//! `maplayer`（含数据源 URI、样式与诊断），只是整体放进未勾选的图层树组，
+//! 避免静默丢弃。布局中的地图项可按 [`FrameLayerRef`] 绑定到该框的图层。
 
-use crate::model::{DataFrame, LayerKind, LayerNode, Map};
+use crate::model::{DataFrame, LayerNode, Map};
 use std::fmt::Write as _;
 
 /// 主数据框的选择方式。
@@ -46,10 +47,80 @@ pub fn parse_frame_selection(value: &str) -> Option<FrameSelection> {
 /// 未选中框的诊断前缀；每条诊断以此开头。
 pub const FRAME_NOT_SELECTED: &str = "frame-not-selected";
 
-/// 图层树允许的最大嵌套层数，与单框输出保持一致。
-const MAX_DEPTH: usize = 128;
 /// 错误消息中框名的最大字符数。
 const NAME_PREVIEW_CHARS: usize = 60;
+
+/// 布局地图项绑定某数据框图层时引用的单个图层。
+///
+/// QGIS 4.4 读回 `<LayerSet>` 时用 `<Layer>` 文本中的图层 id 定位工程图层
+/// （id 短于 10 字符会被 QGIS 替换，改按 `provider` + `source` 匹配，同源图层
+/// 无法区分）；`name`/`provider`/`source` 属性按 QGIS 自身写出的形态保留。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameLayerRef {
+    pub id: String,
+    pub name: String,
+    pub provider: &'static str,
+    pub source: String,
+}
+
+/// 数据框图层在工程中的 id 前缀；与 `output::qgis::Builder::nodes` 一致。
+pub fn frame_layer_prefix(index: usize) -> String {
+    format!("mxd2qgz_frame_{index}")
+}
+
+/// 按图层树写出规则收集数据框全部叶图层的 id：前缀为
+/// `mxd2qgz_frame_{index}`，组与叶子都追加在父 id 下的序号。顺序与
+/// `Builder::nodes` 的深度优先遍历一致（首项绘制在最上层）。
+///
+/// 这里只按模型计算，不构造数据源；未选框中无法构造数据源的叶图层会以占位
+/// 条目保留而没有 `maplayer`，布局绑定应以 `to_qgs` 实际记录的
+/// [`FrameLayerRef`] 为准。
+pub fn frame_layer_ids(frame: &DataFrame, index: usize) -> Vec<String> {
+    fn collect(nodes: &[LayerNode], parent: &str, out: &mut Vec<String>) {
+        for (index, node) in nodes.iter().enumerate() {
+            let id = format!("{parent}_{index}");
+            match node {
+                LayerNode::Group(group) => collect(&group.children, &id, out),
+                LayerNode::Layer(_) => out.push(id),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(&frame.children, &frame_layer_prefix(index), &mut out);
+    out
+}
+
+/// 把未选框的真实图层树包进未勾选组，并生成该框的 `frame-not-selected` 诊断。
+///
+/// `degraded` 是该框中无法构造数据源、只保留占位条目的叶图层数。诊断保留框名
+/// 与序号，并说明该框图层已作为真实图层写出，勾选组即可在主画布显示。
+pub fn unselected_frame_group_xml(
+    frame: &DataFrame,
+    index: usize,
+    tree: &str,
+    degraded: usize,
+) -> Result<(String, String), String> {
+    let name = escape(&frame.name)?;
+    let mut xml = String::new();
+    write!(
+        xml,
+        "<layer-tree-group name=\"{name}\" checked=\"Qt::Unchecked\" expanded=\"0\">{tree}</layer-tree-group>"
+    )
+    .unwrap();
+    let mut diagnostic = format!(
+        "{FRAME_NOT_SELECTED}: frame_{index}（序号 {index}）「{}」未选中；\
+         该框图层已作为真实图层写出，位于未勾选组；在 QGIS 中勾选该组即可显示",
+        preview(&frame.name)
+    );
+    if degraded != 0 {
+        write!(
+            diagnostic,
+            "；其中 {degraded} 个图层无法构造数据源，仅保留占位条目"
+        )
+        .unwrap();
+    }
+    Ok((xml, diagnostic))
+}
 
 /// 按选择方式返回主数据框的序号与引用。
 pub fn select_frame<'a>(
@@ -98,85 +169,6 @@ pub fn select_frame<'a>(
     }
 }
 
-/// 生成未选中数据框的图层树组，以及每个未选框一条诊断。
-///
-/// 每个组以 `Qt::Unchecked` 写出，因此其中的图层在画布上不显示；组内条目的
-/// `checked` 仍按源可见性保留，便于用户手动启用。图层条目只保留名称、勾选和
-/// 层级，`source` 留空、`providerKey` 按图层类别写 `ogr` 或 `gdal`，不构造
-/// 数据源 URI，也不生成对应的 `maplayer`。
-///
-/// 诊断格式为 `frame-not-selected: <位置>（序号 n）「框名」未选中；...`，每框
-/// 一条，按源顺序排列。
-pub fn unselected_frame_groups_xml(
-    map: &Map,
-    selected: usize,
-) -> Result<(String, Vec<String>), String> {
-    if selected >= map.frames.len() {
-        return Err(format!(
-            "主数据框序号 {selected} 越界；合法范围为 0..{}",
-            map.frames.len()
-        ));
-    }
-    let mut xml = String::new();
-    let mut diagnostics = Vec::new();
-    for (index, frame) in map.frames.iter().enumerate() {
-        if index == selected {
-            continue;
-        }
-        let name = escape(&frame.name)?;
-        write!(
-            xml,
-            "<layer-tree-group name=\"{name}\" checked=\"Qt::Unchecked\" expanded=\"0\">"
-        )
-        .unwrap();
-        xml.push_str(&nodes(&frame.children, &format!("frame_{index}_"), 0)?);
-        xml.push_str("</layer-tree-group>");
-        diagnostics.push(format!(
-            "{FRAME_NOT_SELECTED}: frame_{index}（序号 {index}）「{}」未选中；该框图层仅保留层级，不构造数据源 URI",
-            preview(&frame.name)
-        ));
-    }
-    Ok((xml, diagnostics))
-}
-
-/// 递归生成图层树条目；形状与单框输出的 `nodes()` 一致，但只写占位信息。
-fn nodes(items: &[LayerNode], parent: &str, depth: usize) -> Result<String, String> {
-    if depth > MAX_DEPTH {
-        return Err("图层树嵌套超过 128 层".to_string());
-    }
-    let mut tree = String::new();
-    for (index, node) in items.iter().enumerate() {
-        let id = format!("{parent}{index}");
-        match node {
-            LayerNode::Group(group) => {
-                write!(
-                    tree,
-                    "<layer-tree-group name=\"{}\" checked=\"{}\" expanded=\"1\">",
-                    escape(&group.name)?,
-                    checked(group.visible)
-                )
-                .unwrap();
-                tree.push_str(&nodes(&group.children, &format!("{id}_"), depth + 1)?);
-                tree.push_str("</layer-tree-group>");
-            }
-            LayerNode::Layer(layer) => {
-                let provider = match layer.kind {
-                    LayerKind::Vector => "ogr",
-                    LayerKind::Raster => "gdal",
-                };
-                write!(
-                    tree,
-                    "<layer-tree-layer id=\"{id}\" name=\"{}\" checked=\"{}\" expanded=\"1\" providerKey=\"{provider}\" source=\"\"/>",
-                    escape(&layer.name)?,
-                    checked(layer.visible)
-                )
-                .unwrap();
-            }
-        }
-    }
-    Ok(tree)
-}
-
 /// 比较两个数据框的坐标系定义；忽略大小写与首尾空白。
 ///
 /// 任一侧没有 CRS 时无法确认一致，按不同处理。
@@ -187,14 +179,6 @@ pub fn frame_crs_differs(selected: &DataFrame, other: &DataFrame) -> bool {
             .trim()
             .eq_ignore_ascii_case(b.definition.trim()),
         _ => true,
-    }
-}
-
-fn checked(visible: bool) -> &'static str {
-    if visible {
-        "Qt::Checked"
-    } else {
-        "Qt::Unchecked"
     }
 }
 

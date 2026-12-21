@@ -127,7 +127,8 @@ QGIS 4.4.0-Auckland 的 API 实测 XML 为准：
 - `<labeling type="simple|rule-based">`：仅 `[字段]` 形式映射为表达式，
   其余保留原文并诊断；字体写 `text-style`。
 - 多数据框：`--frame first|index:N|name:...` 选主画布，其余框以未勾选组
-  保留层级并产生 `frame-not-selected` 诊断。
+  保留层级并产生 `frame-not-selected` 诊断（后续轮次已把未选框改为真实
+  图层并让布局地图项按框绑定，见[多数据框真实图层与布局绑定](#多数据框真实图层与布局绑定2026-12-21)）。
 
 ### 验证
 
@@ -149,7 +150,7 @@ QGIS 4.4.0-Auckland 的 API 实测 XML 为准：
    保留诊断。
 3. 标注的颜色、缓冲区、放置属性与 `WhereClause` 未映射；多标注类规则会
    各自对全部要素求值，可能重复标注。
-4. 未选框图层只保留层级，不构造数据源 URI。
+4. 未选框图层只保留层级，不构造数据源 URI（已由[多数据框真实图层与布局绑定](#多数据框真实图层与布局绑定2026-12-21)闭合）。
 5. 未在 ArcMap 10.1 / QGIS 界面中目视检查。
 
 ## 栅格渲染器（2026-12-21）
@@ -260,7 +261,9 @@ QGIS 4.4.0-Auckland 的 API 实测 XML 为准：
   `<PageCollection>`（页面项 `type="65638"`），再逐个 `<LayoutItem>`。
 - 地图项 `type="65639"`：`position="x,y,mm"`、`size="w,h,mm"`、
   `<Extent xmax xmin ymax ymin/>`；`keepLayerSet="false"` + `<LayerSet/>`
-  表示跟随工程图层树，`keepLayerSet="true"` + 空 `<LayerSet/>` 为空图层集。
+  表示跟随工程图层树；`keepLayerSet="true"` 时 `<LayerSet>` 内按框写出
+  `<Layer name provider source>图层id</Layer>`（空图层集为 `<LayerSet/>`，
+  见[多数据框真实图层与布局绑定](#多数据框真实图层与布局绑定2026-12-21)）。
   地图框指向主画布数据框时用前者，否则用后者并诊断
   `layout-map-frame-not-selected` / `layout-map-frame-index-unavailable`。
 - 文本项 `type="65641"`：`labelText`、`position`/`size`，字体与颜色写在
@@ -516,3 +519,68 @@ PictureMarker。样本冒烟断言记录这一现状。
 5. 合成流的 StdFont 名字为 ASCII；参考样本不含 CharacterMarker，其 GBK
    字体名只出现在标注与布局文本，字体标记语境下非 ASCII 字体名无样本
    字节佐证。
+
+## 多数据框真实图层与布局绑定（2026-12-21）
+
+### 改动
+
+- `output/qgis::write_frames` 对每个数据框调用 `Builder::nodes`：所有框的
+  叶图层都经 `Builder::layer` 生成为真实 `maplayer`（数据源 URI、渲染器、
+  标注与诊断），id 前缀 `mxd2qgz_frame_{i}`。选中框的树直接进入根图层树；
+  未选框的树包进 `checked="Qt::Unchecked" expanded="0"` 的组，组内条目的
+  勾选状态仍按源可见性保留。`frame-not-selected` 文案改为「该框图层已
+  作为真实图层写出，位于未勾选组；在 QGIS 中勾选该组即可显示」。
+- 未选框中无法构造数据源的叶图层不再拖垮整个工程：回滚该图层失败前
+  已写入的 `maplayer` 片段与诊断，改留 `source=""` 占位条目并产生
+  `frame-layer-degraded`。主画布沿用原规则直接报错。
+- `qgis_frames::FrameLayerRef { id, name, provider, source }` 记录每个框
+  实际写出的图层；`qgis::frame_layer_ids` / `qgis_frames::frame_layer_ids`
+  只按模型预算 id，规则与 `Builder::nodes` 一致。
+- 布局地图项：选中框 `keepLayerSet="false"` 跟随工程图层树；非选中框
+  `keepLayerSet="true"`，按该框的 `FrameLayerRef` 写 `<LayerSet>`。内嵌
+  Map（无 `map_frame_index`）仍为空图层集与原诊断。
+
+### QGIS 4.4.0-Auckland 实测
+
+- **`<LayerSet>` 写法**：让 QGIS 自己 `setKeepLayerSet(True)` +
+  `setLayers([...])` 后 `write()`，输出为
+  `<LayerSet><Layer name="..." provider="ogr" source="...">图层id</Layer></LayerSet>`。
+- **读回规则**（`QgsProject.read()` 后查 `QgsLayoutItemMap.layers()`）：
+  以 `<Layer>` 文本中的图层 id 定位工程图层；`name` 不参与匹配；id 短于
+  10 字符时 QGIS 会随机替换工程图层 id，此时改按 `provider` + `source`
+  匹配，同源图层无法区分（探针里两个同源图层都解析到第一个）；只写
+  `<Layer id="..."/>`、`<layer id="..."/>`、`<layerSetLayer id="..."/>` 或
+  缺 `provider`/`source` 的写法均被**静默忽略**（不报错、`layers()` 为空、
+  不渲染）。
+- **未勾选组仍渲染**：图层位于 `checked="Qt::Unchecked"` 的组内时，
+  `layerTreeNode.isVisible()` 为假、主画布不显示，但 `keepLayerSet="true"`
+  的地图项照常渲染该图层（蓝色点 1897 像素，对照的勾选图层 0 像素）。
+- **叠放顺序**：`layers()` 按写出顺序读回，首个 `<Layer>` 绘制在最上层，
+  与图层树顺序一致。
+
+### 验证
+
+- `tests/output/qgis_frames.rs` 重写为 8 项单元测试 + 1 项 QGIS API 读回：
+  双框模型的每个叶图层都有真实 `maplayer`、未选框组为 `Unchecked`、组内
+  子层按源可见性、`frame_layer_ids` 与 XML 中的 id 完全一致、未选框
+  条目的 `source` 与 `maplayer` 的 `datasource` 一致、诊断文案、空框保留
+  组、降级回滚、单框无 frame 诊断。QGIS API 项断言两框图层均加载且
+  `isValid()`、未选框 `isVisible()` 为假、绑定地图项 `layers()` 恰为该框
+  图层，并渲染页面核对两个地图项分别只含本框颜色像素（红 392 / 蓝 388）。
+- `tests/output/qgis_layout.rs` 新增未选框 `<LayerSet>` 结构断言（id、
+  `name`、`provider`、`source` 与 maplayer 一致）与诊断文案；`qgis.rs`
+  多框测试补 id 与文案断言。
+- `cargo fmt --check` 通过；全量 `cargo test` 1920 通过、0 失败；
+  `--test output -- --ignored` 10 项 QGIS API 读回通过。参考样本
+  `convert` 输出与改动前**逐字节一致**（单框工程的 `<LayerSet/>` 写法
+  保持不变）。
+
+### 未解决问题
+
+1. 地图项的 `<Extent>` 按工程坐标系解释；未选框 CRS 与主画布不同时，
+   该地图项的范围语义未验证（QGIS 会按图层自身 CRS 重投影绘制）。
+2. 未选框图层的渲染器与标注随图层写出，但主画布只显示选中框；用户
+   勾选该组后两框图层叠加显示，是否符合预期需人工判断。
+3. `<Layer>` 的 `provider` + `source` 匹配是 id 失效时的回退路径，未在
+   真实 QGIS 工程文件（含相对路径、`|layername=` 等）上验证。
+4. 未在 ArcMap 10.1 / QGIS 界面目视验收。
