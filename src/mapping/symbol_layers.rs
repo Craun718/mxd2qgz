@@ -9,13 +9,20 @@
 //! - CharacterMarkerSymbol 按原生 getter 对位取 CharacterIndex、Angle、
 //!   Size、XOffset、YOffset 与字体，映射为 `SymbolLayer::FontMarker`；
 //!   XScale/YScale 不投影。
-//! - Picture* 保留 `Unsupported` 并给出 `picture-symbol-unconverted` 说明
-//!   （不输出路径原文，不猜测图像编码）。
+//! - PictureMarkerSymbol 的内嵌字节块（版本 9 类型 2/3 与历史路径的
+//!   blob / StdPicture 槽）按魔数识别为 PNG/JPEG/BMP 后映射为
+//!   `SymbolLayer::Picture`；EMF/WMF、未识别字节与路径引用保留
+//!   `Unsupported` 并诊断（不输出路径原文，不复制外部文件）。
+//! - PictureLine/PictureFillSymbol 保留 `Unsupported` 并给出
+//!   `picture-symbol-unconverted` 说明。
 //!
 //! 投影结果只在读取器契约内成立；未在 ArcMap 10.1 或 QGIS 中人工验证。
 
 use super::style_projection::{font_from_std, project_color, project_symbol};
-use crate::model::{FontMarker, LabelFont, Symbol, SymbolLayer};
+use crate::model::{
+    FontMarker, LabelFont, PictureFormat, PictureImage, PictureSymbol, Symbol, SymbolLayer,
+};
+use crate::objects::display_color::ColorSlot10_1;
 use crate::objects::display_symbol::{
     CHARACTER_MARKER_SYMBOL_CLASS_ID, CharacterMarkerSymbolBody10_1, PICTURE_LINE_SYMBOL_CLASS_ID,
     PICTURE_MARKER_SYMBOL_CLASS_ID, PictureImage10_1, PictureImagePayload10_1,
@@ -61,14 +68,9 @@ pub(super) fn project_compound_symbol(
         SymbolSlotFull10_1::CharacterMarkerSymbol(body) => Some(Symbol {
             layers: vec![project_character_marker(body, notes)],
         }),
-        SymbolSlotFull10_1::PictureMarkerSymbol(body) => {
-            notes.push(picture_marker_note(body));
-            Some(Symbol {
-                layers: vec![SymbolLayer::Unsupported {
-                    class_id: PICTURE_MARKER_SYMBOL_CLASS_ID,
-                }],
-            })
-        }
+        SymbolSlotFull10_1::PictureMarkerSymbol(body) => Some(Symbol {
+            layers: vec![project_picture_marker(body, notes)],
+        }),
         SymbolSlotFull10_1::PictureLineSymbol(body) => {
             notes.push(format!(
                 "picture-symbol-unconverted: PictureLineSymbol 未转换为 QGIS 符号层\
@@ -288,66 +290,211 @@ pub(super) fn project_character_marker_font(
     })
 }
 
-/// PictureMarkerSymbol 的未转换说明。只描述图像来源的形态与魔数识别结果，
-/// 不输出路径原文。
-pub(super) fn picture_marker_note(body: &PictureMarkerSymbolBody10_1) -> String {
+/// PictureMarkerSymbol 体到图片标记层；体不完整、只有路径引用或图像不是
+/// 可落盘的位图字节时保留 `Unsupported` 并说明来源形态（不含路径原文）。
+///
+/// 几何属性对位见 `docs/arcmap-10.1-display-symbols-round2.md`「图片标记的
+/// 颜色与几何属性」：六个 double 依次为 Angle、Size、XOffset、YOffset、
+/// XScale、YScale。三个颜色槽、XScale/YScale、前景背景交换与透明度/亮度/
+/// 对比度没有映射，存在时给出 `picture-symbol-effect-unconverted`。
+pub(super) fn project_picture_marker(
+    body: &PictureMarkerSymbolBody10_1,
+    notes: &mut Vec<String>,
+) -> SymbolLayer {
+    let unsupported = || SymbolLayer::Unsupported {
+        class_id: PICTURE_MARKER_SYMBOL_CLASS_ID,
+    };
+    if let Some(reason) = &body.stop {
+        notes.push(format!(
+            "picture-symbol-unconverted: PictureMarkerSymbol 体未完整消费（{reason:?}），未投影"
+        ));
+        return unsupported();
+    }
+    let Some(bytes) = picture_marker_bytes(body) else {
+        if picture_marker_has_path(body) {
+            notes.push(
+                "picture-symbol-path-unconverted: PictureMarkerSymbol 只引用外部图像路径；\
+                 路径语义未取证，未复制外部文件，该层在 QGIS 中缺失"
+                    .to_string(),
+            );
+        } else {
+            notes.push(picture_marker_note(body));
+        }
+        return unsupported();
+    };
+    let Some(format) = sniff_picture_format(bytes) else {
+        notes.push(format!(
+            "picture-symbol-format-unsupported: PictureMarkerSymbol 内嵌图像 {} 字节，\
+             魔数识别为 {}，QGIS RasterMarker 不能按该格式写出，该层在 QGIS 中缺失",
+            bytes.len(),
+            sniff_image_format(bytes)
+        ));
+        return unsupported();
+    };
+    // 历史路径 v8 可能同时带路径串与内嵌块：内嵌块自包含，优先写出；路径
+    // 与内嵌块的关系未取证，只说明忽略。
+    if picture_marker_has_path(body) {
+        notes.push(
+            "picture-symbol-path-ignored: PictureMarkerSymbol 同时含路径引用与内嵌图像，\
+             已采用内嵌图像，未复制路径所指的外部文件"
+                .to_string(),
+        );
+    }
+    let Some(doubles) = body.doubles else {
+        notes.push(
+            "picture-symbol-unconverted: PictureMarkerSymbol 的几何属性未读到，未投影".to_string(),
+        );
+        return unsupported();
+    };
+    let effects = picture_marker_effects(body, &doubles);
+    if !effects.is_empty() {
+        notes.push(format!(
+            "picture-symbol-effect-unconverted: PictureMarkerSymbol 的{}未映射，\
+             QGIS RasterMarker 按原图像与原始尺寸绘制",
+            effects.join("、")
+        ));
+    }
+    SymbolLayer::Picture(PictureSymbol {
+        image: PictureImage::Bytes {
+            format,
+            data: bytes.to_vec(),
+        },
+        size: doubles[1],
+        angle: doubles[0],
+        x_offset: doubles[2],
+        y_offset: doubles[3],
+    })
+}
+
+/// PictureMarkerSymbol 的内嵌图像字节。v9 只有一个载荷；历史路径依次取
+/// v8 内嵌块、第二个与第一个 StdPicture 槽。
+fn picture_marker_bytes(body: &PictureMarkerSymbolBody10_1) -> Option<&[u8]> {
+    match &body.image {
+        PictureImage10_1::V9 { payload, .. } => match payload.as_ref()? {
+            PictureImagePayload10_1::Blob { data, .. } => data.as_deref(),
+            PictureImagePayload10_1::Picture(StdPictureSlot10_1::StdPicture(picture)) => {
+                (!picture.image_data.is_empty()).then_some(&picture.image_data[..])
+            }
+            PictureImagePayload10_1::Path { .. } | PictureImagePayload10_1::Picture(_) => None,
+        },
+        PictureImage10_1::Legacy(legacy) => legacy
+            .blob_data
+            .as_deref()
+            .or_else(|| std_picture_bytes(legacy.picture_b.as_ref()))
+            .or_else(|| std_picture_bytes(legacy.picture_a.as_ref())),
+    }
+}
+
+/// StdPicture 槽的图像字节；空槽、回引与无数据体均为 `None`。
+fn std_picture_bytes(slot: Option<&StdPictureSlot10_1>) -> Option<&[u8]> {
+    match slot? {
+        StdPictureSlot10_1::StdPicture(body) if !body.image_data.is_empty() => {
+            Some(&body.image_data[..])
+        }
+        _ => None,
+    }
+}
+
+/// 图像来源是否为路径引用（v9 类型 1 或历史路径的非空串）。
+fn picture_marker_has_path(body: &PictureMarkerSymbolBody10_1) -> bool {
+    match &body.image {
+        PictureImage10_1::V9 { payload, .. } => {
+            matches!(payload, Some(PictureImagePayload10_1::Path { .. }))
+        }
+        PictureImage10_1::Legacy(legacy) => legacy.path.as_deref().is_some_and(|p| !p.is_empty()),
+    }
+}
+
+/// 未映射的图像效果与几何属性名称；全部为默认值时为空。
+fn picture_marker_effects(
+    body: &PictureMarkerSymbolBody10_1,
+    doubles: &[f64; 6],
+) -> Vec<&'static str> {
+    let mut effects = Vec::new();
+    let colors = body
+        .colors
+        .iter()
+        .filter(|slot| matches!(slot, Some(ColorSlot10_1::Color { .. })))
+        .count();
+    if colors > 0 {
+        effects.push("颜色槽");
+    }
+    if (doubles[4] - 1.0).abs() > 1e-9 || (doubles[5] - 1.0).abs() > 1e-9 {
+        effects.push("XScale/YScale");
+    }
+    if body.byte_48.is_some_and(|value| value != 0) {
+        effects.push("前景背景交换");
+    }
+    if body
+        .shorts
+        .is_some_and(|values| values.iter().any(|&value| value != 0))
+    {
+        effects.push("透明度/亮度/对比度");
+    }
+    effects
+}
+
+/// 没有（可识别）图像字节时的未转换说明：只描述来源形态与魔数识别结果。
+fn picture_marker_note(body: &PictureMarkerSymbolBody10_1) -> String {
     let image = match &body.image {
         PictureImage10_1::V9 {
             image_type,
             payload,
             ..
         } => match payload {
-            Some(PictureImagePayload10_1::Path { path, .. }) => format!(
-                "图像类型 {image_type}（路径引用，串{}）",
-                if path.is_empty() { "为空" } else { "非空" }
+            Some(PictureImagePayload10_1::Blob { size, data: None }) => {
+                format!("图像类型 {image_type}（内嵌块声明 {size} 字节，无数据）")
+            }
+            Some(PictureImagePayload10_1::Blob {
+                data: Some(bytes), ..
+            }) => format!(
+                "图像类型 {image_type}（内嵌块 {} 字节为空数据）",
+                bytes.len()
             ),
-            Some(PictureImagePayload10_1::Blob { size, data }) => match data {
-                Some(bytes) => format!(
-                    "图像类型 {image_type}（内嵌块 {} 字节，魔数识别为 {}）",
-                    bytes.len(),
-                    sniff_image_format(bytes)
-                ),
-                None => format!("图像类型 {image_type}（内嵌块声明 {size} 字节，无数据）"),
-            },
             Some(PictureImagePayload10_1::Picture(slot)) => format!(
                 "图像类型 {image_type}（IPicture 槽：{}）",
                 describe_std_picture(slot)
             ),
-            None => format!("图像类型 {image_type}（载荷在槽位处停止）"),
+            Some(PictureImagePayload10_1::Path { .. }) | None => {
+                format!("图像类型 {image_type}（载荷在槽位处停止）")
+            }
         },
-        PictureImage10_1::Legacy(legacy) => {
-            let blob = match (&legacy.blob_size, &legacy.blob_data) {
-                (Some(size), Some(bytes)) => format!(
-                    "；内嵌块 {size} 字节，魔数识别为 {}",
-                    sniff_image_format(bytes)
-                ),
+        PictureImage10_1::Legacy(legacy) => format!(
+            "版本 {} 历史路径：IPicture 槽 A {}、槽 B {}{}",
+            body.version,
+            legacy
+                .picture_a
+                .as_ref()
+                .map_or("未达", describe_std_picture),
+            legacy
+                .picture_b
+                .as_ref()
+                .map_or("未达", describe_std_picture),
+            match (&legacy.blob_size, &legacy.blob_data) {
                 (Some(size), None) => format!("；内嵌块声明 {size} 字节，无数据"),
+                (Some(_), Some(_)) => "；内嵌块为空数据".to_string(),
                 (None, _) => String::new(),
-            };
-            let path = match &legacy.path {
-                Some(path) if !path.is_empty() => "；路径串非空",
-                Some(_) => "；路径串为空",
-                None => "",
-            };
-            format!(
-                "版本 {} 历史路径：IPicture 槽 A {}、槽 B {}{path}{blob}",
-                body.version,
-                legacy
-                    .picture_a
-                    .as_ref()
-                    .map_or("未达", describe_std_picture),
-                legacy
-                    .picture_b
-                    .as_ref()
-                    .map_or("未达", describe_std_picture),
-            )
-        }
+            }
+        ),
     };
     format!(
-        "picture-symbol-unconverted: PictureMarkerSymbol 未转换为 QGIS 符号层：{image}；\
-         QGIS 4.4 的 RasterMarker 只接受图像文件路径（imageFile），MXD 内嵌图像\
-         编码与文件写出的对应未取证，该层在 QGIS 中缺失"
+        "picture-symbol-unconverted: PictureMarkerSymbol 没有可写出的内嵌图像（{image}），\
+         该层在 QGIS 中缺失"
     )
+}
+
+/// 内嵌字节按魔数识别为可落盘的位图；EMF/WMF 与未识别字节返回 `None`。
+/// 这是对原始字节的保守嗅探，不代表 ArcMap 10.1 的图像编码已被取证。
+pub(super) fn sniff_picture_format(bytes: &[u8]) -> Option<PictureFormat> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Some(PictureFormat::Png)
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some(PictureFormat::Jpeg)
+    } else if bytes.starts_with(b"BM") {
+        Some(PictureFormat::Bmp)
+    } else {
+        None
+    }
 }
 
 /// StdPicture 槽的形态说明（不含图像数据）。

@@ -21,7 +21,7 @@
 
 use crate::model::{Renderer, Symbol, SymbolClass};
 use crate::output::qgis_symbols::{
-    single_symbol_renderer_xml_with_diagnostics, symbol_dimension, symbol_xml_with_diagnostics,
+    ImageRegistry, single_symbol_renderer_xml_with_images, symbol_dimension, symbol_xml_with_images,
 };
 use std::fmt::Write as _;
 
@@ -154,6 +154,24 @@ pub fn categorized_renderer_xml_with_diagnostics(
     default: Option<&Symbol>,
     classes: &[SymbolClass],
 ) -> Result<RendererXml, Vec<String>> {
+    categorized_renderer_xml_with_images(
+        fields,
+        delimiter,
+        default,
+        classes,
+        &mut ImageRegistry::default(),
+    )
+}
+
+/// [`categorized_renderer_xml_with_diagnostics`] 的收集图片版本：各类别
+/// 符号中的图片层登记到 `images`。
+pub fn categorized_renderer_xml_with_images(
+    fields: &[String],
+    delimiter: &str,
+    default: Option<&Symbol>,
+    classes: &[SymbolClass],
+    images: &mut ImageRegistry,
+) -> Result<RendererXml, Vec<String>> {
     if classes.is_empty() {
         return Err(vec!["no-classes: 唯一值渲染器没有分类".to_string()]);
     }
@@ -175,7 +193,7 @@ pub fn categorized_renderer_xml_with_diagnostics(
             continue;
         }
         let name = kept.to_string();
-        let written = symbol_xml_with_diagnostics(&class.symbol, &name)?;
+        let written = symbol_xml_with_images(&class.symbol, &name, images)?;
         for diagnostic in written.diagnostics {
             diagnostics.push(format!("类值 {:?}：{}", class.value, diagnostic));
         }
@@ -202,7 +220,7 @@ pub fn categorized_renderer_xml_with_diagnostics(
     // 没有 `default` 时不追加，与 ArcMap 未命中不绘制的行为一致。
     if let Some(default) = default {
         let name = kept.to_string();
-        let written = symbol_xml_with_diagnostics(default, &name)?;
+        let written = symbol_xml_with_images(default, &name, images)?;
         for diagnostic in written.diagnostics {
             diagnostics.push(format!("未匹配类：{diagnostic}"));
         }
@@ -213,7 +231,7 @@ pub fn categorized_renderer_xml_with_diagnostics(
     }
     // `<source-symbol>` 是 GUI 新建类别的模板；源没有默认符号时用第一类符号。
     let source = default.unwrap_or(&classes[0].symbol);
-    let written = symbol_xml_with_diagnostics(source, "0")?;
+    let written = symbol_xml_with_images(source, "0", images)?;
     for diagnostic in written.diagnostics {
         diagnostics.push(format!("未匹配符号：{diagnostic}"));
     }
@@ -265,6 +283,17 @@ pub fn graduated_renderer_xml_with_diagnostics(
     breaks: &[f64],
     symbols: &[Symbol],
 ) -> Result<RendererXml, Vec<String>> {
+    graduated_renderer_xml_with_images(field, breaks, symbols, &mut ImageRegistry::default())
+}
+
+/// [`graduated_renderer_xml_with_diagnostics`] 的收集图片版本：各级符号中
+/// 的图片层登记到 `images`。
+pub fn graduated_renderer_xml_with_images(
+    field: &str,
+    breaks: &[f64],
+    symbols: &[Symbol],
+    images: &mut ImageRegistry,
+) -> Result<RendererXml, Vec<String>> {
     if breaks.len() != symbols.len() {
         return Err(vec![format!(
             "length-mismatch: 分级 {} 级与符号 {} 个数量不一致",
@@ -295,7 +324,7 @@ pub fn graduated_renderer_xml_with_diagnostics(
             one(xml(&label))?
         )
         .unwrap();
-        let written = symbol_xml_with_diagnostics(symbol, &index.to_string())?;
+        let written = symbol_xml_with_images(symbol, &index.to_string(), images)?;
         for diagnostic in written.diagnostics {
             diagnostics.push(format!("分级 {index}：{diagnostic}"));
         }
@@ -326,8 +355,17 @@ pub fn graduated_renderer_xml(
 
 /// 按变体分派，附带诊断：单符号交给 `qgis_symbols`，其余在本模块构造。
 pub fn renderer_xml_with_diagnostics(renderer: &Renderer) -> Result<RendererXml, Vec<String>> {
+    renderer_xml_with_images(renderer, &mut ImageRegistry::default())
+}
+
+/// [`renderer_xml_with_diagnostics`] 的收集图片版本：渲染器内所有图片层
+/// 登记到 `images`，调用方负责写出这些文件。
+pub fn renderer_xml_with_images(
+    renderer: &Renderer,
+    images: &mut ImageRegistry,
+) -> Result<RendererXml, Vec<String>> {
     match renderer {
-        Renderer::SingleSymbol { symbol } => single_symbol_renderer_xml_with_diagnostics(symbol)
+        Renderer::SingleSymbol { symbol } => single_symbol_renderer_xml_with_images(symbol, images)
             .map(|result| RendererXml {
                 xml: result.xml,
                 diagnostics: result.diagnostics,
@@ -337,14 +375,18 @@ pub fn renderer_xml_with_diagnostics(renderer: &Renderer) -> Result<RendererXml,
             delimiter,
             default,
             classes,
-        } => {
-            categorized_renderer_xml_with_diagnostics(fields, delimiter, default.as_ref(), classes)
-        }
+        } => categorized_renderer_xml_with_images(
+            fields,
+            delimiter,
+            default.as_ref(),
+            classes,
+            images,
+        ),
         Renderer::ClassBreaks {
             field,
             breaks,
             symbols,
-        } => graduated_renderer_xml_with_diagnostics(field, breaks, symbols),
+        } => graduated_renderer_xml_with_images(field, breaks, symbols, images),
     }
 }
 

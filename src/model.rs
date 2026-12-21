@@ -311,6 +311,9 @@ pub enum SymbolLayer {
     Marker(MarkerSymbol),
     /// 字体标记（CharacterMarkerSymbol）：以字体里的一个字符作为点符号。
     FontMarker(FontMarker),
+    /// 图片标记（PictureMarkerSymbol 的内嵌位图）：写出为 QGIS `RasterMarker`，
+    /// 图像字节由写出层登记为侧车文件。
+    Picture(PictureSymbol),
     Line(LineSymbol),
     Fill(FillSymbol),
     /// 解析器已识别但模型未细化的符号层；写出时按未支持处理。
@@ -349,6 +352,47 @@ pub struct FontMarker {
     pub angle: f64,
     pub x_offset: f64,
     pub y_offset: f64,
+}
+
+/// 图片标记符号层（`IPictureMarkerSymbol` 的内嵌图像）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PictureSymbol {
+    pub image: PictureImage,
+    /// 点大小（磅，`IMarkerSymbol::Size`）。
+    pub size: f64,
+    /// 旋转角度（度）；方向语义同 [`MarkerSymbol::angle`]。
+    pub angle: f64,
+    pub x_offset: f64,
+    pub y_offset: f64,
+}
+
+/// 图片标记的图像来源；目前只承接流内嵌的字节块。
+#[derive(Debug, Clone, PartialEq)]
+pub enum PictureImage {
+    /// 内嵌图像字节；`format` 由文件魔数识别，不是 ArcMap 的编码标记。
+    Bytes {
+        format: PictureFormat,
+        data: Vec<u8>,
+    },
+}
+
+/// 写出层能落盘的图像格式（按魔数识别）。EMF/WMF 等矢量格式保留为未支持。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureFormat {
+    Png,
+    Jpeg,
+    Bmp,
+}
+
+impl PictureFormat {
+    /// 侧车文件扩展名（不含点）。
+    pub fn extension(self) -> &'static str {
+        match self {
+            PictureFormat::Png => "png",
+            PictureFormat::Jpeg => "jpg",
+            PictureFormat::Bmp => "bmp",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -512,13 +512,101 @@ PictureMarker。样本冒烟断言记录这一现状。
 
 1. 角度方向、`font_style` 的 `Oblique` 触发条件未由 10.1 原生取证确认。
 2. 字重 700 的粗体在 QGIS FontMarker 中无法表达，只能诊断。
-3. `PictureMarkerSymbol` 未转换：QGIS 4.4 `RasterMarker.imageFile` 是图像
-   文件路径而非内嵌 base64，MXD 内嵌图像（StdPicture / 全局内存块 /
-   路径引用）到输出文件的写出与相对路径未取证。
+3. `PictureMarkerSymbol` 的内嵌位图已转换为 `RasterMarker` 与侧车图片，
+   见下节「图片标记符号」；路径引用、EMF/WMF 与图片线/面符号仍未转换。
 4. MultiLayer 各 int 数组、字符串向量的业务语义仍未定名，不参与投影。
 5. 合成流的 StdFont 名字为 ASCII；参考样本不含 CharacterMarker，其 GBK
    字体名只出现在标注与布局文本，字体标记语境下非 ASCII 字体名无样本
    字节佐证。
+
+## 图片标记符号（2026-12-21）
+
+### 模型
+
+- `SymbolLayer::Picture(PictureSymbol)`：`image: PictureImage::Bytes { format, data }`
+  （`format` 为 `PictureFormat::{Png, Jpeg, Bmp}`）、`size`（磅）、`angle`、
+  `x_offset`/`y_offset`。图片线/面符号（`PictureLineSymbol` /
+  `PictureFillSymbol`）不在本节范围，仍保留 `Unsupported`。
+
+### 投影
+
+- `project_picture_marker` 从 `PictureMarkerSymbolBody10_1` 取内嵌字节：
+  v9 类型 2 的全局内存块、v9 类型 3 与历史路径的 StdPicture 槽、v8 的
+  内嵌块（历史路径依次取内嵌块、第二个、第一个 StdPicture 槽）。体在槽
+  内停止或没有字节时保留 `Unsupported`。
+- 字节按文件魔数识别：PNG（`89 50 4E 47`）、JPEG（`FF D8 FF`）、BMP
+  （`42 4D`）投影为 `Picture`；EMF（`01 00 00 00` 头且偏移 40 处
+  ` EMF`）、WMF（`D7 CD C6 9A`）与未识别字节保留 `Unsupported` 并诊断
+  `picture-symbol-format-unsupported`。
+- 图像类型 1 与历史路径的非空路径串：路径语义未取证，不复制外部文件，
+  诊断 `picture-symbol-path-unconverted`；路径与内嵌块并存（仅 v8 可能）
+  时采用内嵌块并诊断 `picture-symbol-path-ignored`。
+- 几何属性按「图片标记的颜色与几何属性」对位：六个 double 依次为
+  Angle、Size、XOffset、YOffset、XScale、YScale，取前四项。三个颜色槽、
+  XScale/YScale、前景背景交换与透明度/亮度/对比度未映射，任一非默认值
+  时诊断 `picture-symbol-effect-unconverted`。
+
+### 写出层
+
+QGIS 4.4.0-Auckland 实测 `QgsRasterMarkerSymbolLayer`：
+
+| 属性 | 取值 |
+| --- | --- |
+| `imageFile` | 图像文件路径（不支持内嵌 base64） |
+| `size` / `size_unit` | mm / `MM`（源 pt × 25.4 / 72） |
+| `angle` | 度，直通（方向假设同 SimpleMarker） |
+| `offset` / `offset_unit` | `"x,y"` mm / `MM` |
+| 其余 | `alpha="1"`、`fixedAspectRatio="0"`、`scale_method="diameter"`、
+  两个锚点为 `1` |
+
+**相对路径**：QGIS 自己写出工程时 `imageFile` 就是相对工程目录的路径
+（如 `probe_images/picture_0.png`）；写成 `目录/picture_N.ext` 后，QGS 与
+QGZ 读回都按**工程文件所在目录**解析（QGZ 以 `.qgz` 所在目录为基准），
+实测两者均渲染出 116 个红色像素，图片缺失时为 0。因此侧车图片放在
+`{输出文件主干}_images/`，XML 写 `{主干}_images/picture_N.ext`。
+
+- `qgis_symbols::ImageRegistry`：整个工程共用，按字节去重，同一图像只
+  写一个文件，编号按首次出现顺序；`Builder.images` 在图层失败回滚时一并
+  截断。`symbol_xml_with_diagnostics` 等旧入口只使用临时登记器，不返回
+  图片字节；含图片层的符号须经 `*_with_images` 入口写出。
+- `WriteOptions.image_prefix`（`None` = 与工程文件同目录）决定目录名；
+  `write_project` 忽略调用方的值，按输出文件主干设为 `{主干}_images`，
+  `to_qgs` 校验目录名只能是单个路径段。
+- `write_project` 的顺序：写工程临时文件 → 每张图片先写同目录临时文件再
+  重命名 → 发布工程。写图片失败或工程发布失败都清理本次写入的图片与
+  本次新建的目录；目录已存在时只删文件，不动目录内其他内容。
+
+### 样本结果
+
+参考样本没有图片符号：`convert` 输出与 `dev` 等价（仅样本所在目录的
+绝对路径不同），且不生成 `_images` 目录。
+
+### 验证
+
+- `tests/output/symbol_layer_projection.rs`：v9 PNG/JPEG/BMP 内嵌块、v9
+  StdPicture 槽、v8 内嵌块、v3 StdPicture 槽、EMF/WMF/未识别字节、v9 路径
+  引用与 v7 路径串（断言诊断不含路径原文）。
+- `tests/output/qgis_pictures.rs`（10 项 + 1 项 QGIS API 读回）：
+  `RasterMarker` 属性与单位换算、去重编号与多层顺序、尺寸 ≤ 0 与非有限
+  数诊断、`to_qgs` 收集图片与目录名校验、QGS/QGZ 侧车图片与清理、覆盖
+  替换；QGIS API 项读回 QGS 与 QGZ，断言 `layerType()=="RasterMarker"`、
+  `path()` 解析到生成的图片、文件字节与源一致、渲染像素非空白。
+- `cargo fmt --check` 通过；全量 `cargo test` 1941 通过、0 失败；
+  `--test output -- --ignored` 11 项 QGIS API 读回通过。
+- 未在 ArcMap 10.1 / QGIS 界面目视验收。
+
+### 未解决问题
+
+1. 魔数识别只覆盖 PNG/JPEG/BMP；GIF、TIFF 与 EMF/WMF 的写出未取证
+   （QGIS RasterMarker 对 EMF/WMF 的支持未验证）。
+2. 内嵌块与 StdPicture 槽内数据的 ArcMap 运行期解码（StdPicture 的
+   `word2`、魔数分派）未取证，字节原样落盘。
+3. 三个颜色槽、XScale/YScale、前景背景交换与透明度/亮度/对比度未映射。
+4. 路径引用（图像类型 1、历史路径串）未转换：外部文件是否随 MXD 分发、
+   路径基准目录均未取证。
+5. 覆盖已有工程时，若某张图片在替换旧文件后、后续图片写入失败，被替换
+   的旧图片不会恢复（工程文件本身未发布）。
+6. `PictureLineSymbol` / `PictureFillSymbol` 未转换，另见 TODO 独立条目。
 
 ## 多数据框真实图层与布局绑定（2026-12-21）
 

@@ -58,13 +58,15 @@ impl Builder<'_> {
                     if self.layer_count > 100_000 {
                         return Err(invalid("图层数超过 100000"));
                     }
-                    // 失败回滚点：`layer()` 可能在中途已写入警告或半个 maplayer。
-                    let checkpoint = (self.layers.len(), self.diagnostics.len());
+                    // 失败回滚点：`layer()` 可能在中途已写入警告、半个 maplayer
+                    // 或已登记的侧车图片。
+                    let checkpoint = (self.layers.len(), self.diagnostics.len(), self.images.len());
                     let (path, provider) = match self.layer(layer, &id) {
                         Ok(resolved) => resolved,
                         Err(error) if degrade => {
                             self.layers.truncate(checkpoint.0);
                             self.diagnostics.truncate(checkpoint.1);
+                            self.images.truncate(checkpoint.2);
                             self.layer_count -= 1;
                             degraded += 1;
                             self.warn_owned(
@@ -224,11 +226,11 @@ impl Builder<'_> {
                     self.warn_owned(code, &location, format!("绘制描述：{message}"));
                 }
             }
-            let rendered =
-                crate::output::qgis_renderers::renderer_xml_with_diagnostics(&drawing.renderer)
-                    .map_err(|items| {
-                        invalid(format!("{id}: 渲染器无法写出：{}", items.join("；")))
-                    })?;
+            let rendered = crate::output::qgis_renderers::renderer_xml_with_images(
+                &drawing.renderer,
+                &mut self.images,
+            )
+            .map_err(|items| invalid(format!("{id}: 渲染器无法写出：{}", items.join("；"))))?;
             for diagnostic in rendered.diagnostics {
                 let (code, message) = split_diagnostic(&diagnostic);
                 self.warn_owned(code, &location, message);

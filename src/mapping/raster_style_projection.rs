@@ -41,6 +41,8 @@ fn symbol_color(symbol: &Symbol) -> Option<Color> {
             Color::Rgb { .. } => Some(*color),
             Color::Unsupported { .. } => None,
         },
+        // 图片标记没有单一颜色：色表项不取色。
+        SymbolLayer::Picture(_) => None,
         SymbolLayer::Unsupported { .. } => None,
     })
 }

@@ -724,6 +724,12 @@ fn project_label_halo(
                     outline: None,
                 }
             }
+            SymbolLayer::Picture(_) => {
+                notes.push(format!(
+                    "标注类 {class_name:?} 的遮罩符号是图片标记，没有可取的主色，未写光晕"
+                ));
+                return None;
+            }
             SymbolLayer::Unsupported { .. } => return None,
         },
         _ => return None,

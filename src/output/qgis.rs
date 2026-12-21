@@ -4,16 +4,21 @@
 //! 本文件是写出层的模块根：保留输出合同（`WriteOptions`、`Diagnostic`、
 //! `QgsOutput`）与组装流程（`to_qgs`、`write_project`）；XML 转义、数据源
 //! URI、图层树、坐标系、多数据框与归档分别在 `xml`、`sources`、`layers`、
-//! `crs`、`frames`、`archive` 子模块中实现。
+//! `crs`、`frames`、`archive` 子模块中实现。图片标记符号的内嵌图像由
+//! `qgis_symbols::ImageRegistry` 登记为侧车文件：`to_qgs` 在 `QgsOutput.images`
+//! 中返回相对路径与字节，`write_project` 在发布工程前把它们写到
+//! `{输出文件主干}_images/`。
 
 mod archive;
 mod crs;
 mod frames;
+mod images;
 mod layers;
 mod sources;
 mod xml;
 
 use crate::model::*;
+use crate::output::qgis_symbols::ImageRegistry;
 use crate::output::source_path;
 use std::fmt::Write as _;
 use std::io::{self, ErrorKind, Write};
@@ -38,6 +43,10 @@ pub struct WriteOptions {
     pub overwrite: bool,
     /// 多数据框时的主画布选择；未选框以未勾选的图层树组保留层级。
     pub frame_selection: crate::output::qgis_frames::FrameSelection,
+    /// 侧车图片目录名（相对工程文件所在目录，如 `demo_images`）；`None` 表示
+    /// 图片与工程文件同目录。`write_project` 忽略此值，按输出文件主干设为
+    /// `{主干}_images`。
+    pub image_prefix: Option<String>,
 }
 
 impl WriteOptions {
@@ -46,6 +55,7 @@ impl WriteOptions {
             source_directory: source_directory.into(),
             overwrite: false,
             frame_selection: Default::default(),
+            image_prefix: None,
         }
     }
 }
@@ -63,6 +73,9 @@ pub struct Diagnostic {
 pub struct QgsOutput {
     pub xml: String,
     pub diagnostics: Vec<Diagnostic>,
+    /// 图片标记符号的侧车图片：(相对工程文件的路径, 字节)。调用方须把这些
+    /// 文件写到工程文件所在目录，`imageFile` 才能解析。
+    pub images: Vec<(String, Vec<u8>)>,
 }
 
 pub(super) fn invalid(message: impl Into<String>) -> io::Error {
@@ -78,6 +91,8 @@ pub(super) struct Builder<'a> {
     /// 当前数据框已生成的真实图层引用（布局地图项绑定用）；每框写完后由
     /// 调用方取走。
     pub(super) layer_refs: Vec<crate::output::qgis_frames::FrameLayerRef>,
+    /// 整个工程共用的侧车图片登记；同一字节只登记一个文件。
+    pub(super) images: ImageRegistry,
 }
 
 impl Builder<'_> {
@@ -109,9 +124,15 @@ impl Builder<'_> {
 /// 多数据框时按 `options.frame_selection` 选一个主画布；其余框的图层同样
 /// 生成为真实 `maplayer`，放入未勾选的图层树组并产生 `frame-not-selected`
 /// 诊断，不静默丢弃。布局地图项按数据框绑定这些图层（见 `qgis_layout`）。
+/// 图片标记符号的侧车图片按 `options.image_prefix` 命名并在
+/// [`QgsOutput::images`] 中返回；目录名只允许单个路径段。
 pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::Result<QgsOutput> {
     // 即使空工程也检查目录语义，避免延迟到首个图层才报错。
     source_path::resolve("probe.shp", &options.source_directory, output_directory)?;
+    let image_prefix = match options.image_prefix.as_deref() {
+        Some(prefix) => image_directory_name(prefix)?,
+        None => String::new(),
+    };
     let selected = if map.frames.is_empty() {
         None
     } else {
@@ -127,6 +148,7 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
         layers: String::new(),
         layer_count: 0,
         layer_refs: Vec::new(),
+        images: ImageRegistry::new(image_prefix),
     };
     b.unknown(&map.unknown_fields, "map");
     let title = xml(map.name.as_deref().unwrap_or_default())?;
@@ -221,10 +243,24 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
     Ok(QgsOutput {
         xml: out,
         diagnostics: b.diagnostics,
+        images: b.images.into_images(),
     })
 }
 
+/// 侧车图片目录名必须是单个路径段：不能为空、不能含分隔符或向上引用。
+fn image_directory_name(prefix: &str) -> io::Result<String> {
+    if prefix.is_empty() || prefix == "." || prefix == ".." || prefix.contains(['/', '\\', '\0']) {
+        return Err(invalid(
+            "image_prefix 必须是单个目录名，不能为空或含路径分隔符",
+        ));
+    }
+    Ok(prefix.to_owned())
+}
+
 /// 完成序列化后在目标同目录写临时文件，成功后发布；失败自动删除临时文件。
+/// 图片标记符号的侧车图片在发布工程前写到 `{输出文件主干}_images/`
+/// （先写临时文件再重命名）；写图片或发布工程失败都清理本次写入的图片，
+/// 不留下引用缺失图片的工程。
 /// 返回的诊断是输出合同的一部分，调用方必须展示或保存。
 pub fn write_project(
     map: &Map,
@@ -252,7 +288,13 @@ pub fn write_project(
             "输出已存在，默认禁止覆盖",
         ));
     }
-    let rendered = to_qgs(map, options, directory)?;
+    let stem = destination
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| invalid("输出文件名不是 UTF-8"))?;
+    let mut options = options.clone();
+    options.image_prefix = Some(format!("{stem}_images"));
+    let rendered = to_qgs(map, &options, directory)?;
     let mut temporary = tempfile::Builder::new()
         .prefix(".mxd2qgz-")
         .tempfile_in(parent)?;
@@ -262,11 +304,17 @@ pub fn write_project(
         temporary.write_all(rendered.xml.as_bytes())?;
     }
     temporary.as_file_mut().sync_all()?;
+    // 先落图片再发布工程：图片失败时工程仍是原样；工程发布失败时把本次
+    // 写入的图片清掉。
+    let sidecar = images::write_sidecar_images(parent, &rendered.images)?;
     let result = if options.overwrite {
         temporary.persist(&destination)
     } else {
         temporary.persist_noclobber(&destination)
     };
-    result.map_err(|error| error.error)?;
+    if let Err(error) = result {
+        sidecar.cleanup();
+        return Err(error.error);
+    }
     Ok(rendered.diagnostics)
 }

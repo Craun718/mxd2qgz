@@ -1,17 +1,18 @@
 //! 多层与字体标记符号的投影测试：合成流经真实解析器读出后再投影，
 //! 固定「读取器 → 投影」的衔接契约。不代表 MXD 格式或 ArcMap 显示已验证。
 
-use mxd2qgz::model::{Color, SymbolLayer};
+use mxd2qgz::model::{Color, PictureFormat, PictureImage, SymbolLayer};
 use mxd2qgz::model::{LayerNode, Renderer};
 use mxd2qgz::objects::display_color::RGB_COLOR_CLASS_ID;
 use mxd2qgz::objects::display_symbol::{
     CHARACTER_MARKER_SYMBOL_CLASS_ID, MULTI_LAYER_MARKER_SYMBOL_CLASS_ID,
-    PICTURE_LINE_SYMBOL_CLASS_ID, PICTURE_MARKER_SYMBOL_CLASS_ID, SIMPLE_LINE_SYMBOL_CLASS_ID,
-    SIMPLE_MARKER_SYMBOL_CLASS_ID, SymbolSlotFull10_1, read_character_marker_symbol_body_10_1,
-    read_multi_layer_fill_symbol_body_10_1, read_multi_layer_line_symbol_body_10_1,
-    read_picture_marker_symbol_body_10_1, read_symbol_slot_full_10_1,
+    PICTURE_LINE_SYMBOL_CLASS_ID, PICTURE_MARKER_SYMBOL_CLASS_ID, PictureMarkerSymbolBody10_1,
+    SIMPLE_LINE_SYMBOL_CLASS_ID, SIMPLE_MARKER_SYMBOL_CLASS_ID, SymbolSlotFull10_1,
+    read_character_marker_symbol_body_10_1, read_multi_layer_fill_symbol_body_10_1,
+    read_multi_layer_line_symbol_body_10_1, read_picture_marker_symbol_body_10_1,
+    read_symbol_slot_full_10_1,
 };
-use mxd2qgz::objects::ole_font::STDFONT_CLASS_ID;
+use mxd2qgz::objects::ole_font::{STDFONT_CLASS_ID, STDPICTURE_CLASS_ID};
 use mxd2qgz::objects::picture_fill_symbol::{
     PICTURE_FILL_SYMBOL_CLASS_ID, PictureFillImage10_1, PictureFillSymbolBody10_1,
     PictureFillSymbolSlot10_1,
@@ -365,20 +366,149 @@ fn character_marker_stopped_body_is_unsupported() {
     assert!(notes.iter().any(|note| note.contains("未完整消费")));
 }
 
-#[test]
-fn picture_marker_reports_unconverted_with_sniffed_format() {
-    // 版本 9 图像类型 2：PNG 魔数开头的内嵌块。
-    let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+/// 版本 9 图像类型 2 的 PictureMarkerSymbol 体：内嵌块 + 默认的三个空颜色
+/// 槽与几何属性（Angle、Size、XOffset、YOffset、XScale、YScale）。
+fn picture_marker_v9_blob_body(image: &[u8]) -> PictureMarkerSymbolBody10_1 {
     let mut bytes = 9_u16.to_le_bytes().to_vec();
     bytes.extend(2_i32.to_le_bytes()); // 图像类型 2
     bytes.extend(0_i32.to_le_bytes());
-    bytes.extend((png.len() as i32).to_le_bytes());
-    bytes.extend(png);
+    bytes.extend((image.len() as i32).to_le_bytes());
+    bytes.extend(image);
     for _ in 0..3 {
         push_null(&mut bytes); // IColor ×3
     }
-    for _ in 0..6 {
-        bytes.extend(0.0_f64.to_le_bytes());
+    for value in [30.0_f64, 12.0, 1.0, -2.0, 1.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(0_i16.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend(0_i16.to_le_bytes());
+    }
+    let mut reader = Reader::new(&bytes);
+    let body =
+        read_picture_marker_symbol_body_10_1(&mut reader, 4096, &mut RefTable10_1::new(), 90)
+            .unwrap();
+    assert_eq!(body.stop, None);
+    body
+}
+
+#[test]
+fn picture_marker_projects_png_blob_to_picture_layer() {
+    // PNG 魔数开头的内嵌块：按魔数识别为 PNG，投影为图片标记层。
+    let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+    let body = picture_marker_v9_blob_body(&png);
+    let mut notes = Vec::new();
+    let symbol = project_symbol(
+        &SymbolSlotFull10_1::PictureMarkerSymbol(Box::new(body)),
+        &mut notes,
+    )
+    .unwrap();
+    let Some(SymbolLayer::Picture(picture)) = symbol.layers.first() else {
+        panic!("应为图片标记层：{symbol:?}");
+    };
+    assert_eq!(
+        picture.image,
+        PictureImage::Bytes {
+            format: PictureFormat::Png,
+            data: png.to_vec()
+        }
+    );
+    assert_eq!(picture.size, 12.0);
+    assert_eq!(picture.angle, 30.0);
+    assert_eq!((picture.x_offset, picture.y_offset), (1.0, -2.0));
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn picture_marker_sniffs_jpeg_and_bmp_blobs() {
+    for (bytes, format) in [
+        ([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0], PictureFormat::Jpeg),
+        ([b'B', b'M', 0x3a, 0, 0, 0, 0, 0], PictureFormat::Bmp),
+    ] {
+        let body = picture_marker_v9_blob_body(&bytes);
+        let mut notes = Vec::new();
+        let symbol = project_symbol(
+            &SymbolSlotFull10_1::PictureMarkerSymbol(Box::new(body)),
+            &mut notes,
+        )
+        .unwrap();
+        let Some(SymbolLayer::Picture(picture)) = symbol.layers.first() else {
+            panic!("应为图片标记层：{symbol:?}");
+        };
+        assert_eq!(
+            picture.image,
+            PictureImage::Bytes {
+                format,
+                data: bytes.to_vec()
+            }
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+}
+
+#[test]
+fn picture_marker_reports_emf_wmf_and_unknown_blobs_as_unsupported() {
+    // EMF：`01 00 00 00` 头且偏移 40 处为 " EMF"。
+    let mut emf = vec![0x01, 0x00, 0x00, 0x00, 0x6c, 0x00, 0x00, 0x00];
+    emf.resize(44, 0);
+    emf[40..44].copy_from_slice(b" EMF");
+    // WMF（placeable 头）与未识别字节。
+    let wmf = [0xd7, 0xcd, 0xc6, 0x9a, 0, 0, 0, 0];
+    let unknown = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07];
+    for (bytes, label) in [
+        (emf, "EMF"),
+        (wmf.to_vec(), "WMF（placeable 头）"),
+        (unknown.to_vec(), "未识别"),
+    ] {
+        let body = picture_marker_v9_blob_body(&bytes);
+        let mut notes = Vec::new();
+        let symbol = project_symbol(
+            &SymbolSlotFull10_1::PictureMarkerSymbol(Box::new(body)),
+            &mut notes,
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                &symbol.layers[..],
+                [SymbolLayer::Unsupported { class_id }]
+                    if *class_id == PICTURE_MARKER_SYMBOL_CLASS_ID
+            ),
+            "{symbol:?}"
+        );
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].starts_with("picture-symbol-format-unsupported: "),
+            "{}",
+            notes[0]
+        );
+        assert!(
+            notes[0].contains(&format!("魔数识别为 {label}")),
+            "{}",
+            notes[0]
+        );
+    }
+}
+
+#[test]
+fn picture_marker_projects_std_picture_slot() {
+    // 版本 9 图像类型 3：StdPicture 对象（魔数 0x746c + 第二字 + 长度 + 数据）。
+    let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+    let mut bytes = 9_u16.to_le_bytes().to_vec();
+    bytes.extend(3_i32.to_le_bytes()); // 图像类型 3
+    bytes.extend(0_i32.to_le_bytes());
+    push_entry(&mut bytes, &STDPICTURE_CLASS_ID, 95);
+    bytes.extend(0x746c_u16.to_le_bytes()); // StdPicture 魔数
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend((png.len() as u32).to_le_bytes());
+    bytes.extend(png);
+    for _ in 0..3 {
+        push_null(&mut bytes);
+    }
+    for value in [0.0_f64, 8.0, 0.0, 0.0, 1.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
     }
     bytes.extend(0_i32.to_le_bytes());
     bytes.extend(0_i32.to_le_bytes());
@@ -398,18 +528,175 @@ fn picture_marker_reports_unconverted_with_sniffed_format() {
         &mut notes,
     )
     .unwrap();
+    let Some(SymbolLayer::Picture(picture)) = symbol.layers.first() else {
+        panic!("应为图片标记层：{symbol:?}");
+    };
+    assert_eq!(
+        picture.image,
+        PictureImage::Bytes {
+            format: PictureFormat::Png,
+            data: png.to_vec()
+        }
+    );
+    assert_eq!(picture.size, 8.0);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn picture_marker_path_reference_stays_unsupported_without_copying() {
+    // 版本 9 图像类型 1：路径引用。路径语义未取证，不复制外部文件。
+    let mut bytes = 9_u16.to_le_bytes().to_vec();
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    push_string(&mut bytes, "C:/secret/base.png");
+    bytes.extend(0.0_f64.to_le_bytes());
+    for _ in 0..3 {
+        push_null(&mut bytes);
+    }
+    for value in [0.0_f64, 12.0, 0.0, 0.0, 1.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(0_i16.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend(0_i16.to_le_bytes());
+    }
+    let mut reader = Reader::new(&bytes);
+    let body =
+        read_picture_marker_symbol_body_10_1(&mut reader, 4096, &mut RefTable10_1::new(), 90)
+            .unwrap();
+    let mut notes = Vec::new();
+    let symbol = project_symbol(
+        &SymbolSlotFull10_1::PictureMarkerSymbol(Box::new(body)),
+        &mut notes,
+    )
+    .unwrap();
     assert!(matches!(
         &symbol.layers[..],
         [SymbolLayer::Unsupported { class_id }] if *class_id == PICTURE_MARKER_SYMBOL_CLASS_ID
     ));
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(
-        notes[0].starts_with("picture-symbol-unconverted: "),
+        notes[0].starts_with("picture-symbol-path-unconverted: "),
         "{}",
         notes[0]
     );
-    assert!(notes[0].contains("图像类型 2"), "{}", notes[0]);
-    assert!(notes[0].contains("魔数识别为 PNG"), "{}", notes[0]);
+    // 诊断不输出路径原文。
+    assert!(!notes[0].contains("secret"), "{}", notes[0]);
+}
+
+/// 版本 ≤8 的共享尾段：颜色槽 ×3、六个 double、两个 int32、byte、short 与
+/// （版本 >4 时）三个 short。`with_shorts` 对应版本 >4。
+fn push_legacy_tail(bytes: &mut Vec<u8>, with_shorts: bool) {
+    for _ in 0..3 {
+        push_null(bytes);
+    }
+    for value in [45.0_f64, 10.0, 0.0, 0.0, 1.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(0_i16.to_le_bytes());
+    if with_shorts {
+        for _ in 0..3 {
+            bytes.extend(0_i16.to_le_bytes());
+        }
+    }
+}
+
+#[test]
+fn legacy_v8_blob_projects_to_picture_layer() {
+    // 版本 8：空路径串 → 第二个 IPicture 槽（空）→ 尾段 → 内嵌块。
+    let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+    let mut bytes = 8_u16.to_le_bytes().to_vec();
+    push_string(&mut bytes, "");
+    push_null(&mut bytes);
+    push_legacy_tail(&mut bytes, true);
+    bytes.extend((png.len() as i32).to_le_bytes());
+    bytes.extend(png);
+    let mut reader = Reader::new(&bytes);
+    let body =
+        read_picture_marker_symbol_body_10_1(&mut reader, 4096, &mut RefTable10_1::new(), 90)
+            .unwrap();
+    assert_eq!(body.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+    let mut notes = Vec::new();
+    let symbol = project_symbol(
+        &SymbolSlotFull10_1::PictureMarkerSymbol(Box::new(body)),
+        &mut notes,
+    )
+    .unwrap();
+    let Some(SymbolLayer::Picture(picture)) = symbol.layers.first() else {
+        panic!("应为图片标记层：{symbol:?}");
+    };
+    assert_eq!(
+        picture.image,
+        PictureImage::Bytes {
+            format: PictureFormat::Png,
+            data: png.to_vec()
+        }
+    );
+    assert_eq!(picture.angle, 45.0);
+    assert_eq!(picture.size, 10.0);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn legacy_v3_first_picture_slot_projects_and_path_stays_unsupported() {
+    let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+    // 版本 3：两个 IPicture 槽；只有第一个含数据。
+    let mut bytes = 3_u16.to_le_bytes().to_vec();
+    push_entry(&mut bytes, &STDPICTURE_CLASS_ID, 96);
+    bytes.extend(0x746c_u16.to_le_bytes());
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend((png.len() as u32).to_le_bytes());
+    bytes.extend(png);
+    push_null(&mut bytes);
+    push_legacy_tail(&mut bytes, false);
+    let mut reader = Reader::new(&bytes);
+    let body =
+        read_picture_marker_symbol_body_10_1(&mut reader, 4096, &mut RefTable10_1::new(), 90)
+            .unwrap();
+    assert_eq!(body.stop, None);
+    assert_eq!(reader.position(), bytes.len());
+    let mut notes = Vec::new();
+    let symbol = project_symbol(
+        &SymbolSlotFull10_1::PictureMarkerSymbol(Box::new(body)),
+        &mut notes,
+    )
+    .unwrap();
+    assert!(matches!(&symbol.layers[..], [SymbolLayer::Picture(_)]));
+
+    // 版本 7 的非空路径串：只诊断，不复制外部文件。
+    let mut bytes = 7_u16.to_le_bytes().to_vec();
+    push_string(&mut bytes, "D:/maps/logo.bmp");
+    bytes.extend(0.0_f64.to_le_bytes());
+    push_legacy_tail(&mut bytes, true);
+    let mut reader = Reader::new(&bytes);
+    let body =
+        read_picture_marker_symbol_body_10_1(&mut reader, 4096, &mut RefTable10_1::new(), 90)
+            .unwrap();
+    assert_eq!(body.stop, None);
+    let mut notes = Vec::new();
+    let symbol = project_symbol(
+        &SymbolSlotFull10_1::PictureMarkerSymbol(Box::new(body)),
+        &mut notes,
+    )
+    .unwrap();
+    assert!(matches!(
+        &symbol.layers[..],
+        [SymbolLayer::Unsupported { class_id }] if *class_id == PICTURE_MARKER_SYMBOL_CLASS_ID
+    ));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("picture-symbol-path-unconverted: "),
+        "{}",
+        notes[0]
+    );
+    assert!(!notes[0].contains("logo"), "{}", notes[0]);
 }
 
 #[test]

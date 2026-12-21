@@ -46,8 +46,19 @@
 //! 只接受 `Normal`/`Italic`/`Oblique`（`QFont::Style`），没有粗体、字重、
 //! 下划线或删除线属性。源字体的这些属性无法表达时产生
 //! `font-marker-style-partial` 诊断。
+//!
+//! 图片标记（`Picture`，QGIS `QgsRasterMarkerSymbolLayer`）同样经 QGIS 4.4.0
+//! 实测：属性为 `alpha angle fixedAspectRatio horizontal_anchor_point imageFile
+//! offset offset_map_unit_scale offset_unit scale_method size size_map_unit_scale
+//! size_unit vertical_anchor_point`。`imageFile` 只接受图像文件路径（不支持
+//! 内嵌 base64）；写成相对工程文件所在目录的路径（`目录/picture_N.ext`）
+//! 时，QGS 与 QGZ 读回后都按工程文件所在目录解析并正常渲染。内嵌图像字节
+//! 由 [`ImageRegistry`] 登记为侧车文件，同一字节只登记一次。
 
-use crate::model::{Color, FillSymbol, FontMarker, LineSymbol, MarkerSymbol, Symbol, SymbolLayer};
+use crate::model::{
+    Color, FillSymbol, FontMarker, LineSymbol, MarkerSymbol, PictureFormat, PictureImage,
+    PictureSymbol, Symbol, SymbolLayer,
+};
 use std::fmt::Write as _;
 
 /// 磅换算为毫米：1 pt = 25.4 / 72 mm。QGIS 的尺寸与线宽单位字段均为 `MM`。
@@ -184,11 +195,62 @@ pub enum SymbolDimension {
 /// 多层符号以第一个已支持的层为准；没有层或全为 `Unsupported` 时返回 `None`。
 pub fn symbol_dimension(symbol: &Symbol) -> Option<SymbolDimension> {
     symbol.layers.iter().find_map(|layer| match layer {
-        SymbolLayer::Marker(_) | SymbolLayer::FontMarker(_) => Some(SymbolDimension::Marker),
+        SymbolLayer::Marker(_) | SymbolLayer::FontMarker(_) | SymbolLayer::Picture(_) => {
+            Some(SymbolDimension::Marker)
+        }
         SymbolLayer::Line(_) => Some(SymbolDimension::Line),
         SymbolLayer::Fill(_) => Some(SymbolDimension::Fill),
         SymbolLayer::Unsupported { .. } => None,
     })
+}
+
+/// 侧车图片登记：整个工程共用一份，同一图像字节只登记一个文件，编号按
+/// 首次出现的顺序分配，保证输出确定。
+#[derive(Debug, Default)]
+pub struct ImageRegistry {
+    /// 相对工程文件的目录名；空串表示与工程文件同目录。
+    prefix: String,
+    /// 已登记的图片：(相对路径, 字节)。路径以 `/` 分隔，直接写入 XML。
+    images: Vec<(String, Vec<u8>)>,
+}
+
+impl ImageRegistry {
+    pub fn new(prefix: impl Into<String>) -> Self {
+        Self {
+            prefix: prefix.into(),
+            images: Vec::new(),
+        }
+    }
+
+    /// 登记一张图片并返回它相对工程文件的路径；字节相同的图片复用同一路径。
+    pub fn register(&mut self, format: PictureFormat, data: &[u8]) -> String {
+        if let Some((path, _)) = self.images.iter().find(|(_, existing)| existing == data) {
+            return path.clone();
+        }
+        let name = format!("picture_{}.{}", self.images.len(), format.extension());
+        let path = if self.prefix.is_empty() {
+            name
+        } else {
+            format!("{}/{}", self.prefix.trim_end_matches('/'), name)
+        };
+        self.images.push((path.clone(), data.to_vec()));
+        path
+    }
+
+    /// 已登记的图片数；供写出层的失败回滚点使用。
+    pub fn len(&self) -> usize {
+        self.images.len()
+    }
+
+    /// 取走已登记的图片。
+    pub fn into_images(self) -> Vec<(String, Vec<u8>)> {
+        self.images
+    }
+
+    /// 丢弃第 `len` 张之后登记的图片（失败回滚）。
+    pub fn truncate(&mut self, len: usize) {
+        self.images.truncate(len);
+    }
 }
 
 fn data_defined_xml() -> String {
@@ -326,6 +388,45 @@ fn marker_layer_xml(marker: &MarkerSymbol, diagnostics: &mut Vec<String>) -> Str
     layer_xml("SimpleMarker", &mut properties)
 }
 
+/// 写出一个 `RasterMarker` 层（源 PictureMarkerSymbol）；图像字节登记到
+/// `images`，`imageFile` 写成相对工程文件的路径。
+fn picture_layer_xml(
+    picture: &PictureSymbol,
+    images: &mut ImageRegistry,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    let PictureImage::Bytes { format, data } = &picture.image;
+    let image_file = images.register(*format, data);
+    // QGIS 对尺寸 ≤ 0 的标记不绘制；保留原值并说明。
+    if picture.size <= 0.0 {
+        diagnostics.push("picture-symbol-size-invalid".into());
+    }
+    let mut properties: Vec<(&str, String)> = vec![
+        ("alpha", "1".into()),
+        // 角度方向同 SimpleMarker：按两者均为顺时针的假设直通。
+        ("angle", degrees(picture.angle, diagnostics)),
+        ("fixedAspectRatio", "0".into()),
+        ("horizontal_anchor_point", "1".into()),
+        ("imageFile", image_file),
+        (
+            "offset",
+            format!(
+                "{},{}",
+                points_to_mm(picture.x_offset, diagnostics),
+                points_to_mm(picture.y_offset, diagnostics)
+            ),
+        ),
+        ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_unit", "MM".into()),
+        ("scale_method", "diameter".into()),
+        ("size", points_to_mm(picture.size, diagnostics)),
+        ("size_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("size_unit", "MM".into()),
+        ("vertical_anchor_point", "1".into()),
+    ];
+    layer_xml("RasterMarker", &mut properties)
+}
+
 /// 写出一个 `SimpleLine` 层。
 fn line_layer_xml(line: &LineSymbol, diagnostics: &mut Vec<String>) -> String {
     let (style, known) = line_style_name(line.style);
@@ -444,6 +545,7 @@ fn layer_id(class: &str) -> String {
         "SimpleMarker" => "0a1b2c3d",
         "SimpleLine" => "1b2c3d4e",
         "FontMarker" => "3d4e5f60",
+        "RasterMarker" => "4e5f6071",
         _ => "2c3d4e5f",
     };
     format!("{{{stem}-0000-4000-8000-000000000000}}")
@@ -463,8 +565,22 @@ pub struct SymbolXml {
 /// （已回退到默认样式）、`invalid-number`（已按 `0` 写出）、字体标记的
 /// `font-marker-character-unavailable`（省略 `chr`）、
 /// `font-marker-font-unavailable`（回退 `Arial`）与
-/// `font-marker-style-partial`（字重/下划线/删除线未写出）。
+/// `font-marker-style-partial`（字重/下划线/删除线未写出）、图片标记的
+/// `picture-symbol-size-invalid`（尺寸 ≤ 0，QGIS 不绘制）。
+///
+/// 本入口不收集图片字节：含 `Picture` 层的符号请用
+/// [`symbol_xml_with_images`]，否则 `imageFile` 指向的文件不会被写出。
 pub fn symbol_xml_with_diagnostics(symbol: &Symbol, name: &str) -> Result<SymbolXml, Vec<String>> {
+    symbol_xml_with_images(symbol, name, &mut ImageRegistry::default())
+}
+
+/// [`symbol_xml_with_diagnostics`] 的收集图片版本：图片层登记到 `images`，
+/// 调用方负责把 `images` 中的文件写到工程文件所在目录。
+pub fn symbol_xml_with_images(
+    symbol: &Symbol,
+    name: &str,
+    images: &mut ImageRegistry,
+) -> Result<SymbolXml, Vec<String>> {
     let Some(dimension) = symbol_dimension(symbol) else {
         return Err(vec!["no-supported-layer".into()]);
     };
@@ -489,6 +605,9 @@ pub fn symbol_xml_with_diagnostics(symbol: &Symbol, name: &str) -> Result<Symbol
             }
             SymbolLayer::FontMarker(marker) => {
                 out.push_str(&font_marker_layer_xml(marker, &mut diagnostics))
+            }
+            SymbolLayer::Picture(picture) => {
+                out.push_str(&picture_layer_xml(picture, images, &mut diagnostics))
             }
             SymbolLayer::Line(line) => out.push_str(&line_layer_xml(line, &mut diagnostics)),
             SymbolLayer::Fill(fill) => out.push_str(&fill_layer_xml(fill, &mut diagnostics)),
@@ -527,7 +646,15 @@ pub fn single_symbol_renderer_xml(symbol: &Symbol) -> Result<String, Vec<String>
 pub fn single_symbol_renderer_xml_with_diagnostics(
     symbol: &Symbol,
 ) -> Result<SymbolXml, Vec<String>> {
-    let body = symbol_xml_with_diagnostics(symbol, "0")?;
+    single_symbol_renderer_xml_with_images(symbol, &mut ImageRegistry::default())
+}
+
+/// [`single_symbol_renderer_xml_with_diagnostics`] 的收集图片版本。
+pub fn single_symbol_renderer_xml_with_images(
+    symbol: &Symbol,
+    images: &mut ImageRegistry,
+) -> Result<SymbolXml, Vec<String>> {
+    let body = symbol_xml_with_images(symbol, "0", images)?;
     let mut out = String::new();
     out.push_str(
         "<renderer-v2 enableorderby=\"0\" forceraster=\"0\" referencescale=\"-1\" symbollevels=\"0\" type=\"singleSymbol\">",
