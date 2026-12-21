@@ -7,6 +7,7 @@ mod qgis_labels;
 mod qgis_layout;
 mod qgis_layout_picture_shape;
 mod qgis_layout_surrounds;
+mod qgis_pattern_fills;
 mod qgis_picture_fills;
 mod qgis_pictures;
 mod qgis_raster;

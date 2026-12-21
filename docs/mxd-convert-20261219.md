@@ -914,3 +914,118 @@ XSeparation/YSeparation 非零时只诊断 `picture-fill-separation-unconverted`
 3. 圆/椭圆的边框、阴影、`BaseFrameElement` 的 DraftMode 与旋转未映射，
    与矩形一致。
 4. 未在 ArcMap 10.1 / QGIS 界面目视验收。
+
+## 渐变、线与点状填充符号（2026-12-22）
+
+闭合 `GradientFillSymbol`、`LineFillSymbol`、`MarkerFillSymbol` 三类填充
+符号到 QGIS 的映射。参考样本 `/Maps` 与 10.1 介质模板都没有实例，本节
+结论来自合成流、类型库解析与 QGIS 4.4.0-Auckland 的 API 读回与渲染。
+
+### 枚举证据
+
+esriDisplay.olb 10.1.0.3035（SHA-256
+`5f64ecc7511ca3a8174bab83a57f550d3703a5c96131262771ad1a2e78ad3660`，解析
+方法同[样式枚举](mxd-10.1-display-style-enums.md)）经 wine `LoadTypeLibEx`
+读出：
+
+- `esriGradientFillStyle`：0 `esriGFSLinear`、1 `esriGFSRectangular`、
+  2 `esriGFSCircular`、3 `esriGFSBuffered`。
+- `esriMarkerFillStyle`：0 `esriMFSGrid`、1 `esriMFSRandom`。
+
+类型库没有这两个接口的文档字符串；角度与间距的方向约定均未在类型库
+或反编译成果中找到证据。
+
+### 模型
+
+- `SymbolLayer::GradientFill(GradientFillSymbol { stops, angle, percentage,
+  interval_count, style })`：`stops` 为 `(位置 0..1, 颜色)` 升序列表。
+  `percentage`/`interval_count` 只保留不写出。
+- `SymbolLayer::LinePatternFill(LinePatternFillSymbol { line: Symbol,
+  angle, offset, separation })`。
+- `SymbolLayer::PointPatternFill(PointPatternFillSymbol { marker: Symbol,
+  x_offset, y_offset, x_separation, y_separation, style, grid_angle })`。
+  内嵌的线/点符号保留 `project_symbol` 的递归投影结果而不是单一
+  `LineSymbol`/`MarkerSymbol`：多层线、字体标记与图片标记都能作为子符号
+  写出，写出时按维度校验。
+
+### 投影
+
+`src/mapping/pattern_fills.rs`（`symbol_layers.rs` 已接近 1000 行上限，
+新族单独成模块）：
+
+- 色带 → 停靠点：`AlgorithmicColorRamp` 起止两色写 0.0/1.0；
+  `PresetColorRamp` 的 N 色等距写 0..1（N=1 时两端同色）；
+  `MultiPartColorRamp` 按子渐变权重（`loaded_weight_bits`，缺失或非法回退
+  原生旧版本默认 1.0 并诊断 `gradient-ramp-weight-assumed`）把各段停靠点
+  线性映射到 `weight_i/Σweight` 的区间，段界处两个停靠点位置相同；
+  `RandomColorRamp` 在运行期按种子生成颜色、没有可保存的停靠点，空槽、
+  回引、未闭合实现类与含 CMYK 等未换算颜色的色带一并保留 `Unsupported`
+  并诊断 `gradient-ramp-unconverted`。
+- GradientFill 的 `double_44`/`int32_2c`/`double_24`/`int32s[0]` 依次为
+  GradientPercentage、IntervalCount、GradientAngle、Style；体在标量前
+  停止或角度/百分比非有限时保留 `Unsupported` 并诊断
+  `gradient-fill-unconverted`。
+- LineFill/MarkerFill 的填充线/填充点槽为空、没有可写出的同维度层或
+  标量非有限时整层 `Unsupported`（`line-pattern-unconverted` /
+  `point-pattern-unconverted`）。
+- 三类的轮廓槽与图片填充一致：投影为线层的轮廓紧随填充层写出。
+
+### 写出层
+
+QGIS 4.4.0-Auckland 实测（工程文件写出 + 手写 XML 读回 + 像素渲染）：
+
+| 层 | 关键属性 | 结论 |
+| --- | --- | --- |
+| `GradientFill` | `type`（0 Linear、1 Radial、2 Conical）、`color_type`（0 双色、1 色带）、`color1`/`color2`、`stops`、`angle`、`reference_point1/2` | `stops` 每项 `位置;r,g,b,a;rgb;ccw`、以 `:` 分隔，只含首末之间的停靠点；省略 `,rgb:…` 后缀也能读回。`reference_point1` 是首色起点，坐标为包围盒 0..1 且 y 轴向下，`angle` 围绕中心顺时针旋转参考点。Radial 以 `reference_point1` 为圆心、到 `reference_point2` 的距离为半径 |
+| `LinePatternFill` | `angle`、`distance`、`offset` | 图案线的宽度与颜色只来自内嵌子符号：层属性 `line_width` 写 0.2/1.6 而子符号 0.8/0.4 时仍按子符号绘出。`angle` 的实际约定：0 水平、45 为「/」、90 竖直、135 为「\」，即自水平逆时针，与文档字符串「自北顺时针」不符 |
+| `PointPatternFill` | `distance_x/y`、`offset_x/y`、`angle` | `angle` 旋转整个图案；`clip_mode` 默认 `shape` |
+
+子符号是层元素内、`data_defined_properties` 之后的完整
+`<symbol name="@0@0" type="line|marker">`，与顶层符号同构（含
+`data_defined_properties` 与各层）。
+
+映射：Linear → `type=0`，起点 `(0,0.5)`、终点 `(1,0.5)`、`angle` 直通
+（按 ArcObjects 通行理解：首色在左、自北顺时针；QGIS 的 y 轴向下、角度
+顺时针，两者在该假设下同向）；Circular → `type=1`，圆心 `(0.5,0.5)`、
+半径点 `(1,0.5)`；Rectangular/Buffered 没有对应，按径向近似并诊断
+`gradient-type-partial`；未知样式写 Linear 并诊断 `unknown-style`。
+`GradientPercentage` 不等于 1.0 时诊断 `gradient-percentage-unconverted`。
+线填充 `distance = Separation`、`offset = Offset`、`angle = Angle`；点状
+填充 `distance_x/y = XSeparation/YSeparation`、`offset_x/y = XOffset/
+YOffset`、`angle = GridAngle`；`esriMFSRandom` 没有对应的随机放置，按网格
+写出并诊断 `point-pattern-random-unconverted`。间距 ≤ 0 诊断
+`line-pattern-distance-invalid` / `point-pattern-distance-invalid`。
+
+### 样本结果
+
+参考样本 `samples/测试底图.mxd` 的 `convert` 输出与改动前逐字节一致
+（QGZ SHA-256 相同，诊断数 27 不变）。
+
+### 验证
+
+- `tests/output/qgis_pattern_fills.rs`（13 项 + 1 项 API 读回）：四类色带
+  与未知色带、线/点填充的内嵌符号与轮廓、空槽与非有限标量经真实解析器
+  → 投影 → `to_qgs`，断言停靠点位置、`type`/`color_type`/`stops`、角度、
+  间距与偏移的磅 → 毫米换算、内嵌子符号的类型与层、诊断码。
+- QGIS API 读回：渐变 `gradientType=Linear`、`colorRamp` 的首末色与中间
+  停靠点、角度 0；线填充 `lineAngle=45`、`distance`、子符号线宽；点状
+  填充 `distanceX/Y`、子符号尺寸。渲染：线性渐变左缘为首色、右缘为末色；
+  45° 线填充沿「/」方向的着色像素占 97%（沿「\」方向 32%，为抗锯齿）；
+  点状填充出现 625 个红色像素。
+- `cargo fmt --check` 通过；全量 `cargo test` 1967 通过、0 失败；
+  `--test output -- --ignored` 14 项 QGIS API 读回通过。
+- 未在 ArcMap 10.1 / QGIS 界面目视验收。
+
+### 未解决问题
+
+1. 角度方向（GradientAngle、LineFill Angle、GridAngle）与 ArcMap 的
+   Separation（线心间距还是线缘间距）、XSeparation/YSeparation（中心间距
+   还是边缘间距）均按 ArcObjects 通行理解直通，10.1 绘制路径未定位。
+2. 渐变样式 Rectangular/Buffered 只有径向近似；`GradientPercentage`、
+   `IntervalCount` 无 QGIS 对应。Radial 的半径固定为包围盒水平半径，
+   ArcMap Circular 的半径语义未取证。
+3. `RandomColorRamp` 与 `esriMFSRandom` 不转换；色带中的 CMYK 颜色使整个
+   渐变降级。
+4. 线/点填充的独立颜色槽（公开 `Color` 从内嵌符号取值）未映射；轮廓
+   只写出简单线层。
+5. 全部为合成流与 API 读回，参考样本与介质无实例。

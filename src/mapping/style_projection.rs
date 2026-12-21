@@ -33,6 +33,13 @@
 //!   PictureLine →
 //!   [`SymbolLayer::PictureLine`](crate::model::SymbolLayer::PictureLine)；
 //!   不可写出的来源形态保留 `Unsupported` 并给出诊断）。
+//! - 渐变、线与点状填充：见子模块 [`pattern_fills`]（色带展开为停靠点
+//!   → [`SymbolLayer::GradientFill`](crate::model::SymbolLayer::GradientFill)；
+//!   内嵌线/点符号递归投影 →
+//!   [`SymbolLayer::LinePatternFill`](crate::model::SymbolLayer::LinePatternFill)
+//!   与
+//!   [`SymbolLayer::PointPatternFill`](crate::model::SymbolLayer::PointPatternFill)；
+//!   轮廓线层紧随填充层）。
 //! - 标注：图层级 `DisplayAnnotation`（`short_168`）、LELP 的表达式、类开关、
 //!   类名与 TextSymbol 内 StdFont 的字体字段；放置属性（Offset、Units、
 //!   LabelWhichFeatures、Priority、标注比例范围与 LineLabelPosition 各标志）
@@ -213,6 +220,11 @@ pub fn project_symbol(slot: &SymbolSlotFull10_1, notes: &mut Vec<String>) -> Opt
         | SymbolSlotFull10_1::PictureFillSymbol(_) => {
             super::symbol_layers::project_compound_symbol(slot, notes)
         }
+        SymbolSlotFull10_1::GradientFillSymbol(_)
+        | SymbolSlotFull10_1::LineFillSymbol(_)
+        | SymbolSlotFull10_1::MarkerFillSymbol(_) => Some(Symbol {
+            layers: super::pattern_fills::project_pattern_fill(slot, notes),
+        }),
         other => {
             let (class_id, kind) = symbol_slot_identity(other);
             notes.push(format!(
@@ -739,6 +751,25 @@ fn project_label_halo(
             SymbolLayer::PictureFill(_) | SymbolLayer::PictureLine(_) => {
                 notes.push(format!(
                     "标注类 {class_name:?} 的遮罩符号是图片填充或图片线，没有可取的主色，未写光晕"
+                ));
+                return None;
+            }
+            SymbolLayer::GradientFill(gradient) => {
+                let Some((_, color)) = gradient.stops.first() else {
+                    return None;
+                };
+                notes.push(format!(
+                    "标注类 {class_name:?} 的遮罩符号是渐变填充，按色带首色写光晕"
+                ));
+                FillSymbol {
+                    color: *color,
+                    style: 0,
+                    outline: None,
+                }
+            }
+            SymbolLayer::LinePatternFill(_) | SymbolLayer::PointPatternFill(_) => {
+                notes.push(format!(
+                    "标注类 {class_name:?} 的遮罩符号是线或点状填充，没有可取的主色，未写光晕"
                 ));
                 return None;
             }

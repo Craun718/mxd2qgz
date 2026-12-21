@@ -798,14 +798,17 @@ fn project_circle_or_ellipse(
     }
 }
 
-/// 符号是否只含填充层（含图片填充）；没有可写出层或含点/线层时为否。
+/// 符号是否只含填充层（含图片、渐变与图案填充）；没有可写出层或含点/线层
+/// 时为否。
 fn is_fill_symbol(symbol: &Symbol) -> bool {
     let mut supported = false;
     for layer in &symbol.layers {
         match layer {
-            crate::model::SymbolLayer::Fill(_) | crate::model::SymbolLayer::PictureFill(_) => {
-                supported = true;
-            }
+            crate::model::SymbolLayer::Fill(_)
+            | crate::model::SymbolLayer::PictureFill(_)
+            | crate::model::SymbolLayer::GradientFill(_)
+            | crate::model::SymbolLayer::LinePatternFill(_)
+            | crate::model::SymbolLayer::PointPatternFill(_) => supported = true,
             crate::model::SymbolLayer::Unsupported { .. } => {}
             _ => return false,
         }
@@ -826,6 +829,9 @@ fn describe_symbol_layers(symbol: &Symbol) -> String {
             crate::model::SymbolLayer::PictureLine(_) => "图片线",
             crate::model::SymbolLayer::Fill(_) => "面",
             crate::model::SymbolLayer::PictureFill(_) => "图片面",
+            crate::model::SymbolLayer::GradientFill(_) => "渐变面",
+            crate::model::SymbolLayer::LinePatternFill(_) => "线填充面",
+            crate::model::SymbolLayer::PointPatternFill(_) => "点状填充面",
             crate::model::SymbolLayer::Unsupported { .. } => "未支持",
         })
         .collect();

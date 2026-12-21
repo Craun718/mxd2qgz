@@ -68,6 +68,9 @@
 //!   line_width_unit offset offset_map_unit_scale offset_unit
 //!   width_map_unit_scale`。图像被拉伸到线宽并沿线重复（图案画刷），`offset`
 //!   为线偏移；`line_width` 为 0 时不绘制。没有旋转、缩放与间距属性。
+//! - 渐变、线与点状填充的结构见子模块 [`patterns`]。
+
+mod patterns;
 
 use crate::model::{
     Color, FillSymbol, FontMarker, LineSymbol, MarkerSymbol, PictureFillSymbol, PictureFormat,
@@ -215,6 +218,9 @@ pub fn symbol_dimension(symbol: &Symbol) -> Option<SymbolDimension> {
         SymbolLayer::PictureFill(_) => Some(SymbolDimension::Fill),
         SymbolLayer::Line(_) => Some(SymbolDimension::Line),
         SymbolLayer::Fill(_) => Some(SymbolDimension::Fill),
+        SymbolLayer::GradientFill(_) => Some(SymbolDimension::Fill),
+        SymbolLayer::LinePatternFill(_) => Some(SymbolDimension::Fill),
+        SymbolLayer::PointPatternFill(_) => Some(SymbolDimension::Fill),
         SymbolLayer::Unsupported { .. } => None,
     })
 }
@@ -618,6 +624,14 @@ fn fill_layer_xml(fill: &FillSymbol, diagnostics: &mut Vec<String>) -> String {
 
 /// 按键的字典序写出层属性（QGIS 的 QMap 顺序）。
 fn layer_xml(class: &str, properties: &mut Vec<(&str, String)>) -> String {
+    let mut out = layer_open_xml(class, properties);
+    out.push_str("</layer>");
+    out
+}
+
+/// 层元素的开头：起始标签、属性块与 data-defined 属性块，不含子符号与
+/// 结束标签（图案填充在其后内嵌子符号）。
+fn layer_open_xml(class: &str, properties: &mut Vec<(&str, String)>) -> String {
     properties.sort_by(|a, b| a.0.cmp(b.0));
     let mut out = String::new();
     let _ = write!(
@@ -637,8 +651,32 @@ fn layer_xml(class: &str, properties: &mut Vec<(&str, String)>) -> String {
     }
     out.push_str("</Option>");
     out.push_str(&data_defined_xml());
-    out.push_str("</layer>");
     out
+}
+
+/// 写出符号内的一层；图案填充层会内嵌子符号并登记其中的图片。
+fn layer_xml_for(
+    layer: &SymbolLayer,
+    images: &mut ImageRegistry,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    match layer {
+        SymbolLayer::Marker(marker) => marker_layer_xml(marker, diagnostics),
+        SymbolLayer::FontMarker(marker) => font_marker_layer_xml(marker, diagnostics),
+        SymbolLayer::Picture(picture) => picture_layer_xml(picture, images, diagnostics),
+        SymbolLayer::PictureFill(fill) => picture_fill_layer_xml(fill, images, diagnostics),
+        SymbolLayer::PictureLine(line) => picture_line_layer_xml(line, images, diagnostics),
+        SymbolLayer::GradientFill(fill) => patterns::gradient_fill_layer_xml(fill, diagnostics),
+        SymbolLayer::LinePatternFill(fill) => {
+            patterns::line_pattern_fill_layer_xml(fill, images, diagnostics)
+        }
+        SymbolLayer::PointPatternFill(fill) => {
+            patterns::point_pattern_fill_layer_xml(fill, images, diagnostics)
+        }
+        SymbolLayer::Line(line) => line_layer_xml(line, diagnostics),
+        SymbolLayer::Fill(fill) => fill_layer_xml(fill, diagnostics),
+        SymbolLayer::Unsupported { .. } => String::new(),
+    }
 }
 
 /// 层 id：QGIS 写出 `{8-4-4-4-12}` 形式；这里按层类名生成固定值，保持输出确定。
@@ -650,6 +688,9 @@ fn layer_id(class: &str) -> String {
         "RasterMarker" => "4e5f6071",
         "RasterFill" => "5f607182",
         "RasterLine" => "60718293",
+        "GradientFill" => "718293a4",
+        "LinePatternFill" => "8293a4b5",
+        "PointPatternFill" => "93a4b5c6",
         _ => "2c3d4e5f",
     };
     format!("{{{stem}-0000-4000-8000-000000000000}}")
@@ -675,7 +716,11 @@ pub struct SymbolXml {
 /// `picture-fill-separation-unconverted`（图块间距无 QGIS 对应）、图片线的
 /// `picture-line-width-invalid`（线宽 ≤ 0，QGIS 不绘制）与
 /// `picture-line-fill-partial`（内嵌填充的缩放/间距/角度/偏移或 Rotate 未
-/// 写出）。
+/// 写出）、渐变填充的 `gradient-type-partial`（Rectangular/Buffered 按径向
+/// 近似）、`gradient-percentage-unconverted`（GradientPercentage 未写出）与
+/// 线/点状填充的 `line-pattern-distance-invalid` /
+/// `point-pattern-distance-invalid`（间距 ≤ 0）与
+/// `point-pattern-random-unconverted`（随机样式按网格写出）。
 ///
 /// 本入口不收集图片字节：含 `Picture` 层的符号请用
 /// [`symbol_xml_with_images`]，否则 `imageFile` 指向的文件不会被写出。
@@ -708,26 +753,7 @@ pub fn symbol_xml_with_images(
     );
     out.push_str(&data_defined_xml());
     for layer in &symbol.layers {
-        match layer {
-            SymbolLayer::Marker(marker) => {
-                out.push_str(&marker_layer_xml(marker, &mut diagnostics))
-            }
-            SymbolLayer::FontMarker(marker) => {
-                out.push_str(&font_marker_layer_xml(marker, &mut diagnostics))
-            }
-            SymbolLayer::Picture(picture) => {
-                out.push_str(&picture_layer_xml(picture, images, &mut diagnostics))
-            }
-            SymbolLayer::PictureFill(fill) => {
-                out.push_str(&picture_fill_layer_xml(fill, images, &mut diagnostics))
-            }
-            SymbolLayer::PictureLine(line) => {
-                out.push_str(&picture_line_layer_xml(line, images, &mut diagnostics))
-            }
-            SymbolLayer::Line(line) => out.push_str(&line_layer_xml(line, &mut diagnostics)),
-            SymbolLayer::Fill(fill) => out.push_str(&fill_layer_xml(fill, &mut diagnostics)),
-            SymbolLayer::Unsupported { .. } => {}
-        }
+        out.push_str(&layer_xml_for(layer, images, &mut diagnostics));
     }
     out.push_str("</symbol>");
     Ok(SymbolXml {

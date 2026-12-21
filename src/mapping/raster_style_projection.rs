@@ -44,6 +44,10 @@ fn symbol_color(symbol: &Symbol) -> Option<Color> {
         // 图片标记没有单一颜色：色表项不取色。
         SymbolLayer::Picture(_) => None,
         SymbolLayer::PictureFill(_) | SymbolLayer::PictureLine(_) => None,
+        // 渐变与图案填充没有单一颜色：色表项不取色。
+        SymbolLayer::GradientFill(_)
+        | SymbolLayer::LinePatternFill(_)
+        | SymbolLayer::PointPatternFill(_) => None,
         SymbolLayer::Unsupported { .. } => None,
     })
 }

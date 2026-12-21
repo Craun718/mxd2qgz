@@ -389,6 +389,14 @@ pub enum SymbolLayer {
     PictureFill(PictureFillSymbol),
     /// 图片线（PictureLineSymbol）：沿线的图片填充，写出为 QGIS `RasterLine`。
     PictureLine(PictureLineSymbol),
+    /// 渐变填充（GradientFillSymbol）：写出为 QGIS `GradientFill`。
+    GradientFill(GradientFillSymbol),
+    /// 线填充（LineFillSymbol）：面内按角度与间距重复一条线，写出为 QGIS
+    /// `LinePatternFill`，内嵌线符号作为其子符号。
+    LinePatternFill(LinePatternFillSymbol),
+    /// 点状填充（MarkerFillSymbol）：面内按网格重复一个点符号，写出为 QGIS
+    /// `PointPatternFill`，内嵌点符号作为其子符号。
+    PointPatternFill(PointPatternFillSymbol),
     Line(LineSymbol),
     Fill(FillSymbol),
     /// 解析器已识别但模型未细化的符号层；写出时按未支持处理。
@@ -480,6 +488,57 @@ pub struct PictureLineSymbol {
     pub offset: f64,
     /// `Rotate` 原始字节是否非零；绘制含义未由原生取证确认，只保留不映射。
     pub rotate: bool,
+}
+
+/// 渐变填充符号层（`IGradientFillSymbol`）。
+///
+/// 色带已展开为按位置升序的停靠点：`AlgorithmicColorRamp` 为起止两色
+/// （0.0 与 1.0），`PresetColorRamp` 为等距的 N 色，`MultiPartColorRamp`
+/// 按子渐变权重把各段停靠点接到同一条 0..1 轴上。`RandomColorRamp` 由
+/// 随机种子在运行期生成颜色，没有可保存的停靠点，不投影。
+#[derive(Debug, Clone, PartialEq)]
+pub struct GradientFillSymbol {
+    /// 色带停靠点 `(位置 0..1, 颜色)`，至少两项。
+    pub stops: Vec<(f64, Color)>,
+    /// `GradientAngle`（度）。
+    pub angle: f64,
+    /// `GradientPercentage`：ArcObjects 文档称其为渐变占要素的百分比
+    /// （Buffered/Rectangular/Circular 样式下的幅度），QGIS 无对应属性，
+    /// 只保留不写出。
+    pub percentage: f64,
+    /// `IntervalCount`；为 `None` 表示体在它之前停止。
+    pub interval_count: Option<i32>,
+    /// `esriGradientFillStyle` 原始值（0 Linear、1 Rectangular、2 Circular、
+    /// 3 Buffered）。
+    pub style: Option<i32>,
+}
+
+/// 线填充符号层（`ILineFillSymbol`）：三个连续 double 依次为 Angle、
+/// Offset、Separation。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinePatternFillSymbol {
+    /// 填充线符号（`ILineFillSymbol::LineSymbol`），递归投影结果。
+    pub line: Symbol,
+    pub angle: f64,
+    pub offset: f64,
+    /// 相邻线之间的距离（磅）。
+    pub separation: f64,
+}
+
+/// 点状填充符号层（`IMarkerFillSymbol`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PointPatternFillSymbol {
+    /// 填充点符号（`IMarkerFillSymbol::MarkerSymbol`），递归投影结果。
+    pub marker: Symbol,
+    pub x_offset: f64,
+    pub y_offset: f64,
+    /// 网格单元的 X/Y 尺寸（磅）。
+    pub x_separation: f64,
+    pub y_separation: f64,
+    /// `esriMarkerFillStyle` 原始值（0 Grid、1 Random）。
+    pub style: i32,
+    /// `GridAngle`（度）；为 `None` 表示体在它之前停止。
+    pub grid_angle: Option<f64>,
 }
 
 /// 图片标记的图像来源；目前只承接流内嵌的字节块。
