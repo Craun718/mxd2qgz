@@ -1,14 +1,18 @@
 # 10.1 尚未支持的 MXD 数据源类：连接与路径的提取审计
 
-记录日期：2026-12-19。对应 TODO「QGZ 生成」节的「从尚未支持的 MXD 数据
-源类提取连接或路径」。本轮只做模型投影与输出诊断的接线，没有新增原生
-取证：各类的字段序、访问器对位与模块版本均引用既有记录（见文末
-「证据来源」）。ArcMap 10.1 与 QGIS 的人工验收均未进行。
+记录日期：2026-12-19；2026-12-21 补 OGC 连接名与瓦片读取器的 URL 键名
+取证。对应 TODO「QGZ 生成」节的「从尚未支持的 MXD 数据源类提取连接或
+路径」与「对位 OGC 连接名与瓦片读取器属性集中的连接 URL 键名」。除
+「OGC 连接名与瓦片读取器的 URL 键名」一节新增 OGCClient.dll /
+MapServerLayer.dll 静态取证外，各类的字段序、访问器对位与模块版本均
+引用既有记录（见文末「证据来源」）。ArcMap 10.1 与 QGIS 的人工验收均
+未进行。
 
 ## 结论
 
-解析器已闭合但此前未进入 `model::DataSource` 的数据源类共 17 个，本轮
-接线 13 个；其余 4 个因字段语义未经原生访问器对位而保持 `None`。
+解析器已闭合但此前未进入 `model::DataSource` 的数据源类共 17 个，首轮
+接线 13 个；本轮再把 WMS/WMTS/WCS 连接名按 `URL` 键接入，其余 3 个因
+字段语义未经原生访问器对位而保持 `None`。
 输出层对未知工作空间工厂、缺少路径、有数据集名但无工厂三种拒绝情形，
 错误中新增「工厂类标识、是否提取到连接名/路径、模型 provider」，不输出
 路径或连接内容。整层失败的行为不变。
@@ -27,11 +31,72 @@
 | MosaicDatasetName `5CD5BB6D-6549-429E-80F4-0DD4731198D1` | 同上 | 两条 String、IWorkspaceName | `path`、`workspace_factory`、`connection`=首串 |
 | FunctionRasterDatasetName `EB07E8CC-EE78-438A-A2C1-BA80455ACB02` | 同上 | 三条 String、IWorkspaceName、路径 String | `path`=路径 String，`workspace_factory`；前三条 String 不投影 |
 | RasterCatalogName（包装 FeatureClassName） | 同上 | 内层 FCN | `path`、`workspace_factory` 取内层 FCN，`connection`=FCN 名称 |
-| WCSCoverageName `C6A467CF-262D-47F0-BF56-DD3A29C56B5F` | 同上 | 覆盖标识 String、IWCSConnectionName 槽 | `connection`=覆盖标识（IName `0x7b4248e0`）；连接属性集的键名未取证，不投影 |
-| InternetTiledLayerName `A723A563-0E3C-4484-BBD1-68B81929B5FF` | 同上 | NameString、int32、ITileReader | `connection`=NameString（IName getter `0x79e26c10`）；瓦片读取器的 URL/缓存路径语义未对位，不投影 |
+| WCSCoverageName `C6A467CF-262D-47F0-BF56-DD3A29C56B5F` | 同上 | 覆盖标识 String、IWCSConnectionName 槽 | `connection`=覆盖标识（IName `0x7b4248e0`）；内嵌连接的 `URL` 键已对位，值进诊断（见下节） |
+| InternetTiledLayerName `A723A563-0E3C-4484-BBD1-68B81929B5FF` | 同上 | NameString、int32、ITileReader | `connection`=REST 瓦片读取器属性集的 `URL`（有值时），否则 NameString（IName getter `0x79e26c10`） |
 | AISImageServiceName `B842169E-3485-458E-9522-2D69DDEA8B6C` | 同上 | 三条 String | `connection`=首串（IName getter `0x77f01340`）；后两串不投影 |
 | ImageServerName（RasterLayer 名称列表中的引用） | 同上 | 文本、IPropertySet | `connection`=文本；属性集不投影 |
-| WMSConnectionName / WMTSConnectionName / WCSConnectionName | 同上 | 版本、一至两个 IPropertySet | **保持 `None`**：连接 URL 的属性键名未取证 |
+| WMSConnectionName / WMTSConnectionName / WCSConnectionName | 同上 | 版本、一至两个 IPropertySet | `connection`=首个 IPropertySet 的 `URL` 字符串（键名见下节）；缺键或非字符串保持 `None` |
+
+## OGC 连接名与瓦片读取器的 URL 键名
+
+### OGCClient.dll 10.1
+
+- 模块：`OGCClient.dll`，PE 版本资源 `10.1.0.3035`（OriginalFilename
+  `WMSClient.DLL`，ImageBase `0x7b400000`，时间戳 2012-04-21）。
+  安装介质 `Setup1.cab` 提取件 SHA-256
+  `4a7a3a39eafa295677ccf8b1de5ffbab50544bc4c43b6aba343992a21ab28fca`。
+- 连接名类的 Load：
+  - WMSConnectionName / WMTSConnectionName 共用 `0x7b416090`，版本上限
+    3，首个 IPropertySet 槽在 `+0x1c`；
+  - WCSConnectionName `0x7b420ee0`，版本上限 4，`+0x1c` 为首个属性集，
+    版本 ≥2 时 `+0x70` 为第二个属性集。
+- 两个 Load 都先以 `IPropertySet::GetProperty` 取 `PASSWORD`（`0x7b46269c`
+  与 `0x7b4626c8` 两个 `L"PASSWORD"` 常量）到成员 Variant，再
+  `RemoveProperty("PASSWORD")`，最后调用共用属性读取器 `0x7b414fb0`。
+- `0x7b414fb0` 的键名与目标字段（写方向 `0x7b415620` 以
+  `SetProperty` 逐键回写，字段偏移按 `param_1-0x10` 换算后与 Load 完全
+  互证）：
+
+  | 键名 | 值类型 | Load 目标字段 |
+  | --- | --- | --- |
+  | `URL` | VT_BSTR | `+0x68` |
+  | `LAYERNAME` | VT_BSTR | `+0x70` |
+  | `VERSION` | VT_BSTR | `+0x74` |
+  | `USER` | VT_BSTR | `+0x6c` |
+  | `PASSWORD` | VT_BSTR（加密存储） | `+0x20` 的 Variant |
+  | `HIDEUSERPROPERTY` | VT_BOOL | `+0x3c` |
+  | `CONNECTIONPATH` | VT_BSTR | `+0x78` |
+
+  键名常量来自静态初始化：`DAT_7b46268c`=`"URL"`、`DAT_7b462690`=
+  `"LAYERNAME"`、`DAT_7b462698`=`"VERSION"`、`DAT_7b462694`=`"USER"`、
+  `DAT_7b462688`=`"HIDEUSERPROPERTY"`、`DAT_7b4626a0`=`"CONNECTIONPATH"`。
+- 因此 WMS/WMTS/WCS 连接名的首个 IPropertySet 中，连接地址键为 `URL`。
+  仓库读取器保留 `OgcConnectionName10_1.properties`，投影层按该键取
+  VT_BSTR 原文写入 `DataSource.connection`，不规范化、不拼 QGIS URI。
+- `WcsCoverageName10_1.connection` 是同构的 `WcsConnectionName10_1`，
+  同样读取 `URL`；由于 `DataSource.connection` 已放覆盖标识，URL 只进
+  诊断（模型没有独立的服务地址字段）。
+
+### MapServerLayer.dll 10.1 的瓦片读取器
+
+- 模块 SHA-256
+  `59957732405d0ada878e85d002cc465f271b1b25fe56fdcef97faced0f8a6d03`。
+- 瓦片读取器链路中唯一持久化的 IPropertySet 是 MapServerREST 内联体
+  版本 ≥5 的 `properties` 槽；Load `0x79e50eb0` 以 IID
+  `F0BA6ABC-8E9F-11D0-B4AB-0000F8037368` 加载，Save `0x79e50bd0` 原样
+  `SaveObject`。
+- `MapServerRESTLayer::Load 0x79e5e410` 在内存构造连接属性集，以
+  `IPropertySet::SetProperty` 写入 `L"URL"`；同模块 `0x79e858f0`
+  （WMSLayerProvider 路径）按 `URL` 与 `LAYERNAME` 从瓦片图层的连接
+  属性集取值。据此把 REST 属性集的连接地址键定为 `URL`。
+- 投影层只对 `CacheTileReaderBody10_1::MapServer` 的 `inline_rest` 取
+  `properties`，且仅接受新对象体里的 VT_BSTR；缺键、非字符串、回引或
+  空槽时回退到 NameString。
+
+> 证据边界：`0x79e5e410` 的属性集由 MapServerRESTLayer 在内存构造，
+> 与 REST 内联体 `properties` 槽的持久化对象之间没有逐指令的赋值链；
+> 键名结论由「REST 体是唯一持久化属性集」与「同模块按 `URL` 读写连接
+> 属性集」两条证据交叉支持。未在 ArcMap 10.1 运行取证。
 | ISRasterDatasetName `2D2A48DD-FFA1-4B6E-9691-BFE8EDBA8761` | 同上 | 六条 String、IWorkspaceName | **保持 `None`**：六条 String 无访问器对位 |
 | RasterTypeName | 同上 | 两条 String、int32、MosaicDatasetName 槽 | **保持 `None`**：为镶嵌数据集类型名，不是图层数据源 |
 | SDE / Access 栅格名称、AGSServerObjectName、IMSServiceName、TIN/Terrain/LAS/Network 名称 | 多处 | 各类 String 与工作空间槽 | **保持 `None`**：读取器未把它们作为图层源输出，字符串语义未对位 |
@@ -47,7 +112,8 @@ InternetTiledLayer、AIS、NetCDF、Mosaic、Cache 登记 `name`（无路径）�
 ### 模型约定
 
 - `connection` 只放经原生 IName/IDatasetName 访问器对位的名称串；其余
-  String 留在解析结果并进 `parse` 诊断。
+  String 留在解析结果并进 `parse` 诊断。OGC 连接名与 REST 瓦片读取器的
+  `URL` 键是经原生读写函数对位的连接串，同样放在 `connection`。
 - `path` 只放 WorkspaceName 体的路径字段或 FunctionRasterDatasetName 的
   路径 String。
 - `workspace_factory` 只在 WorkspaceName 体读到工厂 CLSID 时填写。
@@ -78,10 +144,17 @@ InternetTiledLayer、AIS、NetCDF、Mosaic、Cache 登记 `name`（无路径）�
   普通 RasterDatasetName 的模型投影；构造模型验证未知工厂、缺少路径、
   有数据集名无工厂三种拒绝的错误文本，并断言不含路径与连接原文；
   Shapefile/FileGDB 回归。
-- `src/mapping/raster.rs` 单元测试（5 项）：Cache/NetCDF/Mosaic/Function 的
-  路径、名称与工厂；WCS 覆盖标识、瓦片、AIS、ImageServer 的名称串；
-  ISRasterDatasetName、RasterTypeName、WMS 连接名保持 `None`；
+- `src/mapping/raster.rs` 单元测试（7 项）：Cache/NetCDF/Mosaic/Function 的
+  路径、名称与工厂；WCS 覆盖标识、AIS、ImageServer 的名称串；OGC 连接名
+  按 `URL` 键构造连接串（含缺键、非字符串、空串、空槽四种不构造）；
+  InternetTiledLayerName 优先取 REST 属性集 `URL`；
+  ISRasterDatasetName、RasterTypeName 保持 `None`；
   RasterCatalogName 包装的 FCN；普通 RasterDatasetName 回归。
+- `tests/output/qgis_sources.rs`（11 项）：新增三类 OGC 连接名经合成
+  `/Maps` 的端到端投影，断言 `connection` 为 URL 原文、诊断含版本且不含
+  URL 与凭据值；缺键、非字符串、空串时不构造数据源并说明原因。
+- `src/layers/cache_tile_reader.rs` 单元测试：MapServerREST 内联体 v5
+  属性集含 `URL` 时取出原文；缺键、非字符串、空槽返回 `None`。
 - `src/mapping/source.rs` 单元测试（6 项）：FCN 嵌套 TableName、
   FeatureDatasetName、TopologyName；XY 事件的四种事件表槽；路径事件；
   NetCDF 的四种工作空间槽。
@@ -90,13 +163,14 @@ InternetTiledLayer、AIS、NetCDF、Mosaic、Cache 登记 `name`（无路径）�
 
 ## 未解决问题
 
-- **WMS/WMTS/WCS 连接 URL**：`OgcConnectionName10_1` 保留一至两个
-  IPropertySet 槽，`WcsCoverageName10_1` 保留 `IWCSConnectionName`，但
-  OGCClient.dll `0x7b420ee0` 只读槽不解释键；连接 URL、服务名、版本等
-  属性键名未取证。需在 OGCClient.dll 中定位连接工厂读取属性集的函数。
-- **InternetTiledLayerName 的瓦片源**：`CacheTileReaderBody10_1` 各变体
-  保留多条 String 与缓存路径，但 MapServerLayer.dll `0x79e36ed0` 只把
-  NameString 对位到 `+0x30`；URL、服务连接名、缓存目录的成员归属未对位。
+- **OGC 连接属性集的第二槽与 WCS 覆盖的 URL**：WCSConnectionName
+  版本 ≥2 的第二个 IPropertySet（`+0x70`）与 `WCSCoverageName` 内嵌
+  连接的 URL 已能读取，但模型没有独立字段，后者只进诊断；`LAYERNAME`、
+  `CONNECTIONPATH`、`HIDEUSERPROPERTY` 的业务语义未进一步对位。
+- **InternetTiledLayerName 的瓦片源**：只有 MapServerREST 内联体 v≥5 的
+  属性集 `URL` 已对位；InternetTileReader、MapServerTileReader、
+  MapTileReader 各变体的 String 与缓存路径语义仍未对位。REST 属性集的
+  键名结论是两条静态证据的交叉支持，未做运行取证。
 - **ISRasterDatasetName**：ImageServerLayer.dll `0x78012bb0` 读六条 String，
   未定位访问器。
 - **AGSServerObjectName / AGSServerConnectionName**：名称体与属性集均已读，
@@ -121,6 +195,9 @@ InternetTiledLayer、AIS、NetCDF、Mosaic、Cache 登记 `name`（无路径）�
 - CacheRasterDatasetName、InternetTiledLayerName、AISImageServiceName、
   WCSCoverageName、WMS/WMTS 连接名、ISRasterDatasetName、MosaicDatasetName、
   FunctionRasterDatasetName：[mxd-10.1-raster-layer-tail.md](mxd-10.1-raster-layer-tail.md)。
+- OGCClient.dll 与 MapServerLayer.dll 的属性集键名：本文「OGC 连接名与
+  瓦片读取器的 URL 键名」一节；反编译产物见
+  `/home/gxrs/文档/source/arcmap10.1/OGCClient/` 与 `MapServerLayer/`。
 - WorkspaceName 体与工厂 CLSID、FeatureClassName 的选择子分支：
   [arcmap-10.1-map-object.md](arcmap-10.1-map-object.md)、
   [arcmap-10.1-dataset-name.md](arcmap-10.1-dataset-name.md)。

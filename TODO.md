@@ -2050,9 +2050,9 @@
 - [x] 构造模型支持 Windows/UNC/POSIX 词法路径重定位，断链保留并诊断；不将异平台路径当成本机路径。
 - [x] 从 FeatureClassName 的直接 WorkspaceName 分支和 FeatureDatasetName 分支提取连接名称与工作空间路径原文。
 - [x] 从尚未支持的 MXD 数据源类提取连接或路径：NetCDF/XY 事件/路径事件要素类、FCN 嵌套的表名族与要素数据集、缓存/NetCDF/镶嵌/函数栅格名称、WCS 覆盖标识、瓦片与 AIS/影像服务名称接入 `DataSource`；WMS/WMTS/WCS 连接 URL、瓦片读取器 URL、ISRasterDatasetName 等语义未对位的字段保持 `None`。[审计与未解决问题](docs/mxd-10.1-unsupported-sources.md)
-- [ ] 对位 OGC 连接名与瓦片读取器属性集中的连接 URL 键名，并提取到 `DataSource.connection`。[待定位 OGCClient.dll/MapServerLayer.dll 的属性读取函数](docs/mxd-10.1-unsupported-sources.md#未解决问题)
+- [x] 对位 OGC 连接名与瓦片读取器属性集中的连接 URL 键名，并提取到 `DataSource.connection`。OGCClient.dll `0x7b414fb0` 以 `URL`/`LAYERNAME`/`VERSION`/`USER`/`PASSWORD`/`HIDEUSERPROPERTY`/`CONNECTIONPATH` 读写连接属性集，WMS/WMTS/WCS 连接名的首个 IPropertySet 按 `URL` 构造连接串；MapServerREST 内联体 v≥5 属性集的 `URL` 同样提取，缺键时回退 NameString。[键名与地址证据](docs/mxd-10.1-unsupported-sources.md#ogc-连接名与瓦片读取器的-url-键名)
 - [x] 输出层对未知工作空间工厂、缺少路径、有数据集名无工厂的拒绝错误附加工厂类标识、连接名/路径提取情况与模型 provider（不含路径原文）。[错误文本](docs/mxd-10.1-unsupported-sources.md#输出层诊断)
-- [x] 解析数据源的 WorkspaceName 回引路径。（下列子项均已闭合；WMS/WMTS/WCS 连接 URL 另见「对位 OGC 连接名」开放项。）
+- [x] 解析数据源的 WorkspaceName 回引路径。（下列子项均已闭合；WMS/WMTS/WCS 连接 URL 已由「对位 OGC 连接名」条目闭合。）
   - [x] 解析 FeatureClassName 直接槽和内联 FeatureDatasetName 工作空间槽的 WorkspaceName 回引路径。[键表与模型接线](docs/arcmap-10.1-dataset-name.md#featurelayer-工作空间路径回引)
   - [x] 从 FeatureClassName 的整个 FeatureDatasetName 回引恢复工作空间路径。[数据集键缓存](docs/arcmap-10.1-dataset-name.md#featurelayer-工作空间路径回引)
   - [x] 从 FeatureLayer 的 FeatureClassName 回引恢复要素类名和工作空间路径。[数据源键缓存](docs/arcmap-10.1-dataset-name.md#整个要素类名称的回引)

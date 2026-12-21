@@ -8,6 +8,9 @@ use mxd2qgz::layers::layer_list::class_id_hex;
 use mxd2qgz::layers::raster_dataset_name::{
     INTERNET_TILED_LAYER_NAME_CLASS_ID, RASTER_DATASET_NAME_CLASS_ID,
 };
+use mxd2qgz::layers::wcs_name::{
+    WCS_CONNECTION_NAME_CLASS_ID, WMS_CONNECTION_NAME_CLASS_ID, WMTS_CONNECTION_NAME_CLASS_ID,
+};
 use mxd2qgz::maps::map_object::MAP_CLASS_ID;
 use mxd2qgz::maps::mxd_maps::parse_maps_10_1_with_limits;
 use mxd2qgz::maps::standalone_table::TABLE_NAME_CLASS_ID;
@@ -15,6 +18,7 @@ use mxd2qgz::model::*;
 use mxd2qgz::objects::dataset_name_more::{
     NETCDF_FEATURE_CLASS_NAME_CLASS_ID, XY_EVENT_SOURCE_NAME_CLASS_ID,
 };
+use mxd2qgz::objects::property_set::PROPERTY_SET_CLASS_ID;
 use mxd2qgz::objects::route_event_name::ROUTE_EVENT_SOURCE_NAME_CLASS_ID;
 use mxd2qgz::objects::workspace_name::WORKSPACE_NAME_CLASS_ID;
 use mxd2qgz::output::qgis::*;
@@ -203,6 +207,46 @@ fn tiled_layer_name() -> Vec<u8> {
     bytes
 }
 
+/// 合成属性值：只覆盖 URL 提取所需的 VT_BSTR 与非字符串 VT_I4。
+enum Property<'a> {
+    Str(&'a str),
+    Int(i32),
+}
+
+/// PropertySet 体：版本 1、计数、键值对。键为 AfCore String，值为 Variant。
+fn property_set(key: u32, entries: &[(&str, Property<'_>)]) -> Vec<u8> {
+    let mut bytes = header(PROPERTY_SET_CLASS_ID, key);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend((entries.len() as u32).to_le_bytes());
+    for (name, value) in entries {
+        bytes.extend(encoded(name));
+        match value {
+            Property::Str(text) => {
+                bytes.extend(8_u16.to_le_bytes());
+                bytes.extend(encoded(text));
+            }
+            Property::Int(number) => {
+                bytes.extend(3_u16.to_le_bytes());
+                bytes.extend(number.to_le_bytes());
+            }
+        }
+    }
+    bytes
+}
+
+/// WMS/WMTS/WCS 连接名体：版本后跟首个 IPropertySet 槽。
+fn ogc_connection_name(
+    class_id: [u8; 16],
+    key: u32,
+    property_key: u32,
+    entries: &[(&str, Property<'_>)],
+) -> Vec<u8> {
+    let mut bytes = header(class_id, key);
+    bytes.extend(1_i16.to_le_bytes());
+    bytes.extend(property_set(property_key, entries));
+    bytes
+}
+
 fn raster_dataset_name() -> Vec<u8> {
     let mut bytes = header(RASTER_DATASET_NAME_CLASS_ID, 32);
     bytes.extend(4_i32.to_le_bytes());
@@ -345,6 +389,94 @@ fn plain_raster_dataset_name_keeps_existing_projection() {
         (source.path.as_deref(), source.connection.as_deref()),
         (None, Some("data"))
     );
+}
+
+/// 三类 OGC 连接名经合成 `/Maps` 读取后，URL 原文进入 `connection`。
+#[test]
+fn ogc_connection_names_project_url_into_connection() {
+    for class_id in [
+        WMS_CONNECTION_NAME_CLASS_ID,
+        WMTS_CONNECTION_NAME_CLASS_ID,
+        WCS_CONNECTION_NAME_CLASS_ID,
+    ] {
+        let name = ogc_connection_name(
+            class_id,
+            33,
+            81,
+            &[
+                ("URL", Property::Str("https://ogc.example/wms")),
+                ("VERSION", Property::Str("1.3.0")),
+                ("USER", Property::Str("reader")),
+            ],
+        );
+        let maps = maps_with(raster_layer(30, &name));
+        let report = parse_maps_10_1_with_limits(&maps, 4, 1 << 20).expect("合成 /Maps 应可解析");
+        let [LayerNode::Layer(layer)] = report.map.frames[0].children.as_slice() else {
+            panic!("应恰好构造一个图层节点");
+        };
+        let source = layer.source.clone().expect("URL 键应构造数据源");
+        assert_eq!(
+            source.connection.as_deref(),
+            Some("https://ogc.example/wms")
+        );
+        assert!(source.path.is_none() && source.workspace_factory.is_none());
+        // 诊断说明来源与版本，但不输出 URL 或凭据值。
+        let notes: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|line| line.contains("OGC 连接"))
+            .collect();
+        assert!(
+            notes
+                .iter()
+                .any(|line| line.contains("已按键 URL 提取连接地址")),
+            "{notes:?}"
+        );
+        assert!(
+            notes.iter().any(|line| line.contains("VERSION=\"1.3.0\"")),
+            "{notes:?}"
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|line| line.contains("USER") && line.contains("值未输出")),
+            "{notes:?}"
+        );
+        assert!(
+            !report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("ogc.example")),
+            "诊断不应输出 URL 值"
+        );
+    }
+}
+
+/// 缺键、非字符串值、空串时不构造数据源，诊断说明原因。
+#[test]
+fn ogc_connection_names_without_usable_url_stay_none() {
+    let cases: [(&str, Vec<(&str, Property)>); 3] = [
+        ("缺少 URL 键", vec![("VERSION", Property::Str("1.1.1"))]),
+        ("URL 键的值不是字符串", vec![("URL", Property::Int(7))]),
+        ("未提取连接地址", vec![("URL", Property::Str(""))]),
+    ];
+    for (reason, entries) in cases {
+        let name = ogc_connection_name(WMS_CONNECTION_NAME_CLASS_ID, 33, 81, &entries);
+        let maps = maps_with(raster_layer(30, &name));
+        let report = parse_maps_10_1_with_limits(&maps, 4, 1 << 20).expect("合成 /Maps 应可解析");
+        let [LayerNode::Layer(layer)] = report.map.frames[0].children.as_slice() else {
+            panic!("应恰好构造一个图层节点");
+        };
+        assert!(layer.source.is_none(), "{reason}");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("OGC 连接") && line.contains(reason)),
+            "{reason}：{:?}",
+            report.diagnostics
+        );
+    }
 }
 
 #[test]

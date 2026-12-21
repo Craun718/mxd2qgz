@@ -7,7 +7,8 @@ use crate::objects::display_color::{ColorSlot10_1, read_color_slot_10_1};
 use crate::objects::envelope::{SpatialReferenceEntry10_1, read_spatial_reference_entry_10_1};
 use crate::objects::geometry::{POINT_CLASS_ID, PointBody10_1, read_point_body_10_1};
 use crate::objects::property_set::{
-    PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, read_property_set_object_stream_10_1,
+    PROPERTY_SET_CLASS_ID, PropertySetObjectStream10_1, PropertyValue10_1,
+    PropertyValueObjectStream10_1, read_property_set_object_stream_10_1,
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1};
 use crate::stream::{native_string::read_string_10_1, reader::Reader};
@@ -26,6 +27,41 @@ pub use provider::{
     WebTileProvider10_1, WmsProvider10_1, WmtsLayer10_1, WmtsProvider10_1,
 };
 pub(crate) use provider::{is_tiled_layer, read_tiled_layer_10_1};
+
+/// MapServerREST 内联体属性集中的连接 URL 键名。
+///
+/// 证据：MapServerLayer.dll `MapServerRESTLayer::Load 0x79e5e410` 以
+/// `IPropertySet::SetProperty` 写入 `L"URL"`；同模块 `0x79e858f0` 从
+/// 瓦片图层的连接属性集按 `URL` 与 `LAYERNAME` 取值。REST 体 v≥5 的
+/// `properties` 槽是瓦片读取器链路中唯一持久化的 IPropertySet。
+pub const TILE_READER_URL_KEY: &str = "URL";
+
+/// 从瓦片读取器体中提取 MapServerREST 属性集的 `URL` 原文。
+///
+/// 只接受 REST 体 v≥5 的新对象属性集里的 VT_BSTR 值；其余读取器、空槽、
+/// 回引、缺键或非字符串值返回 `None`。
+pub fn tile_reader_url(body: &CacheTileReaderBody10_1) -> Option<&str> {
+    let CacheTileReaderBody10_1::MapServer {
+        inline_rest: Some(rest),
+        ..
+    } = body
+    else {
+        return None;
+    };
+    rest.properties
+        .as_ref()?
+        .body
+        .as_deref()?
+        .entries
+        .iter()
+        .find(|entry| entry.key == TILE_READER_URL_KEY)
+        .and_then(|entry| match &entry.value {
+            PropertyValueObjectStream10_1::Inline(PropertyValue10_1::String(value)) => {
+                Some(value.as_str())
+            }
+            _ => None,
+        })
+}
 
 const INTERNET_TILE_READER: [u8; 16] = [
     0x01, 0xa2, 0x4d, 0x03, 0xd6, 0x5c, 0x4a, 0x47, 0xbf, 0xa8, 0x55, 0xba, 0x06, 0xeb, 0x3c, 0x4d,
@@ -474,6 +510,97 @@ mod tests {
             assert_eq!(reader.read_u16_le().unwrap(), 0x5a3e);
             assert_eq!(reader.remaining(), 0);
         }
+    }
+
+    #[test]
+    fn rest_inline_property_set_url_is_extracted() {
+        let text = |value: &str| {
+            let payload: Vec<_> = value
+                .encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            let mut bytes = (payload.len() as u32).to_le_bytes().to_vec();
+            bytes.extend(payload);
+            bytes
+        };
+        let rest_body = |property_count: Option<usize>, entries: &[u8]| {
+            let mut bytes = 5_i16.to_le_bytes().to_vec();
+            bytes.extend(1_i16.to_le_bytes());
+            bytes.extend(EMPTY_STRING);
+            for json in [b"{}".as_slice(), b"[]", b""] {
+                bytes.extend(EMPTY_STRING);
+                bytes.extend((json.len() as u32).to_le_bytes());
+                bytes.extend(json);
+            }
+            bytes.extend(EMPTY_STRING);
+            bytes.extend([0; 4 * 3]);
+            bytes.extend([0; 16]);
+            if let Some(count) = property_count {
+                bytes.extend(PROPERTY_SET_CLASS_ID);
+                bytes.extend(91_u32.to_le_bytes());
+                bytes.extend(1_u16.to_le_bytes());
+                bytes.extend((count as u32).to_le_bytes());
+                bytes.extend(entries);
+            } else {
+                bytes.extend([0; 16]);
+            }
+            bytes
+        };
+        let read = |body: Vec<u8>| {
+            // MapServerRESTTileReader：版本 1、flag、颜色槽、配置名、配置、
+            // 服务名槽、REST 选择子 1，随后是内联 REST 体。
+            let mut bytes = 1_i16.to_le_bytes().to_vec();
+            bytes.push(0);
+            bytes.extend([0; 16]);
+            bytes.extend(EMPTY_STRING);
+            bytes.extend([0; 16 * 3]);
+            bytes.extend([0; 16]);
+            bytes.extend(1_i16.to_le_bytes());
+            bytes.extend(body);
+            bytes.extend([0; 16]);
+            let mut reader = Reader::new(&bytes);
+            let mut refs = RefTable10_1::new();
+            read_tile_reader(
+                &mut reader,
+                4096,
+                &mut refs,
+                MAP_SERVER_REST_TILE_READER,
+                16,
+            )
+            .unwrap()
+        };
+
+        // 属性集含 URL：优先取 URL 原文。
+        let mut entries = Vec::new();
+        entries.extend(text("URL"));
+        entries.extend(8_u16.to_le_bytes());
+        entries.extend(text("https://tiles.example/rest"));
+        entries.extend(text("LAYERNAME"));
+        entries.extend(8_u16.to_le_bytes());
+        entries.extend(text("layers"));
+        let with_url = read(rest_body(Some(2), &entries));
+        assert_eq!(
+            tile_reader_url(&with_url),
+            Some("https://tiles.example/rest")
+        );
+
+        // 属性集缺键：不猜测。
+        let mut entries = Vec::new();
+        entries.extend(text("LAYERNAME"));
+        entries.extend(8_u16.to_le_bytes());
+        entries.extend(text("layers"));
+        assert!(tile_reader_url(&read(rest_body(Some(1), &entries))).is_none());
+
+        // 非字符串值：不猜测。
+        let mut entries = Vec::new();
+        entries.extend(text("URL"));
+        entries.extend(3_u16.to_le_bytes());
+        entries.extend(7_i32.to_le_bytes());
+        assert!(tile_reader_url(&read(rest_body(Some(1), &entries))).is_none());
+
+        // 空槽：不猜测。
+        assert!(tile_reader_url(&read(rest_body(None, &[]))).is_none());
     }
 
     #[test]
