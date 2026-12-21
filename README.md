@@ -32,7 +32,7 @@
 
 - `model::Map` 以格式无关结构保存数据框、图层树（组/叶层级、顺序、可见性、图层类别）、数据源路径/连接/工作空间工厂、组合栅格波段来源、坐标系定义与显示范围，并在各层级保留 `UnknownField`；`Drawing`/`RasterDrawing` 保存矢量渲染器、符号与栅格渲染器，`Labeling` 保存标注类（表达式、查询条件、字体、放置属性），`Layout` 保存页面尺寸与布局中的地图框、文本、图例、比例尺与指北针项。
 - `output::qgis::to_qgs` 与 `output::qgis::write_project` 可从 `model::Map` 生成 `.qgs` XML 或 `.qgz` 压缩工程（基准版本 `4.2.3-Belém do Pará`），支持多数据框（所有框都生成真实图层，未选框在未勾选组）、图层组、按工作空间工厂 CLSID 构造 Shapefile / FileGDB / 栅格数据源 URI、Windows 盘符/UNC/POSIX 词法路径重定位、`EPSG:4326` / `EPSG:3857` 简写与 ESRI WKT 坐标系（根节点 EPSG 授权映射为 `authid`）、主画布范围、同目录临时文件原子发布与默认防覆盖，对断链数据源、未知工厂或未解释字段返回结构化诊断。
-- `output::qgis_symbols` / `qgis_renderers` / `qgis_raster` / `qgis_labels` / `qgis_frames` / `qgis_layout` 以 QGIS 4.4 原生 XML 写出简单点/线/面符号、单一符号/唯一值/分级渲染器、栅格色表/RGB/灰度拉伸、标注（simple/rule-based，含放置与比例范围）、多数据框与布局（地图项按数据框绑定图层集）；未映射部分保留诊断，不猜测颜色、SQL、放置或拉伸语义。
+- `output::qgis_symbols` / `qgis_renderers` / `qgis_raster` / `qgis_labels` / `qgis_frames` / `qgis_layout` 以 QGIS 4.4 原生 XML 写出简单点/线/面符号、单一符号/唯一值/分级渲染器、栅格色表/RGB/灰度拉伸（最值、标准差、百分比截取与反转）、标注（simple/rule-based，含放置与比例范围）、多数据框与布局（地图项按数据框绑定图层集）；未映射部分保留诊断，不猜测颜色、SQL、放置或拉伸语义。
 
 ## 命令行用法
 

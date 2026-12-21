@@ -378,7 +378,8 @@ int32 验证该字段与共用体边界，尚无这些版本的实档或人工�
   一个尾部 int32，然后进入共用体。
 - v3–v9：字符串之后是 RasterIO magic `0x00ff00ff`。tag 1–6 为
   int32、0x930 字节、int32、double、int32、double；保留拉伸类型原值，
-  不做原生加载时的旧类型替换。tag 7/8/9/17 是无键对象：梯度、
+  不做原生加载时的旧类型替换。tag 3–6 的属性语义见下节
+  「拉伸类型枚举与 min/max」。tag 7/8/9/17 是无键对象：梯度、
   颜色、图例组、直方图。tag 9 必须为非空图例组（`0x7c97f2d9`），
   其余可省略；tag 9 的类由 Save 的构造函数 `0x7c9657b0`
   与 CLSID 地址 `0x7c9b16e0` 互证；tag 17 经 `0x7c983ba0` /
@@ -396,6 +397,100 @@ int32 验证该字段与共用体边界，尚无这些版本的实档或人工�
 参考工程、66 个 10.1 及 68 个 10.8 介质 /Maps 流均无该 CLSID 命中。
 合成验证覆盖 v1–v9、原流引用键、附有字符串的采样数组、非法计数及逐字节
 截断回退。未做 ArcMap 运行验证。
+
+### 拉伸类型枚举与 min/max
+
+**枚举**。`esriCarto.olb` 10.1.0.3035（SHA-256
+`b95e4a043c5776c41cee5601be0400a77a61cb1f4475b8bd2a5c43f4893cc51c`，与
+[首轮记录](mxd-dataset-format-evidence-20261117.md#补充246-的真实模板-rust-试读和-225-枚举值)
+一致）的 `esriRasterStretchTypesEnum`
+`{AAEFAA10-CB5A-11D2-8CCA-00C04F5B951E}` 经 Wine `LoadTypeLibEx` +
+`ITypeInfo::GetVarDesc` 读取，十个 `VAR_CONST` 均为 VT_I4：
+
+| 值 | 成员 | 值 | 成员 |
+| ---: | --- | ---: | --- |
+| 0 | `esriRasterStretch_NONE` | 5 | `esriRasterStretch_MinimumMaximum` |
+| 1 | `esriRasterStretch_DefaultFromSource` | 6 | `esriRasterStretch_HistogramSpecification` |
+| 2 | `esriRasterStretch_Custom` | 7 | `esriRasterStretch_PercentMinimumMaximum` |
+| 3 | `esriRasterStretch_StandardDeviations` | 8 | `esriRasterStretch_ESRI` |
+| 4 | `esriRasterStretch_HistogramEqualize` | 9 | `esriRasterStretch_Count` |
+
+同库另有 `esriRasterStretchStatsTypeEnum`
+`{4790953F-D2D6-4A04-98B0017524D88826}`：`esriRasterStretchStats_AreaOfView`=0、
+`_Dataset`=1、`_GlobalStats`=2。
+
+`StretchType` setter `0x7c97ddd0` 只做相等短路后原样写入 `+0x1fc`，没有范围校验，
+因此「setter 上界」不存在；上述取值范围只由类型库证明。getter `0x7c97de20`
+读取 `+0x1fc`，值为 9（`Count`）时改查 `+0x13a0` 处统计对象的虚方法 `+0x48`，
+把结果折叠为 3（`StandardDeviations`）或 0（`NONE`），即 9 是「按数据源决定」的
+占位，不是第六种渲染算法。原生 Save `0x7c97f6b0` 还按文档版本把 9 回写成 6 或 7
+（`0x7c97f783..0x7c97f7b2`），Load `0x7c97f0d0` 的反向替换在
+`0x7c97f13a..0x7c97f15a`；读取器保留原值，不做这两次替换。
+
+**tag 3–6 的成员语义**。`IRasterStretch` 的接口指针位于对象 `+0x1c4`
+（QI `0x7c97c410` 对 IID `0x7c9b42b0` 的分支），具体构造函数 `0x7c97c1b0`
+把虚表 `0x7c9b4034` 写入该槽。Load `0x7c97f0d0` 的 `this` 是对象 `+0x44`
+（`IPersistStream` 子对象），因此 Load 写入的 `+0x1b8` 等于对象 `+0x1fc`，
+再减去接口偏移 `0x1c4` 得到接口 `this` 的 `+0x38`：
+
+| tag | Load 目标（对象基址 `+0x44`） | 接口成员 | 证据 |
+| ---: | --- | --- | --- |
+| 3 | `+0x1b8` | `IRasterStretch::StretchType` | put `0x7c97ddd0`/get `0x7c97de20` 读写 `[this+0x38]` |
+| 4 | `+0x1bc` | `IRasterStretch::StandardDeviationsParam` | put `0x7c97de70`/get `0x7c97ded0` 读写 `[this+0x3c]`；构造函数 `0x7c97bd4f` 以常量 `0x7c9b6ad8`（2.5）初始化对象 `+0x200` |
+| 5 | `+0x1e4` | `IRasterStretch::Invert` | put `0x7c97df00`/get `0x7c97df30` 读写 `[this+0x64]`（对象 `+0x228`）；getter 返回 `-(v != 0) - 1`，即 VARIANT_BOOL |
+| 6 | `+0x1dc` | `IRasterStretch::BackgroundValues` | put `0x7c97e060`/get `0x7c97e080` 读写 `[this+0x5c]`（对象 `+0x220`）的 double |
+
+虚表 `0x7c9b4034` 的槽 3–12 依次为 put/get `StretchType`、put/get
+`StandardDeviationsParam`、put/get `Invert`、get/put `Background`、
+put/get `BackgroundValues`，与类型库中 64 位 Wine 导出的 `oVft` 24–88
+（x86 槽偏移 `0x0c`–`0x2c`，`inv=4` 为 put、`inv=2` 为 get）逐一吻合。
+`IRasterStretch2`/`IRasterStretch3` 的 `StretchStatsType`、`StretchStats`、
+`UseGamma`、`GammaValue` 对应对象 `+0x1368`/`+0x1370` 之后的成员（tag 14/15
+与 v6/v7 的附加记录），本轮未逐一对位。
+
+**min/max 结论**。`IRasterStretchMinMax`
+`{CA38A249-94FE-45D0-9403-D3A8A3911943}` 的接口指针位于对象 `+0x1d8`（QI
+`0x7c97c555` 对 IID `0x7c9b42f0` 的分支），虚表 `0x7c9b4134`：
+`get_StretchMin` `0x7c97e940` 读 `[this+0x30]`（对象 `+0x208`），
+`get_StretchMax` `0x7c97e970` 读 `[this+0x40]`（对象 `+0x218`）；
+`get/put_CustomStretchMin` `0x7c97ea00`/`0x7c97e9a0` 读写 `[this+0x988]`
+（对象 `+0xb60`），`get/put_CustomStretchMax` `0x7c97ea90`/`0x7c97ea30` 读写
+`[this+0x990]`（对象 `+0xb68`）；`get/put_UseCustomStretchMinMax`
+`0x7c97ebb0`/`0x7c97eac0` 读写 `[this+0x9a8]`（对象 `+0xb80`）。
+这些成员都不在 Load `0x7c97f0d0` 的 RasterIO 记录里：构造函数 `0x7c97c039`
+把 `+0x208`/`+0x210`/`+0x218` 初始化为 `2.2250738585072014e-308`（`DBL_MIN`），
+`0x7c97beb7` 把 `+0xb80` 清零；绘制路径 `0x7c98039e`/`0x7c9803b3` 在运行时
+从统计对象填入 StretchMin/Max。**持久化流中没有 min/max**，投影层把模型的
+`min`/`max` 恒置为 `None`；Save `0x7c97f6b0` 也没有对应 tag。
+
+**`Count`（9）的处理**。Load `0x7c97f0d0` 在 `0x7c97f200..0x7c97f21c` 把 8
+（文档版本 ≤7）或 7（文档版本 ≤5）改写为 9，Save `0x7c97f6b0` 在
+`0x7c97f783..0x7c97f7b2` 反向把 9 改写为 6（版本 0）或 7（版本 4）。
+getter `0x7c97de20` 在值为 9
+时向 `+0x11dc` 处的统计对象查询并把结果折叠为 3 或 0。读取器保留流中原值，
+不做这两次替换；写出层把 9 视为「未闭合」并诊断。
+
+**QGIS 映射**（QGIS 4.4.0-Auckland，`QgsSingleBandGrayRenderer::writeXml` 与
+`QgsProject.read()` 实测）：
+
+| 源类型 | `<algorithm>` | `<minMaxOrigin><limits>` | 说明 |
+| --- | --- | --- | --- |
+| `MinimumMaximum`（5） | `StretchToMinimumMaximum` | `MinMax` | 直接对应 |
+| `StandardDeviations`（3） | `StretchToMinimumMaximum` | `StdDev` + `<stdDevFactor>` | QGIS 无独立标准差算法 |
+| `PercentMinimumMaximum`（7） | `StretchToMinimumMaximum` | `CumulativeCut` | 截取百分比未定名，用 QGIS 默认 2%–98% |
+| `Custom`（2） | `StretchToMinimumMaximum` | `None` | 仅当模型有 min/max；持久化流不提供，实际恒走诊断 |
+| `NONE`/`DefaultFromSource`/`HistogramEqualize`/`HistogramSpecification`/`ESRI`/`Count` | `NoEnhancement` | 无 | 无对应算法，只留 `raster-stretch-unconverted` 诊断 |
+
+`QgsContrastEnhancement` 的 `<contrastEnhancement>` 子元素顺序为
+`minValue`、`maxValue`、`algorithm`，省略 `minValue`/`maxValue` 时读回为
+`±1.7976931348623157e+308`，表示交给 `minMaxOrigin` 在加载时计算；
+`<contrastEnhancement>` 整体省略时 `contrastEnhancement()` 返回 `None`。
+`Qgis.ContrastEnhancementAlgorithm` 的合法字符串只有
+`NoEnhancement`、`StretchToMinimumMaximum`、`StretchAndClipToMinimumMaximum`、
+`ClipToMinimumMaximum`、`UserDefinedEnhancement`，没有 `StandardDeviation`
+或 `Histogram` 成员，故标准差只能经 `minMaxOrigin` 表达。
+
+以上为静态取证与 QGIS API 读回，未在 ArcMap 10.1 或 QGIS 界面目视验收。
 
 ## 其余注册候选的持久化核对
 

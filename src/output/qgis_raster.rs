@@ -11,8 +11,10 @@
 //!   条目读回后的 alpha 与写出值相同，因此选它。
 //! - RGB → `type="multibandcolor"`，`redBand`/`greenBand`/`blueBand` 是 QGIS 的
 //!   **一基**波段号；源 MXD 为零基，写出时 `+1`。
-//! - 拉伸 → `type="singlebandgray"`，`grayBand` 同样 `+1`。拉伸类型与 min/max
-//!   的源语义未闭合，不写 `<contrastEnhancement>`，交给 QGIS 默认增强。
+//! - 拉伸 → `type="singlebandgray"`，`grayBand` 同样 `+1`。`<contrastEnhancement>`
+//!   的 `<algorithm>` 由 `esriRasterStretchTypesEnum` 映射；标准差与最值拉伸
+//!   另写 `<minMaxOrigin><limits>`。映射依据与 QGIS 4.4 实测见
+//!   `docs/mxd-10.1-raster-renderer.md` 的「拉伸类型枚举与 min/max」。
 //! - `<minMaxOrigin>`、`nodataColor`、`opacity`、`alphaBand` 省略后读回为 QGIS
 //!   默认值；本模块只写 `opacity="1"` 与 `alphaBand="-1"` 保持外形接近。
 
@@ -126,18 +128,184 @@ pub fn raster_renderer_xml_with_diagnostics(
                 diagnostics: Vec::new(),
             })
         }
-        RasterRenderer::Stretch { band, stretch_type } => {
+        RasterRenderer::Stretch {
+            band,
+            stretch_type,
+            standard_deviations,
+            invert,
+            min,
+            max,
+            ..
+        } => {
             let gray = qgis_band(*band, "灰度").map_err(|e| vec![e])?;
+            let mut diagnostics = Vec::new();
+            // 原生 `Invert` 是 VARIANT_BOOL；QGIS 4.4 的灰度渲染器用
+            // `gradient="WhiteToBlack"` 表达反转。
+            let gradient = if invert.unwrap_or(false) {
+                "WhiteToBlack"
+            } else {
+                "BlackToWhite"
+            };
+            let enhancement = contrast_enhancement_xml(
+                *stretch_type,
+                *standard_deviations,
+                *min,
+                *max,
+                &mut diagnostics,
+            );
             Ok(RasterRendererXml {
                 xml: format!(
-                    "<rasterrenderer alphaBand=\"-1\" grayBand=\"{gray}\" opacity=\"1\" type=\"singlebandgray\"/>"
+                    "<rasterrenderer alphaBand=\"-1\" gradient=\"{gradient}\" grayBand=\"{gray}\" opacity=\"1\" type=\"singlebandgray\">{enhancement}</rasterrenderer>"
                 ),
-                diagnostics: vec![format!(
-                    "stretch-unconverted: 源拉伸类型 {stretch_type} 与 min/max 未映射，QGIS 按默认增强显示"
-                )],
+                diagnostics,
             })
         }
     }
+}
+
+/// `esriRasterStretchTypesEnum`（esriCarto.olb 10.1，`AAEFAA10-CB5A-11D2-8CCA00C04F5B951E`）。
+mod stretch_type {
+    pub const NONE: i32 = 0;
+    pub const DEFAULT_FROM_SOURCE: i32 = 1;
+    pub const CUSTOM: i32 = 2;
+    pub const STANDARD_DEVIATIONS: i32 = 3;
+    pub const HISTOGRAM_EQUALIZE: i32 = 4;
+    pub const MINIMUM_MAXIMUM: i32 = 5;
+    pub const HISTOGRAM_SPECIFICATION: i32 = 6;
+    pub const PERCENT_MINIMUM_MAXIMUM: i32 = 7;
+    pub const ESRI: i32 = 8;
+    pub const COUNT: i32 = 9;
+}
+
+/// 拉伸类型 → `<contrastEnhancement>` 与 `<minMaxOrigin>`；未映射的成员只留诊断。
+///
+/// QGIS 4.4 的 `QgsContrastEnhancementAlgorithm` 没有「标准差」算法：标准差拉伸由
+/// `<minMaxOrigin><limits>StdDev</limits>` 与 `<stdDevFactor>` 表达，`<algorithm>`
+/// 仍为 `StretchToMinimumMaximum`。`<minValue>`/`<maxValue>` 省略时读回为
+/// `±DBL_MAX`，表示由 `minMaxOrigin` 在加载时计算。
+fn contrast_enhancement_xml(
+    stretch_type: i32,
+    standard_deviations: Option<f64>,
+    min: Option<f64>,
+    max: Option<f64>,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    let name = match stretch_type {
+        stretch_type::NONE => "esriRasterStretch_NONE",
+        stretch_type::DEFAULT_FROM_SOURCE => "esriRasterStretch_DefaultFromSource",
+        stretch_type::CUSTOM => "esriRasterStretch_Custom",
+        stretch_type::STANDARD_DEVIATIONS => "esriRasterStretch_StandardDeviations",
+        stretch_type::HISTOGRAM_EQUALIZE => "esriRasterStretch_HistogramEqualize",
+        stretch_type::MINIMUM_MAXIMUM => "esriRasterStretch_MinimumMaximum",
+        stretch_type::HISTOGRAM_SPECIFICATION => "esriRasterStretch_HistogramSpecification",
+        stretch_type::PERCENT_MINIMUM_MAXIMUM => "esriRasterStretch_PercentMinimumMaximum",
+        stretch_type::ESRI => "esriRasterStretch_ESRI",
+        stretch_type::COUNT => "esriRasterStretch_Count",
+        _ => "",
+    };
+    let label = || {
+        if name.is_empty() {
+            format!("源拉伸类型 {stretch_type}（不在 esriRasterStretchTypesEnum 内）")
+        } else {
+            format!("{name}（{stretch_type}）")
+        }
+    };
+    match stretch_type {
+        stretch_type::MINIMUM_MAXIMUM => min_max_origin("MinMax", None, min, max, diagnostics),
+        stretch_type::STANDARD_DEVIATIONS => {
+            let factor = match standard_deviations {
+                Some(value) if value.is_finite() && value > 0.0 => value,
+                Some(value) => {
+                    diagnostics.push(format!(
+                        "raster-stretch-unconverted: {} 的标准差参数 {value} 无效，\
+                         改用 QGIS 默认 2.0",
+                        label()
+                    ));
+                    2.0
+                }
+                None => {
+                    diagnostics.push(format!(
+                        "raster-stretch-unconverted: {} 没有标准差参数，改用 QGIS 默认 2.0",
+                        label()
+                    ));
+                    2.0
+                }
+            };
+            min_max_origin("StdDev", Some(factor), min, max, diagnostics)
+        }
+        stretch_type::PERCENT_MINIMUM_MAXIMUM => {
+            // 截取百分比未在 10.1 接口中定名，先沿用 QGIS 默认 2%–98% 并诊断。
+            diagnostics.push(format!(
+                "raster-stretch-unconverted: {} 的截取百分比未映射，\
+                 按 QGIS 默认累计截取 2%–98% 显示",
+                label()
+            ));
+            min_max_origin("CumulativeCut", None, min, max, diagnostics)
+        }
+        stretch_type::CUSTOM => match (min, max) {
+            (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min < max => {
+                min_max_origin("None", None, Some(min), Some(max), diagnostics)
+            }
+            _ => {
+                diagnostics.push(format!(
+                    "raster-stretch-unconverted: {} 的自定义 min/max 不在持久化流中，\
+                         无法还原，改按 QGIS 默认的最值拉伸显示",
+                    label()
+                ));
+                min_max_origin("MinMax", None, None, None, diagnostics)
+            }
+        },
+        _ => {
+            diagnostics.push(format!(
+                "raster-stretch-unconverted: {} 没有对应的 QGIS 增强算法，未映射，\
+                 按无增强显示",
+                label()
+            ));
+            String::from(
+                "<contrastEnhancement><algorithm>NoEnhancement</algorithm></contrastEnhancement>",
+            )
+        }
+    }
+}
+
+/// 写出 `<minMaxOrigin>`（可选）与 `<contrastEnhancement>`。
+///
+/// `limits` 为 QGIS `QgsRasterMinMaxOrigin::Limits` 的文本名；`factor` 只对
+/// `StdDev` 有意义，其余沿用 QGIS 默认 2.0（QGIS 自己的写出也总是包含该元素）。
+/// `min`/`max` 同时有值且有限时写出 `<minValue>`/`<maxValue>`。
+fn min_max_origin(
+    limits: &str,
+    factor: Option<f64>,
+    min: Option<f64>,
+    max: Option<f64>,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    let origin = format!(
+        "<minMaxOrigin><limits>{limits}</limits><extent>WholeRaster</extent>\
+         <statAccuracy>Estimated</statAccuracy><cumulativeCutLower>0.02</cumulativeCutLower>\
+         <cumulativeCutUpper>0.98</cumulativeCutUpper>"
+    );
+    let factor = factor.unwrap_or(2.0);
+    let mut values = String::new();
+    if let (Some(min), Some(max)) = (min, max) {
+        if min.is_finite() && max.is_finite() {
+            write!(
+                values,
+                "<minValue>{min}</minValue><maxValue>{max}</maxValue>"
+            )
+            .unwrap();
+        } else {
+            diagnostics.push(format!(
+                "raster-stretch-unconverted: 自定义 min/max（{min}, {max}）含非有限值，\
+                 未写出，由 QGIS 按最值计算"
+            ));
+        }
+    }
+    format!(
+        "{origin}<stdDevFactor>{factor}</stdDevFactor></minMaxOrigin>\
+         <contrastEnhancement>{values}\
+         <algorithm>StretchToMinimumMaximum</algorithm></contrastEnhancement>"
+    )
 }
 
 /// 栅格渲染器 → `<rasterrenderer>` XML。

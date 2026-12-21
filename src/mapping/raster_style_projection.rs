@@ -12,9 +12,13 @@
 //!   确认，未命中或颜色不可用的条目跳过并记录说明。
 //! - **RGB**：tag 1/2/3 为红、绿、蓝的零基波段索引；旧版（v1–v3）体中的
 //!   三个 int32 同为波段索引，一并投影。
-//! - **拉伸**：tag 1 为波段索引（对象成员 `+0x2c`）、tag 3 为拉伸类型原值
-//!   （`+0x1b8`）。其余 double/int32 字段（`+0x1bc`/`+0x1e4`/`+0x1dc`）的
-//!   属性语义未由访问器取证闭合，不投影。
+//! - **拉伸**：tag 1 为波段索引（对象成员 `+0x2c`）、tag 3 为
+//!   `IRasterStretch::StretchType`（`+0x1b8`，`esriRasterStretchTypesEnum`）、
+//!   tag 4 为 `StandardDeviationsParam`（`+0x1bc`）、tag 5 为 `Invert`
+//!   （`+0x1e4`，VARIANT_BOOL）、tag 6 为 `BackgroundValues`（`+0x1dc`）。
+//!   旧版 v1/v2 体中的同名三字段与 RasterIO 路径一一对应，同样投影。
+//!   `CustomStretchMin/Max`（`+0x208`/`+0x218`）不进入持久化流，`min`/`max`
+//!   恒为 `None`。
 //! - **未接入**：SimpleRasterRenderer、SAIRenderer、RasterDiscreteColorRenderer、
 //!   唯一值与分级渲染器的类别/断点绑定未闭合，保留说明，不猜测颜色。
 //!
@@ -142,6 +146,11 @@ pub fn project_raster_drawing(
         RasterRendererPrefix10_1::Stretch(stretch) => Some(RasterRenderer::Stretch {
             band: stretch.band,
             stretch_type: stretch.stretch_type,
+            standard_deviations: Some(stretch.double_a),
+            invert: Some(stretch.long_a != 0),
+            background_value: Some(stretch.double_b),
+            min: None,
+            max: None,
         }),
         RasterRendererPrefix10_1::Simple { .. } => {
             notes.push("SimpleRasterRenderer 的显示语义未闭合，未投影".to_string());

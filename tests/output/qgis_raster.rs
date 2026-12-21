@@ -76,6 +76,48 @@ fn rgb(r: u8, g: u8, b: u8, alpha: u8) -> Color {
     Color::Rgb { r, g, b, alpha }
 }
 
+/// 构造拉伸渲染器；`None` 表示该字段在源中不存在。
+fn stretch(stretch_type: i32, deviations: Option<f64>) -> RasterRenderer {
+    RasterRenderer::Stretch {
+        band: 0,
+        stretch_type,
+        standard_deviations: deviations,
+        invert: Some(false),
+        background_value: Some(f64::NAN),
+        min: None,
+        max: None,
+    }
+}
+
+/// 单次写出的 `<algorithm>`、`<limits>`、`<stdDevFactor>` 与 `<minValue>`/`<maxValue>`。
+#[derive(Debug)]
+struct Enhancement {
+    algorithm: Option<String>,
+    limits: Option<String>,
+    std_dev_factor: Option<String>,
+    min: Option<String>,
+    max: Option<String>,
+}
+
+fn enhancement(xml: &str) -> Enhancement {
+    let wrapped = format!("<root>{xml}</root>");
+    let document = Document::parse(&wrapped).unwrap();
+    fn text(document: &Document<'_>, tag: &str) -> Option<String> {
+        document
+            .descendants()
+            .find(|n| n.has_tag_name(tag))
+            .and_then(|n| n.text())
+            .map(str::to_owned)
+    }
+    Enhancement {
+        algorithm: text(&document, "algorithm"),
+        limits: text(&document, "limits"),
+        std_dev_factor: text(&document, "stdDevFactor"),
+        min: text(&document, "minValue"),
+        max: text(&document, "maxValue"),
+    }
+}
+
 #[test]
 fn paletted_xml_writes_values_colors_and_alpha() {
     let drawing = RasterDrawing {
@@ -143,26 +185,181 @@ fn rgb_xml_uses_one_based_bands() {
 }
 
 #[test]
-fn stretch_xml_keeps_band_and_reports_unconverted_stretch() {
-    let written = raster_renderer_xml_with_diagnostics(&RasterRenderer::Stretch {
-        band: 3,
-        stretch_type: 4,
-    })
-    .unwrap();
+fn stretch_xml_maps_each_enumerated_stretch_type() {
+    // esriRasterStretchTypesEnum：0 NONE、1 DefaultFromSource、2 Custom、
+    // 3 StandardDeviations、4 HistogramEqualize、5 MinimumMaximum、
+    // 6 HistogramSpecification、7 PercentMinimumMaximum、8 ESRI、9 Count。
+    let cases: [(i32, &str); 10] = [
+        (0, "NoEnhancement"),
+        (1, "NoEnhancement"),
+        (2, "StretchToMinimumMaximum"),
+        (3, "StretchToMinimumMaximum"),
+        (4, "NoEnhancement"),
+        (5, "StretchToMinimumMaximum"),
+        (6, "NoEnhancement"),
+        (7, "StretchToMinimumMaximum"),
+        (8, "NoEnhancement"),
+        (9, "NoEnhancement"),
+    ];
+    for (stretch_type, algorithm) in cases {
+        let written =
+            raster_renderer_xml_with_diagnostics(&stretch(stretch_type, Some(2.5))).unwrap();
+        assert!(
+            written
+                .xml
+                .contains("grayBand=\"1\" opacity=\"1\" type=\"singlebandgray\""),
+            "{stretch_type}: {}",
+            written.xml
+        );
+        assert_eq!(
+            enhancement(&written.xml).algorithm.as_deref(),
+            Some(algorithm),
+            "{stretch_type}"
+        );
+        let unconverted = written
+            .diagnostics
+            .iter()
+            .filter(|d| d.starts_with("raster-stretch-unconverted:"))
+            .count();
+        // Custom 在没有自定义 min/max 时也只留诊断（min/max 不在持久化流中）。
+        let expects_diagnostic = matches!(stretch_type, 0 | 1 | 2 | 4 | 6 | 7 | 8 | 9);
+        assert_eq!(
+            unconverted,
+            usize::from(expects_diagnostic),
+            "{stretch_type}"
+        );
+        if expects_diagnostic {
+            assert!(
+                written.diagnostics[0].contains(&format!("（{stretch_type}）")),
+                "{stretch_type}: {:?}",
+                written.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
+fn stretch_xml_writes_stddev_minmax_and_cumulative_cut_origins() {
+    let written = raster_renderer_xml_with_diagnostics(&stretch(3, Some(2.5))).unwrap();
+    let parsed = enhancement(&written.xml);
+    assert_eq!(parsed.limits.as_deref(), Some("StdDev"));
+    assert_eq!(parsed.std_dev_factor.as_deref(), Some("2.5"));
+    assert_eq!((parsed.min.as_deref(), parsed.max.as_deref()), (None, None));
+    assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
+
+    let written = raster_renderer_xml_with_diagnostics(&stretch(5, None)).unwrap();
+    let parsed = enhancement(&written.xml);
+    assert_eq!(parsed.limits.as_deref(), Some("MinMax"));
+    assert_eq!(parsed.std_dev_factor.as_deref(), Some("2"));
+    assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
+
+    let written = raster_renderer_xml_with_diagnostics(&stretch(7, None)).unwrap();
     assert_eq!(
-        written.xml,
-        "<rasterrenderer alphaBand=\"-1\" grayBand=\"4\" opacity=\"1\" type=\"singlebandgray\"/>"
+        enhancement(&written.xml).limits.as_deref(),
+        Some("CumulativeCut")
+    );
+    assert_eq!(written.diagnostics.len(), 1, "{:?}", written.diagnostics);
+    assert!(
+        written.diagnostics[0].contains("PercentMinimumMaximum（7）"),
+        "{:?}",
+        written.diagnostics
+    );
+}
+
+#[test]
+fn stretch_xml_writes_custom_min_max_when_model_has_them() {
+    // CustomStretchMin/Max 不在持久化流中，投影层不会给出 min/max；写出层仍按
+    // 模型契约处理外部构造的值。
+    let renderer = RasterRenderer::Stretch {
+        band: 2,
+        stretch_type: 2,
+        standard_deviations: None,
+        invert: Some(false),
+        background_value: None,
+        min: Some(12.5),
+        max: Some(77.5),
+    };
+    let written = raster_renderer_xml_with_diagnostics(&renderer).unwrap();
+    let parsed = enhancement(&written.xml);
+    assert_eq!(parsed.algorithm.as_deref(), Some("StretchToMinimumMaximum"));
+    assert_eq!(parsed.limits.as_deref(), Some("None"));
+    assert_eq!(
+        (parsed.min.as_deref(), parsed.max.as_deref()),
+        (Some("12.5"), Some("77.5"))
+    );
+    assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
+
+    // 只有单侧、或含非有限值时不写 minValue/maxValue 并诊断。
+    for (min, max) in [(Some(1.0), None), (Some(f64::NAN), Some(5.0))] {
+        let renderer = RasterRenderer::Stretch {
+            band: 2,
+            stretch_type: 2,
+            standard_deviations: None,
+            invert: Some(false),
+            background_value: None,
+            min,
+            max,
+        };
+        let written = raster_renderer_xml_with_diagnostics(&renderer).unwrap();
+        let parsed = enhancement(&written.xml);
+        assert!(
+            parsed.min.is_none() && parsed.max.is_none(),
+            "{min:?} {max:?}"
+        );
+        assert_eq!(parsed.limits.as_deref(), Some("MinMax"), "{min:?} {max:?}");
+        assert_eq!(written.diagnostics.len(), 1, "{min:?} {max:?}");
+    }
+}
+
+#[test]
+fn stretch_xml_reports_invalid_standard_deviation() {
+    let written = raster_renderer_xml_with_diagnostics(&stretch(3, Some(0.0))).unwrap();
+    assert_eq!(
+        enhancement(&written.xml).std_dev_factor.as_deref(),
+        Some("2")
     );
     assert_eq!(written.diagnostics.len(), 1);
     assert!(
-        written.diagnostics[0].starts_with("stretch-unconverted:"),
+        written.diagnostics[0].contains("标准差参数 0"),
         "{:?}",
         written.diagnostics
     );
+
+    let written = raster_renderer_xml_with_diagnostics(&stretch(3, None)).unwrap();
+    assert_eq!(
+        enhancement(&written.xml).std_dev_factor.as_deref(),
+        Some("2")
+    );
     assert!(
-        written.diagnostics[0].contains('4'),
+        written.diagnostics[0].contains("没有标准差参数"),
         "{:?}",
         written.diagnostics
+    );
+}
+
+#[test]
+fn stretch_xml_maps_invert_to_white_to_black_gradient() {
+    let renderer = RasterRenderer::Stretch {
+        band: 0,
+        stretch_type: 5,
+        standard_deviations: None,
+        invert: Some(true),
+        background_value: None,
+        min: None,
+        max: None,
+    };
+    let written = raster_renderer_xml_with_diagnostics(&renderer).unwrap();
+    assert!(
+        written.xml.contains("gradient=\"WhiteToBlack\""),
+        "{}",
+        written.xml
+    );
+
+    let written = raster_renderer_xml_with_diagnostics(&stretch(5, None)).unwrap();
+    assert!(
+        written.xml.contains("gradient=\"BlackToWhite\""),
+        "{}",
+        written.xml
     );
 }
 
@@ -245,10 +442,7 @@ fn raster_layer_without_drawing_reports_unconverted() {
     let mut layer = raster_layer(
         "无渲染器",
         RasterDrawing {
-            renderer: RasterRenderer::Stretch {
-                band: 0,
-                stretch_type: 0,
-            },
+            renderer: stretch(5, None),
             notes: Vec::new(),
         },
     );
@@ -273,6 +467,140 @@ fn raster_layer_without_drawing_reports_unconverted() {
 fn sample() -> Option<std::path::PathBuf> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/测试底图.mxd");
     path.exists().then_some(path)
+}
+
+/// 参考样本的两个栅格层分别是色表与 RGB，没有拉伸渲染器；这里用合成的
+/// RasterStretchRenderer v9 流经真实解析器与投影，确认 tag 3/4/5/6 分别落到
+/// `stretch_type`/`standard_deviations`/`invert`/`background_value`，
+/// 且 `min`/`max` 恒为 `None`（CustomStretchMin/Max 不在持久化流中）。
+#[test]
+fn synthetic_v9_stretch_projects_typed_fields_through_real_parser() {
+    use mxd2qgz::layers::feature_layer_tail::{LEGEND_CLASS_CLASS_ID, LEGEND_GROUP_CLASS_ID};
+    use mxd2qgz::layers::raster_renderer::{
+        RasterRendererPrefix10_1, read_raster_renderer_slot_prefix_10_1,
+    };
+    use mxd2qgz::layers::raster_stretch_renderer::RASTER_STRETCH_RENDERER_CLASS_ID;
+    use mxd2qgz::objects::color_ramp::RANDOM_COLOR_RAMP_CLASS_ID;
+    use mxd2qgz::objects::display_color::GRAY_COLOR_CLASS_ID;
+    use mxd2qgz::raster_style_projection::project_raster_drawing;
+    use mxd2qgz::storage::object_refs::RefTable10_1;
+    use mxd2qgz::stream::reader::Reader;
+
+    let mut bytes = RASTER_STRETCH_RENDERER_CLASS_ID.to_vec();
+    bytes.extend(400_u32.to_le_bytes()); // 对象键。
+    bytes.extend(9_i32.to_le_bytes()); // 版本。
+    bytes.extend(4_u32.to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes()); // "s"
+    bytes.extend(0_u16.to_le_bytes());
+    let record = |bytes: &mut Vec<u8>, tag: i32, value: &[u8]| {
+        bytes.extend(tag.to_le_bytes());
+        bytes.extend((value.len() as i32).to_le_bytes());
+        bytes.extend(value);
+    };
+    let text = |bytes: &mut Vec<u8>, c: u16| {
+        bytes.extend(4_u32.to_le_bytes());
+        bytes.extend(c.to_le_bytes());
+        bytes.extend(0_u16.to_le_bytes());
+    };
+    let obj = |bytes: &mut Vec<u8>, tag: i32, class_id: [u8; 16]| {
+        bytes.extend(tag.to_le_bytes());
+        bytes.extend((-1_i32).to_le_bytes());
+        bytes.extend(class_id);
+    };
+    let pair: Vec<_> = [7.5_f64, 8.5]
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect();
+    record(&mut bytes, 0xff00ff, &[]);
+    record(&mut bytes, 1, &2_i32.to_le_bytes());
+    record(&mut bytes, 2, &[0; 0x930]);
+    record(&mut bytes, 3, &3_i32.to_le_bytes()); // StandardDeviations。
+    record(&mut bytes, 4, &2.25_f64.to_le_bytes());
+    record(&mut bytes, 5, &1_i32.to_le_bytes()); // Invert = VARIANT_TRUE。
+    record(&mut bytes, 6, &f64::NAN.to_le_bytes());
+    obj(&mut bytes, 7, RANDOM_COLOR_RAMP_CLASS_ID);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend([0; 22]);
+    obj(&mut bytes, 8, GRAY_COLOR_CLASS_ID);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend([1, 1, 2, 3, 4, 0x11, 0xee]);
+    obj(&mut bytes, 9, LEGEND_GROUP_CLASS_ID);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    text(&mut bytes, b'g'.into());
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(LEGEND_CLASS_CLASS_ID);
+    bytes.extend(92_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend([0; 16]); // ISymbol。
+    text(&mut bytes, b'c'.into());
+    text(&mut bytes, b'd'.into());
+    bytes.extend([0; 16]); // ILegendClassFormat。
+    record(&mut bytes, 10, &53_i32.to_le_bytes());
+    record(&mut bytes, 11, &71_i32.to_le_bytes());
+    record(&mut bytes, 12, &72_u16.to_le_bytes());
+    record(&mut bytes, 13, &pair);
+    obj(
+        &mut bytes,
+        17,
+        [
+            0xc1, 0x27, 0x30, 0xba, 0xca, 0x49, 0x88, 0x47, 0x8b, 0x5a, 0x3a, 0x6b, 0x38, 0x7d,
+            0xe7, 0x8c,
+        ],
+    );
+    bytes.extend(3_i32.to_le_bytes());
+    bytes.extend([0; 6 * 8]);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(10.0_f64.to_le_bytes());
+    bytes.extend(11.0_f64.to_le_bytes());
+    // v5 起：tag 18–22（含一个带名称的采样）。
+    record(&mut bytes, 18, &81_i32.to_le_bytes());
+    record(&mut bytes, 19, &3.5_f64.to_le_bytes());
+    record(&mut bytes, 20, &83_i32.to_le_bytes());
+    record(&mut bytes, 21, &1_i32.to_le_bytes());
+    record(&mut bytes, 22, &1_i32.to_le_bytes());
+    bytes.extend(9.5_f64.to_le_bytes());
+    text(&mut bytes, '色' as u16);
+    // v6 两个 double，v7 一个 int32，v9 两个 double。
+    bytes.extend(&pair);
+    bytes.extend((-1_i32).to_le_bytes());
+    bytes.extend(&pair);
+    bytes.extend([0xff; 8]); // RasterIO 结束对。
+    bytes.extend(1_i32.to_le_bytes()); // 共用体 v1。
+    for value in [15_i32, 5, 17, 18] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(0x52);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let slot = read_raster_renderer_slot_prefix_10_1(&mut reader, 64 * 1024, &mut refs)
+        .expect("读取合成拉伸渲染器");
+    let (drawing, notes) = project_raster_drawing(&slot);
+    assert!(notes.is_empty(), "{notes:?}");
+    let Some(RasterRenderer::Stretch {
+        band,
+        stretch_type,
+        standard_deviations,
+        invert,
+        background_value,
+        min,
+        max,
+    }) = drawing.map(|d| d.renderer)
+    else {
+        panic!("应投影为拉伸渲染器");
+    };
+    assert_eq!(band, 2);
+    assert_eq!(stretch_type, 3);
+    assert_eq!(standard_deviations, Some(2.25));
+    assert_eq!(invert, Some(true));
+    assert!(background_value.unwrap().is_nan());
+    assert_eq!((min, max), (None, None));
+    let body = slot.body.unwrap();
+    assert!(matches!(body, RasterRendererPrefix10_1::Stretch(_)));
+    assert_eq!(reader.read_bytes(1).unwrap(), [0x52]);
 }
 
 #[test]
@@ -371,11 +699,52 @@ fn qgis_api_reads_back_raster_renderers() {
             },
         ),
         raster_layer(
-            "拉伸",
+            "拉伸最值",
+            RasterDrawing {
+                renderer: stretch(5, None),
+                notes: Vec::new(),
+            },
+        ),
+        raster_layer(
+            "拉伸标准差",
+            RasterDrawing {
+                renderer: stretch(3, Some(2.5)),
+                notes: Vec::new(),
+            },
+        ),
+        raster_layer(
+            "拉伸直方图",
+            RasterDrawing {
+                renderer: stretch(4, None),
+                notes: Vec::new(),
+            },
+        ),
+        raster_layer(
+            "拉伸自定义",
             RasterDrawing {
                 renderer: RasterRenderer::Stretch {
-                    band: 2,
-                    stretch_type: 4,
+                    band: 1,
+                    stretch_type: 2,
+                    standard_deviations: None,
+                    invert: Some(false),
+                    background_value: None,
+                    min: Some(10.0),
+                    max: Some(25.0),
+                },
+                notes: Vec::new(),
+            },
+        ),
+        raster_layer(
+            "拉伸反转",
+            RasterDrawing {
+                renderer: RasterRenderer::Stretch {
+                    band: 0,
+                    stretch_type: 5,
+                    standard_deviations: None,
+                    invert: Some(true),
+                    background_value: None,
+                    min: None,
+                    max: None,
                 },
                 notes: Vec::new(),
             },
@@ -415,12 +784,35 @@ for layer in layers:
         print("rgb bands:", r.redBand(), r.greenBand(), r.blueBand())
         if (r.redBand(), r.greenBand(), r.blueBand()) != (1, 2, 3):
             raise SystemExit("rgb band numbers")
-    elif layer.name() == "拉伸":
+    elif layer.name() in ("拉伸最值", "拉伸标准差", "拉伸直方图", "拉伸自定义", "拉伸反转"):
         if r.type() != "singlebandgray":
             raise SystemExit("singlebandgray expected: " + r.type())
-        print("gray band:", r.grayBand())
-        if r.grayBand() != 3:
-            raise SystemExit("gray band number")
+        ce = r.contrastEnhancement()
+        if ce is None:
+            raise SystemExit("contrastEnhancement is None: " + layer.name())
+        algo = int(ce.contrastEnhancementAlgorithm())
+        origin = r.minMaxOrigin()
+        print(layer.name(), "gray band:", r.grayBand(), "algo:", algo,
+              "min:", ce.minimumValue(), "max:", ce.maximumValue(),
+              "limits:", int(origin.limits()), "stdDev:", origin.stdDevFactor(),
+              "gradient:", int(r.gradient()))
+        if layer.name() == "拉伸最值":
+            if r.grayBand() != 1 or algo != 1 or int(origin.limits()) != 1:
+                raise SystemExit("minmax stretch")
+        elif layer.name() == "拉伸标准差":
+            if algo != 1 or int(origin.limits()) != 2 or abs(origin.stdDevFactor() - 2.5) > 1e-9:
+                raise SystemExit("stddev stretch")
+        elif layer.name() == "拉伸直方图":
+            if algo != 0:
+                raise SystemExit("unmapped stretch should be NoEnhancement")
+        elif layer.name() == "拉伸自定义":
+            if (algo, int(origin.limits())) != (1, 0):
+                raise SystemExit("custom stretch algorithm/limits")
+            if abs(ce.minimumValue() - 10.0) > 1e-9 or abs(ce.maximumValue() - 25.0) > 1e-9:
+                raise SystemExit("custom stretch min/max")
+        elif layer.name() == "拉伸反转":
+            if int(r.gradient()) != 1:
+                raise SystemExit("inverted stretch should use WhiteToBlack gradient")
 print("QGIS_API_OK")
 "##;
     let script_path = temp.path().join("raster_probe.py");

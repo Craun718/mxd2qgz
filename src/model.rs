@@ -236,11 +236,29 @@ pub enum RasterRenderer {
         green_band: i32,
         blue_band: i32,
     },
-    /// 灰度拉伸：单个波段的零基索引。`stretch_type` 是原生拉伸类型原值
-    /// （Load `0x7c97f0d0` 的 tag 3，对象成员 `+0x1b8`）；枚举值的名称对应
-    /// 未由类型库取证闭合，写出层不解释。min/max 等其余字段的原生成员
-    /// 语义同样未闭合，不投影。
-    Stretch { band: i32, stretch_type: i32 },
+    /// 灰度拉伸：单个波段的零基索引。
+    Stretch {
+        band: i32,
+        /// `esriRasterStretchTypesEnum` 原值（Load `0x7c97f0d0` 的 tag 3，对象成员
+        /// `+0x1b8`，即 `IRasterStretch::StretchType`）。成员名见
+        /// `docs/mxd-10.1-raster-renderer.md` 的「拉伸类型枚举与 min/max」。
+        stretch_type: i32,
+        /// `IRasterStretch::StandardDeviationsParam`（tag 4，`+0x1bc`）；
+        /// 仅 `esriRasterStretch_StandardDeviations` 使用。
+        standard_deviations: Option<f64>,
+        /// `IRasterStretch::Invert`（tag 5，`+0x1e4`）。原生 getter `0x7c97df30`
+        /// 返回 `-(value != 0) - 1`，即非零即 `VARIANT_TRUE`；这里按布尔投影。
+        invert: Option<bool>,
+        /// `IRasterStretch::BackgroundValues`（tag 6，`+0x1dc`；类型库记为
+        /// `VARIANT* pBkg`，原生 setter `0x7c97e060` 以 double 读写）。
+        background_value: Option<f64>,
+        /// 自定义拉伸的 min/max（`IRasterStretchMinMax::CustomStretchMin/Max`，
+        /// 对象成员 `+0x208`/`+0x218`）。这两个成员**不进入** RasterStretchRenderer
+        /// 的持久化流（Load `0x7c97f0d0` 与 Save `0x7c97f6b0` 均无对应 tag），
+        /// 因此投影层恒为 `None`；保留字段以表达写出层的契约。
+        min: Option<f64>,
+        max: Option<f64>,
+    },
 }
 
 /// 色表条目。

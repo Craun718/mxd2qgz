@@ -84,7 +84,7 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "font-marker-style-partial",
     "picture-symbol-unconverted",
     "invalid-band",
-    "stretch-unconverted",
+    "raster-stretch-unconverted",
     "mixed-symbol-dimensions",
     "labeling-disabled",
     "labeling-partial",
