@@ -1,0 +1,320 @@
+//! 制图线、标记线、箭头标记与点密度填充层的写出（QGIS 4.4.0-Auckland 实测
+//! 的 XML 结构）。
+//!
+//! - `SimpleLine`（源 CartographicLineSymbol）：`capstyle` 取 `flat`/`round`/
+//!   `square`，`joinstyle` 取 `miter`/`round`/`bevel`（`QgsSymbolLayerUtils::
+//!   encodePenCapStyle/encodePenJoinStyle` 的全部合法值）；`MiterLimit` 没有
+//!   对应属性（Qt 画笔固定斜接限制），`Flip`、`LineStartOffset`、
+//!   `DecorationOnTop` 与线装饰也不写出。
+//! - `MarkerLine`（源 MarkerLineSymbol）：属性为 `interval`、`interval_unit`、
+//!   `offset`、`offset_unit`、`rotate`、`placements`；子符号是层内
+//!   `data_defined_properties` 之后的 `<symbol type="marker">`。`placements`
+//!   接受 `|` 分隔的名字（`Interval|LastVertex`）或数值；本层只写 `Interval`。
+//!   最小属性集（只含 interval/offset/rotate/placements 与单位）读回正确，
+//!   这里仍写出 QGIS 自身保存时的完整默认属性。`rotate` 默认为沿线旋转
+//!   （`QgsMarkerLineSymbolLayer::rotateSymbols()` 默认 `True`）。
+//! - `SimpleMarker` 的 `arrow` 形状（源 ArrowMarkerSymbol）：QGIS 4.4 的
+//!   `arrow` 是一支朝上的实心箭头（像素实测），而 ArcObjects 的箭头标记在
+//!   角度 0 时沿 x 轴向右，因此写出角度为源角度 + 90°。QGIS 箭头的
+//!   `size` 是箭头长度，头部宽度固定为长度的一半（像素实测）；长度按源
+//!   `Length` 写出，源 `Width` 的比例无法表达，只诊断。
+//!   `arrowhead` 在描边宽度为 0 时几乎不绘制，`filled_arrowhead` 朝左，
+//!   都不选。
+//! - `PointPatternFill`（源 DotDensityFillSymbol）：`distance_x/y` 取
+//!   `DotSpacing`，点子符号取第一个标记。ArcMap 的点密度按渲染器字段值
+//!   生成随机点，QGIS 没有对应的填充层，这里只是固定网格的视觉近似。
+
+use super::{ImageRegistry, color_xml, degrees, layer_open_xml, layer_xml, points_to_mm};
+use crate::model::{
+    ArrowMarkerSymbol, CartographicLineSymbol, DotDensityFillSymbol, LineCap, LineJoin,
+    MarkerLineSymbol, Symbol,
+};
+
+/// 把图层元素与内嵌子符号拼成完整的层元素。
+fn layer_with_sub_symbol(
+    class: &str,
+    properties: &mut Vec<(&str, String)>,
+    kind: &str,
+    symbol: &Symbol,
+    images: &mut ImageRegistry,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    let mut out = layer_open_xml(class, properties);
+    out.push_str(&super::patterns::sub_symbol_xml(
+        kind,
+        symbol,
+        images,
+        diagnostics,
+    ));
+    out.push_str("</layer>");
+    out
+}
+
+/// 写出一个 `SimpleLine` 层（源 CartographicLineSymbol）。
+pub(super) fn cartographic_line_layer_xml(
+    line: &CartographicLineSymbol,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    let cap = match line.cap {
+        Some(LineCap::Butt) => "flat",
+        Some(LineCap::Round) => "round",
+        Some(LineCap::Square) => "square",
+        None => "flat",
+    };
+    let join = match line.join {
+        Some(LineJoin::Miter) => "miter",
+        Some(LineJoin::Round) => "round",
+        Some(LineJoin::Bevel) => "bevel",
+        None => "bevel",
+    };
+    let mut unmapped = Vec::new();
+    if let Some(limit) = line.miter_limit {
+        if limit.is_finite() && limit != 0.0 {
+            unmapped.push(format!("MiterLimit={limit}"));
+        }
+    }
+    if line.flip {
+        unmapped.push("Flip".to_string());
+    }
+    if line.line_start_offset.is_some_and(|value| value != 0.0) {
+        unmapped.push("LineStartOffset".to_string());
+    }
+    if line.decoration_on_top == Some(true) {
+        unmapped.push("DecorationOnTop".to_string());
+    }
+    if line.line_decoration {
+        unmapped.push("线装饰".to_string());
+    }
+    if !unmapped.is_empty() {
+        diagnostics.push(format!(
+            "cartographic-line-partial: 制图线的 {} 在 QGIS SimpleLine 中没有对应属性，未写出",
+            unmapped.join("、")
+        ));
+    }
+    let mut properties: Vec<(&str, String)> = vec![
+        ("align_dash_pattern", "0".into()),
+        ("capstyle", cap.into()),
+        ("customdash", "5;2".into()),
+        ("customdash_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("customdash_unit", "MM".into()),
+        ("dash_pattern_offset", "0".into()),
+        (
+            "dash_pattern_offset_map_unit_scale",
+            "3x:0,0,0,0,0,0".into(),
+        ),
+        ("dash_pattern_offset_unit", "MM".into()),
+        ("draw_inside_polygon", "0".into()),
+        ("joinstyle", join.into()),
+        ("line_style", "solid".into()),
+        ("line_width_unit", "MM".into()),
+        ("offset", points_to_mm(line.offset, diagnostics)),
+        ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_unit", "MM".into()),
+        ("ring_filter", "0".into()),
+        ("trim_distance_end", "0".into()),
+        ("trim_distance_end_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("trim_distance_end_unit", "MM".into()),
+        ("trim_distance_start", "0".into()),
+        (
+            "trim_distance_start_map_unit_scale",
+            "3x:0,0,0,0,0,0".into(),
+        ),
+        ("trim_distance_start_unit", "MM".into()),
+        ("tweak_dash_pattern_on_corners", "0".into()),
+        ("use_custom_dash", "0".into()),
+        ("width_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+    ];
+    if let Some(color) = color_xml(&line.color, diagnostics) {
+        properties.push(("line_color", color));
+    }
+    properties.push(("line_width", points_to_mm(line.width, diagnostics)));
+    layer_xml("SimpleLine", &mut properties)
+}
+
+/// 写出一个 `MarkerLine` 层（源 MarkerLineSymbol）；内嵌点符号作为子符号。
+pub(super) fn marker_line_layer_xml(
+    line: &MarkerLineSymbol,
+    images: &mut ImageRegistry,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    if !(line.interval > 0.0) {
+        diagnostics.push("marker-line-interval-invalid".into());
+    }
+    let mut unmapped = Vec::new();
+    if line.flip {
+        unmapped.push("Flip".to_string());
+    }
+    if line.line_decoration {
+        unmapped.push("线装饰".to_string());
+    }
+    if !unmapped.is_empty() {
+        diagnostics.push(format!(
+            "marker-line-partial: 标记线的 {} 在 QGIS MarkerLine 中没有对应属性，未写出",
+            unmapped.join("、")
+        ));
+    }
+    // 源流没有「标记沿线旋转」字段；ArcMap 是否按线方向旋转标记未由 10.1
+    // 原生取证确认，按 QGIS 默认（沿线旋转）写出并说明。
+    diagnostics.push(
+        "marker-line-rotation-unconfirmed: 标记按线方向旋转（QGIS 默认）；ArcMap 标记线是否沿线旋转标记未由 10.1 原生取证确认"
+            .into(),
+    );
+    let mut properties: Vec<(&str, String)> = vec![
+        ("average_angle_length", "4".into()),
+        ("average_angle_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("average_angle_unit", "MM".into()),
+        ("blank_segments_unit", "MapUnit".into()),
+        ("interval", points_to_mm(line.interval, diagnostics)),
+        ("interval_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("interval_unit", "MM".into()),
+        ("offset", points_to_mm(line.offset, diagnostics)),
+        ("offset_along_line", "0".into()),
+        ("offset_along_line_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_along_line_unit", "MM".into()),
+        ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_unit", "MM".into()),
+        ("place_on_every_part", "true".into()),
+        ("placements", "Interval".into()),
+        ("ring_filter", "0".into()),
+        ("rotate", "1".into()),
+        ("trim_distance_end", "0".into()),
+        ("trim_distance_end_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("trim_distance_end_unit", "MM".into()),
+        ("trim_distance_start", "0".into()),
+        (
+            "trim_distance_start_map_unit_scale",
+            "3x:0,0,0,0,0,0".into(),
+        ),
+        ("trim_distance_start_unit", "MM".into()),
+    ];
+    layer_with_sub_symbol(
+        "MarkerLine",
+        &mut properties,
+        "marker",
+        &line.marker,
+        images,
+        diagnostics,
+    )
+}
+
+/// 写出一个 `SimpleMarker` 箭头层（源 ArrowMarkerSymbol）。
+pub(super) fn arrow_marker_layer_xml(
+    arrow: &ArrowMarkerSymbol,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    if !(arrow.length > 0.0) {
+        diagnostics.push("arrow-marker-size-invalid".into());
+    }
+    // QGIS 箭头的 `size` 是箭头长度，头部宽度固定为长度的一半（像素实测）；
+    // 长度按源 `Length` 写出，源 `Width` 与 Style 不保留。
+    diagnostics.push(
+        "arrow-marker-partial: 箭头长度按 Length 写出，箭头头部宽度固定为 Length 的一半；源 Width 与 Style 无法由 QGIS SimpleMarker 表达"
+            .into(),
+    );
+    let mut properties: Vec<(&str, String)> = vec![
+        // QGIS 的 arrow 形状朝上；源角度 0 时箭头沿 x 轴向右，加 90° 对齐。
+        ("angle", degrees(arrow.angle + 90.0, diagnostics)),
+        ("cap_style", "square".into()),
+        ("horizontal_anchor_point", "1".into()),
+        ("joinstyle", "bevel".into()),
+        ("name", "arrow".into()),
+        (
+            "offset",
+            format!(
+                "{},{}",
+                points_to_mm(arrow.x_offset, diagnostics),
+                points_to_mm(arrow.y_offset, diagnostics)
+            ),
+        ),
+        ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_unit", "MM".into()),
+        ("outline_style", "no".into()),
+        ("outline_width", "0".into()),
+        ("outline_width_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("outline_width_unit", "MM".into()),
+        ("scale_method", "diameter".into()),
+        ("size_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("size_unit", "MM".into()),
+        ("vertical_anchor_point", "1".into()),
+    ];
+    if let Some(color) = color_xml(&arrow.color, diagnostics) {
+        properties.push(("color", color));
+    }
+    properties.push(("size", points_to_mm(arrow.length, diagnostics)));
+    layer_xml("SimpleMarker", &mut properties)
+}
+
+/// 写出一个 `PointPatternFill` 层（源 DotDensityFillSymbol）；第一个点标记
+/// 作为子符号，网格间距取 `DotSpacing`。
+pub(super) fn dot_density_fill_layer_xml(
+    fill: &DotDensityFillSymbol,
+    images: &mut ImageRegistry,
+    diagnostics: &mut Vec<String>,
+) -> String {
+    if !(fill.dot_spacing > 0.0) {
+        diagnostics.push("dot-density-spacing-invalid".into());
+    }
+    diagnostics.push(
+        "dot-density-approximate: ArcMap 点密度按渲染器字段值在面内随机布点，QGIS 没有对应的填充层，按 DotSpacing 的固定网格近似"
+            .into(),
+    );
+    let mut unmapped = Vec::new();
+    if fill.markers.len() > 1 {
+        unmapped.push(format!("其余 {} 个点标记", fill.markers.len() - 1));
+    }
+    if fill.use_masking {
+        unmapped.push("UseMasking".to_string());
+    }
+    if fill.exclude_mask == Some(true) {
+        unmapped.push("ExcludeMask".to_string());
+    }
+    if fill.background_color.is_some() {
+        unmapped.push("BackgroundColor".to_string());
+    }
+    if fill
+        .dot_counts
+        .as_ref()
+        .is_some_and(|counts| !counts.is_empty())
+    {
+        unmapped.push("DotCount".to_string());
+    }
+    if fill.fixed_placement {
+        // 固定布点由网格天然满足，不算缺口。
+    }
+    if !unmapped.is_empty() {
+        diagnostics.push(format!(
+            "dot-density-partial: 点密度的 {} 未映射",
+            unmapped.join("、")
+        ));
+    }
+    let mut properties: Vec<(&str, String)> = vec![
+        ("angle", "0".into()),
+        ("distance_x", points_to_mm(fill.dot_spacing, diagnostics)),
+        ("distance_x_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("distance_x_unit", "MM".into()),
+        ("distance_y", points_to_mm(fill.dot_spacing, diagnostics)),
+        ("distance_y_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("distance_y_unit", "MM".into()),
+        ("offset_x", "0".into()),
+        ("offset_x_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_x_unit", "MM".into()),
+        ("offset_y", "0".into()),
+        ("offset_y_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("offset_y_unit", "MM".into()),
+        ("outline_width_map_unit_scale", "3x:0,0,0,0,0,0".into()),
+        ("outline_width_unit", "MM".into()),
+    ];
+    let Some(marker) = fill.markers.first() else {
+        // 投影层已保证至少一个标记；此分支只防御模型被手工构造的情况。
+        diagnostics.push("dot-density-unconverted".into());
+        return String::new();
+    };
+    layer_with_sub_symbol(
+        "PointPatternFill",
+        &mut properties,
+        "marker",
+        marker,
+        images,
+        diagnostics,
+    )
+}

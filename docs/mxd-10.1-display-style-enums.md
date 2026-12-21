@@ -147,6 +147,38 @@ ISimpleMarkerSymbol::Style 的类型：
 接口约定（`MaskSymbol` 为 `IFillSymbol`），10.1 绘制路径中 IMask 的
 调用均为经 QI 的间接调用，静态导出未定位到光晕绘制分支。
 
+### 2.5 线端点、连接与箭头样式枚举
+
+同一份 esriDisplay.olb、同一解析方法（wine `LoadTypeLibEx` +
+`enumdump.c`；`GetDocumentation` 与 `GetNames` 返回的空 BSTR 必须判空，
+上一版工具在此处崩溃）重新枚举，三个枚举的 `VAR_CONST` 均为 VT_I4：
+
+| 枚举 | 成员 | 值 | 证据 |
+| --- | --- | ---: | --- |
+| `esriLineCapStyle` | esriLCSButt | 0 | 类型库 |
+| | esriLCSRound | 1 | 类型库 |
+| | esriLCSSquare | 2 | 类型库 |
+| `esriLineJoinStyle` | esriLJSMitre | 0 | 类型库 |
+| | esriLJSRound | 1 | 类型库 |
+| | esriLJSBevel | 2 | 类型库 |
+| `esriArrowMarkerStyle` | esriAMSPlain | 0 | 类型库（唯一成员） |
+
+Cap/Join setter 原样存储、不做范围校验：`CartographicLineSymbol` 的
+Cap setter/getter 为 `0x6ebbcb50`/`0x6ebbcb80`（接口 `+0x14`，与
+SimpleLineSymbol 的 Style getter 是同一段「读 +0x14」代码），Join getter
+`0x6ebead30`（接口 `+0x18`）；`MarkerLineSymbol` 的 Cap setter/getter 为
+`0x6eb61c60`/`0x6eb61c90`（接口 `+0x5c`），Join 为 `0x6eb61cc0`/
+`0x6eb61cf0`（接口 `+0x60`），都是「变化才写入并置脏」。ArrowMarker 的
+`Style` setter/getter 为 `0x6eb3e460`/`0x6eb3e430`（接口 `+0x38`），同样
+原样存储。所以「setter 上界」证据不存在，越界值需要保留并诊断。
+
+箭头的 `Size` 不是独立字段：getter `0x6eb3e230` 比较 `Length`（持久化
+`−0x8c`）与 `Width`（`−0x7c`）取较大者，详见
+[`docs/arcmap-10.1-display-symbols-round2.md`](arcmap-10.1-display-symbols-round2.md#箭头标记的标量属性)。
+投影层保留 `Length`、`Width` 与派生的 `size`，写出层按 QGIS 4.4 像素实测
+把 `Length` 写成 `SimpleMarker.size`（QGIS 箭头的 `size` 是箭头长度，
+头部宽度固定为长度的一半）。
+
 ## 三、UniqueValueRenderer 值绑定
 
 ### 3.1 结论

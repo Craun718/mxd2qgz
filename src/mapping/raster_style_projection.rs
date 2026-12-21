@@ -27,8 +27,8 @@
 use crate::layers::feature_layer_tail::LegendGroupSlot10_1;
 use crate::layers::raster_renderer::{RasterRendererPrefix10_1, RasterRendererSlot10_1};
 use crate::model::{
-    Color, FillSymbol, FontMarker, LineSymbol, MarkerSymbol, RasterColorEntry, RasterDrawing,
-    RasterRenderer, Symbol, SymbolLayer,
+    ArrowMarkerSymbol, CartographicLineSymbol, Color, FillSymbol, FontMarker, LineSymbol,
+    MarkerSymbol, RasterColorEntry, RasterDrawing, RasterRenderer, Symbol, SymbolLayer,
 };
 
 /// 从符号层序列取第一个可用的颜色；没有可用颜色时返回 `None`。
@@ -37,6 +37,8 @@ fn symbol_color(symbol: &Symbol) -> Option<Color> {
         SymbolLayer::Marker(MarkerSymbol { color, .. })
         | SymbolLayer::FontMarker(FontMarker { color, .. })
         | SymbolLayer::Line(LineSymbol { color, .. })
+        | SymbolLayer::CartographicLine(CartographicLineSymbol { color, .. })
+        | SymbolLayer::ArrowMarker(ArrowMarkerSymbol { color, .. })
         | SymbolLayer::Fill(FillSymbol { color, .. }) => match color {
             Color::Rgb { .. } => Some(*color),
             Color::Unsupported { .. } => None,
@@ -47,7 +49,9 @@ fn symbol_color(symbol: &Symbol) -> Option<Color> {
         // 渐变与图案填充没有单一颜色：色表项不取色。
         SymbolLayer::GradientFill(_)
         | SymbolLayer::LinePatternFill(_)
-        | SymbolLayer::PointPatternFill(_) => None,
+        | SymbolLayer::PointPatternFill(_)
+        | SymbolLayer::MarkerLine(_)
+        | SymbolLayer::DotDensityFill(_) => None,
         SymbolLayer::Unsupported { .. } => None,
     })
 }

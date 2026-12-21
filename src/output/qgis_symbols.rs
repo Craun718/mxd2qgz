@@ -68,8 +68,10 @@
 //!   line_width_unit offset offset_map_unit_scale offset_unit
 //!   width_map_unit_scale`。图像被拉伸到线宽并沿线重复（图案画刷），`offset`
 //!   为线偏移；`line_width` 为 0 时不绘制。没有旋转、缩放与间距属性。
-//! - 渐变、线与点状填充的结构见子模块 [`patterns`]。
+//! - 渐变、线与点状填充的结构见子模块 [`patterns`]；制图线、标记线、
+//!   箭头标记与点密度填充的结构见子模块 [`lines`]。
 
+mod lines;
 mod patterns;
 
 use crate::model::{
@@ -213,14 +215,17 @@ pub enum SymbolDimension {
 pub fn symbol_dimension(symbol: &Symbol) -> Option<SymbolDimension> {
     symbol.layers.iter().find_map(|layer| match layer {
         SymbolLayer::Marker(_) | SymbolLayer::FontMarker(_) => Some(SymbolDimension::Marker),
-        SymbolLayer::Picture(_) => Some(SymbolDimension::Marker),
-        SymbolLayer::PictureLine(_) => Some(SymbolDimension::Line),
-        SymbolLayer::PictureFill(_) => Some(SymbolDimension::Fill),
-        SymbolLayer::Line(_) => Some(SymbolDimension::Line),
-        SymbolLayer::Fill(_) => Some(SymbolDimension::Fill),
+        SymbolLayer::Picture(_) | SymbolLayer::ArrowMarker(_) => Some(SymbolDimension::Marker),
+        SymbolLayer::PictureLine(_) | SymbolLayer::Line(_) => Some(SymbolDimension::Line),
+        SymbolLayer::CartographicLine(_) | SymbolLayer::MarkerLine(_) => {
+            Some(SymbolDimension::Line)
+        }
+        SymbolLayer::PictureFill(_) | SymbolLayer::Fill(_) => Some(SymbolDimension::Fill),
         SymbolLayer::GradientFill(_) => Some(SymbolDimension::Fill),
-        SymbolLayer::LinePatternFill(_) => Some(SymbolDimension::Fill),
-        SymbolLayer::PointPatternFill(_) => Some(SymbolDimension::Fill),
+        SymbolLayer::LinePatternFill(_) | SymbolLayer::PointPatternFill(_) => {
+            Some(SymbolDimension::Fill)
+        }
+        SymbolLayer::DotDensityFill(_) => Some(SymbolDimension::Fill),
         SymbolLayer::Unsupported { .. } => None,
     })
 }
@@ -673,6 +678,14 @@ fn layer_xml_for(
         SymbolLayer::PointPatternFill(fill) => {
             patterns::point_pattern_fill_layer_xml(fill, images, diagnostics)
         }
+        SymbolLayer::CartographicLine(line) => {
+            lines::cartographic_line_layer_xml(line, diagnostics)
+        }
+        SymbolLayer::MarkerLine(line) => lines::marker_line_layer_xml(line, images, diagnostics),
+        SymbolLayer::ArrowMarker(arrow) => lines::arrow_marker_layer_xml(arrow, diagnostics),
+        SymbolLayer::DotDensityFill(fill) => {
+            lines::dot_density_fill_layer_xml(fill, images, diagnostics)
+        }
         SymbolLayer::Line(line) => line_layer_xml(line, diagnostics),
         SymbolLayer::Fill(fill) => fill_layer_xml(fill, diagnostics),
         SymbolLayer::Unsupported { .. } => String::new(),
@@ -691,6 +704,7 @@ fn layer_id(class: &str) -> String {
         "GradientFill" => "718293a4",
         "LinePatternFill" => "8293a4b5",
         "PointPatternFill" => "93a4b5c6",
+        "MarkerLine" => "a4b5c6d7",
         _ => "2c3d4e5f",
     };
     format!("{{{stem}-0000-4000-8000-000000000000}}")

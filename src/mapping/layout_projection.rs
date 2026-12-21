@@ -808,7 +808,8 @@ fn is_fill_symbol(symbol: &Symbol) -> bool {
             | crate::model::SymbolLayer::PictureFill(_)
             | crate::model::SymbolLayer::GradientFill(_)
             | crate::model::SymbolLayer::LinePatternFill(_)
-            | crate::model::SymbolLayer::PointPatternFill(_) => supported = true,
+            | crate::model::SymbolLayer::PointPatternFill(_)
+            | crate::model::SymbolLayer::DotDensityFill(_) => supported = true,
             crate::model::SymbolLayer::Unsupported { .. } => {}
             _ => return false,
         }
@@ -832,6 +833,10 @@ fn describe_symbol_layers(symbol: &Symbol) -> String {
             crate::model::SymbolLayer::GradientFill(_) => "渐变面",
             crate::model::SymbolLayer::LinePatternFill(_) => "线填充面",
             crate::model::SymbolLayer::PointPatternFill(_) => "点状填充面",
+            crate::model::SymbolLayer::DotDensityFill(_) => "点密度面",
+            crate::model::SymbolLayer::CartographicLine(_) => "制图线",
+            crate::model::SymbolLayer::MarkerLine(_) => "标记线",
+            crate::model::SymbolLayer::ArrowMarker(_) => "箭头标记",
             crate::model::SymbolLayer::Unsupported { .. } => "未支持",
         })
         .collect();

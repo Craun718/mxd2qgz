@@ -280,7 +280,7 @@ fn project_line_fill(
         );
         return unsupported();
     }
-    let line = match embedded_symbol(&body.symbol_a, "LineFillSymbol", "填充线", notes) {
+    let line = match embedded_symbol(body.symbol_a.as_ref(), "LineFillSymbol", "填充线", notes) {
         Some(symbol) if is_dimension(&symbol, Dimension::Line) => symbol,
         Some(symbol) => {
             notes.push(format!(
@@ -336,7 +336,8 @@ fn project_marker_fill(
         );
         return unsupported();
     }
-    let marker = match embedded_symbol(&body.symbol_a, "MarkerFillSymbol", "填充点", notes) {
+    let marker = match embedded_symbol(body.symbol_a.as_ref(), "MarkerFillSymbol", "填充点", notes)
+    {
         Some(symbol) if is_dimension(&symbol, Dimension::Marker) => symbol,
         Some(symbol) => {
             notes.push(format!(
@@ -361,20 +362,20 @@ fn project_marker_fill(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Dimension {
+pub(super) enum Dimension {
     Marker,
     Line,
 }
 
 /// 内嵌符号槽到投影符号：空槽、回引、不可投影或没有可写出层时返回 `None`
 /// 并说明。
-fn embedded_symbol(
-    slot: &Option<SymbolSlotFull10_1>,
+pub(super) fn embedded_symbol(
+    slot: Option<&SymbolSlotFull10_1>,
     what: &str,
     role: &str,
     notes: &mut Vec<String>,
 ) -> Option<Symbol> {
-    let slot = slot.as_ref()?;
+    let slot = slot?;
     if matches!(slot, SymbolSlotFull10_1::Null) {
         notes.push(format!("{what} 的{role}符号槽为空，未投影"));
         return None;
@@ -392,20 +393,31 @@ fn embedded_symbol(
 }
 
 /// 符号的可写出层是否全部属于给定维度。
-fn is_dimension(symbol: &Symbol, dimension: Dimension) -> bool {
+pub(super) fn is_dimension(symbol: &Symbol, dimension: Dimension) -> bool {
     symbol.layers.iter().all(|layer| match (dimension, layer) {
         (_, SymbolLayer::Unsupported { .. }) => true,
         (Dimension::Marker, SymbolLayer::Marker(_))
         | (Dimension::Marker, SymbolLayer::FontMarker(_))
         | (Dimension::Marker, SymbolLayer::Picture(_))
+        | (Dimension::Marker, SymbolLayer::ArrowMarker(_))
         | (Dimension::Line, SymbolLayer::Line(_))
-        | (Dimension::Line, SymbolLayer::PictureLine(_)) => true,
+        | (Dimension::Line, SymbolLayer::PictureLine(_))
+        | (Dimension::Line, SymbolLayer::CartographicLine(_))
+        | (Dimension::Line, SymbolLayer::MarkerLine(_)) => true,
         _ => false,
     })
 }
 
+/// 是否为线维度的层（可作为填充符号的轮廓写出）。
+pub(super) fn is_line_layer(layer: &SymbolLayer) -> bool {
+    matches!(
+        layer,
+        SymbolLayer::Line(_) | SymbolLayer::CartographicLine(_)
+    )
+}
+
 /// 轮廓槽（`IFillSymbol::Outline`）的线层紧随填充层；非线层与空槽只说明。
-fn append_outline(
+pub(super) fn append_outline(
     slot: &Option<SymbolSlotFull10_1>,
     what: &str,
     layers: &mut Vec<SymbolLayer>,
@@ -417,7 +429,7 @@ fn append_outline(
             Some(symbol) => {
                 let mut outline_layers = 0;
                 for layer in symbol.layers {
-                    if matches!(layer, SymbolLayer::Line(_)) {
+                    if is_line_layer(&layer) {
                         layers.push(layer);
                         outline_layers += 1;
                     } else {
@@ -434,7 +446,7 @@ fn append_outline(
 }
 
 /// 符号层的类别说明（不含颜色或数值）。
-fn describe(symbol: &Symbol) -> String {
+pub(super) fn describe(symbol: &Symbol) -> String {
     let names: Vec<&str> = symbol
         .layers
         .iter()
@@ -449,6 +461,10 @@ fn describe(symbol: &Symbol) -> String {
             SymbolLayer::GradientFill(_) => "渐变面",
             SymbolLayer::LinePatternFill(_) => "线填充面",
             SymbolLayer::PointPatternFill(_) => "点状填充面",
+            SymbolLayer::CartographicLine(_) => "制图线",
+            SymbolLayer::MarkerLine(_) => "标记线",
+            SymbolLayer::ArrowMarker(_) => "箭头标记",
+            SymbolLayer::DotDensityFill(_) => "点密度面",
             SymbolLayer::Unsupported { .. } => "未支持",
         })
         .collect();

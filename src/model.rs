@@ -397,6 +397,20 @@ pub enum SymbolLayer {
     /// 点状填充（MarkerFillSymbol）：面内按网格重复一个点符号，写出为 QGIS
     /// `PointPatternFill`，内嵌点符号作为其子符号。
     PointPatternFill(PointPatternFillSymbol),
+    /// 制图线（CartographicLineSymbol）：写出为 QGIS `SimpleLine`，端点与
+    /// 连接样式、线宽、偏移按 10.1 类型库的 `esriLineCapStyle` /
+    /// `esriLineJoinStyle` 成员映射；刻线模板的缩放语义未闭合，不写
+    /// `customdash`。
+    CartographicLine(CartographicLineSymbol),
+    /// 标记线（MarkerLineSymbol）：沿线按固定间隔重复一个点符号，写出为
+    /// QGIS `MarkerLine`，内嵌点符号作为其子符号。
+    MarkerLine(MarkerLineSymbol),
+    /// 箭头标记（ArrowMarkerSymbol）：写出为 QGIS `SimpleMarker` 的
+    /// `arrow` 形状；长宽比例无法表达。
+    ArrowMarker(ArrowMarkerSymbol),
+    /// 点密度填充（DotDensityFillSymbol）：面内的随机点按固定网格近似，
+    /// 写出为 QGIS `PointPatternFill`。
+    DotDensityFill(DotDensityFillSymbol),
     Line(LineSymbol),
     Fill(FillSymbol),
     /// 解析器已识别但模型未细化的符号层；写出时按未支持处理。
@@ -539,6 +553,165 @@ pub struct PointPatternFillSymbol {
     pub style: i32,
     /// `GridAngle`（度）；为 `None` 表示体在它之前停止。
     pub grid_angle: Option<f64>,
+}
+
+/// `esriLineCapStyle`（10.1 esriDisplay.olb：0 `esriLCSButt`、1
+/// `esriLCSRound`、2 `esriLCSSquare`；setter `0x6ebbcb80` 原样存储、无范围
+/// 校验，其他数值不在枚举内）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineCap {
+    Butt,
+    Round,
+    Square,
+}
+
+impl LineCap {
+    /// 由类型库数值构造；不在枚举内的值返回 `None`。
+    pub fn from_raw(value: i32) -> Option<Self> {
+        match value {
+            0 => Some(Self::Butt),
+            1 => Some(Self::Round),
+            2 => Some(Self::Square),
+            _ => None,
+        }
+    }
+}
+
+/// `esriLineJoinStyle`（10.1 esriDisplay.olb：0 `esriLJSMitre`、1
+/// `esriLJSRound`、2 `esriLJSBevel`；setter `0x6eb61cc0` 同族的原样存储）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineJoin {
+    Miter,
+    Round,
+    Bevel,
+}
+
+impl LineJoin {
+    /// 由类型库数值构造；不在枚举内的值返回 `None`。
+    pub fn from_raw(value: i32) -> Option<Self> {
+        match value {
+            0 => Some(Self::Miter),
+            1 => Some(Self::Round),
+            2 => Some(Self::Bevel),
+            _ => None,
+        }
+    }
+}
+
+/// 线型模板（`ITemplate`）的原始图案：`Interval` 与每个图案元素的
+/// `(mark, gap)`。
+///
+/// 字段身份由 10.1 getter 对位（`Interval` getter `0x6eba9f50` 读接口 +8，
+/// `GetPatternElement` `0x6eb86fa0` 按 index×16 取 mark 与 gap），但
+/// `Interval` 如何缩放 mark/gap、单位是否为磅均未在静态导出中找到消费方，
+/// 写出层不据此生成虚线。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineTemplate {
+    pub interval: f64,
+    pub marks: Vec<[f64; 2]>,
+}
+
+/// 制图线符号层（`ICartographicLineSymbol`）。
+///
+/// 流内标量依次为 Cap、Join、Width、Flip、Offset，其后是颜色槽与模板 /
+/// 线装饰槽，再后是 ROP2、MapLevel、DecorationOnTop、LineStartOffset 与
+/// MiterLimit（见 `docs/arcmap-10.1-display-tails.md`「制图线、刻线与标记线
+/// 的属性」）。`MiterLimit` 在体停止于装饰槽时为 `None`。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CartographicLineSymbol {
+    pub color: Color,
+    /// 线宽（`Width`，磅）。
+    pub width: f64,
+    /// `Cap`；不在 `esriLineCapStyle` 内的数值为 `None`。
+    pub cap: Option<LineCap>,
+    /// `Join`；不在 `esriLineJoinStyle` 内的数值为 `None`。
+    pub join: Option<LineJoin>,
+    /// 线偏移（`Offset`，磅）。
+    pub offset: f64,
+    /// `Flip` 原始字节是否非零；只保留不写出。
+    pub flip: bool,
+    /// `MiterLimit`；为 `None` 表示体在装饰槽处停止。
+    pub miter_limit: Option<f64>,
+    /// `LineStartOffset`（体停止时为 `None`）；只保留不写出。
+    pub line_start_offset: Option<f64>,
+    /// `DecorationOnTop`（体停止时为 `None`）；只保留不写出。
+    pub decoration_on_top: Option<bool>,
+    /// 刻线模板；槽为空或回引时为 `None`。
+    pub template: Option<LineTemplate>,
+    /// 线装饰槽是否含装饰元素（元素本身未映射）。
+    pub line_decoration: bool,
+}
+
+/// 标记线符号层（`IMarkerLineSymbol`）。
+///
+/// 流内标记槽之前是 Flip 与 Offset；标记间隔取自模板的 `ITemplate::Interval`
+/// （getter 对位同 [`LineTemplate`]），「Interval 即相邻标记的间距」依据
+/// ArcObjects 属性约定，未由 10.1 绘制路径确认。模板槽为空或回引时无法
+/// 得到间隔，不构造本层。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerLineSymbol {
+    /// 沿线重复的点符号（`IMarkerLineSymbol::MarkerSymbol`），递归投影结果。
+    pub marker: Symbol,
+    /// 相邻标记的间距（模板 `Interval`，磅）。
+    pub interval: f64,
+    /// 线偏移（`Offset`，磅）。
+    pub offset: f64,
+    /// `Flip` 原始字节是否非零；只保留不写出。
+    pub flip: bool,
+    /// 模板是否含空段或多个图案元素（标记沿线的具体落点未映射）。
+    pub template_pattern: bool,
+    /// 线装饰槽是否含装饰元素；未映射。
+    pub line_decoration: bool,
+    /// 流内没有已对位的「标记沿线旋转」字段，恒为 `None`。
+    pub rotate_along_line: Option<bool>,
+    /// 流内没有已对位的放置方式字段，恒为 `None`。
+    pub placement: Option<i32>,
+}
+
+/// 箭头标记符号层（`IArrowMarkerSymbol`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArrowMarkerSymbol {
+    pub color: Color,
+    /// 箭头长（`Length`，磅，沿未旋转的 x 轴）。
+    pub length: f64,
+    /// 箭头宽（`Width`，磅）。
+    pub width: f64,
+    /// `IMarkerSymbol::Size`：10.1 的 Size getter `0x6eb3e230` 比较 Length
+    /// 与 Width 取较大者，没有独立持久化字段。
+    pub size: f64,
+    /// `Style` 原始值（10.1 类型库只有 0 `esriAMSPlain`）。
+    pub style: i32,
+    /// 旋转角度（度）；方向语义同 [`MarkerSymbol::angle`]。
+    pub angle: f64,
+    pub x_offset: f64,
+    pub y_offset: f64,
+}
+
+/// 点密度填充符号层（`IDotDensityFillSymbol`）。
+///
+/// 点的数量由渲染器的取值字段决定，符号本身只有每个标记的 `DotCount`
+/// 原始整数；QGIS 没有按字段值生成随机点的填充层，写出层以固定网格
+/// 近似。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DotDensityFillSymbol {
+    /// 点标记数组（按流内顺序递归投影）；写出只用第一个。
+    pub markers: Vec<Symbol>,
+    /// 各标记的 `DotCount` 原始整数；体停止时为 `None`。
+    pub dot_counts: Option<Vec<i32>>,
+    /// `DotSize`（磅）。
+    pub dot_size: f64,
+    /// `DotSpacing`（磅）。
+    pub dot_spacing: f64,
+    /// `FixedPlacement` 原始字节是否非零。
+    pub fixed_placement: bool,
+    /// `UseMasking` 原始字节是否非零。
+    pub use_masking: bool,
+    /// `ExcludeMask`；体在轮廓槽停止时为 `None`。
+    pub exclude_mask: Option<bool>,
+    /// `BackgroundColor`；槽为空、回引或不可换算时为 `None`。
+    pub background_color: Option<Color>,
+    /// 轮廓槽是否含线层；轮廓紧随填充层写出。
+    pub has_outline: bool,
 }
 
 /// 图片标记的图像来源；目前只承接流内嵌的字节块。

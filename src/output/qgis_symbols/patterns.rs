@@ -197,7 +197,7 @@ pub(super) fn point_pattern_fill_layer_xml(
 }
 
 /// 图案填充的内嵌子符号（`name="@0@0"`），结构与顶层符号一致。
-fn sub_symbol_xml(
+pub(super) fn sub_symbol_xml(
     kind: &str,
     symbol: &Symbol,
     images: &mut ImageRegistry,

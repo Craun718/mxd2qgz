@@ -225,6 +225,13 @@ pub fn project_symbol(slot: &SymbolSlotFull10_1, notes: &mut Vec<String>) -> Opt
         | SymbolSlotFull10_1::MarkerFillSymbol(_) => Some(Symbol {
             layers: super::pattern_fills::project_pattern_fill(slot, notes),
         }),
+        SymbolSlotFull10_1::CartographicLineSymbol(_)
+        | SymbolSlotFull10_1::MarkerLineSymbol(_)
+        | SymbolSlotFull10_1::HashLineSymbol(_)
+        | SymbolSlotFull10_1::ArrowMarkerSymbol(_)
+        | SymbolSlotFull10_1::DotDensityFillSymbol(_) => Some(Symbol {
+            layers: super::line_symbols::project_line_symbol(slot, notes),
+        }),
         other => {
             let (class_id, kind) = symbol_slot_identity(other);
             notes.push(format!(
@@ -766,6 +773,32 @@ fn project_label_halo(
                     style: 0,
                     outline: None,
                 }
+            }
+            SymbolLayer::CartographicLine(line) => {
+                notes.push(format!(
+                    "标注类 {class_name:?} 的遮罩符号是制图线而非填充符号，按线符号主色写光晕"
+                ));
+                FillSymbol {
+                    color: line.color,
+                    style: 0,
+                    outline: None,
+                }
+            }
+            SymbolLayer::ArrowMarker(arrow) => {
+                notes.push(format!(
+                    "标注类 {class_name:?} 的遮罩符号是箭头标记而非填充符号，按点符号主色写光晕"
+                ));
+                FillSymbol {
+                    color: arrow.color,
+                    style: 0,
+                    outline: None,
+                }
+            }
+            SymbolLayer::MarkerLine(_) | SymbolLayer::DotDensityFill(_) => {
+                notes.push(format!(
+                    "标注类 {class_name:?} 的遮罩符号是标记线或点密度填充，没有可取的主色，未写光晕"
+                ));
+                return None;
             }
             SymbolLayer::LinePatternFill(_) | SymbolLayer::PointPatternFill(_) => {
                 notes.push(format!(

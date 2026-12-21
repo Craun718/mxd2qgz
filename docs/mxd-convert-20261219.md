@@ -1029,3 +1029,108 @@ YOffset`、`angle = GridAngle`；`esriMFSRandom` 没有对应的随机放置，�
 4. 线/点填充的独立颜色槽（公开 `Color` 从内嵌符号取值）未映射；轮廓
    只写出简单线层。
 5. 全部为合成流与 API 读回，参考样本与介质无实例。
+
+## 制图线、标记线、箭头标记与点密度填充符号（2026-12-22）
+
+### 字段证据与枚举
+
+四类符号的标量按 DisplayCore.dll 10.1.0.3035 的 getter 对位搬运
+（见 `docs/arcmap-10.1-display-tails.md`「制图线、刻线与标记线的属性」与
+`docs/arcmap-10.1-display-symbols-round2.md`「点密度填充属性」「箭头标记的
+标量属性」）。枚举以 10.1 esriDisplay.olb（SHA-256 `5f64ecc7…3660`）的
+`LoadTypeLibEx` 结果为准：`esriLineCapStyle` 为 Butt/Round/Square =
+0/1/2，`esriLineJoinStyle` 为 Mitre/Round/Bevel = 0/1/2，
+`esriArrowMarkerStyle` 只有 `esriAMSPlain = 0`。setter 均原样存储、无范围
+校验，越界值保留为 `None` 并诊断 `*-style-invalid`。
+
+### 模型
+
+- `SymbolLayer::CartographicLine(CartographicLineSymbol)`：颜色、`Width`、
+  `Cap`/`Join`、`Offset`、`Flip`、`MiterLimit`、`LineStartOffset`、
+  `DecorationOnTop`、`ITemplate`（`interval` 与 `(mark, gap)` 数组）、线
+  装饰槽是否含元素。
+- `SymbolLayer::MarkerLine(MarkerLineSymbol)`：递归投影的点符号、模板
+  `Interval`、`Offset`、`Flip`、模板是否含空段/多元素、线装饰标志。
+- `SymbolLayer::ArrowMarker(ArrowMarkerSymbol)`：颜色、`Length`、`Width`、
+  派生 `size = max(Length, Width)`、`Style`、`Angle`、`XOffset`、
+  `YOffset`。
+- `SymbolLayer::DotDensityFill(DotDensityFillSymbol)`：标记数组、
+  `DotCount` 数组、`DotSize`、`DotSpacing`、`FixedPlacement`、
+  `UseMasking`、`ExcludeMask`、`BackgroundColor`、是否含轮廓。
+
+### 投影
+
+- 制图线：颜色不可用或宽度/偏移不是有限数时 `Unsupported`；体在模板槽
+  处停止时已对位字段照常投影，尾段的 `MiterLimit` 等保持 `None`。
+  模板图案非全零时诊断 `cartographic-line-template-unconverted`，不写
+  `customdash`：`ITemplate::Interval` 如何缩放 mark/gap 在静态导出中没有
+  消费方，未闭合。
+- 标记线：间隔取模板 `Interval`（「Interval 即相邻标记间距」依据
+  ArcObjects 属性约定）；模板槽为空、回引或未闭合时无法得到间隔，整层
+  `Unsupported` + `marker-line-unconverted`。标记槽须为点维度。
+- 哈希线：`IHashLineSymbol::HashSymbol` getter `0x6eb54500` 已把首槽
+  定名为被刻线的线符号，但刻线模板与该线符号的几何关系未闭合，整层
+  `Unsupported` + `hash-line-unconverted`，不猜测。
+- 箭头标记：`Size` 按 getter `0x6eb3e230` 的派生规则取 `max(Length,
+  Width)`；`Style` 非 0 时诊断。
+- 点密度：标记数组逐个投影，空数组整层 `Unsupported`；轮廓线层紧随
+  填充层。第一个颜色槽在 10.1 类型库中没有定名，不投影。
+
+### 写出层
+
+QGIS 4.4.0-Auckland 实测（`QgsSymbolLayerUtils::saveSymbol` 与像素渲染）：
+
+- `SimpleLine`：`capstyle` 取 `flat`/`round`/`square`、`joinstyle` 取
+  `miter`/`round`/`bevel`（`encodePenCapStyle`/`encodePenJoinStyle` 的全部
+  合法值）；`MiterLimit`、`Flip`、`LineStartOffset`、`DecorationOnTop` 与
+  线装饰没有对应属性，诊断 `cartographic-line-partial`。
+- `MarkerLine`：属性为 `interval`、`interval_unit`、`offset`、
+  `offset_unit`、`rotate`、`placements`，子符号是层内 `data_defined_
+  properties` 之后的 `<symbol type="marker">`。`placements` 接受 `|` 分隔
+  的名字或数值，本层只写 `Interval`；`rotate` 的 QGIS 默认为沿线旋转
+  （`rotateSymbols()` 默认 `True`），照此写出并诊断
+  `marker-line-rotation-unconfirmed`（源流没有对位的旋转字段）。
+- 箭头：`SimpleMarker` 的 `arrow` 形状。像素实测该形状朝上，而
+  ArcObjects 箭头标记在角度 0 时沿 x 轴向右，因此写出角度 = 源角度
+  + 90°；`size` 是箭头长度，头部宽度固定为长度的一半，按源 `Length`
+  写出，源 `Width` 与 `Style` 只诊断 `arrow-marker-partial`。
+  `arrowhead` 在描边宽度为 0 时几乎不绘制，`filled_arrowhead` 朝左，均不选。
+- 点密度：`PointPatternFill`，`distance_x/y` 取 `DotSpacing`，第一个点
+  标记作为子符号。ArcMap 按渲染器字段值随机布点，QGIS 没有对应的填充
+  层，这是固定网格的视觉近似，诊断 `dot-density-approximate`；其余标记、
+  `DotCount`、`UseMasking`、`ExcludeMask`、`BackgroundColor` 诊断
+  `dot-density-partial`。
+
+### 样本结果
+
+参考样本 `samples/测试底图.mxd` 与 10.1 介质模板都没有这五类符号的实例，
+`convert` 输出不变。
+
+### 验证
+
+- `tests/output/qgis_line_symbols.rs`（15 项 + 1 项 API 读回）：合成流经
+  真实解析器 → 投影 → `to_qgs`，断言 Cap/Join/宽度/偏移、模板诊断、未知
+  模板处停止时已对位字段保留、标记线间隔与子符号、无模板时
+  `Unsupported`、哈希线诊断、箭头形状/角度/尺寸/偏移、点密度网格与轮廓。
+- QGIS API 读回：制图线 `RoundCap`/`MiterJoin`、线宽与实线；标记线
+  `interval`、`rotateSymbols=True`、`placements=Interval`、子符号为
+  `SimpleMarker`，沿线 9 个红色连续段；箭头 `Arrow` 形状、角度 90、最宽列
+  在右侧（朝右）；点密度 `distanceX/Y` 与 14400 个红色像素。
+- `cargo fmt --check` 通过；全量 `cargo test` 无失败；`--test output --
+  --ignored` 15 项 QGIS API 读回通过。
+- 未在 ArcMap 10.1 / QGIS 界面目视验收。
+
+### 未解决问题
+
+1. `ITemplate` 的 `Interval` 与 mark/gap 的单位、缩放关系未闭合：静态
+   导出中没有 `GetPatternElement`（`0x6eb86fa0`）或 `Interval` getter
+   （`0x6eba9f50`）的调用方，制图线的自定义虚线与标记线的模板落点都没
+   有写出。
+2. 标记线是否按线方向旋转标记、`Flip` 的绘制含义、`LineStartOffset` 与
+   线装饰（`ILineDecoration` / `SimpleLineDecorationElement`）未映射。
+3. 哈希线的刻线模板与被刻线符号的几何关系未闭合，整层未转换。
+4. 箭头的 0° 方向（向右）依据 ArcObjects 通行理解，未由 10.1 绘制路径
+   确认；`Width` 比例与 `Style` 丢失。
+5. 点密度只是固定网格近似：按字段值随机布点、多个点标记、`DotCount`、
+   掩膜与背景色均未映射。
+6. 全部为合成流与 API 读回，参考样本与介质无实例。
