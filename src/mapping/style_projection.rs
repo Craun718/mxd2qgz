@@ -722,9 +722,11 @@ fn project_label_halo(
                     outline: None,
                 }
             }
-            SymbolLayer::MarkerLine(_) | SymbolLayer::DotDensityFill(_) => {
+            SymbolLayer::MarkerLine(_)
+            | SymbolLayer::HashLine(_)
+            | SymbolLayer::DotDensityFill(_) => {
                 notes.push(format!(
-                    "标注类 {class_name:?} 的遮罩符号是标记线或点密度填充，没有可取的主色，未写光晕"
+                    "标注类 {class_name:?} 的遮罩符号是标记线、哈希线或点密度填充，没有可取的主色，未写光晕"
                 ));
                 return None;
             }

@@ -281,6 +281,7 @@ fn fill_colors(
         | SymbolLayer::LinePatternFill(_)
         | SymbolLayer::PointPatternFill(_)
         | SymbolLayer::MarkerLine(_)
+        | SymbolLayer::HashLine(_)
         | SymbolLayer::DotDensityFill(_) => {
             notes.push(format!(
                 "label-background-partial: 标注类 {class_name:?} 的 {what} 是图片或图案\
@@ -374,6 +375,7 @@ fn is_line_symbol(symbol: &Symbol) -> bool {
                 SymbolLayer::Line(_)
                     | SymbolLayer::CartographicLine(_)
                     | SymbolLayer::MarkerLine(_)
+                    | SymbolLayer::HashLine(_)
                     | SymbolLayer::PictureLine(_)
             )
         })
@@ -405,6 +407,7 @@ fn layer_kind(layer: &SymbolLayer) -> &'static str {
         SymbolLayer::PointPatternFill(_) => "PointPatternFill",
         SymbolLayer::CartographicLine(_) => "CartographicLine",
         SymbolLayer::MarkerLine(_) => "MarkerLine",
+        SymbolLayer::HashLine(_) => "HashLine",
         SymbolLayer::ArrowMarker(_) => "ArrowMarker",
         SymbolLayer::DotDensityFill(_) => "DotDensityFill",
         SymbolLayer::Line(_) => "Line",

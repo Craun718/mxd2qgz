@@ -69,8 +69,9 @@
 //!   width_map_unit_scale`。图像被拉伸到线宽并沿线重复（图案画刷），`offset`
 //!   为线偏移；`line_width` 为 0 时不绘制。没有旋转、缩放与间距属性。
 //! - 渐变、线与点状填充的结构见子模块 [`patterns`]；制图线、标记线、
-//!   箭头标记与点密度填充的结构见子模块 [`lines`]。
+//!   箭头标记与点密度填充的结构见子模块 [`lines`]；哈希线见 [`hash_line`]。
 
+mod hash_line;
 mod lines;
 mod patterns;
 
@@ -220,6 +221,7 @@ pub fn symbol_dimension(symbol: &Symbol) -> Option<SymbolDimension> {
         SymbolLayer::CartographicLine(_) | SymbolLayer::MarkerLine(_) => {
             Some(SymbolDimension::Line)
         }
+        SymbolLayer::HashLine(_) => Some(SymbolDimension::Line),
         SymbolLayer::PictureFill(_) | SymbolLayer::Fill(_) => Some(SymbolDimension::Fill),
         SymbolLayer::GradientFill(_) => Some(SymbolDimension::Fill),
         SymbolLayer::LinePatternFill(_) | SymbolLayer::PointPatternFill(_) => {
@@ -690,6 +692,7 @@ fn layer_xml_for(
             lines::cartographic_line_layer_xml(line, diagnostics)
         }
         SymbolLayer::MarkerLine(line) => lines::marker_line_layer_xml(line, images, diagnostics),
+        SymbolLayer::HashLine(line) => hash_line::hash_line_layer_xml(line, diagnostics),
         SymbolLayer::ArrowMarker(arrow) => lines::arrow_marker_layer_xml(arrow, diagnostics),
         SymbolLayer::DotDensityFill(fill) => {
             lines::dot_density_fill_layer_xml(fill, images, diagnostics)

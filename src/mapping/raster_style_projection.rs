@@ -58,9 +58,9 @@ use crate::layers::raster_renderer::{
 use crate::layers::raster_unique_value::RasterUniqueValueRenderer10_1;
 use crate::mapping::style_projection::{flatten_legend_classes, project_color, project_symbol};
 use crate::model::{
-    ArrowMarkerSymbol, CartographicLineSymbol, Color, FillSymbol, FontMarker, LineSymbol,
-    MarkerSymbol, RasterClassEntry, RasterColorEntry, RasterDrawing, RasterRenderer,
-    RasterUniqueEntry, Symbol, SymbolLayer,
+    ArrowMarkerSymbol, CartographicLineSymbol, Color, FillSymbol, FontMarker, HashLineStroke,
+    HashLineSymbol, LineSymbol, MarkerSymbol, RasterClassEntry, RasterColorEntry, RasterDrawing,
+    RasterRenderer, RasterUniqueEntry, Symbol, SymbolLayer,
 };
 use crate::objects::display_symbol::SymbolSlotFull10_1;
 use crate::objects::property_set::{PropertyValue10_1, PropertyValueObjectStream10_1};
@@ -83,6 +83,14 @@ fn symbol_color(symbol: &Symbol) -> Option<Color> {
         // 图片标记没有单一颜色：色表项不取色。
         SymbolLayer::Picture(_) => None,
         SymbolLayer::PictureFill(_) | SymbolLayer::PictureLine(_) => None,
+        // 哈希线取首条刻线描边的颜色。
+        SymbolLayer::HashLine(HashLineSymbol { strokes, .. }) => match strokes.first() {
+            Some(HashLineStroke {
+                color: color @ Color::Rgb { .. },
+                ..
+            }) => Some(*color),
+            _ => None,
+        },
         // 渐变与图案填充没有单一颜色：色表项不取色。
         SymbolLayer::GradientFill(_)
         | SymbolLayer::LinePatternFill(_)

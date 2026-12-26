@@ -834,6 +834,7 @@ fn describe_symbol_layers(symbol: &Symbol) -> String {
             crate::model::SymbolLayer::DotDensityFill(_) => "点密度面",
             crate::model::SymbolLayer::CartographicLine(_) => "制图线",
             crate::model::SymbolLayer::MarkerLine(_) => "标记线",
+            crate::model::SymbolLayer::HashLine(_) => "哈希线",
             crate::model::SymbolLayer::ArrowMarker(_) => "箭头标记",
             crate::model::SymbolLayer::Unsupported { .. } => "未支持",
         })

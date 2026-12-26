@@ -403,7 +403,8 @@ pub(super) fn is_dimension(symbol: &Symbol, dimension: Dimension) -> bool {
         | (Dimension::Line, SymbolLayer::Line(_))
         | (Dimension::Line, SymbolLayer::PictureLine(_))
         | (Dimension::Line, SymbolLayer::CartographicLine(_))
-        | (Dimension::Line, SymbolLayer::MarkerLine(_)) => true,
+        | (Dimension::Line, SymbolLayer::MarkerLine(_))
+        | (Dimension::Line, SymbolLayer::HashLine(_)) => true,
         _ => false,
     })
 }
@@ -463,6 +464,7 @@ pub(super) fn describe(symbol: &Symbol) -> String {
             SymbolLayer::PointPatternFill(_) => "点状填充面",
             SymbolLayer::CartographicLine(_) => "制图线",
             SymbolLayer::MarkerLine(_) => "标记线",
+            SymbolLayer::HashLine(_) => "哈希线",
             SymbolLayer::ArrowMarker(_) => "箭头标记",
             SymbolLayer::DotDensityFill(_) => "点密度面",
             SymbolLayer::Unsupported { .. } => "未支持",

@@ -15,9 +15,12 @@
 //! - MarkerLineSymbol：标记间隔取模板 `Interval`，「Interval 即相邻标记
 //!   间距」依据 ArcObjects 属性约定；模板槽为空或回引时无法得到间隔，
 //!   保留 `Unsupported`；其线装饰同样转为独立的标记线层。
-//! - HashLineSymbol：`IHashLineSymbol::HashSymbol` getter `0x6eb54500` 已把
-//!   首槽定名为被刻线的线符号，但刻线模板与该线符号的几何关系（刻线角度、
-//!   间距的含义）未闭合，整层保留 `Unsupported` + `hash-line-unconverted`。
+//! - HashLineSymbol：刻线以模板 `QueryNextPoint` 给出的实段中点为中心、
+//!   按总长 `Width` 对称伸出，方向角为切线角加 `Angle`（见 round2「哈希线
+//!   的刻线几何」）；描边颜色与线宽取 `HashSymbol` 槽的线层，间距取模板的
+//!   `(mark + gap) × Interval`，Offset 沿切线逆时针 90° 偏移。模板槽为空、
+//!   回引或未闭合，以及刻线符号不可投影时整层 `Unsupported`；多元素模板
+//!   按平均间距近似并诊断；线装饰同样转为独立的标记线层。
 //! - ArrowMarkerSymbol：Length、Width、Angle、Style、XOffset、YOffset 与
 //!   颜色槽进入模型；Size 取 Length 与 Width 的较大者（getter `0x6eb3e230`
 //!   的派生规则）。
@@ -30,9 +33,9 @@
 use super::pattern_fills::{Dimension, append_outline, describe, embedded_symbol, is_dimension};
 use super::style_projection::{project_color, project_symbol};
 use crate::model::{
-    ArrowMarkerSymbol, CartographicLineSymbol, DotDensityFillSymbol, LineCap,
-    LineDecorationElement, LineJoin, LineTemplate, MarkerLineOffset, MarkerLinePlacement,
-    MarkerLineSymbol, Symbol, SymbolLayer,
+    ArrowMarkerSymbol, CartographicLineSymbol, Color, DotDensityFillSymbol, HashLineStroke,
+    HashLineSymbol, LineCap, LineDecorationElement, LineJoin, LineTemplate, MarkerLineOffset,
+    MarkerLinePlacement, MarkerLineSymbol, Symbol, SymbolLayer,
 };
 use crate::objects::display_symbol::{
     ARROW_MARKER_SYMBOL_CLASS_ID, CARTOGRAPHIC_LINE_SYMBOL_CLASS_ID,
@@ -51,7 +54,7 @@ pub(super) fn project_line_symbol(
             project_cartographic_line_layers(body, notes)
         }
         SymbolSlotFull10_1::MarkerLineSymbol(body) => project_marker_line_layers(body, notes),
-        SymbolSlotFull10_1::HashLineSymbol(body) => vec![project_hash_line(body, notes)],
+        SymbolSlotFull10_1::HashLineSymbol(body) => project_hash_line_layers(body, notes),
         SymbolSlotFull10_1::ArrowMarkerSymbol(body) => vec![project_arrow_marker(body, notes)],
         SymbolSlotFull10_1::DotDensityFillSymbol(body) => project_dot_density_fill(body, notes),
         // 调用方 `project_symbol` 已按变体分派，其余变体不会到达这里。
@@ -566,19 +569,226 @@ fn half_turned_marker(marker: &Symbol) -> Symbol {
     marker
 }
 
-/// 刻线符号：模板与线符号的几何关系未闭合，整层保留 `Unsupported`。
-fn project_hash_line(
+/// 哈希线体到哈希线层；线装饰另写为 `MarkerLine` 层（Draw 在全部刻线之后
+/// 才经 `0x6eb54fc5` 调线装饰虚表 +0x28，故装饰层紧随其后）。
+fn project_hash_line_layers(
     body: &crate::objects::display_symbol::HashLineSymbolBody10_1,
     notes: &mut Vec<String>,
-) -> SymbolLayer {
-    let _ = body;
-    notes.push(
-        "hash-line-unconverted: HashLineSymbol 的刻线模板与被刻线线符号的几何关系未闭合，未投影"
-            .to_string(),
+) -> Vec<SymbolLayer> {
+    let (decorations, decoration_layers) = project_line_decorations(
+        body.line_decoration.as_ref(),
+        "HashLineSymbol",
+        body.double_20f4,
+        notes,
     );
-    SymbolLayer::Unsupported {
+    let mut layers = vec![project_hash_line(body, decorations, notes)];
+    layers.extend(decoration_layers);
+    layers
+}
+
+/// 哈希线体到哈希线层。
+///
+/// 刻线几何按 Draw `0x6eb54ba0` 与刻线函数 `0x6eb55110` 对位：`Width` 是
+/// 以模板点为中心的刻线总长，`Angle` 加在模板切线角上；`0x6eb553b0`
+/// 要求模板非空、`Interval≠0` 且图案元素数非零，否则整层不绘制。模板槽
+/// 为空、回引或未闭合时无法得到刻线间距，整层 `Unsupported`。
+fn project_hash_line(
+    body: &crate::objects::display_symbol::HashLineSymbolBody10_1,
+    decorations: Vec<LineDecorationElement>,
+    notes: &mut Vec<String>,
+) -> SymbolLayer {
+    let unsupported = || SymbolLayer::Unsupported {
         class_id: HASH_LINE_SYMBOL_CLASS_ID,
+    };
+    if let Some(reason) = &body.stop {
+        notes.push(format!(
+            "hash-line-partial: HashLineSymbol 体未完整消费（{reason:?}），\
+             停止点之后的字段未读取"
+        ));
     }
+    if !body.double_2124.is_finite()
+        || !body.double_2104.is_finite()
+        || !body.double_20f4.is_finite()
+    {
+        notes.push(
+            "hash-line-unconverted: HashLineSymbol 的角度、刻线长度或偏移不是有限数值，未投影"
+                .to_string(),
+        );
+        return unsupported();
+    }
+    // Draw `0x6eb54c46` 要求换算后的刻线总长 > 0，否则不绘制。
+    if body.double_2104 <= 0.0 {
+        notes.push(format!(
+            "hash-line-unconverted: HashLineSymbol 的刻线长度 {} 不是正数，未投影",
+            body.double_2104
+        ));
+        return unsupported();
+    }
+
+    // 刻线符号：只取 `SimpleLine`/`CartographicLine` 层的颜色与线宽。
+    let Some(hash_symbol) = embedded_symbol(body.symbol.as_ref(), "HashLineSymbol", "刻线", notes)
+    else {
+        notes.push("hash-line-unconverted: HashLineSymbol 的刻线符号槽不可用，未投影".to_string());
+        return unsupported();
+    };
+    let mut strokes = Vec::new();
+    let mut stroke_partial = false;
+    for layer in &hash_symbol.layers {
+        let (color, width, cap, join) = match layer {
+            SymbolLayer::Line(line) => {
+                if line.style != 0 {
+                    stroke_partial = true;
+                }
+                (line.color, line.width, None, None)
+            }
+            SymbolLayer::CartographicLine(line) => {
+                if line.template.as_ref().is_some_and(|template| {
+                    template
+                        .marks
+                        .iter()
+                        .any(|[mark, gap]| *mark != 0.0 || *gap != 0.0)
+                }) || !line.line_decoration.is_empty()
+                {
+                    stroke_partial = true;
+                }
+                (line.color, line.width, line.cap, line.join)
+            }
+            _ => {
+                stroke_partial = true;
+                continue;
+            }
+        };
+        if !width.is_finite() || width <= 0.0 {
+            // HashSymbol 的线宽在 PrepareDC 换算后决定刻线粗细；非正宽度在
+            // 10.1 不绘制（Draw `0x6eb54c38`），这里跳过该描边。
+            stroke_partial = true;
+            continue;
+        }
+        let color = match color {
+            Color::Rgb { .. } => color,
+            Color::Unsupported { description } => {
+                notes.push(format!(
+                    "hash-line-unconverted: 刻线符号的线层颜色不可投影（{description}），未投影"
+                ));
+                return unsupported();
+            }
+        };
+        strokes.push(HashLineStroke {
+            color,
+            width,
+            cap,
+            join,
+        });
+    }
+    if strokes.is_empty() {
+        notes.push(
+            "hash-line-unconverted: HashLineSymbol 的刻线符号没有可投影的线层，未投影".to_string(),
+        );
+        return unsupported();
+    }
+    if stroke_partial {
+        notes.push(
+            "hash-line-stroke-partial: 刻线符号的线型、虚线模板、装饰或非线层没有 QGIS 对应，\
+             刻线按实线写出"
+                .to_string(),
+        );
+    }
+
+    // 模板：间距与首刻线位置按 QueryNextLine `0x6eb874e0` 对位——每个图案
+    // 元素的实段长为 `mark × Interval`、空段长为 `gap × Interval`，刻线取
+    // 实段中点。
+    let Some(DecorationSlot10_1::Template(template)) = body.template.as_ref() else {
+        notes.push(match body.template.as_ref() {
+            Some(DecorationSlot10_1::Null) | None => {
+                "hash-line-unconverted: HashLineSymbol 的模板槽为空或未闭合，无法得到刻线间距，未投影"
+            }
+            Some(_) => {
+                "hash-line-unconverted: HashLineSymbol 的模板槽为回引或实际为其他装饰类，无法得到刻线间距，未投影"
+            }
+        }.to_string());
+        return unsupported();
+    };
+    let interval = template.interval;
+    if !interval.is_finite() || interval <= 0.0 {
+        notes.push(format!(
+            "hash-line-unconverted: 模板 Interval={interval} 不是正的有限数值，刻线无法沿线推进，未投影"
+        ));
+        return unsupported();
+    }
+    let mut cursor = 0.0;
+    let mut ticks = Vec::new();
+    for [mark, gap] in &template.marks {
+        if !mark.is_finite() || !gap.is_finite() || *mark < 0.0 || *gap < 0.0 {
+            notes.push(format!(
+                "hash-line-unconverted: 模板图案元素 ({mark}, {gap}) 不是非负有限数值，未投影"
+            ));
+            return unsupported();
+        }
+        if *mark == 0.0 && *gap == 0.0 {
+            // QueryNextLine 在全零元素处报告结束，其后的元素不再产生刻线。
+            break;
+        }
+        if *mark > 0.0 {
+            ticks.push(cursor + mark * interval / 2.0);
+        }
+        cursor += (mark + gap) * interval;
+    }
+    let period = cursor;
+    let Some(&first_tick) = ticks.first() else {
+        notes.push(format!(
+            "hash-line-unconverted: 模板没有实段（{} 个图案元素、Interval={interval}），未投影",
+            template.marks.len()
+        ));
+        return unsupported();
+    };
+    if !period.is_finite() || !first_tick.is_finite() {
+        notes.push(format!(
+            "hash-line-unconverted: 模板周期 {period} 或首刻线位置 {first_tick} 不是有限数值，未投影"
+        ));
+        return unsupported();
+    }
+    // 一个周期内的刻线数即周期内的间距数：QGIS 只能按固定间隔放置，这里取
+    // 平均间距，并检查各刻线（含跨周期的首尾）是否恰好等距。
+    let interval = period / ticks.len() as f64;
+    let tolerance = 1e-9 * interval.abs().max(1.0);
+    let template_pattern = ticks
+        .windows(2)
+        .any(|pair| (pair[1] - pair[0] - interval).abs() > tolerance)
+        || (period + ticks[0] - ticks[ticks.len() - 1] - interval).abs() > tolerance;
+    if template_pattern {
+        notes.push(format!(
+            "hash-line-pattern-unconverted: 刻线模板有 {} 个图案元素、Interval={interval}，\
+             刻线在一个周期内不等距，QGIS MarkerLine 只按固定间隔放置，\
+             按平均间距 {interval} 磅近似",
+            template.marks.len()
+        ));
+    }
+    if body.byte_20fc != 0 {
+        notes.push(
+            "hash-line-partial: HashLineSymbol 的 Flip 在 Draw 路径中未被消费，未写出".to_string(),
+        );
+    }
+    if body.double_210c.is_some_and(|value| value != 10.0)
+        || body.double_209c.is_some_and(|value| value != 0.0)
+    {
+        notes.push(
+            "hash-line-partial: HashLineSymbol 的 MiterLimit 与 LineStartOffset 没有 QGIS 对应，未写出"
+                .to_string(),
+        );
+    }
+    SymbolLayer::HashLine(HashLineSymbol {
+        strokes,
+        length: body.double_2104,
+        angle: body.double_2124,
+        interval,
+        offset: body.double_20f4,
+        offset_along_line: first_tick,
+        flip: body.byte_20fc != 0,
+        template_pattern,
+        miter_limit: body.double_210c,
+        line_start_offset: body.double_209c,
+        line_decoration: decorations,
+    })
 }
 
 /// 箭头标记体到箭头层；Size 取 Length 与 Width 的较大者。

@@ -80,6 +80,10 @@ pub enum SymbolLayer {
     /// 标记线（MarkerLineSymbol）：沿线按固定间隔重复一个点符号，写出为
     /// QGIS `MarkerLine`，内嵌点符号作为其子符号。
     MarkerLine(MarkerLineSymbol),
+    /// 哈希线（HashLineSymbol）：沿线的线型模板在每个实段中点放一条以该点
+    /// 为中心对称的短线，写出为 QGIS `MarkerLine`，子标记为 `line` 形状的
+    /// `SimpleMarker`。
+    HashLine(HashLineSymbol),
     /// 箭头标记（ArrowMarkerSymbol）：写出为 QGIS `SimpleMarker` 的
     /// `arrow` 形状；长宽比例无法表达。
     ArrowMarker(ArrowMarkerSymbol),
@@ -422,6 +426,50 @@ pub struct MarkerLineSymbol {
     pub offset_along_line: MarkerLineOffset,
 }
 
+/// 哈希线符号层（`IHashLineSymbol`）的单条刻线描边。
+#[derive(Debug, Clone, PartialEq)]
+pub struct HashLineStroke {
+    pub color: Color,
+    /// 刻线线宽（`HashSymbol` 的 `Width`，磅）。
+    pub width: f64,
+    /// `Cap`；不在 `esriLineCapStyle` 内或源为简单线时为 `None`。
+    pub cap: Option<LineCap>,
+    /// `Join`；不在 `esriLineJoinStyle` 内或源为简单线时为 `None`。
+    pub join: Option<LineJoin>,
+}
+
+/// 哈希线符号层（`IHashLineSymbol`）。
+///
+/// 10.1 DisplayCore.dll 的 Draw `0x6eb54ba0` 按模板 `QueryNextPoint` 逐点
+/// 放置刻线：每个刻线以模板点为中心、总长 `Width` 对称伸出，方向角为
+/// 模板切线角加 `Angle`（度，逆时针；默认 90 即垂直于线），见
+/// `docs/arcmap-10.1-display-symbols-round2.md`「哈希线的刻线几何」。
+/// 刻线的外观取自 `HashSymbol` 槽的线层；线装饰另写为 `MarkerLine` 层。
+#[derive(Debug, Clone, PartialEq)]
+pub struct HashLineSymbol {
+    /// 刻线描边（按 `HashSymbol` 的层序）。
+    pub strokes: Vec<HashLineStroke>,
+    /// 刻线总长（`Width`，磅）。
+    pub length: f64,
+    /// 刻线相对模板切线的角度（`Angle`，度，逆时针；默认 90）。
+    pub angle: f64,
+    /// 相邻刻线的间距（磅）：单元素模板为 `(mark + gap) × Interval`。
+    pub interval: f64,
+    /// 线偏移（`Offset`，磅）；正值沿切线逆时针 90°，即线的左侧。
+    pub offset: f64,
+    /// 线起点到首枚刻线的距离（磅）：首个实段的中点。
+    pub offset_along_line: f64,
+    /// `Flip` 原始字节是否非零；Draw 路径未消费，只保留不写出。
+    pub flip: bool,
+    /// 模板含多个图案元素或空实段；刻线按平均间距近似放置。
+    pub template_pattern: bool,
+    /// `MiterLimit`；体停止时为 `None`。无 QGIS 对应，只诊断。
+    pub miter_limit: Option<f64>,
+    /// `LineStartOffset`；体停止时为 `None`。无 QGIS 对应，只诊断。
+    pub line_start_offset: Option<f64>,
+    pub line_decoration: Vec<LineDecorationElement>,
+}
+
 /// 箭头标记符号层（`IArrowMarkerSymbol`）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArrowMarkerSymbol {
@@ -517,8 +565,10 @@ pub struct FillSymbol {
 
 /// 由 IColor 槽已确认字段换算的颜色。`alpha` 为不透明度：255 完全不透明。
 ///
-/// RGB 分支（flag≠0）直接取低三字节；CIELAB 分支（flag=0）与 CMYK 分支
-/// 的色域转换未闭合，保留为 [`Color::Unsupported`]。
+/// RGB 分支（flag≠0）直接取低三字节；CIELAB 分支（flag=0）按标准 D65
+/// 公式换算，CmykColor 按 DisplayLib 10.1 的原生公式换算（版本 ≤2 模拟
+/// `CmykToRgb(RgbToCmyk)` 往返）；其余颜色类或缺失的共享核心段保留为
+/// [`Color::Unsupported`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Color {
     Rgb {

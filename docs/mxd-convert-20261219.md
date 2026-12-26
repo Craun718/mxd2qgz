@@ -1538,3 +1538,71 @@ DisplayCore `put_RGB` `0x6eb34510` 以 `RgbToCmyk(rgb, true)` 存 +0x28，
 127）、纯色、混合色、v3/v4 与直接调用旁路，共 13 项通过。差值按 ±2 上限
 断言（取样实测最大 1）。参考样本无 CmykColor 实例；未在 ArcMap 10.1 /
 QGIS 目视验证。
+
+## 哈希线（2026-12-26）
+
+本节闭合前文「哈希线的刻线模板与被刻线符号的几何关系未闭合」。10.1
+DisplayCore 的 PrepareDC、Draw、刻线与偏移函数以及 ITemplate 推进指令的
+对位见[哈希线的刻线几何](arcmap-10.1-display-symbols-round2.md#哈希线的刻线几何2026-12-26)。
+
+### 模型与投影
+
+- 新增 `SymbolLayer::HashLine(HashLineSymbol)` 与 `HashLineStroke`：刻线
+  描边（颜色、线宽、Cap/Join）、`length`（`Width`）、`angle`、`interval`、
+  `offset`、`offset_along_line`（首刻线到线起点的距离）、
+  `template_pattern`、`miter_limit`、`line_start_offset` 与 `line_decoration`。
+- `project_hash_line` 的刻线外观取 HashSymbol 槽的 `SimpleLine`/
+  `CartographicLine` 层（颜色、线宽、Cap/Join）；虚线模板、线型、装饰或
+  非线层只诊断 `hash-line-stroke-partial`，刻线按实线写出。
+- 模板按 QueryNextLine `0x6eb874e0` 对位：实段长 `mark × Interval`，刻线
+  取实段中点，相邻间距 `(mark + gap) × Interval`，首刻线
+  `mark × Interval / 2`；全零元素终止，mark 为 0 的元素不产生刻线。
+- QGIS `MarkerLine` 只能按固定间隔放置：多元素模板在一个周期内不等距时
+  按平均间距近似并诊断 `hash-line-pattern-unconverted`。
+- 整层 `Unsupported` + `hash-line-unconverted`：模板槽为空、回引或未闭合
+  （无法得到间距）、Interval 非正、模板没有实段、角度/长度/偏移不是有限
+  数、`Width` 非正、HashSymbol 不可投影或没有可投影的线层。
+  Flip、`MiterLimit≠10`、`LineStartOffset≠0` 与体停止点只诊断
+  `hash-line-partial`。
+- 线装饰与制图线、标记线共用 `project_line_decorations`，装饰层紧随主层
+  （Draw `0x6eb54fc5` 在全部刻线之后才画线装饰）。
+
+### 写出与验证
+
+- QGIS 4.4.0-Auckland 实测属性（`QgsMarkerLineSymbolLayer` +
+  `QgsSimpleMarkerSymbolLayerBase.Shape.Line` 写出 XML）：`MarkerLine` 的
+  `interval`/`offset`/`offset_along_line`（单位 MM）、`rotate=1`、
+  `placements=Interval`；子标记 `SimpleMarker name="line"`，`size` 为
+  中心线长度，`outline_color`/`outline_width` 为刻线颜色与线宽，
+  `cap_style`/`joinstyle` 取 HashSymbol 的 Cap/Join（简单线取 flat/bevel）。
+- 角度：像素实测 `rotate=1` 时刻线方向 = 切线角 + 90° − 子标记角度，
+  ArcMap 刻线方向 = 切线角 + `Angle`（Draw `0x6eb54e53`），故子标记角度
+  = (90 − `Angle`) mod 180，默认 `Angle`=90 对应子标记角度 0。
+- 偏移：ArcMap 正 `Offset` 沿切线逆时针 90°，即线的左侧
+  （`0x6eb55327`）；QGIS 正偏移在右侧（像素实测），写出取负。
+- 沿线位置：像素实测 QGIS 标记位于 `offsetAlongLine + k × interval`
+  （起点之前的位置不绘制，也不取模），故 `offset_along_line` 直接写首刻线
+  到线起点的距离。上一轮探针曾记为「首标记 = offset + interval」，经复核
+  是扫描窗口（x ≥ 60 px）漏掉线起点（x = 40 px）附近的刻线造成的误判，
+  改为 x ≥ 41 px 扫描后已纠正。
+- 新增 `tests/output/qgis_hash_line.rs` 10 项普通测试 + 1 项 QGIS API 读回：
+  合成流经真实解析器 → 投影 → `to_qgs`，覆盖默认角度/长度/间隔/偏移、
+  Cap/Join、多层描边、不等距模板诊断、模板缺失/回引/未知类、HashSymbol
+  不支持与体停止。读回确认三层（45° 刻线 + 线装饰、垂直刻线 + 左侧偏移、
+  平均间距模板）的层类型、子标记形状/角度/尺寸/颜色/线宽/端点样式、
+  `interval`/`offset`/`offsetAlongLine` 与渲染像素（首刻线距线起点
+  12.5 px ≈ 10 磅、间距 27 px ≈ 20 磅、偏移在线北侧 4 px ≈ 3 磅）。
+- `cargo fmt --check` 通过；全量 `cargo test` 2,063 passed、0 failed、
+  70 ignored；`cargo test --test output qgis_hash_line -- --ignored` 1 项
+  QGIS API 读回通过。
+
+### 未解决问题
+
+1. Flip、MiterLimit、LineStartOffset 没有 QGIS 对应，只诊断。
+2. 多元素模板不等距时刻线按平均间距近似。
+3. 刻线符号的虚线模板、线型、装饰或非线层没有对应，按实线写出；简单线
+   刻线的端点样式未取证，取 flat。
+4. Interval 与 mark/gap 的单位按磅处理，`0x6eb877b0` 的磅→设备换算数据流
+   未追完。
+5. 参考样本 `samples/测试底图.mxd` 不含 HashLineSymbol 实例：合成流 +
+   QGIS API 读回通过，未在 ArcMap 10.1 / QGIS 界面目视验证。

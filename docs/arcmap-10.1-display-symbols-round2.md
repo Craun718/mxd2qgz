@@ -762,3 +762,74 @@ ArrowMarkerSymbol 在 `0x6eb3ec7a` 以同类比较拒绝大于 2 的值，
 两类沿用图片标记的有符号读取辅助函数并保留原始版本位模式。
 构造测试覆盖负值与 v0/v1、空子槽和后继边界；负版本真实写出来源
 及 ArcMap/QGIS 目视验证仍待补。
+
+### 哈希线的刻线几何（2026-12-26）
+
+继续复核同一 DisplayCore.dll 10.1.0.3035（ImageBase `0x6eb30000`，SHA-256
+`9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`）。
+下文地址在 `DisplayCore/functions.tsv` 中均为 `ok`，关键指令以 objdump
+对 `binaries/` 二进制的反汇编核对。对象基址记为 B，ISymbol 接口的 this
+= B+0x18（Draw 内的 `ebx`）。
+
+**默认值与字段。** 构造 `0x6eb53c70` 把 `.rdata:0x6ec18a80`（90.0）写到
+B+0xb0（Angle），`0x6ec18c50`（10.0）写到 B+0xc8（MiterLimit），
+`0x6ec18998`（1.0）写到 B+0xd0（Width），`xorps` 清零 B+0xe0（Offset），
+调用 `0x6eb56820` 创建 Template（B+0xe8）、`0x6eb44930` 创建
+SimpleLineSymbol（B+0xf0，HashSymbol）。读取器已定名的流字段与此对位：
+double_2124 → Angle、double_2104 → Width、byte_20fc → Flip、double_20f4 →
+Offset、symbol → HashSymbol、template → Template、line_decoration → B+0xec、
+double_209c → LineStartOffset、double_210c → MiterLimit。GetClassID
+`0x6eb53c30`；`get_HashSymbol` `0x6eb54500` 对 B+0x58 处的接口按 IID
+`0x6ec0d334` 查询后返回。
+
+**PrepareDC `0x6eb549a0`。** 把 HashSymbol 按 ILineSymbol 查询，用 `Width`
+经 `0x6eb46240`（Symbol::PointsToDevice，`GetDeviceCaps` LOGPIXELSX 88，
+回退 300）÷72 换算成设备单位存到 B+0x128（刻线总长），HashSymbol 的线宽
+换算后存到 B+0x118；随后调用模板 vt+0x0c（Setup）与 vt+0x40（Reset
+`0x6eb87780`）。
+
+**Draw `0x6eb54ba0`。** `0x6eb54c28` 调 `0x6eb553b0`，要求模板非空、
+`Interval≠0` 且 `PatternElementCount≠0`，否则整层不画；`0x6eb54c38`、
+`0x6eb54c46` 的 `comisd` 要求 HashSymbol 线宽与刻线总长都 >0。`0x6eb54c84`
+读取 Offset，经 PointsToDevice 后取反（`xorpd 0x6ec18a40`，−0.0）存入
+`[ebx+0x21a0]`；Offset 为 0 时走直线快速路径 `0x6eb55010`。主循环
+`0x6eb54df0` 调用模板 vt+0x38（QueryNextPoint，基准点 B+0xfc，输出切线
+角），累加器非零时调 `0x6eb552a0` 应用偏移。`0x6eb54e53` 读取 Angle
+（`ebx+0x98`）加上切线角，`0x6eb54e73` 调 `0x6eb55110` 画一条刻线。
+全部刻线之后 `0x6eb54fc5` 才调用线装饰 vt+0x28。
+
+**刻线 `0x6eb55110`。** 以模板点为基准，用 (切线角 + Angle) × π/180 与
+总长 × 0.5（`0x6ec18a00`）做 ConstructAngleDistance 得到一端，再用 × −0.5
+（`0x6ec189f8`）得到另一端，分别写入 B+0x100 处的几何线（vt+0x44、
+vt+0x50），最后 `0x6eb55272` 调 HashSymbol 的 ISymbol vt+0x14（Draw）
+画出这条线。因此刻线以模板点为中心对称，总长等于 Width，方向角 = 切线角
++ Angle（度，逆时针；默认 90 即垂直于线）。HashSymbol 的 Cap/Join 与
+颜色随这条线绘制；HashLineSymbol 自身的 Color、Cap、Join 在
+PrepareDC/Draw 中未见消费。
+
+**偏移 `0x6eb552a0`。** `0x6eb55303` 用 `xorpd −0.0` 取回 Offset 的正值，
+`0x6eb55327` 加 `0x6ec18a80`（90°）后乘 π/180 做 ConstructAngleDistance：
+正 Offset 沿切线逆时针 90°，即线的左侧。
+
+**模板推进（ITemplate 虚表 `0x6ec11104`）。** +0x0c Setup `0x6eb86e90`、
++0x28 get_Interval `0x6eba9f50`、+0x2c put_Interval `0x6eb86f50`（0 →
+E_INVALIDARG）、+0x38 QueryNextPoint `0x6eb87410`、+0x3c QueryNextLine
+`0x6eb874e0`、+0x40 Reset `0x6eb87780`。QueryNextLine 取当前元素
+（index × 16，mark 在 +0、gap 在 +8），`0x6eb87587`–`0x6eb8759d` 计算
+markLen = Interval × mark、gapLen = Interval × gap；mark 与 gap 都为 0 时经
+`0x6eb875ae` 转到 `0x6eb8774d` 返回 1（S_FALSE，无实段，其后元素不再产生
+刻线）；mark 为 0 而 gap 非 0 时不返回实段，起点推进 gapLen 后递归继续
+（`0x6eb87639`–`0x6eb87651`）。实段为子曲线 [from, from + markLen]，
+超出当前部分末尾时截断并把剩余量存到模板接口 this+0x68 结转到下一部分；
+返回实段后 from 推进 markLen + gapLen。QueryNextPoint 对该实段调用 vt+0x58
+（QueryPoint，extension 5、比例 0.5、asRatio=−1）取中点，再用 QueryTangent
+取切线，乘 `0x6ec18a50`（180/π）输出角度。
+
+结论：刻线在每个实段的中点，相邻刻线间距 = (mark + gap) × Interval，
+首刻线距线起点 mark × Interval / 2。
+
+**未解决。** Flip 在 Draw 中未见消费；B+0xfc 与 QueryNextPoint 所用 ICurve
+槽位的身份未逐一定名；`0x6eb877b0`（QueryNextLine 在 T+0x84 非零时调用）
+中存在 `call 0x6eb75f30` 后 `divsd 0x6ec18c10`（72.0）的磅→设备换算，
+但与持久化数组的数据流未追完，Interval 与 mark/gap 的单位仍按磅处理。
+以上均为静态分析，未在 ArcMap 10.1 中目视验证。

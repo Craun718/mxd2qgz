@@ -660,7 +660,7 @@ fn marker_line_writes_marker_line_with_embedded_marker() {
 }
 
 #[test]
-fn hash_line_stays_unsupported_with_diagnostic() {
+fn hash_line_without_template_stays_unsupported_with_diagnostic() {
     let (symbol, notes) = project(&hash_line_slot(500));
     assert!(
         matches!(
