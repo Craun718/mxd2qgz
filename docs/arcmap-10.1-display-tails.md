@@ -505,13 +505,22 @@ DisplayCore 导入 `?CmykToRgb@@YAKAAUCMYKCOLOR@@@Z`；`IColor::get_RGB`
 槽 +0x1c 调 `put_RGB` `0x6eb34510` → `RgbToCmyk(rgb, true)`（DisplayLib
 `0x6ed79de0`）存 +0x28 并置 `+0x18 = ~(rgb>>25)&1`；槽 +0x34 调
 `SetCIELAB` `0x6eb34170` → `0x6eb35130` → Lab→RGB（`FUN_6eb7de60`）→
-再 `put_RGB`。`RgbToCmyk`：灰阶（R=G=B）时 K = 100 − round(R·100/255)、
-C=M=Y=0；非灰时 C/M/Y = 100 − round(分量·100/255)、K=0
-（`DAT_6edb6558` = 100/255）。
+再 `put_RGB`。
+
+`0x6ed79de0` 的机器码（objdump，DisplayLib 10.1.0.3035）确认：
+`DAT_6edb6558` 读出为 `0x3fd9191919191919`（100/255），`DAT_6edb93c0` =
+0.5，取整为 `addsd 0.5` 后 `cvttsd2si`（向零截断，即四舍五入）；第二参数
+`bool` 在函数体内未被引用（只访问 `0x8(%ebp)`，即第一参数），已恢复调用点
+恒传 `true`，对结果无影响。灰阶判定为 `R == G && R == B`；灰阶时
+K = 100 − round(R·100/255)、C=M=Y=0，非灰时 C/M/Y =
+100 − round(分量·100/255)、K=0。
 
 因此 ArcMap 对旧版 CmykColor 的显示为 `CmykToRgb(RgbToCmyk(wire))`，与
 直接投影流内 packed/CIELAB 可能有 ±1–2 的量化差（灰 R=128 → ArcMap
-127，直接投影 128）。投影沿用现有 packed/CIELAB 路径，不模拟往返。
+127，直接投影 128）。投影已模拟该往返：先按 packed/CIELAB 得到 RGB，再
+经 `rgb_to_cmyk` → `cmyk_to_rgb`（`color.rs` 的
+`legacy_cmyk_roundtrip`）；测试按 ±2 上限断言（取样实测最大 1）。未在
+ArcMap 10.1 / QGIS 目视验证。
 
 ### 透明度与实现
 

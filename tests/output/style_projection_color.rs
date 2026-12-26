@@ -49,6 +49,12 @@ fn cmyk_slot(
     }
 }
 
+/// 版本 ≤2 的 packed 共享核心（`IColor.RGB` 低三字节为 B、G、R）。
+fn legacy_packed(r: u8, g: u8, b: u8) -> ColorSlot10_1 {
+    let packed = u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16;
+    cmyk_slot(2, None, Some(core(Some(packed), None, 0)), None)
+}
+
 #[test]
 fn cmyk_to_rgb_pure_process_colors() {
     // 原生把分量按 0–100 百分比处理：100 即全量。
@@ -117,16 +123,17 @@ fn cmyk_v4_projects_cmyk_bytes_with_complement_alpha() {
 }
 
 #[test]
-fn cmyk_legacy_packed_core_projects_like_shared_core() {
-    // 版本 ≤2 以共享 Color 核心收尾：packed 0x0056_3412 → (0x12, 0x34, 0x56)，
-    // 透明度字节 0x37 → alpha = 255 − 55 = 200。
+fn cmyk_legacy_packed_core_simulates_native_roundtrip() {
+    // 版本 ≤2 以共享 Color 核心收尾，显示为
+    // CmykToRgb(RgbToCmyk(wire))：(18,52,86) → CMYK(93,80,66,0) →
+    // (18,51,87)；透明度字节 0x37 → alpha = 255 − 55 = 200。
     let slot = cmyk_slot(2, None, Some(core(Some(0x0056_3412), None, 0x37)), None);
     assert_eq!(
         project_color(&slot, &mut Vec::new()),
         Some(Color::Rgb {
             r: 0x12,
-            g: 0x34,
-            b: 0x56,
+            g: 0x33,
+            b: 0x57,
             alpha: 200
         })
     );
@@ -134,7 +141,8 @@ fn cmyk_legacy_packed_core_projects_like_shared_core() {
 
 #[test]
 fn cmyk_legacy_cielab_core_projects_via_lab() {
-    // 样本红色标注的 Lab 值；标准 D65 公式换算为 (255, 43, 6)。
+    // 样本红色标注的 Lab 值；标准 D65 公式换算为 (255, 43, 6)，再按原生
+    // 往返量化为 (255, 43, 5)（差值 ≤ 2）。
     let lab = [
         56.547_017_615_341_026,
         76.899_433_471_346_26,
@@ -146,7 +154,134 @@ fn cmyk_legacy_cielab_core_projects_via_lab() {
         Some(Color::Rgb {
             r: 255,
             g: 43,
-            b: 6,
+            b: 5,
+            alpha: 255
+        })
+    );
+}
+
+#[test]
+fn cmyk_legacy_packed_core_roundtrips_gray_ramp() {
+    // 灰阶往返：K = 100 − round(R·100/255)，显示 = 255 − round(K·255/100)。
+    // R=1/128 量化到 K=100/50，分别显示 0/127；R=254 量化到 K=0，显示 255。
+    let cases = [
+        (0_u8, 0_u8),
+        (1, 0),
+        (127, 127),
+        (128, 127),
+        (254, 255),
+        (255, 255),
+    ];
+    for (input, expected) in cases {
+        let slot = legacy_packed(input, input, input);
+        assert_eq!(
+            project_color(&slot, &mut Vec::new()),
+            Some(Color::Rgb {
+                r: expected,
+                g: expected,
+                b: expected,
+                alpha: 255
+            }),
+            "gray {input}"
+        );
+        assert!(expected.abs_diff(input) <= 1, "gray {input} -> {expected}");
+    }
+    // 与直接投影的差：灰 128 → ArcMap 127，而不是 128。
+    let slot = legacy_packed(128, 128, 128);
+    assert_eq!(
+        project_color(&slot, &mut Vec::new()),
+        Some(Color::Rgb {
+            r: 127,
+            g: 127,
+            b: 127,
+            alpha: 255
+        })
+    );
+}
+
+#[test]
+fn cmyk_legacy_packed_core_roundtrips_process_and_mixed_colors() {
+    // 纯色往返无损；混合色按 0–100 百分比量化，本组差值不超过 1。
+    let cases = [
+        ([255_u8, 0, 0], [255_u8, 0, 0]),
+        ([0, 255, 0], [0, 255, 0]),
+        ([0, 0, 255], [0, 0, 255]),
+        ([255, 255, 0], [255, 255, 0]),
+        ([255, 0, 255], [255, 0, 255]),
+        ([0, 255, 255], [0, 255, 255]),
+        ([18, 52, 86], [18, 51, 87]),
+        ([128, 128, 127], [128, 128, 128]),
+        ([1, 2, 3], [0, 3, 3]),
+        ([64, 128, 192], [64, 128, 191]),
+        ([255, 43, 6], [255, 43, 5]),
+    ];
+    for (input, expected) in cases {
+        let slot = legacy_packed(input[0], input[1], input[2]);
+        assert_eq!(
+            project_color(&slot, &mut Vec::new()),
+            Some(Color::Rgb {
+                r: expected[0],
+                g: expected[1],
+                b: expected[2],
+                alpha: 255
+            }),
+            "{input:?}"
+        );
+        for (out, direct) in expected.iter().zip(input) {
+            assert!(out.abs_diff(direct) <= 2, "{input:?} -> {expected:?}");
+        }
+    }
+}
+
+#[test]
+fn cmyk_legacy_roundtrip_stays_within_two_of_direct_projection() {
+    // 往返与直接换算的差值范围：按公式枚举 256³ 字节输入最大差 1，这里按
+    // ±2 上限断言。
+    let inputs = [
+        [1_u8, 2, 3],
+        [10, 20, 30],
+        [64, 128, 192],
+        [100, 150, 200],
+        [200, 100, 50],
+        [255, 43, 6],
+        [128, 127, 127],
+        [250, 250, 250],
+    ];
+    for rgb in inputs {
+        let slot = legacy_packed(rgb[0], rgb[1], rgb[2]);
+        let Color::Rgb { r, g, b, .. } = project_color(&slot, &mut Vec::new()).unwrap() else {
+            panic!("{rgb:?} 未投影为 RGB");
+        };
+        let out = [r, g, b];
+        for (value, direct) in out.iter().zip(rgb) {
+            assert!(value.abs_diff(direct) <= 2, "{rgb:?} -> {out:?}");
+        }
+    }
+}
+
+#[test]
+fn direct_cmyk_and_modern_cmyk_paths_bypass_roundtrip() {
+    // cmyk_to_rgb 直接调用保持原有公式：K=50 → 127，K=255 → 回绕 117。
+    assert_eq!(cmyk_to_rgb(0, 0, 0, 50), [127, 127, 127]);
+    assert_eq!(cmyk_to_rgb(0, 0, 0, 255), [117, 117, 117]);
+    // v3/v4 走流内 CMYK 分量，不经过 RgbToCmyk 往返。
+    let v3 = cmyk_slot(3, Some(50_u32 << 24), None, None);
+    assert_eq!(
+        project_color(&v3, &mut Vec::new()),
+        Some(Color::Rgb {
+            r: 127,
+            g: 127,
+            b: 127,
+            alpha: 255
+        })
+    );
+    let v4 = cmyk_slot(4, Some(0x64), None, Some(0));
+    assert_eq!(
+        project_color(&v4, &mut Vec::new()),
+        Some(Color::Rgb {
+            r: 0,
+            g: 255,
+            b: 255,
             alpha: 255
         })
     );

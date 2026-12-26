@@ -8,7 +8,8 @@
 //! - CMYK（CmykColor 版本 ≥3）：4 字节位模式按 C、M、Y、K 排列，按
 //!   DisplayLib.dll `CmykToRgb` `0x6ed7a100` 的原生减色公式换算（见同文档
 //!   「CmykColor 字节序与 RGB 换算」）。版本 ≤2 的 CmykColor 以共享 Color
-//!   核心收尾，沿用 packed/CIELAB 路径。
+//!   核心收尾，沿用 packed/CIELAB 路径，并模拟原生
+//!   `CmykToRgb(RgbToCmyk(wire))` 的显示往返。
 //!
 //! 换算结果未在 ArcMap 10.1 / QGIS 中人工验证。
 
@@ -44,6 +45,35 @@ pub fn cmyk_to_rgb(c: u8, m: u8, y: u8, k: u8) -> [u8; 3] {
     [channel(c), channel(m), channel(y)]
 }
 
+/// DisplayLib.dll `RgbToCmyk`（`0x6ed79de0`，10.1.0.3035）的原生换算。
+///
+/// 分量按 0–255 字节参与计算；`DAT_6edb6558` = 100/255、`DAT_6edb93c0` =
+/// 0.5，`cvttsd2si` 向零截断，即 `trunc(分量·100/255 + 0.5)`（四舍五入）。
+/// 灰阶（R=G=B）时只产生 K = 100 − round(R·100/255)、C=M=Y=0；非灰时
+/// C/M/Y = 100 − round(分量·100/255)、K=0。第二参数 `bool` 在函数体内
+/// 未被引用（objdump 只访问 `0x8(%ebp)`，即第一参数），已恢复调用点恒传
+/// `true`，对结果无影响。
+pub fn rgb_to_cmyk(r: u8, g: u8, b: u8) -> (u8, u8, u8, u8) {
+    let percent = |v: u8| (f64::from(v) * (100.0 / 255.0) + 0.5) as i32;
+    if r == g && r == b {
+        return (0, 0, 0, (100 - percent(r)) as u8);
+    }
+    (
+        (100 - percent(r)) as u8,
+        (100 - percent(g)) as u8,
+        (100 - percent(b)) as u8,
+        0,
+    )
+}
+
+/// 旧版 CmykColor（版本 ≤2）的原生显示链：
+/// `CmykToRgb(RgbToCmyk(wire))`。
+fn legacy_cmyk_roundtrip(rgb: [u8; 3]) -> [u8; 3] {
+    let [r, g, b] = rgb;
+    let (c, m, y, k) = rgb_to_cmyk(r, g, b);
+    cmyk_to_rgb(c, m, y, k)
+}
+
 /// 颜色体到模型颜色。透明度取存储值语义（`255 − 流内字节`）。
 pub(super) fn project_color_body(body: &ColorBody10_1) -> Color {
     let alpha = body.transparency().unwrap_or(255);
@@ -65,14 +95,20 @@ pub(super) fn project_color_body(body: &ColorBody10_1) -> Color {
             }
             // 版本 ≤2：以共享 Color 核心收尾，沿用 packed/CIELAB 路径。
             // 原生显示为 CmykToRgb(RgbToCmyk(wire))，与直接投影流内值可能
-            // 有 ±1–2 的量化差（见文档）。
+            // 有 ±1–2 的量化差（见文档）；这里按原生链模拟往返。
             match &cmyk.core {
-                Some(core) => project_packed_or_lab(
+                Some(core) => match project_packed_or_lab(
                     core.packed_rgb_raw,
                     core.doubles,
                     alpha,
                     "CmykColor 旧版核心",
-                ),
+                ) {
+                    Color::Rgb { r, g, b, alpha } => {
+                        let [r, g, b] = legacy_cmyk_roundtrip([r, g, b]);
+                        Color::Rgb { r, g, b, alpha }
+                    }
+                    other => other,
+                },
                 None => Color::Unsupported {
                     description: "CmykColor 版本 ≤2 缺少共享 Color 核心段",
                 },

@@ -1510,3 +1510,31 @@ entries }`、`DiscreteColor { colors }`。`mapping/raster_style_projection.rs`
 3. 离散颜色的透明度、亮度、对比度未映射。
 4. 唯一值旧体的 `RasterUniqueValueColors` 与采样统计未投影；现代体无实档。
 5. Portland 样本的 MXD 版本未核对。
+
+## 旧版 CmykColor 投影模拟原生往返（2026-12-26）
+
+### 原生依据
+
+DisplayLib.dll 10.1.0.3035 `RgbToCmyk` `0x6ed79de0`：`DAT_6edb6558` =
+100/255（objdump 读出 `0x3fd9191919191919`），`DAT_6edb93c0` = 0.5，
+`addsd` 后 `cvttsd2si` 向零截断，即四舍五入；灰阶（R=G=B）时
+K = 100 − round(R·100/255)、C=M=Y=0，非灰时 C/M/Y =
+100 − round(分量·100/255)、K=0。第二参数 `bool` 在函数体内未被引用
+（只访问 `0x8(%ebp)`），已恢复调用点恒传 `true`，对结果无影响。
+DisplayCore `put_RGB` `0x6eb34510` 以 `RgbToCmyk(rgb, true)` 存 +0x28，
+旧版 CmykColor 显示为 `CmykToRgb(RgbToCmyk(wire))`。证据见
+`docs/arcmap-10.1-display-tails.md`「旧版（版本 ≤2）核心分支」。
+
+### 实现
+
+`src/mapping/style_projection/color.rs` 新增 `rgb_to_cmyk(r,g,b)` 与
+`legacy_cmyk_roundtrip`；`project_color_body` 的 CmykColor 版本 ≤2 分支
+先按共享核心的 packed/CIELAB 得到 RGB，再模拟 `RgbToCmyk → CmykToRgb`
+往返。版本 ≥3 的流内 CMYK 分量路径与 `cmyk_to_rgb` 直接调用不变。
+
+### 验证
+
+`tests/output/style_projection_color.rs`：灰阶 0/1/127/128/254/255（128 →
+127）、纯色、混合色、v3/v4 与直接调用旁路，共 13 项通过。差值按 ±2 上限
+断言（取样实测最大 1）。参考样本无 CmykColor 实例；未在 ArcMap 10.1 /
+QGIS 目视验证。
