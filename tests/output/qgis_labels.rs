@@ -106,13 +106,13 @@ fn enabled_labeling_without_classes_is_not_written() {
 }
 
 #[test]
-fn where_clause_is_preserved_as_a_diagnostic_not_a_filter() {
+fn unsupported_where_clause_is_preserved_as_a_diagnostic_not_a_filter() {
     let labeling = Labeling {
         enabled: true,
         classes: vec![LabelClass {
             visible: true,
             expression: "[JZDH]".into(),
-            where_clause: "TYPE = 1".into(),
+            where_clause: "UPPER([TYPE]) = 'A'".into(),
             name: "默认".into(),
             font: None,
             offset: None,
@@ -135,7 +135,7 @@ fn where_clause_is_preserved_as_a_diagnostic_not_a_filter() {
     );
     // 不得把 ArcMap SQL 原文当作 QGIS 过滤器写出。
     assert!(!xml.contains("filter="), "{xml}");
-    assert!(!xml.contains("TYPE = 1"), "{xml}");
+    assert!(!xml.contains("UPPER"), "{xml}");
 }
 
 #[test]
