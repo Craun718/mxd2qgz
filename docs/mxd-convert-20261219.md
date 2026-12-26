@@ -103,8 +103,8 @@ WKT 解析出有效坐标系：
 `mapping/style_projection` 只搬运读取器已确认字段：
 
 - 颜色：`IColor.RGB` 分支直接取低三字节；CIELAB 分支按标准 D65 公式换算
-  为 sRGB（`lab_to_srgb`，是 IEC 标准公式而非原生取证）；CMYK 字节序未
-  闭合，保留 `Unsupported`。不透明度方向由 DisplayCore 构造（`+0x19`
+  为 sRGB（`lab_to_srgb`，是 IEC 标准公式而非原生取证）；CMYK 见
+  「CMYK 颜色（2026-12-26）」。不透明度方向由 DisplayCore 构造（`+0x19`
   初值 `0xff`）与 Load（`0xff − wire`）对位确定，`alpha = 255 − wire`；
   参考样本点符号（wire 0 → alpha 255，可见）与面符号（wire `0xff` →
   alpha 0，无填充）互证该方向。
@@ -959,8 +959,9 @@ esriDisplay.olb 10.1.0.3035（SHA-256
   原生旧版本默认 1.0 并诊断 `gradient-ramp-weight-assumed`）把各段停靠点
   线性映射到 `weight_i/Σweight` 的区间，段界处两个停靠点位置相同；
   `RandomColorRamp` 在运行期按种子生成颜色、没有可保存的停靠点，空槽、
-  回引、未闭合实现类与含 CMYK 等未换算颜色的色带一并保留 `Unsupported`
-  并诊断 `gradient-ramp-unconverted`。
+  回引、未闭合实现类与含不可用颜色槽的色带一并保留 `Unsupported`
+  并诊断 `gradient-ramp-unconverted`（CMYK 自「CMYK 颜色（2026-12-26）」
+  起可换算）。
 - GradientFill 的 `double_44`/`int32_2c`/`double_24`/`int32s[0]` 依次为
   GradientPercentage、IntervalCount、GradientAngle、Style；体在标量前
   停止或角度/百分比非有限时保留 `Unsupported` 并诊断
@@ -1024,8 +1025,8 @@ YOffset`、`angle = GridAngle`；`esriMFSRandom` 没有对应的随机放置，�
 2. 渐变样式 Rectangular/Buffered 只有径向近似；`GradientPercentage`、
    `IntervalCount` 无 QGIS 对应。Radial 的半径固定为包围盒水平半径，
    ArcMap Circular 的半径语义未取证。
-3. `RandomColorRamp` 与 `esriMFSRandom` 不转换；色带中的 CMYK 颜色使整个
-   渐变降级。
+3. `RandomColorRamp` 与 `esriMFSRandom` 不转换；色带中不可用的颜色槽使
+   整个渐变降级（CMYK 自「CMYK 颜色（2026-12-26）」起可换算）。
 4. 线/点填充的独立颜色槽（公开 `Color` 从内嵌符号取值）未映射；轮廓
    只写出简单线层。
 5. 全部为合成流与 API 读回，参考样本与介质无实例。
@@ -1347,3 +1348,47 @@ QGIS 4.4.0-Auckland 实测（`QgsSymbolLayerUtils::saveSymbol` 与像素渲染�
    AnchorPoint、AutoSnap、ScaleToFit 对应；样式值只保留在模型中。
 4. 仅完成合成流与 QGIS API 读回，未在 ArcMap 10.1 或 QGIS 界面目视
    验收。
+
+## CMYK 颜色（2026-12-26）
+
+### 原生依据
+
+DisplayCore.dll / DisplayLib.dll 10.1.0.3035（版本与哈希见
+`docs/arcmap-10.1-display-tails.md`「CmykColor 字节序与 RGB 换算
+（2026-12-26）」）。CmykColor 版本 ≥3 的 4 字节按 C、M、Y、K 排列：
+Load `0x6eb34850` 把 4 字节读到完整对象 +0x28，QI `0x6eb343c0` 对
+ICmykColor 返回 +0x1c，四个 getter `0x6eb34620`/`0x6eb34670`/
+`0x6eb346c0`/`0x6eb34710` 依次读接口 +0xc..+0xf，`put_CMYK`
+`0x6eb34590` 把 long 的 bit31..24 → +0x28 … bit7..0 → +0x2b。
+换算 `CmykToRgb` `0x6ed7a100`：灰阶（C=M=Y=0）
+`gray = 0xff − trunc(K/100·255 + 0.5)`，不 clamp、按 u32 回绕；否则每通道
+`clamp(trunc((1 − (X+K)/100)·255 ± 0.5))`。朴素减色相加，无 ICC、无黑版
+补偿；分量按 0–100 百分比，与类型库帮助串「0-255」不一致，以实现为准。
+全部为静态证据。
+
+### 模型与投影
+
+`CmykColorBody10_1::cmyk_components()` 返回 `[C, M, Y, K]`（版本 ≤2 为
+`None`）。`mapping/style_projection/color.rs` 的 `cmyk_to_rgb` 复现原生
+公式；`project_color_body` 对版本 ≥3 直接换算，版本 ≤2 以共享 Color 核心
+收尾、沿用 packed/CIELAB 路径。`project_color_body`、
+`project_packed_or_lab`、`lab_to_srgb` 从 `style_projection.rs` 迁入子模块
+（re-export 保持 `mxd2qgz::style_projection::lab_to_srgb` 路径不变；
+`style_projection.rs` 887 → 800 行）。色带颜色槽 `ramp_color` 经
+`project_color`，含 CMYK 的色带不再整体降级。
+
+### 验证
+
+- `tests/display/display_color.rs` 新增分量字节序测试（v3/v4 →
+  `[0,1,2,3]`，v0–v2 → `None`）。
+- `tests/output/style_projection_color.rs` 9 项：纯色、减色相加与 clamp、
+  灰阶特例与回绕、v3 默认不透明、v4 补码透明度、v≤2 packed/CIELAB 核心、
+  残缺体诊断、端到端流字节。
+- 参考样本无 CmykColor 实例；未在 ArcMap 10.1 / QGIS 界面目视验证。
+
+### 未解决问题
+
+1. 字节序与换算只有静态证据，没有样本字节或运行取证佐证。
+2. 版本 ≤2 的原生显示为 `CmykToRgb(RgbToCmyk(wire))`，与直接投影流内
+   packed/CIELAB 有 ±1–2 量化差（灰 R=128 → ArcMap 127）；未模拟往返。
+3. `IColor.RGB` bit25（UseWindowsDithering 相关）未投影。

@@ -8,8 +8,10 @@
 //!   取字节；CIELAB 分支（flag=0 的三个 double 为 L*、a*、b*，同一文档
 //!   证实 setter 为 SetCIELAB）按标准 D65 公式换算为 sRGB——该换算是
 //!   ICC/IEC 标准公式，不是 ArcMap 原生实现取证，结果可能与 ArcMap 的
-//!   实际显示有舍入差异。CMYK 的字节序未闭合，投影为
-//!   [`Color::Unsupported`](crate::model::Color::Unsupported)。
+//!   实际显示有舍入差异。CmykColor 版本 ≥3 的 4 字节位模式按 C、M、Y、K
+//!   排列，按 DisplayLib.dll `CmykToRgb` `0x6ed7a100` 的原生减色公式
+//!   换算为 RGB（无 ICC、无黑版补偿）；版本 ≤2 以共享 Color 核心收尾，
+//!   沿用 packed/CIELAB 路径。细节见子模块 [`color`]。
 //!   流内透明字节与不透明度的方向由原生构造与 Load 对位确定：构造函数
 //!   `0x6eb361f0`（HlsColor）/`0x6eb36990`（HsvColor）把 `+0x19` 初始化为
 //!   `0xff`（新颜色默认不透明），Load `0x6eb35310` 把流字节按 `0xff − wire`
@@ -51,6 +53,7 @@
 //!
 //! 投影结果只在读取器契约内成立；未在 ArcMap 10.1 或 QGIS 中人工验证。
 
+mod color;
 mod label_background;
 
 use crate::layers::annotate_props::{
@@ -66,7 +69,7 @@ use crate::model::{
     Color, Drawing, DrawingNote, FillSymbol, LabelClass, LabelFont, LabelHalo, Labeling,
     LineLabelPosition, LineSymbol, MarkerSymbol, Renderer, Symbol, SymbolClass, SymbolLayer,
 };
-use crate::objects::display_color::{ColorBody10_1, ColorSlot10_1};
+use crate::objects::display_color::ColorSlot10_1;
 use crate::objects::display_symbol::{
     SimpleFillSymbolBody10_1, SimpleLineSymbolBody10_1, SimpleMarkerSymbolPrefix10_1,
     SymbolSlotFull10_1,
@@ -76,6 +79,9 @@ use crate::objects::ole_font::StdFontBody10_1;
 use crate::objects::picture_fill_symbol::PICTURE_FILL_SYMBOL_CLASS_ID;
 use crate::storage::class_id_hex;
 
+use color::project_color_body;
+
+pub use color::{cmyk_to_rgb, lab_to_srgb};
 pub use label_background::project_label_background;
 
 /// 投影过程中产生的说明；不改变已投影字段的语义。
@@ -101,99 +107,6 @@ pub fn project_color(slot: &ColorSlot10_1, notes: &mut Vec<String>) -> Option<Co
         }
         ColorSlot10_1::Color { body, .. } => Some(project_color_body(body)),
     }
-}
-
-fn project_color_body(body: &ColorBody10_1) -> Color {
-    // 存储值即不透明度：`transparency()` 返回 `255 − 流内字节`。
-    let alpha = body.transparency().unwrap_or(255);
-    match body {
-        ColorBody10_1::Rgb(rgb) => {
-            project_packed_or_lab(rgb.cmyk_raw, rgb.doubles, alpha, "RgbColor")
-        }
-        // HsvColor/GrayColor/HlsColor 共享核心：packed 分支即 IColor.RGB。
-        ColorBody10_1::Core { body, .. } => project_packed_or_lab(
-            body.packed_rgb_raw,
-            body.doubles,
-            alpha,
-            "HsvColor/GrayColor/HlsColor",
-        ),
-        ColorBody10_1::Cmyk(_) => Color::Unsupported {
-            description: "CmykColor 的 CMYK 字节序未闭合，未换算为 RGB",
-        },
-    }
-}
-
-fn project_packed_or_lab(
-    packed: Option<u32>,
-    lab: Option<[f64; 3]>,
-    alpha: u8,
-    what: &str,
-) -> Color {
-    if let Some(packed) = packed {
-        // IColor.RGB：低三字节依次为红、绿、蓝。
-        return Color::Rgb {
-            r: packed as u8,
-            g: (packed >> 8) as u8,
-            b: (packed >> 16) as u8,
-            alpha,
-        };
-    }
-    if let Some([l, a, b]) = lab {
-        return match lab_to_srgb(l, a, b) {
-            Some([r, g, b]) => Color::Rgb { r, g, b, alpha },
-            None => Color::Unsupported {
-                description: "CIELAB 分量超出可换算范围",
-            },
-        };
-    }
-    Color::Unsupported {
-        description: match what {
-            "RgbColor" => "RgbColor 缺少 RGB 与 CIELAB 分支",
-            _ => "共享颜色核心缺少 RGB 与 CIELAB 分支",
-        },
-    }
-}
-
-/// 标准 CIELAB（D65）→ sRGB 换算；分量越界（NaN/无穷）时返回 `None`。
-///
-/// 这是 IEC 61966-2-1 的标准公式，不是 ArcMap 原生实现的取证；ArcMap 的
-/// 实际显示可能因内部舍入或色彩管理略有差异。
-pub fn lab_to_srgb(lightness: f64, a: f64, b: f64) -> Option<[u8; 3]> {
-    if ![lightness, a, b].iter().all(|v| v.is_finite()) {
-        return None;
-    }
-    let finv = |t: f64| {
-        if t.powi(3) > 0.008_856 {
-            t.powi(3)
-        } else {
-            (t - 16.0 / 116.0) / 7.787
-        }
-    };
-    let fy = (lightness + 16.0) / 116.0;
-    let fx = fy + a / 500.0;
-    let fz = fy - b / 200.0;
-    // D65 白点。
-    let x = 0.950_47 * finv(fx);
-    let y = 1.0 * finv(fy);
-    let z = 1.088_83 * finv(fz);
-    let linear = [
-        3.2406 * x - 1.5372 * y - 0.4986 * z,
-        -0.9689 * x + 1.8758 * y + 0.0415 * z,
-        0.0557 * x - 0.2040 * y + 1.0570 * z,
-    ];
-    let mut rgb = [0u8; 3];
-    for (out, c) in rgb.iter_mut().zip(linear) {
-        if !c.is_finite() {
-            return None;
-        }
-        let value = if c <= 0.003_130_8 {
-            12.92 * c
-        } else {
-            1.055 * c.powf(1.0 / 2.4) - 0.055
-        };
-        *out = (value * 255.0).round().clamp(0.0, 255.0) as u8;
-    }
-    Some(rgb)
 }
 
 /// 全闭合符号槽到模型符号。空槽为 `None`；无法细化时保留

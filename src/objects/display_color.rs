@@ -51,7 +51,8 @@
 //! - 版本 ≥2：1 字节（`this−0x10`）→ 1 字节标志（`this−0xf`）→ 标志非零时
 //!   String（`this−0xc`）+ short（`this−0x8`）→
 //!   - 版本 ==2：转入共享核心（同上）；
-//!   - 版本 ≥3：4 字节 CMYK 位模式（`this−0x14`）；
+//!   - 版本 ≥3：4 字节 CMYK 位模式（`this−0x14`），字节序 C、M、Y、K
+//!     （见 [`CmykColorBody10_1::cmyk_components`]）；
 //!     - 版本 ≥4：1 字节（`this−0x24`）+ 1 字节（`this−0x23`，装载按
 //!       `0xff − 流内字节` 取补）。
 //!
@@ -393,6 +394,32 @@ pub fn read_cmyk_color_body_10_1(
     };
     *reader = trial;
     Ok(result)
+}
+
+impl CmykColorBody10_1 {
+    /// 版本 ≥3 的 CMYK 分量 `[C, M, Y, K]`；版本 ≤2 没有该位模式，返回
+    /// `None`。
+    ///
+    /// 字节序由原生对位闭合：Load `0x6eb34850` 把 4 字节读到 `this−0x14`
+    /// （IPersistStream 子对象在完整对象 +0x3c，故目标为完整对象 +0x28）。
+    /// QI `0x6eb343c0` 对 IID `ICmykColor` 返回完整对象 +0x1c，构造函数
+    /// `0x6eb34244` 在该处安装虚表 `0x6ec0b784`；其 getter
+    /// `0x6eb34620`/`0x6eb34670`/`0x6eb346c0`/`0x6eb34710` 分别读接口
+    /// +0xc/+0xd/+0xe/+0xf，即完整对象 +0x28 起依次为 Cyan、Magenta、
+    /// Yellow、Black；`put_CMYK` `0x6eb34590` 同样把 long 的 bit31..24 →
+    /// +0x28 … bit7..0 → +0x2b。流内 4 字节按小端读成 u32 后，低字节即 C。
+    /// 分量按 0–100 百分比参与 RGB 换算，公式见
+    /// `docs/arcmap-10.1-display-tails.md`「CmykColor 字节序与 RGB 换算」。
+    pub fn cmyk_components(&self) -> Option<[u8; 4]> {
+        self.cmyk_raw.map(|raw| {
+            [
+                raw as u8,
+                (raw >> 8) as u8,
+                (raw >> 16) as u8,
+                (raw >> 24) as u8,
+            ]
+        })
+    }
 }
 
 /// 颜色族对象体的分类结果（五类颜色全部闭合）。

@@ -435,12 +435,12 @@ mod tests {
 
         let mut unsupported = sample_background(LabelBackgroundShape::Rectangle);
         unsupported.fill_color = Some(Color::Unsupported {
-            description: "CmykColor 的 CMYK 字节序未闭合，未换算为 RGB".into(),
+            description: "颜色槽不可用，未换算为 RGB".into(),
         });
         unsupported.outline_color = Some(Color::Unsupported {
-            description: "CmykColor 的 CMYK 字节序未闭合，未换算为 RGB".into(),
+            description: "颜色槽不可用，未换算为 RGB".into(),
         });
-        let (xml, diagnostics) = settings(&class("CMYK", Some(unsupported), None));
+        let (xml, diagnostics) = settings(&class("不可用颜色", Some(unsupported), None));
         assert!(
             !xml.contains("shapeFillColor") && !xml.contains("shapeBorderColor"),
             "{xml}"

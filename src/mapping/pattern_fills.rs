@@ -170,7 +170,7 @@ fn gradient_stops(
         .any(|(_, color)| matches!(color, Color::Unsupported { .. }))
     {
         notes.push(
-            "gradient-ramp-unconverted: 色带含未换算的颜色空间（如 CMYK）或不可用的颜色槽，\
+            "gradient-ramp-unconverted: 色带含不可用的颜色槽（空槽、回引或未闭合实现类），\
              停靠点不完整，未投影"
                 .to_string(),
         );

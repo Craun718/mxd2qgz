@@ -359,6 +359,8 @@ SpotPercentage 位于 +0x10、+0x14（setter 0x6eb347e0、0x6eb34800）。
 这四项对应 Load 指针 −0x10、−0xf、−0xc、−8。v3 起 CMYK
 四字节按 C、M、Y、K 排列；ICmykColor getter 0x6eb34620、
 0x6eb34670、0x6eb346c0、0x6eb34710 读取同一段连续内存。
+字节序的完整证据链、DisplayLib `CmykToRgb` 公式与旧版核心分支见下文
+「CmykColor 字节序与 RGB 换算（2026-12-26）」。
 
 实体 0x6eb3d8dc、核心 0x6eb3534a、CMYK 0x6eb3487c 的版本上限均为
 有符号 jg，CMYK 的字段版本门同样使用有符号分支。合成测试覆盖负版本
@@ -435,3 +437,97 @@ Save 在 `0x6ebbf2e5` 取得同一成员的地址并写出。
 通过 `stored_rotate_with_transform()` 区分字段缺省和存盘开关值。
 构造用例验证 v1 缺省、v2 非零。真实目标软件中的用户配置与
 旋转行为仍待人工验证。
+
+## CmykColor 字节序与 RGB 换算（2026-12-26）
+
+文件身份：DisplayCore.dll 与 DisplayLib.dll 均为 10.1.0.3035
+（`binaries/manifest.json`；DisplayCore SHA-256
+`9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`，
+DisplayLib `e16c4c2610f20896005cf7ae56965dd60a61530b27daa3d566682f6ac11982c6`）。
+方法：既有反编译 `DisplayCore/6eb34590.c`、`6eb34540.c`、`6eb34510.c`、
+`6eb34620.c` 与 DisplayLib `6ed7a100.c`、`6ed79de0.c`，并用 objdump
+复核 `.rdata` 虚表、`.text` 指令与常量；类型库名称和帮助串取自
+`temp/luna-next-20261118/display-msft.txt`。全部为静态证据。
+
+### 字节序：流内 4 字节依次为 C、M、Y、K
+
+1. Load `0x6eb34850` 在版本 ≥3 时把 4 字节读到 `this−0x14`；`this` 是
+   IPersistStream 子对象（COL 偏移 60，即完整对象 +0x3c），目标是完整
+   对象 +0x28。
+2. 构造函数 `0x6eb34244`：`+0x0` 虚表 `0x6ec0b704`、`+0x1c` 虚表
+   `0x6ec0b784`、`+0x20` 虚表 `0x6ec0b7e4`（IPostScriptColor），并把
+   `+0x19` 置 `0xff`（不透明度默认完全不透明）。
+3. QI `0x6eb343c0`：`0x6ec0b864` 处的 IID `{20CD40B2-8F3D-11D0-8590-0800091A2A72}`
+   （ICmykColor，类型库 Name 19）返回 `this+0x1c`，即虚表 `0x6ec0b784`；
+   IColor（`0x6ec0b4f4` 处 `{20CD40B0-…}`）同样返回 +0x1c。
+4. 该虚表的四个属性 put/get 对（接口基址 = 完整对象 +0x1c）：
+
+   | 槽 | put | get | 读写接口偏移 | 类型库属性 |
+   | --- | --- | --- | --- | --- |
+   | +0x3c / +0x40 | 0x6eb34600 | 0x6eb34620 | +0xc | Cyan |
+   | +0x44 / +0x48 | 0x6eb34650 | 0x6eb34670 | +0xd | Magenta |
+   | +0x4c / +0x50 | 0x6eb346a0 | 0x6eb346c0 | +0xe | Yellow |
+   | +0x54 / +0x58 | 0x6eb346f0 | 0x6eb34710 | +0xf | Black |
+
+   即完整对象 +0x28..+0x2b 依次为 Cyan、Magenta、Yellow、Black。类型库
+   Name 20–23 的顺序相同；帮助串（31008–31020 行）写「0-255」。
+5. `put_CMYK` `0x6eb34590`（主虚表 `0x6ec0b704` 槽 +0x24）：long 的
+   bit31..24 → +0x28、bit23..16 → +0x29、bit15..8 → +0x2a、bit7..0 →
+   +0x2b，与 getter 对位一致。
+6. 流内 4 字节按小端读成 u32 后，低字节即 C。Rust 的
+   `CmykColorBody10_1::cmyk_components()` 据此返回 `[C, M, Y, K]`。
+
+### 换算：DisplayLib `CmykToRgb` `0x6ed7a100`
+
+DisplayCore 导入 `?CmykToRgb@@YAKAAUCMYKCOLOR@@@Z`；`IColor::get_RGB`
+（主虚表 +0x20，`0x6eb34540`）调 `CmykToRgb(this+0x28)`，再按对象 +0x18
+置位（`| 0x2000000`）或清除（`& 0xfdffffff`）bit25。投影只取低三字节。
+
+分量均先取 `(byte)`；常量 `DAT_6edb6550`=100.0、`DAT_6edb93a0`=1.0、
+`DAT_6edb93c0`=0.5、`DAT_6edb93d0`=255.0：
+
+- C=M=Y=0（灰阶特例）：`gray = 0xff − trunc(K/100·255 + 0.5)`（负分支对
+  字节输入不可达），三通道同值，**无 clamp**，按 u32 回绕后取低字节。
+- 否则：对每个分量 X∈{C,M,Y}，`d = (1 − (X+K)/100)·255`；`d ≥ 0` 时
+  `trunc(d+0.5)`，`d < 0` 时 `trunc(d−0.5)`；再 clamp 到 [0,255]。
+- 返回 `(B|0x200)<<16 | G<<8 | R`。
+
+结论：朴素减色相加 `(1 − (X+K)/100)`，无 ICC、无黑版补偿，不是
+`(1−X)(1−K)` 乘法模型。分量按 0–100 百分比处理，与类型库帮助串的
+0–255 不一致，以实现为准；字节值 >100 时灰阶分支回绕（K=255 → 117）。
+参考值（`cmyk_to_rgb` 测试）：(100,0,0,0)→(0,255,255)、
+(0,0,0,100)→(0,0,0)、(50,25,0,10)→(102,166,230)、
+(0,0,0,10)→229（通式为 230）、(0,0,0,255)→117。
+
+### 旧版（版本 ≤2）核心分支
+
+版本 ≤2 的 CmykColor 以共享 Color 核心收尾。核心经主虚表 `0x6ec0b704`
+槽 +0x1c 调 `put_RGB` `0x6eb34510` → `RgbToCmyk(rgb, true)`（DisplayLib
+`0x6ed79de0`）存 +0x28 并置 `+0x18 = ~(rgb>>25)&1`；槽 +0x34 调
+`SetCIELAB` `0x6eb34170` → `0x6eb35130` → Lab→RGB（`FUN_6eb7de60`）→
+再 `put_RGB`。`RgbToCmyk`：灰阶（R=G=B）时 K = 100 − round(R·100/255)、
+C=M=Y=0；非灰时 C/M/Y = 100 − round(分量·100/255)、K=0
+（`DAT_6edb6558` = 100/255）。
+
+因此 ArcMap 对旧版 CmykColor 的显示为 `CmykToRgb(RgbToCmyk(wire))`，与
+直接投影流内 packed/CIELAB 可能有 ±1–2 的量化差（灰 R=128 → ArcMap
+127，直接投影 128）。投影沿用现有 packed/CIELAB 路径，不模拟往返。
+
+### 透明度与实现
+
+- v3 没有透明度字段 → 构造默认 +0x19=0xff → alpha 255；v4 为
+  `255 − complement_byte_raw`；v≤2 取核心补码字节
+  （`ColorBody10_1::transparency()` 已有）。
+- 实现：`src/objects/display_color.rs` 的
+  `CmykColorBody10_1::cmyk_components`、`src/mapping/style_projection/color.rs`
+  的 `cmyk_to_rgb` / `project_color_body`。测试：
+  `tests/display/display_color.rs`、`tests/output/style_projection_color.rs`。
+
+### 边界
+
+- 仓库参考样本无 CmykColor 实例；字节序与换算只有静态证据，没有样本
+  字节或运行取证佐证。
+- 未在 ArcMap 10.1 / QGIS 中人工验证。
+- `IColor.RGB` 的 bit25 标志与 UseWindowsDithering 的显示效果未投影。
+- 字节值 >100 不在类型库 0–100 契约内，Rust 按原生回绕/clamp 处理并
+  保留，不另加诊断。

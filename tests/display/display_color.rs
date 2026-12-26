@@ -211,6 +211,28 @@ fn cmyk_body_covers_all_version_branches() {
 }
 
 #[test]
+fn cmyk_components_follow_native_byte_order() {
+    // 流内 4 字节 00 01 02 03（小端 u32 = 0x0302_0100）：原生 put_CMYK
+    // 0x6eb34590 把 long 的 bit7..0 写到 this−0x11（K），ICmykColor 的
+    // Cyan getter 0x6eb34620 读 this−0x14，故流内低字节是 C。
+    for version in [3_u16, 4] {
+        let body = cmyk_body(version, false, false);
+        let mut reader = Reader::new(&body);
+        let result =
+            read_cmyk_color_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 1).unwrap();
+        assert_eq!(result.cmyk_components(), Some([0, 1, 2, 3]));
+    }
+    // 版本 ≤2 没有 CMYK 位模式（以共享核心收尾）。
+    for version in [0_u16, 1, 2] {
+        let body = cmyk_body(version, version >= 2, true);
+        let mut reader = Reader::new(&body);
+        let result =
+            read_cmyk_color_body_10_1(&mut reader, 1024, &mut RefTable10_1::new(), 1).unwrap();
+        assert_eq!(result.cmyk_components(), None, "version={version}");
+    }
+}
+
+#[test]
 fn cmyk_v2_reads_packed_core_then_next_object() {
     let mut bytes = Vec::new();
     push_entry(&mut bytes, &CMYK_COLOR_CLASS_ID, 99);
