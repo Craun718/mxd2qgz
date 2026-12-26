@@ -23,7 +23,7 @@ use std::io::Read;
 use std::path::Path;
 
 /// 本文件不含图片项；用空登记表调用四参数入口。
-fn layout_xml_with_diagnostics(
+pub(crate) fn layout_xml_with_diagnostics(
     layout: Option<&Layout>,
     selected_frame: Option<usize>,
     frame_layers: &[Vec<mxd2qgz::output::qgis_frames::FrameLayerRef>],
@@ -37,7 +37,7 @@ fn layout_xml_with_diagnostics(
 }
 
 /// AfCore String：u32 字节长度（含终止零）+ UTF-16LE + 终止零。
-fn string(text: &str) -> Vec<u8> {
+pub(crate) fn string(text: &str) -> Vec<u8> {
     let payload: Vec<u8> = text
         .encode_utf16()
         .chain([0])
@@ -48,18 +48,18 @@ fn string(text: &str) -> Vec<u8> {
     bytes
 }
 
-fn null_slot() -> Vec<u8> {
+pub(crate) fn null_slot() -> Vec<u8> {
     vec![0; 16]
 }
 
-fn entry(class_id: &[u8; 16], key: u32) -> Vec<u8> {
+pub(crate) fn entry(class_id: &[u8; 16], key: u32) -> Vec<u8> {
     let mut bytes = class_id.to_vec();
     bytes.extend(key.to_le_bytes());
     bytes
 }
 
 /// 最小 Envelope 体：版本 3 + 4 个坐标 + int32 + 空空间参考。
-fn envelope(coords: [f64; 4]) -> Vec<u8> {
+pub(crate) fn envelope(coords: [f64; 4]) -> Vec<u8> {
     let mut bytes = 3_u16.to_le_bytes().to_vec();
     for value in coords {
         bytes.extend(value.to_le_bytes());
@@ -70,7 +70,7 @@ fn envelope(coords: [f64; 4]) -> Vec<u8> {
 }
 
 /// MapSurround 族共同前缀（版本 3：名称 + IMap + short + 32 字节包络）。
-fn common_prefix(name: &str, map_key: Option<u32>) -> Vec<u8> {
+pub(crate) fn common_prefix(name: &str, map_key: Option<u32>) -> Vec<u8> {
     let mut bytes = 3_u16.to_le_bytes().to_vec();
     bytes.extend(string(name));
     match map_key {
@@ -83,7 +83,7 @@ fn common_prefix(name: &str, map_key: Option<u32>) -> Vec<u8> {
 }
 
 /// Legend 体（版本 5，无条目）：共同前缀 + 空 ILegendFormat + 标题 + 尾段。
-fn legend_body(name: &str, map_key: Option<u32>, title: &str) -> Vec<u8> {
+pub(crate) fn legend_body(name: &str, map_key: Option<u32>, title: &str) -> Vec<u8> {
     let mut bytes = 5_u16.to_le_bytes().to_vec();
     bytes.extend(common_prefix(name, map_key));
     bytes.extend(null_slot());
@@ -150,7 +150,7 @@ fn north_arrow_body(name: &str, map_key: Option<u32>) -> Vec<u8> {
 }
 
 /// BaseFrameElement 最小体：几何空槽 + 属性 v0 + 边框/背景 + DraftMode。
-fn base_frame() -> Vec<u8> {
+pub(crate) fn base_frame() -> Vec<u8> {
     let mut bytes = 0_u16.to_le_bytes().to_vec(); // BaseFrameElement
     bytes.extend(0_u16.to_le_bytes()); // 几何基类
     bytes.extend(null_slot());
@@ -164,7 +164,12 @@ fn base_frame() -> Vec<u8> {
 }
 
 /// MapSurroundFrame 元素（版本 2：bounds 为 IEnvelope）。
-fn surround_element(key: u32, surround: &[u8], map_frame: &[u8], coords: [f64; 4]) -> Vec<u8> {
+pub(crate) fn surround_element(
+    key: u32,
+    surround: &[u8],
+    map_frame: &[u8],
+    coords: [f64; 4],
+) -> Vec<u8> {
     let mut bytes = entry(&MAP_SURROUND_FRAME_CLASS_ID, key);
     bytes.extend(2_u16.to_le_bytes());
     bytes.extend(surround);
@@ -181,7 +186,7 @@ fn surround_element(key: u32, surround: &[u8], map_frame: &[u8], coords: [f64; 4
 /// 字段序与 `tests/maps/map_frame` 的 `frame_body(2)` 一致：IMap 槽 →
 /// 范围设置（版本 <4）→ 两个空集合 → BaseFrameElement（几何版本 3 带
 /// long/short）→ 属性 v0 → 边框/背景 → DraftMode → 阴影。
-fn map_frame_element(key: u32, map_key: u32) -> Vec<u8> {
+pub(crate) fn map_frame_element(key: u32, map_key: u32) -> Vec<u8> {
     let mut bytes = entry(&MAP_FRAME_CLASS_ID, key);
     bytes.extend(2_u16.to_le_bytes());
     bytes.extend(entry(&MAP_CLASS_ID, map_key));
@@ -208,14 +213,14 @@ fn map_frame_element(key: u32, map_key: u32) -> Vec<u8> {
     bytes
 }
 
-fn push_element(page: &mut Vec<u8>, element: &[u8]) {
+pub(crate) fn push_element(page: &mut Vec<u8>, element: &[u8]) {
     page.extend((element.len() as u32).to_le_bytes());
     page.extend(0_u32.to_le_bytes());
     page.extend(element);
 }
 
 /// 样本 `/Maps` 的根 Map 键 29 对应数据框 0（见样本冒烟测试）。
-const ROOT_MAP_KEY: u32 = 29;
+pub(crate) const ROOT_MAP_KEY: u32 = 29;
 
 /// 合成 `/PageLayout`：1 个回引根 Map 的地图框 + 3 个装饰框。
 fn page_stream() -> Vec<u8> {
@@ -268,7 +273,7 @@ fn page_stream() -> Vec<u8> {
     page
 }
 
-fn sample_maps() -> Vec<u8> {
+pub(crate) fn sample_maps() -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/测试底图.mxd");
     let mut document = cfb::open(&path).expect("打开 OLE 复合文档");
     let mut maps = Vec::new();
@@ -306,13 +311,13 @@ fn north_arrow(item: &LayoutItem) -> &NorthArrowItem {
     }
 }
 
-fn code_of(diagnostic: &str) -> &str {
+pub(crate) fn code_of(diagnostic: &str) -> &str {
     diagnostic
         .split_once(": ")
         .map_or(diagnostic, |(code, _)| code)
 }
 
-fn crs() -> CoordinateSystem {
+pub(crate) fn crs() -> CoordinateSystem {
     CoordinateSystem {
         definition: "EPSG:4326".into(),
         projected: None,
@@ -320,7 +325,7 @@ fn crs() -> CoordinateSystem {
     }
 }
 
-fn page() -> Option<PageSize> {
+pub(crate) fn page() -> Option<PageSize> {
     Some(PageSize {
         width: 29.7,
         height: 21.0,
@@ -328,7 +333,7 @@ fn page() -> Option<PageSize> {
     })
 }
 
-fn map_frame() -> MapFrameItem {
+pub(crate) fn map_frame() -> MapFrameItem {
     MapFrameItem {
         name: "主图".into(),
         map_frame_index: Some(0),
@@ -366,6 +371,7 @@ fn scalebar_item() -> ScaleBarItem {
         width: 10.0,
         height: 1.0,
         map_frame_index: Some(0),
+        style: ScaleBarStyle::Bar,
         divisions: Some(2),
         units: Some("esriMeters".into()),
         unit_label: Some("米".into()),
@@ -383,7 +389,7 @@ fn north_arrow_item() -> NorthArrowItem {
     }
 }
 
-fn layout(items: Vec<LayoutItem>) -> Layout {
+pub(crate) fn layout(items: Vec<LayoutItem>) -> Layout {
     Layout {
         name: Some("布局".into()),
         page: page(),

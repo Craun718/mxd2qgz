@@ -359,14 +359,16 @@ MapSurroundFrame 元素（7 个根元素为 1 个地图框、5 个文本与 1 �
 字段）、四个填充比例尺子类 → `ScaleBarItem`（`base_shorts[0]` Divisions、
 `base_int32_a` Units、`base_number_string` UnitLabel、`division()` 取基类
 double 或 v4 起的覆盖值）、`MarkerNorthArrow` → `NorthArrowItem`。MapTitle、
-ScaleText、ScaleLine 与无子类的 Scalebar 不进入模型，只保留诊断。
+ScaleText、ScaleLine 见「布局装饰项补齐（2026-12-26）」；无子类的 Scalebar
+不进入模型，只保留诊断。
 
 关联数据框按三条 10.1 已确认字段依次解析：装饰物共同前缀的 IMap 回引 →
 内嵌 MapFrame 的 IMap 槽 → IMapFrame 回引所指 MapFrame 的 IMap 槽；三者
 都要求目标是 `/Maps` 根循环中的 Map 键。名称取 `BaseFrameElement` 的元素
 名称，为空时回退到装饰物名称；位置与大小优先取装饰框自身的 `bounds`
 槽（版本 <2 几何、≥2 IEnvelope），不可用时回退 `BaseFrameElement` 几何槽。
-组内装饰框（`GroupChild10_1::SurroundFrame`）尚未遍历。
+组内装饰框（`GroupChild10_1::SurroundFrame`）的遍历见「布局装饰项补齐
+（2026-12-26）」。
 
 ### 写出层
 
@@ -417,7 +419,8 @@ QGIS 4.4 实测结构（探测脚本未提交）：
 
 ### 未解决问题
 
-1. 组内装饰框、MapTitle、ScaleText、ScaleLine 与无子类 Scalebar 未映射。
+1. 无子类 Scalebar 未映射；组内装饰框、MapTitle、ScaleText、ScaleLine 已
+   由「布局装饰项补齐（2026-12-26）」接入，其未解决项见该节。
 2. 图例只绑定图层集与标题，图例项、列数、字体、补丁与 LegendFormat 的
    间距/位置未映射；`syncMode` 固定为 `AllProjectLayers`。
 3. 比例尺仅在源单位为「地图单位」时写出固定分划，其余单位由 QGIS 取整；
@@ -1392,3 +1395,55 @@ ICmykColor 返回 +0x1c，四个 getter `0x6eb34620`/`0x6eb34670`/
 2. 版本 ≤2 的原生显示为 `CmykToRgb(RgbToCmyk(wire))`，与直接投影流内
    packed/CIELAB 有 ±1–2 量化差（灰 R=128 → ArcMap 127）；未模拟往返。
 3. `IColor.RGB` bit25（UseWindowsDithering 相关）未投影。
+
+## 布局装饰项补齐（2026-12-26）
+
+### 原生依据
+
+Map.dll 10.1.0.3035：MapTitle 构造函数 `0x79442410` 把默认标题资源
+`0x1549` 装到 +0x3c，Load 跳板 `0x794427b0` 以 IPS 子对象 +0xdc 调
+`0x794426f0 → 0x794413d0` 把共同前缀 String 读到同一偏移，QueryBounds
+`0x794425c0` 按该字符串算宽；即共同前缀名称字段就是标题文本，体无字体与
+颜色字段。ScaleText：esriCarto.olb 10.1 的 `esriScaleTextStyleEnum`
+Absolute=0/Relative=1/Custom=2。ScaleLine/SteppedScaleLine 实现 IScaleBar，
+基类段与四个填充比例尺子类同构。证据与未解决问题见
+`docs/mxd-layout-surrounds-20261226.md`。
+
+### 模型与投影
+
+`model::ScaleBarStyle { Bar, Numeric, LineTicksMiddle }` + `qgis_style()`
+（QGIS 4.4 实测字符串 `Single Box`/`Numeric`/`Line Ticks Middle`），
+`ScaleBarItem.style` 新增字段，填充比例尺标 `Bar`。
+`mapping/layout_surrounds.rs`：`project_map_title` → `TextItem`（文本取
+共同前缀名称，无字体/颜色）；`project_scale_text` 仅 Absolute →
+`Numeric`（Divisions/Units/UnitLabel/Division 为 `None`），其余样式只诊断；
+`project_scale_line` → `LineTicksMiddle`（`base_shorts` 首项 Divisions、
+`base_int_a` Units、`base_string` UnitLabel；Units 不在 10.1 `esriUnits`
+枚举内时诊断）。`layout_projection.rs` 的 `group()` 携带
+`frame_key_to_map_key` 递归并遍历 `SurroundFrame`；`esri_units_name` 迁出
+到新模块（1002 → 981 行）。
+
+### 写出
+
+`output/qgis_layout_surrounds.rs`：`write_scalebar` 写 `style` 属性，
+Numeric 自闭合、不写单位与分划；`qgis_layout.rs` 977 → 841 行，五个助手
+改 `pub(super)`。
+
+### 验证
+
+- `tests/output/qgis_layout_scale_title.rs` 3 项合成流 + 1 项 `#[ignore]`
+  QGIS API 读回（`tests/fixtures/qgis/verify_layout_scale_title.py`）：
+  `QgsLayoutItemScaleBar type="65646"` 的 `style`、`mapUuid`、
+  `unitLabelString`、`segmentSizeMode`、`numUnitsPerSegment` 读回。
+- `tests/output/qgis_layout_surrounds.rs` 助手改 `pub(crate)`。
+- 参考样本无 MapTitle/ScaleText/ScaleLine 实例；未在 ArcMap 10.1 / QGIS
+  界面目视验收。`tests/output` 目录直接子项数已到 25 的上限。
+
+### 未解决问题
+
+1. ScaleText Relative/Custom 的 Format 占位符与单位字段组合语义未闭合。
+2. ScaleLine 的 DivisionsBeforeZero、Subdivisions、刻度符号、BarHeight 与
+   Stepped 区分未映射。
+3. MapTitle 渲染字体来源未取证；组元素几何槽/变换与 `Indirect` 子元素
+   未接入。
+4. 四个填充比例尺子类的交替方式未逐一取证，统一写 `Single Box`。

@@ -30,7 +30,8 @@
 //!   `numUnitsPerSegment`，`numMapUnitsPerScaleBarUnit="1"`）；其余单位下
 //!   Division 以**地图单位**保存，换算成比例尺单位需要地图坐标系的单位，
 //!   写出层拿不到，改按适应宽度（`segmentSizeMode="1"`）交由 QGIS 按地图
-//!   比例取整，并附诊断。
+//!   比例取整，并附诊断。`style` 按源类别写 `Single Box`、`Line Ticks
+//!   Middle` 或 `Numeric`；写出逻辑在 [`super::qgis_layout_surrounds`]。
 //! - 指北针用 `QgsLayoutItemPicture`（`type="65640"`）加 QGIS 内置指北针
 //!   SVG（`mode="2"`），`northMode="0"` 表示不随地图旋转；QGIS 4.4 没有
 //!   `QgsLayoutItemMarker`。
@@ -55,7 +56,7 @@
 
 use crate::model::{
     Color, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem, PageUnit, PictureImage,
-    PictureItem, ScaleBarItem, ShapeItem, TextItem,
+    PictureItem, ShapeItem, TextItem,
 };
 use crate::output::qgis_frames::FrameLayerRef;
 use crate::output::qgis_symbols::{ImageRegistry, symbol_xml_with_images};
@@ -182,7 +183,7 @@ pub fn layout_xml_with_diagnostics(
                 &map_uuid_by_frame,
                 page_height,
             ),
-            LayoutItem::ScaleBar(scalebar) => write_scalebar(
+            LayoutItem::ScaleBar(scalebar) => super::qgis_layout_surrounds::write_scalebar(
                 &mut xml,
                 &mut diagnostics,
                 scalebar,
@@ -238,7 +239,7 @@ fn map_frame_writable(frame: &MapFrameItem, page_height: Option<f64>) -> bool {
 }
 
 /// 布局项的确定性 uuid：固定前缀 + 布局中的序号。
-fn item_uuid(index: usize) -> String {
+pub(super) fn item_uuid(index: usize) -> String {
     format!("{{5d2a7b1c-0000-4000-8000-{index:012x}}}")
 }
 
@@ -386,7 +387,7 @@ fn write_map_frame(
 
 /// 装饰项关联地图项的 uuid；`map_frame_index` 存在但布局中没有对应地图项
 /// 时输出部分转换诊断。
-fn linked_map_uuid(
+pub(super) fn linked_map_uuid(
     map_frame_index: Option<usize>,
     kind: &str,
     index: usize,
@@ -412,7 +413,7 @@ fn linked_map_uuid(
 }
 
 /// 装饰项的位置与大小；无效时诊断并返回 `None`。
-fn surround_position(
+pub(super) fn surround_position(
     kind: &str,
     index: usize,
     x: f64,
@@ -481,143 +482,6 @@ fn write_legend(
         }
     }
     xml.push_str("/>");
-}
-
-fn write_scalebar(
-    xml: &mut String,
-    diagnostics: &mut Vec<String>,
-    scalebar: &ScaleBarItem,
-    index: usize,
-    map_uuid_by_frame: &HashMap<usize, String>,
-    page_height: Option<f64>,
-) {
-    let Some((x, y, width, height)) = surround_position(
-        "比例尺",
-        index,
-        scalebar.x,
-        scalebar.y,
-        scalebar.width,
-        scalebar.height,
-        page_height,
-        diagnostics,
-    ) else {
-        return;
-    };
-    let map_uuid = linked_map_uuid(
-        scalebar.map_frame_index,
-        "比例尺",
-        index,
-        map_uuid_by_frame,
-        diagnostics,
-    );
-    write!(
-        xml,
-        "<LayoutItem type=\"65646\" uuid=\"{}\" position=\"{x},{y},mm\" \
-         size=\"{width},{height},mm\" visibility=\"1\"",
-        item_uuid(index)
-    )
-    .unwrap();
-    if let Some(map_uuid) = map_uuid {
-        write!(xml, " mapUuid=\"{map_uuid}\"").unwrap();
-    }
-    if let Some(divisions) = scalebar.divisions {
-        write!(xml, " numSegments=\"{divisions}\"").unwrap();
-    }
-    if let Some(unit_label) = scalebar.unit_label.as_deref() {
-        match escape(unit_label) {
-            Ok(unit_label) => {
-                write!(xml, " unitLabelString=\"{unit_label}\"").unwrap();
-            }
-            Err(reason) => diagnostics.push(format!(
-                "layout-xml-invalid-char: 比例尺 {index} 的单位标签含 XML 1.0 不允许的字符，\
-                 未写 unitLabelString（{reason}）"
-            )),
-        }
-    }
-    let valid_division = scalebar
-        .division
-        .filter(|division| division.is_finite() && *division > 0.0);
-    // `esriUnknownUnits` 表示比例尺按地图单位显示（ArcObjects 约定，未由
-    // 10.1 原生取证确认）；此时 Division 可直接作为固定分划写出。具体单位
-    // 需要把地图单位换算成比例尺单位，写出层拿不到地图坐标系的单位，改用
-    // 适应宽度由 QGIS 取整。
-    let fixed_division = match scalebar.units.as_deref() {
-        Some("esriUnknownUnits") => valid_division,
-        _ => None,
-    };
-    let mut division_note = None;
-    match scalebar.units.as_deref().and_then(esri_units_to_qgis) {
-        Some(unit_type) => {
-            write!(xml, " unitType=\"{unit_type}\"").unwrap();
-            match fixed_division {
-                Some(division) => write!(
-                    xml,
-                    " segmentSizeMode=\"0\" numUnitsPerSegment=\"{}\" \
-                     numMapUnitsPerScaleBarUnit=\"1\"",
-                    number(division)
-                )
-                .unwrap(),
-                None => {
-                    write!(xml, " segmentSizeMode=\"1\"").unwrap();
-                    division_note = Some(if valid_division.is_some() {
-                        format!(
-                            "源分划长度 {}（地图单位）需按地图坐标系单位换算为单位 {unit_type}",
-                            number(valid_division.unwrap_or_default())
-                        )
-                    } else {
-                        "源分划长度未读到或不是有限正数".to_owned()
-                    });
-                }
-            }
-        }
-        None => {
-            let reason = match scalebar.units.as_deref() {
-                Some(units) => format!("源单位 {units} 没有 QGIS 对应单位"),
-                None => "源单位未读到".to_owned(),
-            };
-            diagnostics.push(format!(
-                "layout-surround-partial: 比例尺 {index} 的{reason}，未写 unitType，\
-                 QGIS 按米显示"
-            ));
-            write!(xml, " segmentSizeMode=\"1\"").unwrap();
-            division_note = Some(if valid_division.is_some() {
-                format!(
-                    "源分划长度 {}（地图单位）需按地图坐标系单位换算",
-                    number(valid_division.unwrap_or_default())
-                )
-            } else {
-                "源分划长度未读到或不是有限正数".to_owned()
-            });
-        }
-    }
-    xml.push_str("/>");
-    if let Some(reason) = division_note {
-        diagnostics.push(format!(
-            "layout-surround-partial: 比例尺 {index} 的{reason}，未写固定分划；按适应宽度\
-             模式由 QGIS 取整分划值"
-        ));
-    }
-}
-
-/// `esriUnits` 名称 → QGIS `unitType` 编码。
-///
-/// 枚举值与名称来自 10.1 esriSystem.olb（`LoadTypeLibEx` 解析），
-/// `unitType` 字符串来自 QGIS 4.4 `QgsLayoutItemScaleBar::writeXml()` 实测。
-/// `esriPoints`/`esriYards`/`esriDecimeters` 在 QGIS 距离单位中没有对应项，返回 `None`。
-fn esri_units_to_qgis(units: &str) -> Option<&'static str> {
-    Some(match units {
-        "esriUnknownUnits" => "unknown",
-        "esriInches" => "in",
-        "esriFeet" => "feet",
-        "esriMiles" => "mi",
-        "esriNauticalMiles" => "nautical",
-        "esriMillimeters" => "mm",
-        "esriCentimeters" => "cm",
-        "esriMeters" => "meters",
-        "esriKilometers" => "km",
-        "esriDecimalDegrees" => "degrees",
-        _ => return None,
-    })
 }
 
 fn write_north_arrow(
@@ -917,7 +781,7 @@ fn millimetres(centimetres: f64) -> String {
 }
 
 /// 去掉尾随零的定点数值文本（最多 6 位小数）。
-fn number(value: f64) -> String {
+pub(super) fn number(value: f64) -> String {
     let mut text = format!("{value:.6}");
     if text.contains('.') {
         while text.ends_with('0') {
@@ -938,7 +802,7 @@ fn bool_attribute(value: bool) -> &'static str {
 }
 
 /// XML 1.0 属性值转义；拒绝不允许的控制字符。
-fn escape(value: &str) -> Result<String, String> {
+pub(super) fn escape(value: &str) -> Result<String, String> {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         match c {

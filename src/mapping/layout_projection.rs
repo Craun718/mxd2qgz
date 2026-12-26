@@ -18,8 +18,10 @@
 //!   IEnvelope），不可用时回退到 `BaseFrameElement` 几何槽。关联数据框按
 //!   装饰物共同前缀的 IMap 回引解析；该槽为空时依次尝试内嵌 MapFrame 与
 //!   IMapFrame 回引所指向的 MapFrame 的 IMap 槽，三者都要求目标是 `/Maps`
-//!   根循环中的 Map 键。MapTitle、ScaleText、ScaleLine 与无子类的 Scalebar
-//!   不进入模型，仅保留诊断。
+//!   根循环中的 Map 键。MapTitle、ScaleText、ScaleLine 由
+//!   [`super::layout_surrounds`] 按同一路径投影；组内装饰框
+//!   （`GroupChild10_1::SurroundFrame`）与根级装饰框走同一分派。无子类的
+//!   Scalebar 不进入模型，仅保留诊断。
 //! - **图片**：几何取 `BaseFrameElement`（版本 ≥3）或旧 `RectShapeElement`
 //!   （版本 ≤2）几何槽的包围盒；图像字节优先取内嵌 StdPicture 槽，其次
 //!   取历史路径的内嵌位图块，魔数识别复用符号层的 `sniff_picture_format`。
@@ -33,6 +35,7 @@
 //! 的 Y 轴方向未由 10.1 原生取证确认（ArcObjects 页面坐标为左下原点、Y
 //! 向上），写出层按该约定换算并在诊断中说明。
 
+use super::layout_surrounds::esri_units_name;
 use super::style_projection::{font_from_std, project_color, project_symbol};
 use crate::maps::group_element::{GroupChild10_1, GroupElement10_1};
 use crate::maps::map_frame::{FrameGeometrySlot10_1, MapFrame10_1};
@@ -46,8 +49,8 @@ use crate::maps::rectangle_element::{
 use crate::maps::surround_frame::{MapSurroundFrame10_1, SurroundFrameBounds10_1};
 use crate::model::{
     CoordinateSystem, Extent, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem,
-    PageSize, PageUnit, PictureImage, PictureItem, ScaleBarItem, ShapeItem, ShapeKind, Symbol,
-    TextItem,
+    PageSize, PageUnit, PictureImage, PictureItem, ScaleBarItem, ScaleBarStyle, ShapeItem,
+    ShapeKind, Symbol, TextItem,
 };
 use crate::objects::element_body::{
     ElementBody10_1, FontSlot10_1, GeometrySlot10_1, TextElementBody10_1,
@@ -73,11 +76,11 @@ pub(crate) trait FrameLookup {
 
 /// 页面元素的已投影位置与大小（源页面单位）。
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Placement {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+pub(super) struct Placement {
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) width: f64,
+    pub(super) height: f64,
 }
 
 /// 把已解析的布局元素集合投影为模型。
@@ -111,7 +114,7 @@ pub(crate) fn project_layout(
         context.map_frame(frame, &mut items, notes);
     }
     for group in &layout.groups {
-        context.group(group, &mut items, notes);
+        context.group(group, &frame_key_to_map_key, &mut items, notes);
     }
     for frame in &layout.surround_frames {
         context.surround_frame(frame, &frame_key_to_map_key, &mut items, notes);
@@ -276,6 +279,7 @@ impl<F: FrameLookup> Context<'_, F> {
                     width: placement.width,
                     height: placement.height,
                     map_frame_index: index,
+                    style: ScaleBarStyle::Bar,
                     divisions: Some(divisions),
                     units,
                     unit_label: Some(body.base_number_string.clone()),
@@ -291,10 +295,20 @@ impl<F: FrameLookup> Context<'_, F> {
                     height: placement.height,
                 }));
             }
-            MapSurroundElement10_1::MapTitle(_)
-            | MapSurroundElement10_1::Scalebar(_)
-            | MapSurroundElement10_1::ScaleText(_)
-            | MapSurroundElement10_1::ScaleLine(_) => {
+            MapSurroundElement10_1::MapTitle(title) => {
+                super::layout_surrounds::project_map_title(title, name, placement, items);
+            }
+            MapSurroundElement10_1::ScaleText(text) => {
+                super::layout_surrounds::project_scale_text(
+                    key, text, name, placement, index, items, notes,
+                );
+            }
+            MapSurroundElement10_1::ScaleLine(line) => {
+                super::layout_surrounds::project_scale_line(
+                    key, line, name, placement, index, items, notes,
+                );
+            }
+            MapSurroundElement10_1::Scalebar(_) => {
                 notes.push(LayoutNote {
                     key: Some(key),
                     reason: format!(
@@ -384,13 +398,16 @@ impl<F: FrameLookup> Context<'_, F> {
     fn group(
         &mut self,
         group: &GroupElement10_1,
+        frame_key_to_map_key: &HashMap<u32, u32>,
         items: &mut Vec<LayoutItem>,
         notes: &mut Vec<LayoutNote>,
     ) {
         for child in &group.children {
             match child {
                 GroupChild10_1::MapFrame(frame) => self.map_frame(frame, items, notes),
-                GroupChild10_1::Group(nested) => self.group(nested, items, notes),
+                GroupChild10_1::Group(nested) => {
+                    self.group(nested, frame_key_to_map_key, items, notes)
+                }
                 GroupChild10_1::Element(key, body) => match body.as_ref() {
                     ElementBody10_1::TextElement(text)
                     | ElementBody10_1::PmfTitleTextElement(text) => {
@@ -412,7 +429,10 @@ impl<F: FrameLookup> Context<'_, F> {
                 GroupChild10_1::CircleOrEllipse(class_id, shape) => {
                     project_circle_or_ellipse(class_id, shape, items, notes);
                 }
-                GroupChild10_1::Indirect(_) | GroupChild10_1::SurroundFrame(_) => {}
+                GroupChild10_1::SurroundFrame(frame) => {
+                    self.surround_frame(frame, frame_key_to_map_key, items, notes);
+                }
+                GroupChild10_1::Indirect(_) => {}
             }
         }
     }
@@ -492,28 +512,6 @@ fn surround_placement(bounds: &SurroundFrameBounds10_1) -> Option<Placement> {
 fn envelope_placement(envelope: &Envelope10_1) -> Option<Placement> {
     let [xmin, ymin, xmax, ymax] = envelope.coords;
     from_bounds(xmin, ymin, xmax, ymax)
-}
-
-/// `esriUnits` 枚举名（10.1 esriSystem.olb，`LoadTypeLibEx` 解析）；超出
-/// 枚举范围返回 `None`。
-fn esri_units_name(value: i32) -> Option<&'static str> {
-    Some(match value {
-        0 => "esriUnknownUnits",
-        1 => "esriInches",
-        2 => "esriPoints",
-        3 => "esriFeet",
-        4 => "esriYards",
-        5 => "esriMiles",
-        6 => "esriNauticalMiles",
-        7 => "esriMillimeters",
-        8 => "esriCentimeters",
-        9 => "esriMeters",
-        10 => "esriKilometers",
-        11 => "esriDecimalDegrees",
-        12 => "esriDecimeters",
-        13 => "esriUnitsLast",
-        _ => return None,
-    })
 }
 
 fn describe_surround_slot(entry: &ObjectEntry10_1) -> &'static str {

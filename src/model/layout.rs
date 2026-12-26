@@ -4,8 +4,9 @@ use super::labels::LabelFont;
 use super::symbols::{Color, PictureImage, Symbol};
 use super::{CoordinateSystem, Extent};
 
-/// 页面布局。仅保留解析器已确认的元素；比例尺文本、比例线、地图
-/// 标题等尚未映射的元素不进入模型。
+/// 页面布局。仅保留解析器已确认的元素：MapTitle 映射为文本，ScaleText
+/// （仅 Absolute 样式）与 ScaleLine 映射为带 [`ScaleBarStyle`] 的比例尺，
+/// 其余 ScaleText 样式只保留诊断，不进入模型。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     /// 布局名称；源没有可确认的名称字段时为 `None`。
@@ -107,8 +108,10 @@ pub struct ScaleBarItem {
     /// 比例尺关联的数据框序号（装饰物共同前缀的 IMap 回引）；不可用时
     /// 为 `None`。
     pub map_frame_index: Option<usize>,
-    /// 比例尺子类基类段的 Divisions 字段（短整型原值）；只有填充比例尺
-    /// 子类的字段序已确认名称，其余类为 `None`。
+    /// 源样式；决定 QGIS `QgsLayoutItemScaleBar` 的 `style`。
+    pub style: ScaleBarStyle,
+    /// 比例尺基类段的 Divisions 字段（短整型原值）；填充比例尺子类与
+    /// ScaleLine 的字段序已确认名称，Numeric 比例尺不使用分划，为 `None`。
     pub divisions: Option<u32>,
     /// `IScaleBar::Units` 的 `esriUnits` 枚举名称（如 `esriMeters`）；
     /// 未读到或枚举值不在 10.1 类型库中时为 `None`。
@@ -117,6 +120,30 @@ pub struct ScaleBarItem {
     pub unit_label: Option<String>,
     /// `IScaleBar::Division`（每个分划的地图单位数）；未读到时为 `None`。
     pub division: Option<f64>,
+}
+
+/// 比例尺的源类别；写出层据此选择 QGIS `QgsLayoutItemScaleBar` 的样式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScaleBarStyle {
+    /// 填充比例尺子类（Hollow/SingleDivision/Alternating/DoubleAlternating）。
+    /// 四类的填充交替方式没有逐一取证，统一按 QGIS 默认的单框样式写出。
+    Bar,
+    /// ScaleText 的 `esriScaleTextAbsolute` 样式，只显示地图比例 1:N。
+    Numeric,
+    /// ScaleLine / SteppedScaleLine 的线刻度样式。
+    LineTicksMiddle,
+}
+
+impl ScaleBarStyle {
+    /// QGIS `QgsLayoutItemScaleBar::writeXml()` 的 `style` 字符串（QGIS 4.4
+    /// 实测：`Single Box`、`Numeric`、`Line Ticks Middle`）。
+    pub fn qgis_style(self) -> &'static str {
+        match self {
+            Self::Bar => "Single Box",
+            Self::Numeric => "Numeric",
+            Self::LineTicksMiddle => "Line Ticks Middle",
+        }
+    }
 }
 
 /// 布局中的指北针。位置与大小为页面单位下的轴对齐包围盒；QGIS 侧用

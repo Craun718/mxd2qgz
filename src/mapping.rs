@@ -6,6 +6,7 @@ mod diagnostics;
 mod frame;
 mod layer;
 pub mod layout_projection;
+mod layout_surrounds;
 mod line_symbols;
 mod pattern_fills;
 mod raster;
