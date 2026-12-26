@@ -22,7 +22,7 @@ MapTitle 名称字段的取证、ScaleText 样式枚举与 QGIS 4.4 的结构实
 | MapTitle | `TextItem`，`text` = 共同前缀名称 | `type="65641"`，`labelText` | 文本、元素名、几何 | 字体、颜色（源体没有这些字段） |
 | ScaleText，Style = Absolute（0） | `ScaleBarItem{style: Numeric}` | `type="65646" style="Numeric"` + `mapUuid` | 绑定、几何 | Format、PageUnits、MapUnits、单位标签、Separator、ITextElement、INumberFormat |
 | ScaleText，Style = Relative（1）/ Custom（2） | 不进入模型 | 无 | — | 格式语义未闭合，只保留诊断 |
-| ScaleLine / SteppedScaleLine | `ScaleBarItem{style: LineTicks(ScaleLineTicks)}`，`stepped` 区分 Stepped | `style="Line Ticks Up/Down/Middle"` + `numSegments`/`numSegmentsLeft`/`numSubdivisions`/`height`/`subdivisionsHeight` + 三个刻度线符号 + 单位、分划数、单位标签 | Divisions、DivisionsBeforeZero、Subdivisions（按 MarkFrequency 裁决）、MarkPosition、两个刻度高度、三个 ILineSymbol、Units、UnitLabel、Division | UnitLabelPosition/Gap、LabelFrequency/Position/Gap、数字格式、BarHeight、Stepped 阶梯样式（QGIS 4.4 无对应） |
+| ScaleLine / SteppedScaleLine | `ScaleBarItem{style: LineTicks(ScaleLineTicks)}`，`stepped` 区分 Stepped | `style="Line Ticks Up/Down/Middle"` + `numSegments`/`numSegmentsLeft`/`numSubdivisions`/`height`/`subdivisionsHeight` + 三个刻度线符号（图片线层落侧车）+ 单位、分划数、单位标签 | Divisions、DivisionsBeforeZero、Subdivisions（按 MarkFrequency 裁决）、MarkPosition、两个刻度高度、BarHeight、三个 ILineSymbol、Units、UnitLabel、Division | UnitLabelPosition/Gap、LabelFrequency/Position/Gap、数字格式；Stepped 的交替阶梯几何不还原（QGIS 4.4 无阶梯样式） |
 | 组内 `MapSurroundFrame` | 与根级同类元素一致 | 与根级一致 | 同根级 | —（回引子元素与组几何见第八节） |
 
 ## 一、MapTitle：名称字段就是标题文本
@@ -117,7 +117,9 @@ Separator（`+0x108`）设为 `":"`，否则用资源 `0x153b` 格式化既有�
 类身份、Load/Save 跳板与字段序见 [ScaleLine 续查](mxd-terra-nextpass-scale.md)：
 ScaleLine `{6589F140-F7F7-11D2-B872-00600802E603}`、SteppedScaleLine
 `{6589F141-F7F7-11D2-B872-00600802E603}`，基类 Load `0x79451120`，
-线段尾段 `0x79454ee0`，Stepped 末尾 8 字节 `0x79468340`。基类段与四个
+线段尾段 `0x79454ee0`；Stepped 的 Load/Save 实体为 `0x794682d0` /
+`0x79468360`，其内部读写调用点 `0x79468340` / `0x794683d1` 在共享尾段
+之后处理 8 字节 BarHeight（旧记录把内部调用点误写为实体地址）。基类段与四个
 填充比例尺子类同构，IScaleBar（`6DFAE8E2-ECAA-11D0-8682-0000F8751720`）
 getter 按 MSFT TypeInfo oVft 与 objdump 复核：
 
@@ -133,7 +135,7 @@ getter 按 MSFT TypeInfo oVft 与 objdump 复核：
 映射（`project_scale_line`，2026-12-26 刻度细节落地）：生成
 `ScaleBarItem { style: LineTicks(ScaleLineTicks { stepped, position,
 divisions_before_zero, subdivisions, division_mark_height,
-subdivision_mark_height, line_symbol, division_mark_symbol,
+subdivision_mark_height, bar_height, line_symbol, division_mark_symbol,
 subdivision_mark_symbol }), divisions, units, unit_label, division }`。
 `divisions` 取 `base_shorts` 首 u16，`units` 取
 `esri_units_name(base_int_a)`，`unit_label` 取 `base_string`，`division`
@@ -146,8 +148,7 @@ subdivision_mark_symbol }), divisions, units, unit_label, division }`。
 DivisionMarkSymbol、SubdivisionMarkSymbol）之后依次保存两个 double
 （DivisionMarkHeight、SubdivisionMarkHeight，磅）、MarkPosition（int32）
 与 MarkFrequency（尾段版本 ≤ 1 时由标志生成 0 / 5，版本 2 起为 int32）。
-SteppedScaleLine 在共享尾段之后再保存 IScaleBar.BarHeight
-（`0x79468340`）。相关函数：
+SteppedScaleLine 在共享尾段之后再保存 IScaleBar.BarHeight（见下节）。相关函数：
 
 | 函数 | 地址 | 机器码语义 |
 | --- | ---: | --- |
@@ -174,6 +175,36 @@ Divisions、Subdivisions、DivisionsBeforeZero 经 IScaleBar vtable
   每段各画 `S−1` 条。5 / 6 要求 Subdivisions ≥ 2（有符号 short 比较，
   负值不画）。
 
+### IScaleBar.BarHeight 与 Stepped 绘制语义（2026-12-27 补充）
+
+对象布局与属性访问沿用 [ScaleLine 续查](mxd-terra-nextpass-scale.md)：
+SteppedScaleLine 的 IScaleBar 子对象在完整对象 `+0xd8`，`BarHeight`
+get/put（oVft `0xac`/`0xb0`）经跳板 `0x79450370`/`0x794503b0` 与主虚表
+`0x7948e0b4` 的 `+0xd8/+0xdc` 进入 `0x79467a60`/`0x79467a70`，读写完整
+对象 `+0x2a8` 的 double；持久化子对象在 `+0x268`，其成员 `+0x40` 即该
+值。Load 实体 `0x794682d0` 在 `0x79468340` 调用 `AfStreamRead` 读 8 字节
+到子对象 `+0x40`，Save 实体 `0x79468360` 在 `0x794683d1` 调用
+`AfStreamWrite` 写出同一成员。put 不做校验，只写入。
+
+绘制函数 `0x79467e00`（objdump 复核）先调用刻度布局 `0x79454730`，
+随后分三段画横线：左零点段按细分步长 `+0x250` 循环（`0x79467fac`），
+右主段按段长 `+0x248` 循环（`0x794680c9`），末段再读一次。三处分别在
+`0x79467f58`、`0x79468030`、`0x794680f4` 读取 `[ebx+0x2a8]`；当
+`0x23(%esp)` 的标志为 0 时改用 `0.0`。标志在 `0x79467fe5` 与
+`0x794680bd` 由 `sete` 翻转，因此相邻阶梯横线的基线在 `0.0` 与
+`BarHeight` 之间交替。单刻度绘制 `0x79454540` 使用
+DivisionMarkHeight/SubdivisionMarkHeight，与 BarHeight 的语义不同：
+BarHeight 是相邻阶梯横线的纵向偏移，不是刻度线自身长度。
+
+单位边界：绘制指令只证明几何偏移，未直接证明单位。磅按 ArcObjects
+`IScaleBar.BarHeight` 的约定与既有 DivisionMarkHeight 裁决取值，未由
+10.1 运行取证确认。
+
+QGIS 4.4 没有阶梯刻度样式（`Stepped Line` 读回回退 `Single Box`）。
+写出层以 `max(DivisionMarkHeight, BarHeight)` 换算 `height`
+（× 25.4 / 72），`subdivisionsHeight` 仍只取 SubdivisionMarkHeight；
+负值、NaN、Inf 不参与近似并说明，不还原交替基线。
+
 ### QGIS 侧对照（PyQGIS 4.4.1，第五节）
 
 - `numSegmentsLeft` 段各画成半段宽；`numSubdivisions = N` 只细分零点右侧
@@ -190,8 +221,8 @@ Divisions、Subdivisions、DivisionsBeforeZero 经 IScaleBar vtable
 | Subdivisions + MarkFrequency | `subdivisions: Option<u16>` → `numSubdivisions` | 0/1/2 → 0；3 → 0；4 → 2；5/6 且 ≥ 2 → 原值；5/6 且 < 2 → 0；枚举外 → 0。与 10.1 不一致处逐项说明 |
 | MarkPosition | `position`：0/3 → Up、1/4 → Down、2 → Middle；枚举外 → Middle | 按 ArcObjects 页面 +y 向上的约定，未由 10.1 运行取证确认；非 Middle 与枚举外时说明 |
 | DivisionMarkHeight / SubdivisionMarkHeight | 磅 → `height` / `subdivisionsHeight`（× 25.4 / 72） | 非有限或负值不写出并说明 |
-| 三个 ILineSymbol 槽 | → `<lineSymbol>` / `<divisionLineSymbol>` / `<subdivisionLineSymbol>` | 含图片线层或不是线符号时不写出并说明 |
-| SteppedScaleLine | `stepped: true`，仍按线刻度写出 | QGIS 4.4 无阶梯样式，BarHeight 不写出并说明 |
+| 三个 ILineSymbol 槽 | → `<lineSymbol>` / `<divisionLineSymbol>` / `<subdivisionLineSymbol>` | 图片线层经共享侧车写出为 `RasterLine`；非线符号在登记图片前跳过并说明 |
+| BarHeight（Stepped） | `bar_height: Option<f64>`（磅）；`height = max(DivisionMarkHeight, BarHeight)` | 非有限或负值不参与并说明；QGIS 4.4 无阶梯样式，不还原交替基线 |
 
 ## 四、组内装饰框
 
@@ -249,15 +280,16 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
 
 | 文件 | 改动 |
 | --- | --- |
-| `src/model/layout.rs` | `ScaleBarItem` 新增 `style: ScaleBarStyle`；枚举 `Bar`/`Numeric`/`LineTicks(ScaleLineTicks)` 与 `qgis_style()`；`ScaleLineTicks` 承接 `stepped`、`position`、`divisions_before_zero`、`subdivisions`、两个刻度高度与三个线符号（2026-12-26） |
+| `src/model/layout.rs` | `ScaleBarItem` 新增 `style: ScaleBarStyle`；枚举 `Bar`/`Numeric`/`LineTicks(ScaleLineTicks)` 与 `qgis_style()`；`ScaleLineTicks` 承接 `stepped`、`position`、`divisions_before_zero`、`subdivisions`、两个刻度高度、`bar_height` 与三个线符号（2026-12-26、2026-12-27） |
 | `src/mapping/layout_surrounds.rs`（新） | MapTitle/ScaleText/ScaleLine 投影；`esri_units_name` 自 `layout_projection.rs` 迁入；`project_scale_line` 按第三节的裁决填充 `ScaleLineTicks`，`project_divisions_before_zero` / `project_mark_position` / `project_subdivisions` / `project_mark_height` 逐项说明（2026-12-26） |
 | `src/mapping/layout_projection.rs` | 三类元素改调新模块；`group()` 迁入 `layout_groups`；填充比例尺标 `Bar` |
 | `src/mapping/layout_groups.rs`（新） | 组遍历、回引子元素与根级回引槽的说明（第八节） |
 | `src/mapping.rs` | 登记 `layout_groups` 模块 |
-| `src/output/qgis_layout_surrounds.rs`（新） | `write_scalebar`（自 `qgis_layout.rs` 迁入）写 `style`，Numeric 自闭合；`esri_units_to_qgis`；`write_line_ticks` 写 `numSegments`/`numSegmentsLeft`/`numSubdivisions`/`height`/`subdivisionsHeight`，`write_line_symbols` 按第五节顺序写三个刻度线符号（2026-12-26） |
+| `src/output/qgis_layout_surrounds.rs`（新） | `write_scalebar`（自 `qgis_layout.rs` 迁入）写 `style`，Numeric 自闭合；`esri_units_to_qgis`；`write_line_ticks` 写 `numSegments`/`numSegmentsLeft`/`numSubdivisions`/`height`（`max(DivisionMarkHeight, BarHeight)`）/`subdivisionsHeight`，`write_line_symbols` 按第五节顺序写三个刻度线符号，图片线层登记到工程共享侧车（2026-12-26、2026-12-27） |
 | `src/output/qgis_layout.rs` | 删除迁出的两个函数，分派到新模块 |
 | `src/maps/mxd_maps.rs` | 布局汇总诊断文案更新 |
 | `tests/output/qgis_layout_scale_title.rs`（新）、`tests/fixtures/qgis/verify_layout_scale_title.py`（新） | 投影、写出与 QGIS API 读回 |
+| `tests/output_layout/stepped_scale_line.rs`（新） | BarHeight 的正常/非法值投影、`max` 高度近似与细分高度隔离、三个图片线层的侧车去重、非线符号在读取器与写出层的处理，以及 QGIS 4.4 API 读回（2026-12-27） |
 | `tests/output/qgis_layout_surrounds.rs` | 助手改 `pub(crate)`，`scalebar_item()` 补 `style: Bar` |
 | `tests/maps/page_layout_groups.rs`（新） | 组子元素几何、回引说明与参考样本冒烟（第八节） |
 
@@ -289,17 +321,31 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
   `linkedMap`、左 2 右 2 段、细分 3、两个刻度高度（磅 → 毫米）、三个
   刻度线符号的颜色与线宽、Meters/「米」、FitWidth、标题文本与位置，
   并在 300 dpi 渲染页上检查三块区域有暗像素。
+- BarHeight 与图片侧车（2026-12-27，`tests/output_layout/stepped_scale_line.rs`）：
+  `stepped_bar_height_projects_valid_and_invalid_values` 用 5 条比例尺线
+  （普通线、8.5 磅、−1、NaN、Inf，体键间距 300 避免与包络键 +100 相撞）
+  经真实解析器核对模型值与诊断；`height_uses_larger_step_or_division_height_and_keeps_subdivision_height`
+  核对 `max` 近似、仅 BarHeight、仅 DivisionMarkHeight 与
+  `stepped + BarHeight 缺失` 的回退，以及细分高度不被覆盖；
+  `picture_line_symbols_share_project_images_sidecar` 核对三个槽的
+  `imageFile` 指向 `{主干}_images/` 且相同字节只落一个文件；
+  `non_line_picture_symbol_is_not_written_or_registered` 核对读取器在
+  ILineSymbol 槽遇到 PictureFillSymbol 时整体拒绝该比例尺，写出层对
+  模型中的非线符号不写子元素、不登记图片；
+  `qgis_api_reads_back_step_height_and_picture_line_symbols`（`#[ignore]`）
+  经 PyQGIS 4.4.1 读回 `Line Ticks Up`、8.5 磅 → 2.998611 mm、2 磅细分
+  高度，以及三个 `QgsRasterLineSymbolLayer` 的侧车路径。
 
 ## 七、未解决问题
 
 1. ScaleText Relative/Custom 的格式化路径及 Absolute 分支已由静态取证
    闭合（见[第十节](#十scaletext-格式化maptitle-绘制字体与-esriunknownunits2026-12-26-静态取证补充)），
    尚未做 10.1 运行取证或人工验收，Relative/Custom 仍未接入模型/写出。
-2. ScaleLine 刻度细节已按第三节裁决写出，剩余缺口：UnitLabelPosition/
-   Gap、LabelFrequency/Position/Gap、数字格式与 SteppedScaleLine 的
-   BarHeight 未写出（QGIS 4.4 没有阶梯刻度样式，Stepped 仍按线刻度
-   写出）；MarkPosition 的页面 y 方向只依据 ArcObjects 约定，未由
-   10.1 运行取证确认；含图片线层的刻度符号没有图片侧车，不写出；
+2. ScaleLine 刻度细节已按第三节裁决写出，BarHeight 与图片线层侧车已在
+   2026-12-27 接入；剩余缺口：UnitLabelPosition/Gap、LabelFrequency/
+   Position/Gap 与数字格式未写出；MarkPosition 的页面 y 方向只依据
+   ArcObjects 约定，未由 10.1 运行取证确认；BarHeight 的单位（磅）未由
+   绘制指令直接证明，且 QGIS 4.4 无阶梯样式，交替基线几何不还原；
    四个填充比例尺子类的 DivisionsBeforeZero/Subdivisions 尚未按同一
    裁决接到 `Bar` 样式。
 3. MapTitle 没有字体与颜色字段；静态取证已确认其绘制直接沿用宿主

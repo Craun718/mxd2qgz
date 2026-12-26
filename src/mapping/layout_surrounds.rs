@@ -18,8 +18,9 @@
 //!   子类同构，按同一组字段取 Divisions/Units/UnitLabel/Division，映射为
 //!   [`ScaleBarStyle::LineTicks`]。DivisionsBeforeZero、Subdivisions 与
 //!   IScaleMarks 的 MarkPosition/MarkFrequency、两个刻度高度和三个
-//!   ILineSymbol 槽进入 [`ScaleLineTicks`]；QGIS 4.4 没有阶梯刻度样式，
-//!   SteppedScaleLine 只保留 `stepped` 标记和说明。
+//!   ILineSymbol 槽进入 [`ScaleLineTicks`]；SteppedScaleLine 的 BarHeight
+//!   作为阶梯横线纵向偏移进入模型，QGIS 4.4 无阶梯样式，写出层用它参与
+//!   线刻度高度近似并保留诊断。
 
 use super::layout_projection::{LayoutNote, Placement};
 use super::style_projection::project_symbol;
@@ -470,17 +471,11 @@ pub(super) fn project_scale_line(
         }
     };
     let stepped = line.kind == ScaleLineKind10_1::SteppedScaleLine;
-    if stepped {
-        reasons.push(match line.stepped_bar_height() {
-            Some(height) => format!(
-                "SteppedScaleLine 的 IScaleBar.BarHeight {height} 未写出：QGIS 4.4 没有等价的\
-                 阶梯刻度样式（Stepped Line 读回回退为 Single Box），按线刻度写出"
-            ),
-            None => "SteppedScaleLine 按线刻度写出：QGIS 4.4 没有等价的阶梯刻度样式\
-                     （Stepped Line 读回回退为 Single Box），BarHeight 未读到"
-                .to_owned(),
-        });
-    }
+    let bar_height = if stepped {
+        project_stepped_bar_height(line.stepped_bar_height(), &mut reasons)
+    } else {
+        None
+    };
     let [division_mark_height, subdivision_mark_height] = heights;
     let [line_symbol, division_mark_symbol, subdivision_mark_symbol] = symbols;
     let unit_label_pos = raw_field::<4>(line, "base_int_b").map(i32::from_le_bytes);
@@ -515,6 +510,7 @@ pub(super) fn project_scale_line(
             subdivisions,
             division_mark_height,
             subdivision_mark_height,
+            bar_height,
             line_symbol,
             division_mark_symbol,
             subdivision_mark_symbol,
@@ -530,6 +526,38 @@ pub(super) fn project_scale_line(
             key: Some(key),
             reason: reasons.join("；"),
         });
+    }
+}
+
+/// SteppedScaleLine 的 BarHeight（磅）：10.1 绘制 `0x79467e00` 在相邻
+/// 段之间于 0 与该值交替横线基线，因此它是纵向偏移。QGIS 4.4 无阶梯
+/// 样式，写出层以它参与 `height` 近似；非法值不参与并明确说明。
+fn project_stepped_bar_height(value: Option<f64>, reasons: &mut Vec<String>) -> Option<f64> {
+    const APPROXIMATION: &str = "QGIS 4.4 没有等价的阶梯刻度样式（Stepped Line 读回回退为\
+                                 Single Box），不还原交替基线";
+    match value {
+        Some(height) if height.is_finite() && height >= 0.0 => {
+            reasons.push(format!(
+                "SteppedScaleLine 按线刻度近似写出：{APPROXIMATION}；IScaleBar.BarHeight \
+                 {height} 磅是相邻阶梯横线的纵向偏移，写出时与 DivisionMarkHeight \
+                 取较大值作为 height"
+            ));
+            Some(height)
+        }
+        Some(height) => {
+            reasons.push(format!(
+                "SteppedScaleLine 按线刻度近似写出：{APPROXIMATION}；IScaleBar.BarHeight \
+                 源值 {height} 不是有限非负数，未写出且不参与 height 近似"
+            ));
+            None
+        }
+        None => {
+            reasons.push(format!(
+                "SteppedScaleLine 按线刻度近似写出：{APPROXIMATION}；BarHeight 未读到，\
+                 不参与 height 近似"
+            ));
+            None
+        }
     }
 }
 

@@ -5,3 +5,4 @@
 
 mod scale_text_relative;
 mod scalebar_labels;
+mod stepped_scale_line;

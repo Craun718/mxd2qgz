@@ -430,6 +430,7 @@ fn qgis_api_reads_back_scalebar_labels_and_numeric_format() {
                         subdivisions: Some(2),
                         division_mark_height: Some(5.0),
                         subdivision_mark_height: Some(2.0),
+                        bar_height: None,
                         line_symbol: None,
                         division_mark_symbol: None,
                         subdivision_mark_symbol: None,

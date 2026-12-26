@@ -347,17 +347,7 @@ fn title_scale_text_scale_line_and_group_surround_project() {
     assert_eq!(line.name, "比例线");
     assert_eq!(
         line.style,
-        ScaleBarStyle::LineTicks(ScaleLineTicks {
-            stepped: false,
-            position: ScaleTickPosition::Up,
-            divisions_before_zero: Some(1),
-            subdivisions: Some(0),
-            division_mark_height: Some(5.0),
-            subdivision_mark_height: Some(2.0),
-            line_symbol: None,
-            division_mark_symbol: None,
-            subdivision_mark_symbol: None,
-        })
+        ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Up, 1, 0))
     );
     assert_eq!(line.map_frame_index, Some(0));
     assert_eq!(
@@ -464,6 +454,7 @@ fn line_scalebar_item() -> ScaleBarItem {
             subdivisions: Some(3),
             division_mark_height: Some(5.0),
             subdivision_mark_height: Some(2.0),
+            bar_height: None,
             line_symbol: Some(line_symbol(255, 0, 0, 0.4)),
             division_mark_symbol: Some(line_symbol(0, 0, 255, 0.4)),
             subdivision_mark_symbol: Some(line_symbol(255, 0, 255, 0.4)),
@@ -488,6 +479,7 @@ fn line_ticks_write_segments_heights_and_symbols() {
         subdivisions: Some(4),
         division_mark_height: Some(7.2),
         subdivision_mark_height: Some(3.6),
+        bar_height: None,
         line_symbol: Some(line_symbol(10, 0, 0, 1.0)),
         division_mark_symbol: Some(line_symbol(0, 20, 0, 0.5)),
         subdivision_mark_symbol: Some(line_symbol(0, 0, 30, 0.25)),
@@ -554,6 +546,7 @@ fn ticks_struct(
         subdivisions: Some(subdivisions),
         division_mark_height: Some(5.0),
         subdivision_mark_height: Some(2.0),
+        bar_height: None,
         line_symbol: None,
         division_mark_symbol: None,
         subdivision_mark_symbol: None,
@@ -819,7 +812,7 @@ fn scale_line_tick_details_project() {
             contains: &[],
             absent: &[],
         },
-        // SteppedScaleLine：按对象头类标识识别，保留 stepped 并说明 BarHeight。
+        // SteppedScaleLine：保留 stepped 与 BarHeight，说明纵向偏移和高度近似。
         Row {
             options: ScaleLineOptions::default().with(|o| {
                 o.stepped = true;
@@ -828,10 +821,14 @@ fn scale_line_tick_details_project() {
             }),
             style: ScaleBarStyle::LineTicks(ScaleLineTicks {
                 stepped: true,
+                bar_height: Some(7.0),
                 ..ticks_struct(ScaleTickPosition::Middle, 0, 0)
             }),
             divisions: Some(3),
-            contains: &["SteppedScaleLine 的 IScaleBar.BarHeight 7 未写出"],
+            contains: &[
+                "BarHeight 7 磅是相邻阶梯横线的纵向偏移",
+                "取较大值作为 height",
+            ],
             absent: &[],
         },
         // 三个线符号槽按流序（横线、分划刻度、细分刻度）进入模型；颜色

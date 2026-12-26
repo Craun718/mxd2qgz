@@ -218,6 +218,7 @@ pub fn layout_xml_with_diagnostics(
                 index,
                 &map_uuid_by_frame,
                 page_height,
+                images,
             ),
             LayoutItem::NorthArrow(arrow) => {
                 write_north_arrow(&mut xml, &mut diagnostics, arrow, index, page_height)

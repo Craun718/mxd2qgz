@@ -328,6 +328,10 @@ pub struct ScaleLineTicks {
     pub division_mark_height: Option<f64>,
     /// `IScaleMarks::SubdivisionMarkHeight`（磅）。
     pub subdivision_mark_height: Option<f64>,
+    /// SteppedScaleLine 的 `IScaleBar::BarHeight`（磅）；10.1 绘制用它作为
+    /// 相邻阶梯横线的纵向偏移。QGIS 4.4 无阶梯样式，写出时参与线刻度
+    /// `height` 的近似，不还原交替基线。
+    pub bar_height: Option<f64>,
     /// ScaleLine 中段的横线 ILineSymbol。
     pub line_symbol: Option<Symbol>,
     /// IScaleMarks 的 DivisionMarkSymbol。

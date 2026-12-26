@@ -35,6 +35,7 @@ pub(super) fn write_scalebar(
     index: usize,
     map_uuid_by_frame: &HashMap<usize, String>,
     page_height: Option<f64>,
+    images: &mut ImageRegistry,
 ) {
     let Some((x, y, width, height)) = surround_position(
         "比例尺",
@@ -177,7 +178,7 @@ pub(super) fn write_scalebar(
             write_numeric_format(xml, numeric);
         }
         if let Some(ticks) = ticks {
-            write_line_symbols(xml, diagnostics, ticks, index);
+            write_line_symbols(xml, diagnostics, ticks, index, images);
         }
         xml.push_str("</LayoutItem>");
     } else {
@@ -231,7 +232,8 @@ fn write_segments(
     }
 }
 
-/// 写出线刻度比例尺的段数、细分数与两个刻度高度。
+/// 写出线刻度比例尺的段数、细分数、刻度高度（Stepped 时与 BarHeight
+/// 取较大值近似）与细分刻度高度。
 fn write_line_ticks(
     xml: &mut String,
     diagnostics: &mut Vec<String>,
@@ -247,8 +249,15 @@ fn write_line_ticks(
         ticks.subdivisions,
         index,
     );
-    // 两个刻度高度以磅保存，QGIS 以毫米保存（1 pt = 25.4 / 72 mm）。
-    if let Some(height) = ticks.division_mark_height {
+    // 刻度高度与 SteppedScaleLine 的阶梯纵向偏移以磅保存。QGIS 4.4 无
+    // 阶梯样式，用 BarHeight 与 DivisionMarkHeight 的较大值近似线刻度高度；
+    // 细分刻度仍只取自己的高度。1 pt = 25.4 / 72 mm。
+    let height = ticks
+        .division_mark_height
+        .into_iter()
+        .chain(ticks.bar_height)
+        .reduce(f64::max);
+    if let Some(height) = height {
         write!(xml, " height=\"{}\"", number(height * 25.4 / 72.0)).unwrap();
     }
     if let Some(height) = ticks.subdivision_mark_height {
@@ -286,12 +295,13 @@ fn write_numeric_format(xml: &mut String, format: BasicNumberFormat) {
 
 /// 写出线刻度比例尺的三个 ILineSymbol 子元素；QGIS 4.4 `writeXml()` 依次写
 /// `<lineSymbol>`、`<divisionLineSymbol>`、`<subdivisionLineSymbol>`。
-/// 比例尺项没有图片侧车，含图片层的线符号不写出并说明。
+/// 图片线层登记到整个工程共用的侧车注册表，非线符号不登记图片。
 fn write_line_symbols(
     xml: &mut String,
     diagnostics: &mut Vec<String>,
     ticks: &ScaleLineTicks,
     index: usize,
+    images: &mut ImageRegistry,
 ) {
     for (tag, label, symbol) in [
         ("lineSymbol", "横线", &ticks.line_symbol),
@@ -309,11 +319,26 @@ fn write_line_symbols(
         let Some(symbol) = symbol else {
             continue;
         };
-        let mut images = ImageRegistry::default();
-        match symbol_xml_with_images(symbol, "", &mut images) {
-            Ok(rendered)
-                if symbol_dimension(symbol) == Some(SymbolDimension::Line) && images.len() == 0 =>
-            {
+        // 非线符号或没有可写层的符号都在登记图片前跳过，避免侧车
+        // 出现布局中没有引用的图片。
+        match symbol_dimension(symbol) {
+            Some(SymbolDimension::Line) => {}
+            Some(_) => {
+                diagnostics.push(format!(
+                    "layout-surround-partial: 比例尺 {index} 的{label}符号不是线符号，未写出"
+                ));
+                continue;
+            }
+            None => {
+                diagnostics.push(format!(
+                    "layout-surround-partial: 比例尺 {index} 的{label}符号没有可写出的\
+                     符号层，未写出"
+                ));
+                continue;
+            }
+        }
+        match symbol_xml_with_images(symbol, "", images) {
+            Ok(rendered) => {
                 write!(xml, "<{tag}>{}</{tag}>", rendered.xml).unwrap();
                 for diagnostic in rendered.diagnostics {
                     // 符号层只给出码（如 `unknown-style`）；补上布局项位置，
@@ -323,12 +348,8 @@ fn write_line_symbols(
                     ));
                 }
             }
-            Ok(_) => diagnostics.push(format!(
-                "layout-surround-partial: 比例尺 {index} 的{label}符号含图片线层，\
-                 布局比例尺没有图片侧车，未写出"
-            )),
             Err(_) => diagnostics.push(format!(
-                "layout-surround-partial: 比例尺 {index} 的{label}符号不是线符号或没有可写出的\
+                "layout-surround-partial: 比例尺 {index} 的{label}符号没有可写出的\
                  符号层，未写出"
             )),
         }
