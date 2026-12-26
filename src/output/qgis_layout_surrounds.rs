@@ -1,13 +1,17 @@
-//! 布局比例尺的写出：填充比例尺子类、ScaleLine 与 ScaleText 的 Numeric 样式。
+//! 布局比例尺的写出：填充比例尺子类、ScaleLine / SteppedScaleLine 与
+//! ScaleText 的 Numeric 样式。
 //!
 //! `QgsLayoutItemScaleBar`（`type="65646"`）的结构与属性名以 QGIS 4.4.1
 //! `writeXml()` 实测为准：`style` 为可读字符串（`Single Box`、`Numeric`、
-//! `Line Ticks Middle` 等），`mapUuid` 绑定地图项，`unitType`、
+//! `Line Ticks Up/Down/Middle` 等），`mapUuid` 绑定地图项，`unitType`、
 //! `unitLabelString`、`numSegments`、`segmentSizeMode`、`numUnitsPerSegment`
-//! 与 `numMapUnitsPerScaleBarUnit` 写单位与分划。
+//! 与 `numMapUnitsPerScaleBarUnit` 写单位与分划；线刻度样式另写
+//! `numSegmentsLeft`、`numSubdivisions`、`height`、`subdivisionsHeight` 与
+//! `<lineSymbol>`、`<divisionLineSymbol>`、`<subdivisionLineSymbol>` 子元素。
 //!
 //! - **填充比例尺 / 比例尺线**：`unitType` 由 `esriUnits` 映射，`numSegments`
-//!   写 Divisions。源单位为 `esriUnknownUnits`（按地图单位显示）时
+//!   写 Divisions（线刻度拆成零点右侧段数与左侧段数）。源单位为
+//!   `esriUnknownUnits`（按地图单位显示）时
 //!   `IScaleBar::Division` 直接写为固定分划；其余单位下 Division 以地图单位
 //!   保存，换算需要地图坐标系的单位，写出层拿不到，改按适应宽度交由 QGIS
 //!   取整，并附诊断。
@@ -16,7 +20,10 @@
 //!   对应字段，只写绑定与几何。
 
 use super::qgis_layout::{escape, item_uuid, linked_map_uuid, number, surround_position};
-use crate::model::{ScaleBarItem, ScaleBarStyle};
+use crate::model::{ScaleBarItem, ScaleBarStyle, ScaleLineTicks};
+use crate::output::qgis_symbols::{
+    ImageRegistry, SymbolDimension, symbol_dimension, symbol_xml_with_images,
+};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -64,9 +71,18 @@ pub(super) fn write_scalebar(
         xml.push_str("/>");
         return;
     }
-    if let Some(divisions) = scalebar.divisions {
-        write!(xml, " numSegments=\"{divisions}\"").unwrap();
-    }
+    let ticks = match &scalebar.style {
+        ScaleBarStyle::LineTicks(ticks) => {
+            write_line_ticks(xml, diagnostics, ticks, scalebar.divisions, index);
+            Some(ticks)
+        }
+        ScaleBarStyle::Bar | ScaleBarStyle::Numeric => {
+            if let Some(divisions) = scalebar.divisions {
+                write!(xml, " numSegments=\"{divisions}\"").unwrap();
+            }
+            None
+        }
+    };
     if let Some(unit_label) = scalebar.unit_label.as_deref() {
         match escape(unit_label) {
             Ok(unit_label) => {
@@ -134,13 +150,122 @@ pub(super) fn write_scalebar(
             });
         }
     }
-    xml.push_str("/>");
+    match ticks {
+        Some(ticks) => write_line_symbols(xml, diagnostics, ticks, index),
+        None => xml.push_str("/>"),
+    }
     if let Some(reason) = division_note {
         diagnostics.push(format!(
             "layout-surround-partial: 比例尺 {index} 的{reason}，未写固定分划；按适应宽度\
              模式由 QGIS 取整分划值"
         ));
     }
+}
+
+/// 写出线刻度比例尺的段数、细分数与两个刻度高度。
+///
+/// Divisions 是总段数，零点在 DivisionsBeforeZero × 段长处：10.1 刻度绘制
+/// `0x79454730` 从 0 到 Divisions × 段长逐段画分划刻度，左端标签
+/// （`0x794522a0`）取 DivisionsBeforeZero × 段长。QGIS `numSegmentsLeft` 是
+/// 零点左侧的段数，`numSegments` 是右侧段数。Divisions 为负时 10.1 按有符号
+/// short 比较而不画分划刻度，按 0 段写出并说明。
+fn write_line_ticks(
+    xml: &mut String,
+    diagnostics: &mut Vec<String>,
+    ticks: &ScaleLineTicks,
+    divisions: Option<u32>,
+    index: usize,
+) {
+    match divisions.map(|raw| raw as u16 as i16) {
+        Some(divisions) if divisions >= 0 => {
+            let divisions = divisions as u16;
+            let left = ticks
+                .divisions_before_zero
+                .map_or(0, |before| before.min(divisions));
+            write!(
+                xml,
+                " numSegments=\"{}\" numSegmentsLeft=\"{left}\"",
+                divisions - left
+            )
+            .unwrap();
+        }
+        Some(divisions) => {
+            write!(xml, " numSegments=\"0\" numSegmentsLeft=\"0\"").unwrap();
+            diagnostics.push(format!(
+                "layout-surround-partial: 比例尺 {index} 的 Divisions 源值 {divisions} 为负，\
+                 10.1 刻度绘制按有符号 short 比较而不画分划刻度，按 0 段写出"
+            ));
+        }
+        None => {}
+    }
+    if let Some(subdivisions) = ticks.subdivisions {
+        write!(xml, " numSubdivisions=\"{subdivisions}\"").unwrap();
+    }
+    // 两个刻度高度以磅保存，QGIS 以毫米保存（1 pt = 25.4 / 72 mm）。
+    if let Some(height) = ticks.division_mark_height {
+        write!(xml, " height=\"{}\"", number(height * 25.4 / 72.0)).unwrap();
+    }
+    if let Some(height) = ticks.subdivision_mark_height {
+        write!(
+            xml,
+            " subdivisionsHeight=\"{}\"",
+            number(height * 25.4 / 72.0)
+        )
+        .unwrap();
+    }
+}
+
+/// 写出线刻度比例尺的三个 ILineSymbol 子元素；QGIS 4.4 `writeXml()` 依次写
+/// `<lineSymbol>`、`<divisionLineSymbol>`、`<subdivisionLineSymbol>`。
+/// 比例尺项没有图片侧车，含图片层的线符号不写出并说明。
+fn write_line_symbols(
+    xml: &mut String,
+    diagnostics: &mut Vec<String>,
+    ticks: &ScaleLineTicks,
+    index: usize,
+) {
+    xml.push('>');
+    for (tag, label, symbol) in [
+        ("lineSymbol", "横线", &ticks.line_symbol),
+        (
+            "divisionLineSymbol",
+            "分划刻度",
+            &ticks.division_mark_symbol,
+        ),
+        (
+            "subdivisionLineSymbol",
+            "细分刻度",
+            &ticks.subdivision_mark_symbol,
+        ),
+    ] {
+        let Some(symbol) = symbol else {
+            continue;
+        };
+        let mut images = ImageRegistry::default();
+        match symbol_xml_with_images(symbol, "", &mut images) {
+            Ok(rendered)
+                if symbol_dimension(symbol) == Some(SymbolDimension::Line) && images.len() == 0 =>
+            {
+                write!(xml, "<{tag}>{}</{tag}>", rendered.xml).unwrap();
+                for diagnostic in rendered.diagnostics {
+                    // 符号层只给出码（如 `unknown-style`）；补上布局项位置，
+                    // 由 qgis 的 split_diagnostic 按码归类。
+                    diagnostics.push(format!(
+                        "{diagnostic}: 比例尺 {index} 的{label}符号未完整写出"
+                    ));
+                }
+            }
+            Ok(_) => diagnostics.push(format!(
+                "layout-surround-partial: 比例尺 {index} 的{label}符号含图片线层，\
+                 布局比例尺没有图片侧车，未写出"
+            )),
+            Err(_) => diagnostics.push(format!(
+                "layout-surround-partial: 比例尺 {index} 的{label}符号不是线符号或没有可写出的\
+                 符号层，未写出"
+            )),
+        }
+    }
+    xml.push_str("</LayoutItem>");
 }
 
 /// `esriUnits` 名称 → QGIS `unitType` 编码。

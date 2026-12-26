@@ -123,27 +123,78 @@ pub struct ScaleBarItem {
 }
 
 /// 比例尺的源类别；写出层据此选择 QGIS `QgsLayoutItemScaleBar` 的样式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ScaleBarStyle {
     /// 填充比例尺子类（Hollow/SingleDivision/Alternating/DoubleAlternating）。
     /// 四类的填充交替方式没有逐一取证，统一按 QGIS 默认的单框样式写出。
     Bar,
     /// ScaleText 的 `esriScaleTextAbsolute` 样式，只显示地图比例 1:N。
     Numeric,
-    /// ScaleLine / SteppedScaleLine 的线刻度样式。
-    LineTicksMiddle,
+    /// ScaleLine / SteppedScaleLine 的线刻度样式与刻度细节。
+    LineTicks(ScaleLineTicks),
 }
 
 impl ScaleBarStyle {
     /// QGIS `QgsLayoutItemScaleBar::writeXml()` 的 `style` 字符串（QGIS 4.4
-    /// 实测：`Single Box`、`Numeric`、`Line Ticks Middle`）。
-    pub fn qgis_style(self) -> &'static str {
+    /// 实测：`Single Box`、`Numeric`、`Line Ticks Up/Down/Middle`）。
+    pub fn qgis_style(&self) -> &'static str {
         match self {
             Self::Bar => "Single Box",
             Self::Numeric => "Numeric",
-            Self::LineTicksMiddle => "Line Ticks Middle",
+            Self::LineTicks(ticks) => ticks.position.qgis_style(),
         }
     }
+}
+
+/// ScaleLine / SteppedScaleLine 的刻度方向；决定 QGIS 线刻度样式名。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScaleTickPosition {
+    /// 刻度从横线向页面上方延伸（QGIS `Line Ticks Up`）。
+    Up,
+    /// 刻度从横线向页面下方延伸（QGIS `Line Ticks Down`）。
+    Down,
+    /// 刻度以横线为中心向两侧延伸（QGIS `Line Ticks Middle`）。
+    Middle,
+}
+
+impl ScaleTickPosition {
+    /// QGIS `QgsLayoutItemScaleBar::writeXml()` 的 `style` 字符串。
+    pub fn qgis_style(self) -> &'static str {
+        match self {
+            Self::Up => "Line Ticks Up",
+            Self::Down => "Line Ticks Down",
+            Self::Middle => "Line Ticks Middle",
+        }
+    }
+}
+
+/// ScaleLine / SteppedScaleLine 已确认的刻度细节。
+///
+/// `divisions_before_zero` 与 `subdivisions` 是 IScaleBar 的 short 字段；
+/// 后者已经按 IScaleMarks.MarkFrequency 的绘制分支裁决为 QGIS 可表达的
+/// 细分数，因此可能小于源字段。`division_mark_height` 与
+/// `subdivision_mark_height` 以磅保存，写出层换算为 QGIS 毫米。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScaleLineTicks {
+    /// 是否为 SteppedScaleLine；QGIS 4.4 没有等价的阶梯刻度样式，仍按
+    /// 线刻度写出并附说明。
+    pub stepped: bool,
+    /// 刻度方向；由 IScaleMarks.MarkPosition 按绘制几何映射。
+    pub position: ScaleTickPosition,
+    /// `IScaleBar::DivisionsBeforeZero`；源值为负时按原生 putter 钳为 0。
+    pub divisions_before_zero: Option<u16>,
+    /// 按原生 MarkFrequency 裁决后的 QGIS `numSubdivisions`。
+    pub subdivisions: Option<u16>,
+    /// `IScaleMarks::DivisionMarkHeight`（磅）。
+    pub division_mark_height: Option<f64>,
+    /// `IScaleMarks::SubdivisionMarkHeight`（磅）。
+    pub subdivision_mark_height: Option<f64>,
+    /// ScaleLine 中段的横线 ILineSymbol。
+    pub line_symbol: Option<Symbol>,
+    /// IScaleMarks 的 DivisionMarkSymbol。
+    pub division_mark_symbol: Option<Symbol>,
+    /// IScaleMarks 的 SubdivisionMarkSymbol。
+    pub subdivision_mark_symbol: Option<Symbol>,
 }
 
 /// 布局中的指北针。位置与大小为页面单位下的轴对齐包围盒；QGIS 侧用

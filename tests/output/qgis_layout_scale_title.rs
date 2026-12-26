@@ -15,12 +15,15 @@ use super::qgis_layout_surrounds::{
     surround_element,
 };
 use mxd2qgz::maps::group_element::{GROUP_ELEMENT_CLASS_ID, GroupChild10_1};
+use mxd2qgz::maps::map_object::MapSurroundElement10_1;
 use mxd2qgz::maps::map_surround::LEGEND_CLASS_ID;
 use mxd2qgz::maps::map_surround_family::{
-    MAP_TITLE_CLASS_ID, SCALE_LINE_CLASS_ID, SCALE_TEXT_CLASS_ID,
+    MAP_TITLE_CLASS_ID, SCALE_LINE_CLASS_ID, SCALE_TEXT_CLASS_ID, STEPPED_SCALE_LINE_CLASS_ID,
 };
 use mxd2qgz::maps::page_layout_prefix::{MAP_FRAME_CLASS_ID, PAGE_LAYOUT_CLASS_ID};
 use mxd2qgz::model::*;
+use mxd2qgz::objects::display_color::RGB_COLOR_CLASS_ID;
+use mxd2qgz::objects::display_symbol::SIMPLE_LINE_SYMBOL_CLASS_ID;
 use mxd2qgz::output::qgis::to_qgs;
 use roxmltree::Document;
 use std::path::Path;
@@ -59,22 +62,108 @@ fn scale_text_body(map_key: Option<u32>, style: i32) -> Vec<u8> {
     bytes
 }
 
-/// ScaleLine 体（自身 1、基类 6、中段 1、尾段 2；符号与数字格式槽为空）。
+/// 合成 ScaleLine 体的可调字段。默认值即既有参考流：Divisions 3、零点前
+/// 1 段、不细分、米、MarkPosition 0、MarkFrequency 5、刻度高度 5/2 磅、
+/// 三个线符号槽为空。
+#[derive(Clone)]
+struct ScaleLineOptions {
+    stepped: bool,
+    divisions: u16,
+    before_zero: u16,
+    subdivisions: u16,
+    units: i32,
+    unit_label: &'static str,
+    mark_position: i32,
+    mark_frequency: i32,
+    /// DivisionMarkHeight 与 SubdivisionMarkHeight（磅）。
+    heights: [f64; 2],
+    /// 依次为横线、分划刻度、细分刻度的 SimpleLineSymbol 颜色
+    /// （`0x00BBGGRR`，线宽 0.4 磅）；`None` 为空槽。
+    symbols: [Option<u32>; 3],
+}
+
+impl Default for ScaleLineOptions {
+    fn default() -> Self {
+        Self {
+            stepped: false,
+            divisions: 3,
+            before_zero: 1,
+            subdivisions: 0,
+            units: ESRI_METERS,
+            unit_label: "米",
+            mark_position: 0,
+            mark_frequency: 5,
+            heights: [5.0, 2.0],
+            symbols: [None; 3],
+        }
+    }
+}
+
+impl ScaleLineOptions {
+    fn with(self, edit: impl FnOnce(&mut Self)) -> Self {
+        let mut options = self;
+        edit(&mut options);
+        options
+    }
+
+    /// 对象头类标识：SteppedScaleLine 与 ScaleLine 只差尾部多出的 double。
+    fn class_id(&self) -> &'static [u8; 16] {
+        if self.stepped {
+            &STEPPED_SCALE_LINE_CLASS_ID
+        } else {
+            &SCALE_LINE_CLASS_ID
+        }
+    }
+}
+
+/// RgbColor 槽（版本 1/1，flag≠0 的 packed 分支；packed 为 0x00BBGGRR）。
+fn rgb_color_slot(key: u32, packed: u32) -> Vec<u8> {
+    let mut bytes = entry(&RGB_COLOR_CLASS_ID, key);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(packed.to_le_bytes());
+    bytes.push(0);
+    bytes.push(0);
+    bytes
+}
+
+/// SimpleLineSymbol 槽（版本 1）：颜色、宽（磅）、样式、ROP2、MapLevel。
+fn simple_line_slot(key: u32, packed: u32) -> Vec<u8> {
+    let mut bytes = entry(&SIMPLE_LINE_SYMBOL_CLASS_ID, key);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(rgb_color_slot(key + 1000, packed));
+    bytes.extend(0.4_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes
+}
+
+/// 线符号槽：`None` 为空槽，否则为 SimpleLineSymbol 新对象。
+fn line_slot(key: u32, packed: Option<u32>) -> Vec<u8> {
+    packed.map_or_else(null_slot, |packed| simple_line_slot(key, packed))
+}
+
+/// ScaleLine / SteppedScaleLine 体（自身 1、基类 6、中段 1、尾段 2）。
 ///
 /// 基类段与填充比例尺子类同构：`base_double_a` 是 Division，
-/// `base_shorts[0]` 是 Divisions，`base_int_a` 是 Units，`base_string` 是
-/// UnitLabel。基类 ≥4 时 Division 由 `base_tail_double` 覆盖，0 表示回退到
-/// `base_double_a`。
-fn scale_line_body(map_key: u32, divisions: u16, units: i32, unit_label: &str) -> Vec<u8> {
+/// `base_shorts` 依次是 Divisions、DivisionsBeforeZero、Subdivisions，
+/// `base_int_a` 是 Units，`base_string` 是 UnitLabel。基类 ≥4 时 Division 由
+/// `base_tail_double` 覆盖，0 表示回退到 `base_double_a`。中段是横线
+/// ILineSymbol；尾段依次是 DivisionMarkSymbol、SubdivisionMarkSymbol、两个
+/// 刻度高度、MarkPosition、MarkFrequency；SteppedScaleLine 另有 BarHeight。
+/// 文字符号与数字格式槽为空。
+fn scale_line_body(map_key: u32, symbol_key: u32, options: &ScaleLineOptions) -> Vec<u8> {
     let mut bytes = 1_u16.to_le_bytes().to_vec();
     bytes.extend(6_u16.to_le_bytes()); // 基类版本
     bytes.extend(common_prefix("比例线", Some(map_key)));
     bytes.extend(500.0_f64.to_le_bytes()); // base_double_a
-    bytes.extend(divisions.to_le_bytes()); // Divisions
-    bytes.extend(1_u16.to_le_bytes()); // DivisionsBeforeZero
-    bytes.extend(0_u16.to_le_bytes()); // Subdivisions
-    bytes.extend(units.to_le_bytes()); // base_int_a
-    bytes.extend(string(unit_label)); // base_string
+    bytes.extend(options.divisions.to_le_bytes()); // Divisions
+    bytes.extend(options.before_zero.to_le_bytes()); // DivisionsBeforeZero
+    bytes.extend(options.subdivisions.to_le_bytes()); // Subdivisions
+    bytes.extend(options.units.to_le_bytes()); // base_int_a
+    bytes.extend(string(options.unit_label)); // base_string
     bytes.extend(0_i32.to_le_bytes()); // base_int_b
     bytes.extend(2.0_f64.to_le_bytes()); // base_double_b
     bytes.extend(null_slot()); // label_symbol
@@ -88,14 +177,17 @@ fn scale_line_body(map_key: u32, divisions: u16, units: i32, unit_label: &str) -
     bytes.extend(0_u16.to_le_bytes()); // base_tail_short_a
     bytes.extend(0_u16.to_le_bytes()); // base_tail_short_b
     bytes.extend(1_u16.to_le_bytes()); // 中段版本
-    bytes.extend(null_slot()); // LineSymbol
+    bytes.extend(line_slot(symbol_key, options.symbols[0])); // LineSymbol
     bytes.extend(2_u16.to_le_bytes()); // 尾段版本
-    bytes.extend(null_slot()); // tail_symbol_a
-    bytes.extend(null_slot()); // tail_symbol_b
-    bytes.extend(5.0_f64.to_le_bytes()); // DivisionMarkHeight
-    bytes.extend(2.0_f64.to_le_bytes()); // SubdivisionMarkHeight
-    bytes.extend(0_i32.to_le_bytes()); // MarkPosition
-    bytes.extend(5_i32.to_le_bytes()); // MarkFrequency
+    bytes.extend(line_slot(symbol_key + 1, options.symbols[1])); // tail_symbol_a
+    bytes.extend(line_slot(symbol_key + 2, options.symbols[2])); // tail_symbol_b
+    bytes.extend(options.heights[0].to_le_bytes()); // DivisionMarkHeight
+    bytes.extend(options.heights[1].to_le_bytes()); // SubdivisionMarkHeight
+    bytes.extend(options.mark_position.to_le_bytes()); // MarkPosition
+    bytes.extend(options.mark_frequency.to_le_bytes()); // MarkFrequency
+    if options.stepped {
+        bytes.extend(7.0_f64.to_le_bytes()); // IScaleBar.BarHeight
+    }
     bytes
 }
 
@@ -135,7 +227,11 @@ fn page_stream() -> Vec<u8> {
     surround.extend(scale_text_body(Some(ROOT_MAP_KEY), SCALE_TEXT_RELATIVE));
     let relative = surround_element(31_024, &surround, &null_slot(), [8.0, 1.0, 13.0, 2.0]);
     let mut surround = entry(&SCALE_LINE_CLASS_ID, 31_027);
-    surround.extend(scale_line_body(ROOT_MAP_KEY, 3, ESRI_METERS, "米"));
+    surround.extend(scale_line_body(
+        ROOT_MAP_KEY,
+        31_527,
+        &ScaleLineOptions::default(),
+    ));
     let line = surround_element(31_026, &surround, &null_slot(), [14.0, 1.0, 19.0, 2.0]);
     let mut legend = entry(&LEGEND_CLASS_ID, 31_031);
     legend.extend(legend_body("组内图例", None, "组内图例标题"));
@@ -244,7 +340,20 @@ fn title_scale_text_scale_line_and_group_surround_project() {
         panic!("ScaleLine 应投影为比例尺，得到 {:?}", layout.items[4]);
     };
     assert_eq!(line.name, "比例线");
-    assert_eq!(line.style, ScaleBarStyle::LineTicksMiddle);
+    assert_eq!(
+        line.style,
+        ScaleBarStyle::LineTicks(ScaleLineTicks {
+            stepped: false,
+            position: ScaleTickPosition::Up,
+            divisions_before_zero: Some(1),
+            subdivisions: Some(0),
+            division_mark_height: Some(5.0),
+            subdivision_mark_height: Some(2.0),
+            line_symbol: None,
+            division_mark_symbol: None,
+            subdivision_mark_symbol: None,
+        })
+    );
     assert_eq!(line.map_frame_index, Some(0));
     assert_eq!(
         (line.x, line.y, line.width, line.height),
@@ -254,6 +363,15 @@ fn title_scale_text_scale_line_and_group_surround_project() {
     assert_eq!(line.units.as_deref(), Some("esriMeters"));
     assert_eq!(line.unit_label.as_deref(), Some("米"));
     assert_eq!(line.division, Some(500.0));
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.contains("布局元素键 31026")
+                && diagnostic.contains("零点左侧 1 段")),
+        "{:?}",
+        report.diagnostics
+    );
 
     // Relative 样式只保留诊断；Absolute 附带未写出字段的说明。
     let notes: Vec<&str> = report
@@ -313,6 +431,24 @@ fn numeric_scalebar_item() -> ScaleBarItem {
     }
 }
 
+/// 单层 SimpleLineSymbol 模型符号（实线，`style` 0）。
+fn line_symbol(r: u8, g: u8, b: u8, width: f64) -> Symbol {
+    Symbol {
+        layers: vec![SymbolLayer::Line(LineSymbol {
+            style: 0,
+            color: Color::Rgb {
+                r,
+                g,
+                b,
+                alpha: 255,
+            },
+            width,
+        })],
+    }
+}
+
+/// Divisions 4、零点前 2 段、细分 3、居中刻度，高度 5/2 磅，三个线符号
+/// 依次为红、蓝、洋红。
 fn line_scalebar_item() -> ScaleBarItem {
     ScaleBarItem {
         name: "比例线".into(),
@@ -321,12 +457,530 @@ fn line_scalebar_item() -> ScaleBarItem {
         width: 5.0,
         height: 1.0,
         map_frame_index: Some(0),
-        style: ScaleBarStyle::LineTicksMiddle,
-        divisions: Some(3),
+        style: ScaleBarStyle::LineTicks(ScaleLineTicks {
+            stepped: false,
+            position: ScaleTickPosition::Middle,
+            divisions_before_zero: Some(2),
+            subdivisions: Some(3),
+            division_mark_height: Some(5.0),
+            subdivision_mark_height: Some(2.0),
+            line_symbol: Some(line_symbol(255, 0, 0, 0.4)),
+            division_mark_symbol: Some(line_symbol(0, 0, 255, 0.4)),
+            subdivision_mark_symbol: Some(line_symbol(255, 0, 255, 0.4)),
+        }),
+        divisions: Some(4),
         units: Some("esriMeters".into()),
         unit_label: Some("米".into()),
         division: Some(500.0),
     }
+}
+
+/// 线刻度细节写出：Divisions 拆为右侧段数与左侧段数、细分数、两个刻度高度
+/// （pt → mm）以及三个 ILineSymbol 子元素。
+#[test]
+fn line_ticks_write_segments_heights_and_symbols() {
+    let mut item = line_scalebar_item();
+    item.divisions = Some(5);
+    item.style = ScaleBarStyle::LineTicks(ScaleLineTicks {
+        stepped: true,
+        position: ScaleTickPosition::Down,
+        divisions_before_zero: Some(2),
+        subdivisions: Some(4),
+        division_mark_height: Some(7.2),
+        subdivision_mark_height: Some(3.6),
+        line_symbol: Some(line_symbol(10, 0, 0, 1.0)),
+        division_mark_symbol: Some(line_symbol(0, 20, 0, 0.5)),
+        subdivision_mark_symbol: Some(line_symbol(0, 0, 30, 0.25)),
+    });
+    let layout = layout(vec![
+        LayoutItem::MapFrame(map_frame()),
+        LayoutItem::ScaleBar(item),
+    ]);
+    let rendered = layout_xml_with_diagnostics(Some(&layout), Some(0), &[]).unwrap();
+    let document = Document::parse(rendered.xml.as_ref().unwrap()).unwrap();
+    let line = document
+        .descendants()
+        .find(|node| node.has_tag_name("LayoutItem") && node.attribute("type") == Some("65646"))
+        .unwrap();
+    assert_eq!(line.attribute("style"), Some("Line Ticks Down"));
+    assert_eq!(line.attribute("numSegments"), Some("3"));
+    assert_eq!(line.attribute("numSegmentsLeft"), Some("2"));
+    assert_eq!(line.attribute("numSubdivisions"), Some("4"));
+    let height: f64 = line.attribute("height").unwrap().parse().unwrap();
+    let sub_height: f64 = line
+        .attribute("subdivisionsHeight")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((height - 7.2 * 25.4 / 72.0).abs() < 1e-6, "{height}");
+    assert!(
+        (sub_height - 3.6 * 25.4 / 72.0).abs() < 1e-6,
+        "{sub_height}"
+    );
+    // 子元素顺序与 QGIS 4.4 writeXml 一致，各自只含一个线符号，颜色按源顺序。
+    let children: Vec<_> = line.children().collect();
+    let tags: Vec<_> = children
+        .iter()
+        .map(|child| child.tag_name().name())
+        .collect();
+    assert_eq!(
+        tags,
+        ["lineSymbol", "divisionLineSymbol", "subdivisionLineSymbol"]
+    );
+    for (child, color) in children
+        .iter()
+        .zip(["10,0,0,255", "0,20,0,255", "0,0,30,255"])
+    {
+        assert_eq!(child.children().count(), 1, "{color}");
+        let colors: Vec<_> = child
+            .descendants()
+            .filter(|n| n.has_tag_name("Option") && n.attribute("name") == Some("line_color"))
+            .filter_map(|n| n.attribute("value"))
+            .collect();
+        assert_eq!(colors, [color]);
+    }
+}
+
+/// 期望的线刻度模型：高度 5/2 磅、三个线符号槽为空。
+fn ticks_struct(
+    position: ScaleTickPosition,
+    before_zero: u16,
+    subdivisions: u16,
+) -> ScaleLineTicks {
+    ScaleLineTicks {
+        stepped: false,
+        position,
+        divisions_before_zero: Some(before_zero),
+        subdivisions: Some(subdivisions),
+        division_mark_height: Some(5.0),
+        subdivision_mark_height: Some(2.0),
+        line_symbol: None,
+        division_mark_symbol: None,
+        subdivision_mark_symbol: None,
+    }
+}
+
+/// 合成 `/PageLayout`：1 个回引根 Map 的地图框 + 每条比例尺线一个装饰框。
+/// 第 i 条线的装饰框键为 `32_000 + i × 2000`，装饰物体键 `+1`，符号键
+/// `+500..+502`（颜色 `+1500..+1502`），互不相撞。
+fn scale_line_page(options: &[ScaleLineOptions]) -> Vec<u8> {
+    let mut page = PAGE_LAYOUT_CLASS_ID.to_vec();
+    page.extend(1_u32.to_le_bytes());
+    page.extend(9_u16.to_le_bytes());
+    page.extend([0; 4]);
+    page.extend(((options.len() + 1) as u32).to_le_bytes());
+    push_element(&mut page, &map_frame_element(MAP_FRAME_KEY, ROOT_MAP_KEY));
+    for (index, options) in options.iter().enumerate() {
+        let base = 32_000 + index as u32 * 2000;
+        let mut surround = entry(options.class_id(), base + 1);
+        surround.extend(scale_line_body(ROOT_MAP_KEY, base + 500, options));
+        let y = 1.0 + index as f64 * 2.0;
+        let frame = surround_element(base, &surround, &null_slot(), [14.0, y, 19.0, y + 1.0]);
+        push_element(&mut page, &frame);
+    }
+    page
+}
+
+/// 投影合成比例尺线：断言每个体都完整消费，返回比例尺项与全部诊断。
+fn project_scale_lines(options: &[ScaleLineOptions]) -> (Vec<ScaleBarItem>, Vec<String>) {
+    let report = mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1(
+        &sample_maps(),
+        Some(&scale_line_page(options)),
+    )
+    .expect("解析样本 /Maps 与合成 /PageLayout");
+    let parsed = report.page_layout.expect("页面布局应解析");
+    assert_eq!(
+        parsed.surround_frames.len(),
+        options.len(),
+        "stop={:?} diagnostics={:?}",
+        parsed.stop,
+        report.diagnostics
+    );
+    for frame in &parsed.surround_frames {
+        assert!(
+            matches!(
+                frame.surround_body.as_ref(),
+                Some(MapSurroundElement10_1::ScaleLine(body)) if body.stop.is_none()
+            ),
+            "ScaleLine 体应完整消费：{:?}",
+            frame.surround_body
+        );
+    }
+    let layout = report
+        .map
+        .layout
+        .as_ref()
+        .unwrap_or_else(|| panic!("布局应投影：{:?}", report.diagnostics));
+    let items = layout
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            LayoutItem::ScaleBar(bar) => Some(bar.clone()),
+            _ => None,
+        })
+        .collect();
+    (items, report.diagnostics)
+}
+
+/// 投影：DivisionsBeforeZero、Subdivisions 与 IScaleMarks 标量经真实读取器
+/// 进入 `ScaleLineTicks`，裁决依据 10.1 putter 与刻度绘制（Map.dll
+/// `0x7944fa80`、`0x79454730`、`0x79454540`）；每行核对该元素键的说明。
+#[test]
+fn scale_line_tick_details_project() {
+    struct Row {
+        options: ScaleLineOptions,
+        style: ScaleBarStyle,
+        divisions: Option<u32>,
+        /// 该元素键的说明必须包含的片段；为空表示不应有任何说明。
+        contains: &'static [&'static str],
+        /// 不应出现的片段。
+        absent: &'static [&'static str],
+    }
+    let rows = [
+        // 基线：MarkPosition 0 → Up；零点前 1 段；MF 5 且 Subdivisions 0 不细分。
+        Row {
+            options: ScaleLineOptions::default(),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Up, 1, 0)),
+            divisions: Some(3),
+            contains: &[
+                "零点左侧 1 段：QGIS 画成半段宽且不细分",
+                "MarkPosition 0 按页面 +y 向上的约定映射为 QGIS Line Ticks Up",
+            ],
+            absent: &["MarkFrequency"],
+        },
+        // 零点前 0 段、细分 2、MF 6、居中：QGIS 与 10.1 在此完全一致，无说明。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 0;
+                o.subdivisions = 2;
+                o.mark_position = 2;
+                o.mark_frequency = 6;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Middle, 0, 2)),
+            divisions: Some(3),
+            contains: &[],
+            absent: &[],
+        },
+        // DivisionsBeforeZero 为负：按 putter 钳为 0；零点已无左段，MF 6 不再说明。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 0xffff;
+                o.subdivisions = 2;
+                o.mark_position = 1;
+                o.mark_frequency = 6;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Down, 0, 2)),
+            divisions: Some(3),
+            contains: &[
+                "DivisionsBeforeZero 源值 -1 为负，按 10.1 put_DivisionsBeforeZero\
+                 （Map.dll 0x7944fa80）钳为 0",
+                "MarkPosition 1 按页面 +y 向上的约定映射为 QGIS Line Ticks Down",
+            ],
+            absent: &["零点左侧", "MarkFrequency"],
+        },
+        // DivisionsBeforeZero 大于 Divisions；MF 3（Divisions）只画分划刻度。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 5;
+                o.mark_position = 4;
+                o.mark_frequency = 3;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Down, 5, 0)),
+            divisions: Some(3),
+            contains: &[
+                "DivisionsBeforeZero 5 大于 Divisions 3，零点右侧没有段，QGIS numSegments 饱和为 0",
+                "MarkPosition 4 按页面 +y 向上的约定映射为 QGIS Line Ticks Down",
+            ],
+            absent: &["MarkFrequency", "零点左侧 5 段"],
+        },
+        // MarkFrequency 0（None）：10.1 不画任何刻度；MarkPosition 3 同 0 向上。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.mark_frequency = 0;
+                o.mark_position = 3;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Up, 1, 0)),
+            divisions: Some(3),
+            contains: &[
+                "IScaleMarks.MarkFrequency 为 0（None），10.1 不画任何刻度",
+                "MarkPosition 3 按页面 +y 向上的约定映射为 QGIS Line Ticks Up",
+            ],
+            absent: &[],
+        },
+        // MarkFrequency 1 / 2：只画起点、零点与终点。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 0;
+                o.mark_position = 2;
+                o.mark_frequency = 1;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Middle, 0, 0)),
+            divisions: Some(3),
+            contains: &["MarkFrequency 1（One / MajorDivisions）在 10.1 只画起点、零点与终点刻度"],
+            absent: &[],
+        },
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 0;
+                o.mark_position = 2;
+                o.mark_frequency = 2;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Middle, 0, 0)),
+            divisions: Some(3),
+            contains: &["MarkFrequency 2（One / MajorDivisions）在 10.1 只画起点、零点与终点刻度"],
+            absent: &[],
+        },
+        // MarkFrequency 4：10.1 只在首段中点画一条；QGIS 每段一条（numSubdivisions 2）。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 0;
+                o.mark_position = 2;
+                o.mark_frequency = 4;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Middle, 0, 2)),
+            divisions: Some(3),
+            contains: &[
+                "MarkFrequency 4（DivisionsAndFirstMidpoint）在 10.1 只在首段中点画一条细分刻度；\
+                 QGIS 零点右侧每段的中点各画一条",
+            ],
+            absent: &[],
+        },
+        // MarkFrequency 6 且细分 ≥ 2：10.1 也细分零点左侧各段，QGIS 不细分左段。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.subdivisions = 2;
+                o.mark_position = 2;
+                o.mark_frequency = 6;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Middle, 1, 2)),
+            divisions: Some(3),
+            contains: &[
+                "MarkFrequency 6（DivisionsAndSubdivisions）在 10.1 对零点左侧各段也细分；\
+                 QGIS 不细分左段",
+                "零点左侧 1 段：QGIS 画成半段宽且不细分",
+            ],
+            absent: &[],
+        },
+        // MarkFrequency 9：不在 10.1 枚举中，只画分划刻度。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 0;
+                o.mark_position = 2;
+                o.subdivisions = 2;
+                o.mark_frequency = 9;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Middle, 0, 0)),
+            divisions: Some(3),
+            contains: &["MarkFrequency 9 不在 10.1 esriScaleBarMarkFrequency 枚举中"],
+            absent: &[],
+        },
+        // Subdivisions 1：MF 5 不足 2 不细分，也不产生 MarkFrequency 说明。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 0;
+                o.mark_position = 2;
+                o.subdivisions = 1;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Middle, 0, 0)),
+            divisions: Some(3),
+            contains: &[],
+            absent: &["MarkFrequency"],
+        },
+        // Subdivisions 为负（0xFFFF）：10.1 按有符号 short 比较，同 0。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 0;
+                o.mark_position = 2;
+                o.subdivisions = 0xffff;
+                o.mark_frequency = 6;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Middle, 0, 0)),
+            divisions: Some(3),
+            contains: &[],
+            absent: &["MarkFrequency"],
+        },
+        // MarkPosition 7：不在 10.1 枚举中，按 Middle 写出且无方向说明。
+        Row {
+            options: ScaleLineOptions::default().with(|o| o.mark_position = 7),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Middle, 1, 0)),
+            divisions: Some(3),
+            contains: &["IScaleMarks.MarkPosition 值 7 不在 10.1 枚举中，按 Middle 写出"],
+            absent: &["按页面 +y 向上"],
+        },
+        // Divisions 为负（0xFFFF）：投影保留原值，写出层再按 0 段处理。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.divisions = 0xffff;
+                o.before_zero = 0;
+                o.mark_position = 2;
+            }),
+            style: ScaleBarStyle::LineTicks(ticks_struct(ScaleTickPosition::Middle, 0, 0)),
+            divisions: Some(0xffff),
+            contains: &[],
+            absent: &[],
+        },
+        // SteppedScaleLine：按对象头类标识识别，保留 stepped 并说明 BarHeight。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.stepped = true;
+                o.before_zero = 0;
+                o.mark_position = 2;
+            }),
+            style: ScaleBarStyle::LineTicks(ScaleLineTicks {
+                stepped: true,
+                ..ticks_struct(ScaleTickPosition::Middle, 0, 0)
+            }),
+            divisions: Some(3),
+            contains: &["SteppedScaleLine 的 IScaleBar.BarHeight 7 未写出"],
+            absent: &[],
+        },
+        // 三个线符号槽按流序（横线、分划刻度、细分刻度）进入模型；颜色
+        // packed 0x00BBGGRR 依次为红、蓝、洋红。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 0;
+                o.mark_position = 2;
+                o.symbols = [Some(0x0000_00ff), Some(0x00ff_0000), Some(0x00ff_00ff)];
+            }),
+            style: ScaleBarStyle::LineTicks(ScaleLineTicks {
+                line_symbol: Some(line_symbol(255, 0, 0, 0.4)),
+                division_mark_symbol: Some(line_symbol(0, 0, 255, 0.4)),
+                subdivision_mark_symbol: Some(line_symbol(255, 0, 255, 0.4)),
+                ..ticks_struct(ScaleTickPosition::Middle, 0, 0)
+            }),
+            divisions: Some(3),
+            contains: &[],
+            absent: &[],
+        },
+        // 刻度高度为负 / NaN：没有可比的页面含义，不写出并说明。
+        Row {
+            options: ScaleLineOptions::default().with(|o| {
+                o.before_zero = 0;
+                o.mark_position = 2;
+                o.heights = [-1.0, f64::NAN];
+            }),
+            style: ScaleBarStyle::LineTicks(ScaleLineTicks {
+                division_mark_height: None,
+                subdivision_mark_height: None,
+                ..ticks_struct(ScaleTickPosition::Middle, 0, 0)
+            }),
+            divisions: Some(3),
+            contains: &[
+                "IScaleMarks.DivisionMarkHeight 源值 -1 不是有限非负数，未写出",
+                "IScaleMarks.SubdivisionMarkHeight 源值 NaN 不是有限非负数，未写出",
+            ],
+            absent: &[],
+        },
+    ];
+    let options: Vec<_> = rows.iter().map(|row| row.options.clone()).collect();
+    let (items, diagnostics) = project_scale_lines(&options);
+    assert_eq!(items.len(), rows.len());
+    for (index, (item, row)) in items.iter().zip(&rows).enumerate() {
+        let key = 32_000 + index as u32 * 2000;
+        assert_eq!(item.name, "比例线", "第 {index} 行键 {key}");
+        assert_eq!(item.style, row.style, "第 {index} 行键 {key}");
+        assert_eq!(item.divisions, row.divisions, "第 {index} 行键 {key}");
+        assert_eq!(item.map_frame_index, Some(0), "第 {index} 行键 {key}");
+        assert_eq!(
+            item.units.as_deref(),
+            Some("esriMeters"),
+            "第 {index} 行键 {key}"
+        );
+        assert_eq!(
+            item.unit_label.as_deref(),
+            Some("米"),
+            "第 {index} 行键 {key}"
+        );
+        assert_eq!(item.division, Some(500.0), "第 {index} 行键 {key}");
+        assert_eq!(
+            (item.x, item.y, item.width, item.height),
+            (14.0, 1.0 + index as f64 * 2.0, 5.0, 1.0),
+            "第 {index} 行键 {key}"
+        );
+        let notes: Vec<&str> = diagnostics
+            .iter()
+            .map(String::as_str)
+            .filter(|diagnostic| diagnostic.contains(&format!("布局元素键 {key} ")))
+            .collect();
+        for fragment in row.contains {
+            assert!(
+                notes.iter().any(|note| note.contains(fragment)),
+                "第 {index} 行键 {key} 缺少说明「{fragment}」：{notes:?}"
+            );
+        }
+        for fragment in row.absent {
+            assert!(
+                notes.iter().all(|note| !note.contains(fragment)),
+                "第 {index} 行键 {key} 不应出现「{fragment}」：{notes:?}"
+            );
+        }
+        if row.contains.is_empty() {
+            assert!(
+                notes.is_empty(),
+                "第 {index} 行键 {key} 不应有说明：{notes:?}"
+            );
+        }
+    }
+}
+
+/// 写出边界：Divisions 为负时按 0 段写出并说明；DivisionsBeforeZero 大于
+/// Divisions 时零点右侧为 0 段；没有细分数、刻度高度与符号时不写对应属性
+/// 与子元素，保持自闭合。
+#[test]
+fn scale_line_segment_edges_write_qgis_xml() {
+    let bare = ScaleLineTicks {
+        subdivisions: None,
+        division_mark_height: None,
+        subdivision_mark_height: None,
+        ..ticks_struct(ScaleTickPosition::Middle, 0, 0)
+    };
+    let with_ticks = |ticks: ScaleLineTicks, divisions: Option<u32>| ScaleBarItem {
+        style: ScaleBarStyle::LineTicks(ticks),
+        divisions,
+        ..line_scalebar_item()
+    };
+    let layout = layout(vec![
+        LayoutItem::MapFrame(map_frame()),
+        LayoutItem::ScaleBar(with_ticks(bare.clone(), Some(0x8000))),
+        LayoutItem::ScaleBar(with_ticks(
+            ScaleLineTicks {
+                divisions_before_zero: Some(5),
+                ..bare.clone()
+            },
+            Some(3),
+        )),
+    ]);
+    let rendered = layout_xml_with_diagnostics(Some(&layout), Some(0), &[]).unwrap();
+    let document = Document::parse(rendered.xml.as_ref().unwrap()).unwrap();
+    let scalebars: Vec<_> = document
+        .descendants()
+        .filter(|node| node.has_tag_name("LayoutItem") && node.attribute("type") == Some("65646"))
+        .collect();
+    assert_eq!(scalebars.len(), 2);
+    for (bar, (segments, left)) in scalebars.iter().zip([("0", "0"), ("0", "3")]) {
+        assert_eq!(bar.attribute("numSegments"), Some(segments));
+        assert_eq!(bar.attribute("numSegmentsLeft"), Some(left));
+        for attribute in ["numSubdivisions", "height", "subdivisionsHeight"] {
+            assert!(bar.attribute(attribute).is_none(), "不应写 {attribute}");
+        }
+        assert!(bar.children().next().is_none(), "没有线符号时应保持自闭合");
+    }
+    assert!(
+        rendered
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.contains("比例尺 1 的 Divisions 源值 -32768 为负")),
+        "{:?}",
+        rendered.diagnostics
+    );
+    assert!(
+        !rendered
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.contains("比例尺 2 的 Divisions")),
+        "{:?}",
+        rendered.diagnostics
+    );
 }
 
 /// 写出：`style` 按源类别写 `Numeric` / `Line Ticks Middle`；Numeric 不写
@@ -371,8 +1025,22 @@ fn scale_bar_styles_and_title_write_qgis_xml() {
         Some("{5d2a7b1c-0000-4000-8000-000000000000}")
     );
     assert_eq!(line.attribute("unitType"), Some("meters"));
-    assert_eq!(line.attribute("numSegments"), Some("3"));
+    // Divisions 4 是总段数：零点前 2 段 → 左 2、右 2；细分 3；5 pt / 2 pt
+    // 刻度高度写为 1.763889 / 0.705556 mm；三个线符号按序各占一个子元素。
+    assert_eq!(line.attribute("numSegments"), Some("2"));
+    assert_eq!(line.attribute("numSegmentsLeft"), Some("2"));
+    assert_eq!(line.attribute("numSubdivisions"), Some("3"));
+    assert_eq!(line.attribute("height"), Some("1.763889"));
+    assert_eq!(line.attribute("subdivisionsHeight"), Some("0.705556"));
     assert_eq!(line.attribute("unitLabelString"), Some("米"));
+    let tags: Vec<_> = line
+        .children()
+        .map(|child| child.tag_name().name())
+        .collect();
+    assert_eq!(
+        tags,
+        ["lineSymbol", "divisionLineSymbol", "subdivisionLineSymbol"]
+    );
     // 具体单位下 Division 以地图单位保存，写出层无法换算，按适应宽度交由 QGIS 取整。
     assert_eq!(line.attribute("segmentSizeMode"), Some("1"));
     assert!(
