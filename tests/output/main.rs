@@ -20,6 +20,9 @@ mod qgis_renderers;
 mod qgis_sources;
 mod qgis_symbols;
 mod qgis_template_dash;
+// `tests/output` 的直接子项已达 25 个上限，栅格显示参数测试放在平级目录。
+#[path = "../output_raster/mod.rs"]
+mod raster;
 mod style_projection;
 mod style_projection_color;
 mod style_projection_sample;

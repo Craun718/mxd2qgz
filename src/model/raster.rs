@@ -72,7 +72,31 @@ pub enum RasterRenderer {
     /// 流内无法区分，投影按梯度路径拆成 RGB 与 alpha；若源实际来自
     /// `RemappedColors`，红蓝通道会互换。字节序证据见
     /// `docs/mxd-10.1-raster-renderer.md` 的「2026-12-26 实现记录」。
-    DiscreteColor { colors: Vec<Color> },
+    DiscreteColor {
+        colors: Vec<Color>,
+        /// 10.1 显示参数；只有旧共用体 v1 的亮度/对比度进入持久化流，
+        /// 透明度由图层侧注入，见 [`RasterDisplayEffects`]。
+        effects: RasterDisplayEffects,
+    },
+}
+
+/// 栅格显示参数：透明度百分比与 10.1 的亮度、对比度。
+///
+/// 10.1 把亮度放在渲染器对象的 `+0x114`、对比度放在 `+0x118`（构造均置 0，
+/// `RasterRenderer.dll` `0x7c989c4b`/`0x7c989c51`），只有共用体 v1 把这两个
+/// 成员写入持久化流；共用体 v2–v9 的 RasterIO 记录不写它们。全局透明度在
+/// `+0x11c`（构造置 `0xff`），由图层侧在绘制期注入，**不在渲染器流内**。
+/// `None` 表示源没有可映射的值；0 归一为 `None`，因为原生 0 即恒等。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RasterDisplayEffects {
+    /// 全局透明度百分比（0 不透明，100 全透明）。投影层目前恒为 `None`，
+    /// 保留字段以表达写出层的契约。
+    pub transparency: Option<i32>,
+    /// 10.1 亮度（`obj+0x114`）：每单位平移 2.55 级，0 为恒等。
+    pub brightness: Option<i32>,
+    /// 10.1 对比度（`obj+0x118`）：以斜率 `100/(100−对比度)` 放大反差，
+    /// 100 为硬阈值；负值压缩反差。
+    pub contrast: Option<i32>,
 }
 
 /// 色表条目。

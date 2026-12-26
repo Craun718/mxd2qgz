@@ -11,14 +11,25 @@
 //!   条目读回后的 alpha 与写出值相同，因此选它。
 //! - 分级 → `type="singlebandpseudocolor"`，`<colorrampshader>` 的
 //!   `colorRampType="DISCRETE"`、`classificationMode="1"`；每个 `<item>` 的
-//!   `value` 是该类的上界（含），取 ArcMap 的下一个断点。实测 `shade()`：
-//!   低于首界的值归第一类，高于末界的值不着色。ArcMap 区间开闭未取证，因此
-//!   每次写出都追加 `raster-classify-boundary-approximate` 诊断。
+//!   `value` 是该类的上界（含），取 ArcMap 的下一个断点。10.1 原生取证与
+//!   QGIS 4.4.1 实测确认：二者对所有有限值 `x ≤ breaks.last()` 逐点一致
+//!   （低于首界归第一类，断点上归上一类）；因此不再发
+//!   `raster-classify-boundary-approximate`。末界以上 `(breaks.last(), +∞)`
+//!   原生归末类而 QGIS 留透明（未追加 `DBL_MAX` 尾条目以避免图例出现重复
+//!   末类条目），`±∞`/NaN 差异见 `docs/mxd-10.1-raster-classify-boundary.md`。
 //! - 唯一值 → `type="paletted"`，每个像元值一条 `<paletteEntry>`；一个类含
 //!   多个值时图例显示为多条。重复值只保留首个类别并诊断。
 //! - 离散颜色 → `type="paletted"`，`band="1"`，每个持久化颜色按数组序号写成
 //!   `<paletteEntry value=i>`。ArcMap 的 Draw 索引路径未取证，因此每次写出都
-//!   追加 `raster-discrete-index-approximate` 诊断。
+//!   追加 `raster-discrete-index-approximate` 诊断。显示参数（透明度、亮度、
+//!   对比度）写 `opacity` 与紧随其后的 `<brightnesscontrast>`，见下文。
+//! - 显示参数：透明度 `T` 写 `opacity="1−T/100"`（QGIS 4.4.1 实测
+//!   `QgsRasterLayer.setOpacity(0.67)` 写出 `opacity="0.67"`，`setOpacity(1)` 写出
+//!   `opacity="1"`）；10.1 的亮度/对比度按原生逐像元公式换算为
+//!   `<brightnesscontrast brightness= contrast= gamma="1"/>`。QGIS 自身把它放在
+//!   `<pipe>` 内渲染器之后；本模块的渲染器元素由 `qgis::layers` 直接放进
+//!   `<maplayer>`，没有 `<pipe>` 时 QGIS 4.4.1 仍能读回。换算公式、误差与
+//!   证据见 `docs/mxd-10.1-raster-renderer.md` 的「显示参数」。
 //! - RGB → `type="multibandcolor"`，`redBand`/`greenBand`/`blueBand` 是 QGIS 的
 //!   **一基**波段号；源 MXD 为零基，写出时 `+1`。
 //! - 拉伸 → `type="singlebandgray"`，`grayBand` 同样 `+1`。`<contrastEnhancement>`
@@ -28,7 +39,7 @@
 //! - `<minMaxOrigin>`、`nodataColor`、`opacity`、`alphaBand` 省略后读回为 QGIS
 //!   默认值；本模块只写 `opacity="1"` 与 `alphaBand="-1"` 保持外形接近。
 
-use crate::model::{Color, RasterRenderer};
+use crate::model::{Color, RasterDisplayEffects, RasterRenderer};
 use std::fmt::Write as _;
 
 /// 带诊断的写出结果：`xml` 是 `<rasterrenderer>` 元素，`diagnostics` 是保留性说明。
@@ -97,6 +108,91 @@ fn number_text(value: f64) -> String {
     }
 }
 
+/// 透明度百分比 → QGIS `opacity` 文本；越界值钳到 0..100 并诊断。
+///
+/// QGIS 4.4.1 对 `setOpacity(0.67)` 写出 `opacity="0.67"`、对 `setOpacity(1)`
+/// 写出 `opacity="1"`；`None` 表示源没有可映射的值，写默认的 `1`。
+fn opacity_text(transparency: Option<i32>, diagnostics: &mut Vec<String>) -> String {
+    let Some(value) = transparency else {
+        return "1".to_string();
+    };
+    let clamped = value.clamp(0, 100);
+    if clamped != value {
+        diagnostics.push(format!(
+            "raster-discrete-effects-out-of-range: 透明度 {value} 超出 0..100 的百分比范围，按 {clamped} 写出"
+        ));
+    }
+    number_text(f64::from(100 - clamped) / 100.0)
+}
+
+/// 10.1 对比度 K → 原生逐像元公式的斜率 k。
+///
+/// `RasterRenderer.dll` 10.1 `0x7c98f660`：K≥0 时 `k = 100/(100−K)`，K<0 时
+/// `k = (100+K)/100`。K=100 是硬阈值分支，K>100 除以负数、K≤−100 斜率不为正，
+/// 都不是正常显示区间；这里取 QGIS 能表达的上限 4（对比度 100）与下限 0
+/// （对比度 −100），由调用方诊断。
+fn native_slope(contrast: i32) -> f64 {
+    if contrast >= 100 {
+        4.0
+    } else if contrast >= 0 {
+        100.0 / (100.0 - f64::from(contrast))
+    } else {
+        ((100.0 + f64::from(contrast)) / 100.0).max(0.0)
+    }
+}
+
+/// 10.1 亮度 L、对比度 K → `<brightnesscontrast>` 元素与诊断。
+///
+/// 原生：`out = clamp(trunc(128 + (c − 127.5 + 2.55·L)·k))`。QGIS 4.4.1 实测：
+/// `out = clamp((c − 127.5)·((100+C)/100)² + 127.5 + B)`，亮度在对比度之后相加。
+/// 令斜率相等得 `C = 100(√k − 1)`，令截距相等得 `B = 0.5 + 2.55·L·k`。QGIS 的
+/// setter 把 B 钳到 ±255、C 钳到 ±100，而 XML 里的越界值读回不钳制，所以这里
+/// 先钳制再写出。两个参数都缺省时不写元素。
+fn brightness_contrast_xml(effects: &RasterDisplayEffects) -> (String, Vec<String>) {
+    let mut diagnostics = Vec::new();
+    if effects.brightness.is_none() && effects.contrast.is_none() {
+        return (String::new(), diagnostics);
+    }
+    let brightness = effects.brightness.unwrap_or(0);
+    let contrast = effects.contrast.unwrap_or(0);
+    let slope = native_slope(contrast);
+    let contrast_raw = 100.0 * (slope.sqrt() - 1.0);
+    let brightness_raw = 0.5 + 2.55 * f64::from(brightness) * slope;
+    let contrast_q = contrast_raw.round().clamp(-100.0, 100.0) as i32;
+    let brightness_q = brightness_raw.round().clamp(-255.0, 255.0) as i32;
+    if let Some(value) = effects.contrast {
+        if value >= 100 {
+            diagnostics.push(format!(
+                "raster-discrete-effects-out-of-range: 对比度 {value} 超出 QGIS 的 ±100；\
+                 10.1 原生在 K=100 为硬阈值、K>100 为除以负数的异常分支，这里按 \
+                 contrast=100（斜率 4）近似"
+            ));
+        } else if value <= -100 {
+            diagnostics.push(format!(
+                "raster-discrete-effects-out-of-range: 对比度 {value} 超出 QGIS 的 ±100；\
+                 10.1 原生斜率 (100+K)/100 不大于 0，这里按 contrast=-100（斜率 0）近似"
+            ));
+        } else if contrast_raw.abs() > 100.0 {
+            diagnostics.push(format!(
+                "raster-discrete-effects-out-of-range: 对比度 {value} 的原生斜率 {slope:.3} \
+                 超出 QGIS 对比度的 4 倍上限，{contrast_raw:.1} 钳到 {contrast_q}"
+            ));
+        }
+    }
+    if effects.brightness.is_some() && brightness_raw.abs() > 255.0 {
+        diagnostics.push(format!(
+            "raster-discrete-effects-out-of-range: 亮度 {brightness} 经斜率 {slope:.3} \
+             放大后 {brightness_raw:.1} 超出 QGIS 的 ±255，钳到 {brightness_q}"
+        ));
+    }
+    (
+        format!(
+            "<brightnesscontrast brightness=\"{brightness_q}\" contrast=\"{contrast_q}\" gamma=\"1\"/>"
+        ),
+        diagnostics,
+    )
+}
+
 /// 栅格渲染器 → `<rasterrenderer>` XML，附带诊断。
 ///
 /// 致命错误：颜色空间未换算（`unsupported-color`）、波段索引为负
@@ -133,7 +229,7 @@ pub fn raster_renderer_xml_with_diagnostics(
                 diagnostics: Vec::new(),
             })
         }
-        RasterRenderer::DiscreteColor { colors } => {
+        RasterRenderer::DiscreteColor { colors, effects } => {
             if colors.is_empty() {
                 return Err(vec!["no-entries: 离散颜色渲染器没有颜色".to_string()]);
             }
@@ -148,21 +244,31 @@ pub fn raster_renderer_xml_with_diagnostics(
                 )
                 .unwrap();
             }
-            let mut out = String::new();
-            write!(
-                out,
-                "<rasterrenderer alphaBand=\"-1\" band=\"1\" opacity=\"1\" type=\"paletted\">\
-                 <colorPalette>{palette}</colorPalette></rasterrenderer>"
-            )
-            .unwrap();
-            let diagnostics = vec![
+            let mut diagnostics = vec![
                 "raster-discrete-index-approximate: 离散颜色按持久化数组序号作为像元值\
                  写出；颜色按梯度路径的 0xAARRGGBB 解码，IRasterColormap::\
                  RemappedColors 路径为 0xAABBGGRR（红蓝互换），流内无法区分；\
-                 ArcMap 10.1 Draw 的实际索引路径、越界像元值与背景色行为未取证，\
-                 透明度/亮度/对比度等显示参数未映射"
+                 ArcMap 10.1 Draw 的实际索引路径、越界像元值与背景色行为未取证"
                     .to_string(),
             ];
+            let opacity = opacity_text(effects.transparency, &mut diagnostics);
+            let (brightness_contrast, effect_diagnostics) = brightness_contrast_xml(effects);
+            diagnostics.extend(effect_diagnostics);
+            if effects.transparency.is_none() {
+                // 10.1 的透明度持久化于 RasterLayer.long_f4（ILayerEffects::Transparency），
+                // 经投影写入本字段；为 None 表示未提供图层尾段或源值为 0（完全不透明）。
+                diagnostics.push(
+                    "raster-discrete-effects-partial: 透明度未从图层侧注入（可能缺少图层尾段 RasterLayer.long_f4，或源值为 0）"
+                        .to_string(),
+                );
+            }
+            let mut out = String::new();
+            write!(
+                out,
+                "<rasterrenderer alphaBand=\"-1\" band=\"1\" opacity=\"{opacity}\" type=\"paletted\">\
+                 <colorPalette>{palette}</colorPalette></rasterrenderer>{brightness_contrast}"
+            )
+            .unwrap();
             Ok(RasterRendererXml {
                 xml: out,
                 diagnostics,
@@ -206,12 +312,12 @@ pub fn raster_renderer_xml_with_diagnostics(
             }
             let first = number_text(breaks[0]);
             let last = number_text(breaks[breaks.len() - 1]);
-            let diagnostics = vec![
-                "raster-classify-boundary-approximate: ArcMap 10.1 分级区间的开闭未取证；\
-                 QGIS 离散着色把每个条目值当作该类上界（含），恰在断点上的像元归入\
-                 上一类，低于首界的值归第一类，末界以上的值不着色"
-                    .to_string(),
-            ];
+            // 10.1 原生（RasterCoreLib PrepareDiapasones / FindIndex + Wine 运行取证）
+            // 与 QGIS 4.4.1 DISCRETE 实测均为上界含：对所有有限 x ≤ last 逐点一致，
+            // 故不再发出 raster-classify-boundary-approximate。
+            // 暂不追加 DBL_MAX 尾条目（避免 QGIS 图例多出重复末类条目，待 UI 目视核对）；
+            // x > last 与 ±∞ / NaN 在 QGIS 留透明，见 docs/mxd-10.1-raster-classify-boundary.md。
+            let diagnostics = Vec::new();
             let mut out = String::new();
             write!(
                 out,

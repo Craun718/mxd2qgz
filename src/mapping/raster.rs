@@ -48,9 +48,10 @@ pub(crate) fn raster_node(
     // `BandByName` 名称与索引定位。
     let band_lookups = band_lookups(prefix);
     let (raster_drawing, style_notes) = match &prefix.renderer {
-        Some(slot) => crate::mapping::raster_style_projection::project_raster_drawing_with_bands(
+        Some(slot) => crate::mapping::raster_style_projection::project_raster_drawing_with_tail(
             slot,
             &band_lookups,
+            prefix.tail.as_deref(),
         ),
         None => (None, Vec::new()),
     };

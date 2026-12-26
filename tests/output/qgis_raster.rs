@@ -216,6 +216,7 @@ fn discrete_projection_decodes_argb_and_skips_empty_colors() {
         renderer,
         RasterRenderer::DiscreteColor {
             colors: vec![rgb(0x11, 0x22, 0x33, 0xff), rgb(0x44, 0x55, 0x66, 0x80)],
+            effects: RasterDisplayEffects::default(),
         }
     );
 
@@ -235,6 +236,7 @@ fn discrete_projection_decodes_argb_and_skips_empty_colors() {
 fn discrete_xml_is_paletted_with_index_values() {
     let renderer = RasterRenderer::DiscreteColor {
         colors: vec![rgb(0x11, 0x22, 0x33, 0xff), rgb(0x44, 0x55, 0x66, 0x80)],
+        effects: RasterDisplayEffects::default(),
     };
     let output = raster_renderer_xml_with_diagnostics(&renderer).unwrap();
     assert!(output.xml.starts_with("<rasterrenderer "), "{}", output.xml);
@@ -269,9 +271,11 @@ fn discrete_xml_is_paletted_with_index_values() {
     // 诊断必须同时注明 0xAABBGGRR 路径的字节序歧义。
     assert!(diagnostic.contains("0xAABBGGRR"), "{diagnostic}");
 
-    let error =
-        raster_renderer_xml_with_diagnostics(&RasterRenderer::DiscreteColor { colors: Vec::new() })
-            .unwrap_err();
+    let error = raster_renderer_xml_with_diagnostics(&RasterRenderer::DiscreteColor {
+        colors: Vec::new(),
+        effects: RasterDisplayEffects::default(),
+    })
+    .unwrap_err();
     assert!(
         error.first().is_some_and(|e| e.starts_with("no-entries:")),
         "{error:?}"
@@ -864,6 +868,7 @@ fn qgis_api_reads_back_raster_renderers() {
             RasterDrawing {
                 renderer: RasterRenderer::DiscreteColor {
                     colors: vec![rgb(0x11, 0x22, 0x33, 0xff), rgb(0x44, 0x55, 0x66, 0x80)],
+                    effects: RasterDisplayEffects::default(),
                 },
                 notes: Vec::new(),
             },

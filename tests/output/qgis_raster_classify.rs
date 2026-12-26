@@ -5,7 +5,8 @@ use mxd2qgz::layers::feature_layer_tail::{
     LegendGroupSlot10_1,
 };
 use mxd2qgz::layers::raster_classify_renderer::{
-    ClassificationMethod10_1, RASTER_CLASSIFY_RENDERER_CLASS_ID, RasterClassifyRenderer10_1,
+    ClassificationMethod10_1, ClassificationNumericFields10_1, RASTER_CLASSIFY_RENDERER_CLASS_ID,
+    RasterClassifyRenderer10_1,
 };
 use mxd2qgz::layers::raster_renderer::{
     RasterRendererPrefix10_1, RasterRendererShared10_1, RasterRendererSharedLayout10_1,
@@ -22,6 +23,7 @@ use mxd2qgz::objects::display_color::{
     ColorBody10_1, ColorSlot10_1, RGB_COLOR_CLASS_ID, RgbColorBody10_1,
 };
 use mxd2qgz::objects::display_symbol::{ColorSymbolBody10_1, SymbolSlotFull10_1};
+use mxd2qgz::objects::number_format::NumberFormatSlot10_1;
 use mxd2qgz::objects::property_set::{PropertyValue10_1, PropertyValueObjectStream10_1};
 use mxd2qgz::output::qgis::{WriteOptions, to_qgs};
 use mxd2qgz::output::qgis_raster::{raster_renderer_xml, raster_renderer_xml_with_diagnostics};
@@ -601,13 +603,49 @@ fn unique_value_projection_skips_empty_class_list() {
 }
 
 #[test]
+fn classify_projection_reverses_entries_when_sort_classes_descending() {
+    let mut ascending = classify_slot(
+        vec![0.0, 10.0, 20.0],
+        vec![new_class("低", 255, 0, 0), new_class("高", 0, 0, 255)],
+        "Band_1",
+    );
+    let Some(RasterRendererPrefix10_1::Classify(body)) = ascending.body.as_mut() else {
+        panic!("应为分级渲染器");
+    };
+    body.numeric_fields = Some(ClassificationNumericFields10_1 {
+        short_a: 0xffff,
+        format: NumberFormatSlot10_1::Null,
+        short_b: 0,
+        double: 0.0,
+    });
+    let (drawing, notes) = project(&ascending);
+    assert!(notes.is_empty(), "{notes:?}");
+    let Some(RasterRenderer::Classify { entries, .. }) = drawing.map(|d| d.renderer) else {
+        panic!("应投影为分级渲染器");
+    };
+    assert_eq!(entries[0].label, "低");
+    assert_eq!(entries[1].label, "高");
+
+    let mut descending = ascending;
+    let Some(RasterRendererPrefix10_1::Classify(body)) = descending.body.as_mut() else {
+        panic!("应为分级渲染器");
+    };
+    body.numeric_fields.as_mut().unwrap().short_a = 0;
+    let (drawing, notes) = project(&descending);
+    assert!(notes.is_empty(), "{notes:?}");
+    let Some(RasterRenderer::Classify { entries, .. }) = drawing.map(|d| d.renderer) else {
+        panic!("应投影为分级渲染器");
+    };
+    assert_eq!(entries[0].label, "高");
+    assert_eq!(entries[0].color, rgb(0, 0, 255, 255));
+    assert_eq!(entries[1].label, "低");
+    assert_eq!(entries[1].color, rgb(255, 0, 0, 255));
+}
+
+#[test]
 fn classify_xml_is_singleband_pseudocolor_with_upper_bounds() {
     let written = raster_renderer_xml_with_diagnostics(&classify_renderer()).unwrap();
-    assert!(
-        written.diagnostics[0].starts_with("raster-classify-boundary-approximate:"),
-        "{:?}",
-        written.diagnostics
-    );
+    assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
     let wrapped = format!("<root>{}</root>", written.xml);
     let document = Document::parse(&wrapped).unwrap();
     let renderer = document
@@ -828,7 +866,7 @@ fn qgs_output_keeps_raster_projection_diagnostics() {
     let codes: Vec<_> = output.diagnostics.iter().map(|d| d.code).collect();
     assert!(codes.contains(&"raster-unique-value-partial"), "{codes:?}");
     assert!(
-        codes.contains(&"raster-classify-boundary-approximate"),
+        !codes.contains(&"raster-classify-boundary-approximate"),
         "{codes:?}"
     );
     assert!(codes.contains(&"drawing-incomplete"), "{codes:?}");

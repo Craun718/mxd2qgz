@@ -727,8 +727,9 @@ ArcMap 10.1 与 QGIS 人工验收待验证。
 - `UniqueValue { band, entries }`：`entries[i]` 是一个图例类，`values`
   为该类登记的全部像元值；类别键为 `(heading << 16) | class`，符号与
   标签取 `ILegendGroup[heading].Class(class)`。
-- `DiscreteColor { colors }`：`colors[i]` 是像元值 i 的颜色，投影时已
-  拆成 RGB 与 alpha。
+- `DiscreteColor { colors, effects }`：`colors[i]` 是像元值 i 的颜色，投影时
+  已拆成 RGB 与 alpha；`effects` 是 `RasterDisplayEffects
+  { transparency, brightness, contrast }`（均为 `Option<i32>`）。
 
 `src/mapping/raster_style_projection.rs` 只搬运读取器已确认的字段：
 
@@ -740,6 +741,12 @@ ArcMap 10.1 与 QGIS 人工验收待验证。
   在每个类别值之前窥视 VARTYPE，只接受 VT_I1/UI1/I2/UI2/I4/UI4/R4/R8。
 - 离散颜色：数组为空时原生在运行时由梯度/文本生成，该路径未还原，
   记录 `raster-discrete-partial`；数组非空时投影为 `DiscreteColor`。
+- 离散颜色的显示参数：只有旧共用体 v1 把亮度/对比度写进持久化流
+  （`Legacy[1]`/`Legacy[2]`），投影为 `effects.brightness`/`contrast`，
+  原生 0 归一为 `None`；共用体 v2–v9（RasterIO）不写这两个成员，记为
+  全 `None` 并记录 `raster-discrete-effects-partial`；绝对值大于 100 的值
+  仍按原生公式投影并记录 `raster-discrete-effects-out-of-range`。透明度
+  不在渲染器流内，恒为 `None`。公式与证据见下文「显示参数（2026-12-26）」。
 - 波段：分级与唯一值只持久化波段名（ClassField/Field），投影用图层
   名称条目中的 `BandByName` 名称与索引定位；失败时按第 1 波段并诊断
   `raster-band-field-unresolved`。
@@ -802,7 +809,9 @@ RasterRenderer.dll 10.1 的离散颜色数组有两条原生来源，持久化�
   `raster-unique-value-partial`。
 - 离散颜色 → `paletted`，`band="1"`，每个颜色按数组序号写成
   `<paletteEntry value=i>`；Draw 的实际索引、越界与背景色未取证，始终
-  诊断 `raster-discrete-index-approximate`。
+  诊断 `raster-discrete-index-approximate`。显示参数写
+  `<rasterrenderer opacity="…">` 与紧随其后的 `<brightnesscontrast/>`，
+  见「显示参数（2026-12-26）」。
 
 ### 测试与结果
 
@@ -874,27 +883,140 @@ RasterRenderer.dll 10.1 的离散颜色数组有两条原生来源，持久化�
 - `Load` `0x7c967c60` / `Save` `0x7c967d70` 确认**不存在任何来源标记或
   版本分支**可区分 `obj+0x1c8` 来自梯度路径（`0xFFRRGGBB`）还是
   `IRasterColormap::RemappedColors`（`0xAABBGGRR`）。
-- 显示参数（纠正上文 `0x114`/`0x118` 注释互换）：
-  - **亮度**：`obj+0x114`（构造置 `0`，`0x7c98f660` 中执行 `sub eax, 0x32`），
-    持久化于共用体 RasterIO **tag 2**（v1 `Legacy[1]`），现有读取器已读。
-  - **对比度**：`obj+0x118`（构造置 `0`，以 `0` 为界分正/负分支），
-    持久化于共用体 RasterIO **tag 3**（v1 `Legacy[2]`），现有读取器已读。
+- 显示参数（纠正上文 `0x114`/`0x118` 注释互换；持久化位置经共用体 Load
+  `0x7c98c3b0` 逐指令复核后再纠正一次，完整记录见下节）：
+  - **亮度**：`obj+0x114`（构造置 `0`）。`0x7c98f660` 里的 `sub eax, 0x32`
+    是在算 `L−50`，配合枢轴 127.5 = 50×2.55 后，L 本身是每单位 2.55 级的
+    **加性平移**，L=0 即恒等。**只**持久化于旧共用体 **v1 的 `Legacy[1]`**
+    （`0x7c98c357`）；RasterIO（v2–v9）的 tag 2 写入 `+0xd0`，是色表类
+    字段，与亮度无关（此处早先写成「tag 2」，有误）。
+  - **对比度**：`obj+0x118`（构造置 `0`，以 `0` 为界分正/负分支），**只**
+    持久化于旧共用体 **v1 的 `Legacy[2]`**（`0x7c98c36e`）；RasterIO 的
+    tag 3 写入 `+0xd4`，与对比度无关（早先写成「tag 3」，有误）。
   - **全局 Alpha / 透明度**：`obj+0x11c`（构造置 `0xff`），**不在渲染器
-    流内持久化**（运行期由 `ILayerEffects::Transparency` 注入）。
-  - **tag 4（`obj+0x110`）**：非透明度，传给 `[obj+0x68]` 虚表 `+0x1c`。
+    流内持久化**。图层侧 RasterLayer.dll `0x7c719ce6..0x7c719d14` 在绘制期
+    经 `IRasterShader` 注入，见下节；透明度的注入点未定位。
+  - **v1 `Legacy[3]`（`obj+0x110`，`0x7c98c385`）**：非透明度，传给
+    `[obj+0x68]` 虚表 `+0x1c`。
+
+### 显示参数（2026-12-26）
+
+#### 10.1 持久化与原生公式
+
+模块 `RasterRenderer.dll.6BF03936_8AC4_4632_8FB2_A6A34A19655A`（10.1.0.3035，
+ImageBase `0x7c960000`，摘要同上节）；图层侧为 RasterLayer.dll 10.1.0.3035
+（ImageBase `0x7c710000`，摘要见 `docs/arcmap-10.1-dep-tail.md`）。方法：
+`objdump -d -M intel` 静态分析，无运行取证。
+
+- 共用体 Load `0x7c98c3b0`：v1 分支 `0x7c98c310` 顺序把 4 个 int32 写入
+  `+0xe4`（`0x7c98c336`）、**`+0x114` 亮度**（`0x7c98c357`）、
+  **`+0x118` 对比度**（`0x7c98c36e`）、`+0x110`（`0x7c98c385`）。
+  v2–v9 的 RasterIO 分支：tag 1 → `+0xa0`；`WORD [ebx+0x148] == 0` 时
+  tag 2 → `+0xd0`、tag 3 → `+0xd4`（`0x7c98c498..0x7c98c4bc`，色表类
+  字段）；tag 4 → `+0xcc`；v4 `+0x13e`、v5 `+0x144`、v6 `+0x38`、
+  v7 `+0x13c`、v8 `+0x14a`、v9 `+0x128`。**整条 RasterIO 路径不写
+  `+0x114`/`+0x118`**。构造 `0x7c989c4b`/`0x7c989c51`/`0x7c989c57`：
+  两值置 0、`+0x11c = 0xff`。
+- 原生逐通道公式 `FUN_7c98f660`（eax=对象，ecx=通道值 c，L=`+0x114`，
+  K=`+0x118`），结果钳 0..255：
+  - K≥0：esi = 100−K；K=100 为硬阈值 `(51L + 20c) >= 2550 ? 255 : 0`；否则
+    `trunc((510(L−50) + (esi<<8) + 200c) / (2·esi))`。
+  - K<0：`trunc(((51(L−50) + 20c)(K+100) + 256000) / 2000)`。
+  - 两分支统一为 `out = clamp(trunc(128 + (c − 127.5 + 2.55·L)·k))`，
+    k = `100/(100−K)`（K≥0）或 `(100+K)/100`（K<0）。L=0、K=0 时恒等。
+- 应用点 `0x7c968250`：`[+0x118] != 0 || [+0x114] != 0` 时对显示表逐通道
+  调用；`[+0x11c] != 0xff` 时再乘 alpha。背景色（tag 6）打包 `0xAARRGGBB`
+  并乘 `+0x11c / 255`。
+- 图层侧 RasterLayer.dll `0x7c719ce6..0x7c719d14` 把图层对象
+  `+0x110`/`+0x112`/`+0x114`（short）经 `IRasterShader` 虚表 `+0x1c`
+  （Gamma）/`+0x14`（Contrast）/`+0x0c`（Brightness）注入渲染器。因此
+  现代体（RasterIO）的显示参数来自图层侧，本仓库未读；v1 流里的值在绘制期
+  还可能与图层 shader 叠加，叠加顺序未取证。
+- `ColorRampSymbolTail10_1::color_effects()`（`src/objects/display_symbol/
+  raster.rs`）读的是 **ColorRampSymbol** 尾部的三个 i16，属栅格拉伸渲染器
+  的符号对象，不是离散颜色渲染器；拉伸路径同样没有把它们投影进模型，
+  本次只为离散颜色建立映射。
+
+#### QGIS 4.4.1-Auckland API 实测
+
+`/usr/bin/python3`，`QT_QPA_PLATFORM=offscreen`，256×1 渐变 GeoTIFF，
+`QgsPalettedRasterRenderer` 的 256 级灰度色表（输出等于输入像元值）：
+
+- `setOpacity(0.73)` + `setBrightness(25)` + `setContrast(40)` 后
+  `QgsProject.write()`：`<rasterrenderer alphaBand="-1" band="1"
+  nodataColor="" opacity="0.73" type="paletted">…</rasterrenderer>`，其后
+  在 `<pipe>` 内紧跟 `<brightnesscontrast brightness="25" contrast="40"
+  gamma="1"/>`；`setOpacity(1)` 写 `opacity="1"`。
+- setter 把 B 钳到 ±255、C 钳到 ±100；XML 里的越界值读回**不**钳制
+  （`opacity="1.7"`、`brightness="300"`、`contrast="-150"` 原样读回），
+  所以写出前自行钳制。
+- 把 `<pipe>` 换成「裸渲染器 + 紧随的 `<brightnesscontrast>`」或只有裸
+  渲染器，QGIS 都能读回（本仓库 `qgis::layers` 正是把 `rendered.xml`
+  直接推进 `<maplayer>`）；只有裸渲染器时读回 0/0。
+- 逐像元采样 `pipe().brightnessFilter().block(…)`：亮度
+  `out = clamp(v + B)`，在对比度之后相加；对比度
+  `out ≈ clamp((v − 127.5)·((100+C)/100)² + 127.5)`。图层的 `opacity`
+  由渲染器预先乘进色块（ARGB32_Premultiplied），采样值随之缩小。
+
+#### 映射
+
+- 透明度 T（百分比）→ `opacity = (100 − T)/100`，钳 0..100。当前投影层
+  恒无透明度，写出 `opacity="1"` 并追加 `raster-discrete-effects-partial`。
+- 令斜率相等：`C = round(100·(√k − 1))`，钳 ±100；令截距相等：
+  `B = round(0.5 + 2.55·L·k)`，钳 ±255（f64 下 L=25、K=25 的 85.5 略小于
+  半数，得 85；取 85 或 86 与原生的差都不超过 1 级）。
+- 诊断 `raster-discrete-effects-out-of-range`：K≥100（原生硬阈值/除以
+  负数）、K≤−100（斜率不为正）、C_raw 超 ±100、B_raw 超 ±255。
+- 256 像元逐值比对（`/tmp/stage/probe_map.py`，L∈{−100,−75,−50,−25,−1,
+  0,1,25,50,75,99,100,120}，K∈{−100,−50,−25,25,50,100}）：|L|≤50、
+  K∈[−50,50] 时最大差 ≤2；K=75 时原生 k=4 与 QGIS 上限一致，但 |L·k|
+  大时 B 钳制（K=50、L=−100 差 125；K=75、L=−100 差 255）；K≥75 的
+  c_raw 已达 100；K=99 原生 k=100 vs QGIS 4；K=100 原生阈值化；K=120 走
+  除负数分支。最大差 255。
+
+#### 测试与目录
+
+- 读取与投影：`tests/layers/raster_renderer/part03.rs`，Legacy
+  `[7,25,−13,0]` → 亮度 25 / 对比度 −13 且无诊断；全 0 → `None`；
+  RasterIO tag 2/3 = 99 不映射并给 `raster-discrete-effects-partial`
+  （省略 tag 2/3 同样）；越界 150/−120 保留并诊断；空颜色 → `None` 且
+  只有 `raster-discrete-partial`；三种流逐字节截断回滚。
+- 写出与读回：`tests/output_raster/mod.rs` + `discrete_effects.rs`，已在
+  `tests/output/main.rs` 用 `#[path = "../output_raster/mod.rs"] mod raster;`
+  登记。默认无 `<brightnesscontrast>` 且 `opacity="1"`；L/K 换算字面值
+  85/15、56/−7、−127/0、1/41；钳制与诊断码顺序；`to_qgs` 后元素是
+  `<maplayer>` 的直接子元素、紧随 `rasterrenderer`。QGIS 4.4.1 读回
+  `opacity=0.67 / brightness=85 / contrast=15`，L=25/K=25、L=25/K=−13、
+  L=−50/K=0 三组逐像元最大差 1。
+- **目录偏差**：开工时 `tests/output` 的直接子项已满 25，新测试放在与
+  `tests/output/` 平级的 `tests/output_raster/`，不是设想的
+  `tests/output/raster/`；`tests/output/qgis_raster.rs` 只补了
+  `DiscreteColor` 字面量的 `effects` 字段（编译必需）。
+- 未做 10.1 运行取证，未在 ArcMap 10.1 或 QGIS 界面目视验证。
 
 ### 未解决问题
 
 1. 分级渲染器：`ClassifyPixelRect::Init` 6 参重载（`0x7bed6b40`）的浮点/
    大整数回调、像元本身为 NaN（非等于 NoData）及 `x > breaks.last()` 的
    最终归属尚未逐指令闭合；是否保留 `raster-classify-boundary-approximate`
-   待上述边界复核后决定。
+   待上述边界复核后决定。上述边界的归属已按原始指令与 wine 运行取证闭合
+   （整数转换回调仍未识别），见[分级边界取证](mxd-10.1-raster-classify-boundary.md)。
 2. 分级与唯一值的 Draw 路径及类别颜色来源未做运行取证。
+   分级 Draw 链的静态分析与 RasterCoreLib 导出的运行取证见
+   [分级边界取证](mxd-10.1-raster-classify-boundary.md)。
 3. 离散颜色：持久化数组字节序（`0xFFRRGGBB` vs `0xAABBGGRR`）在流内
    不可区分；其余像元类型（float/double/int32）是否同样取模未逐一核对；
    未做 10.1 运行取证。
-4. 离散颜色的亮度（tag 2，构造 0 vs 公式减 50）/对比度（tag 3）外部 API
-   缩放关系未核对，尚未映射到 QGIS。
+4. 离散颜色的亮度/对比度已映射到 QGIS（见「显示参数（2026-12-26）」）。
+   遗留：透明度的图层侧持久化位置与绘制期注入点未定位；RasterIO
+   （v2–v9）体不持久化亮度/对比度，图层侧 `IRasterShader` 注入未读取；
+   v1 流值与图层 shader 的叠加顺序未取证；10.1 外部 API 的取值范围未核对，
+   |值|>100 时只按原生公式映射并诊断；K≥75、K=100 与 |L·k| 较大时 QGIS
+   换算只是近似；`0x7c98be20`/`0x7c98be80` 把 `+0x114`/`+0x118` 当接口
+   指针做 QueryInterface 风格调用，与显示参数的整数解释矛盾，尚未判定
+   是否属另一类；`+0x110` 语义未定，IID
+   `{A6A46058-92F3-11D3-ABA5-0008C73FCA1C}` 在 `esriCarto.tlb` 命中一次但
+   接口名未解析。
 5. 唯一值旧体（v1/v2）的 `RasterUniqueValueColors` 色值字节序无从判定
    （10.1 无消费方），采样对只回填唯一值集合；二者已按保守方案不投影并
    诊断，待旧版实档或运行取证确认。现代体只有合成流测试，无实档。

@@ -23,8 +23,12 @@
 //!   `breaks.size() − 1`，`get_Break(i)`（`0x7c971050`）= `breaks[i]`，
 //!   `get_Symbol(i)`（`0x7c9710f0`）与 `get_Label(i)`（`0x7c971290`）都取
 //!   `ILegendGroup[0].Class(i)`：第 i 个区间对应第 i 个图例类，颜色取图例类
-//!   符号，没有独立颜色数组。区间开闭未取证，投影只保留断点与类别，由写出层
-//!   按 QGIS 离散着色的上界（含）语义写出并诊断。
+//!   符号，没有独立颜色数组。10.1 原生取证（见
+//!   `docs/mxd-10.1-raster-classify-boundary.md`）确认区间为上界含：第 i 个区间
+//!   `breaks[i]..=breaks[i+1]`（首类向下延伸，末类向上延伸），与 QGIS DISCRETE
+//!   在有限值 `x ≤ breaks.last()` 上逐点一致。v2+ 的 `numeric_fields.short_a`
+//!   为 `SortClassesAscending`（`VARIANT_TRUE = 0xffff` 为升序，其它值在 Init
+//!   `0x7c9742a0` 反转类序为 `n−2−j`）。
 //! - **唯一值**：`AddValue(heading, class, value)`（`0x7c99ec60`）以
 //!   `(heading << 16) | class` 为键登记值，Load（`0x7c99f180`）把流内类别记录按
 //!   同一键写入同一映射；`put_Symbol`/`get_Symbol`/`get_Label`
@@ -43,6 +47,15 @@
 //!   红蓝互换。`FUN_7c968250` 展开显示表时把 byte3 当 alpha。数组为空时
 //!   原生由梯度/文本在运行时生成，未还原；数组非空时梯度与文本不参与
 //!   颜色数组，不投影。
+//! - **离散颜色的显示参数**：透明度由图层侧 `RasterLayer` 的无版本门
+//!   `int32` 字段 `long_f4`（`ILayerEffects::Transparency`）持久化；对比度
+//!   与亮度由 `RasterLayer` 的 RasterIO `tag 35`（`shorts_35_to_37[0]`，
+//!   `ILayerEffects::Contrast`）与 `tag 36`（`shorts_35_to_37[1]`，
+//!   `ILayerEffects::Brightness`）持久化（`tag 37` 是 `SupportsInteractive`，
+//!   不是透明度）。`tail.raster_io` 存在时按原生覆盖关系用 `tag 35`/`tag 36`
+//!   覆盖渲染器共用体 v1 的 `Legacy[1..=2]`；`tail.raster_io` 缺失时保留
+//!   `Legacy[1..=2]`。上述字段经 [`project_raster_drawing_with_tail`] 注入，
+//!   `0` 归一为 `None`（见 `docs/mxd-10.1-raster-discrete-audit.md` §1）。
 //! - **波段**：分级与唯一值渲染器只持久化波段名（ClassField/Field），投影用
 //!   图层名称条目中读取器已对位的 `BandByName` 名称与索引定位；定位失败时按
 //!   第 1 波段投影并诊断。
@@ -55,8 +68,10 @@ use crate::layers::feature_layer_tail::{
     LegendClassEntry10_1, LegendClassPrefix10_1, LegendGroupSlot10_1,
 };
 use crate::layers::raster_classify_renderer::RasterClassifyRenderer10_1;
+use crate::layers::raster_layer_tail::RasterLayerTail10_1;
 use crate::layers::raster_renderer::{
-    DiscreteColorRenderer10_1, RasterRendererPrefix10_1, RasterRendererSlot10_1,
+    DiscreteColorRenderer10_1, RasterRendererPrefix10_1, RasterRendererSharedLayout10_1,
+    RasterRendererSlot10_1,
 };
 use crate::layers::raster_unique_value::{
     RasterUniqueValueLayout10_1, RasterUniqueValueRenderer10_1,
@@ -64,8 +79,8 @@ use crate::layers::raster_unique_value::{
 use crate::mapping::style_projection::{flatten_legend_classes, project_color, project_symbol};
 use crate::model::{
     ArrowMarkerSymbol, CartographicLineSymbol, Color, FillSymbol, FontMarker, HashLineStroke,
-    HashLineSymbol, LineSymbol, MarkerSymbol, RasterClassEntry, RasterColorEntry, RasterDrawing,
-    RasterRenderer, RasterUniqueEntry, Symbol, SymbolLayer,
+    HashLineSymbol, LineSymbol, MarkerSymbol, RasterClassEntry, RasterColorEntry,
+    RasterDisplayEffects, RasterDrawing, RasterRenderer, RasterUniqueEntry, Symbol, SymbolLayer,
 };
 use crate::objects::display_symbol::SymbolSlotFull10_1;
 use crate::objects::property_set::{PropertyValue10_1, PropertyValueObjectStream10_1};
@@ -286,6 +301,15 @@ fn project_classify(
             label: legend.label.clone(),
         });
     }
+    // 10.1 Init 0x7c9742a0：`obj+0x1fc`（v2+ 读取器 short_a）为 SortClassesAscending；
+    // ctor 默认 0xffff（VARIANT_TRUE，升序），非 0xffff 时类索引反转为 n−2−j。
+    if body
+        .numeric_fields
+        .as_ref()
+        .is_some_and(|fields| fields.short_a != 0xffff)
+    {
+        entries.reverse();
+    }
     Some(RasterRenderer::Classify {
         band,
         breaks: breaks.to_vec(),
@@ -431,14 +455,94 @@ fn project_unique_value(
     Some(RasterRenderer::UniqueValue { band, entries })
 }
 
+/// 从 `RasterLayerTail10_1` 提取图层级显示参数（`ILayerEffects`）。
+///
+/// 按 `docs/mxd-10.1-raster-discrete-audit.md` §1 复核结果：
+/// - `long_f4`（无版本门 `int32`）是 `ILayerEffects::Transparency`（`0` 归一为 `None`）；
+/// - `raster_io.shorts_35_to_37[0]`（tag 35）是 `ILayerEffects::Contrast`；
+/// - `raster_io.shorts_35_to_37[1]`（tag 36）是 `ILayerEffects::Brightness`；
+/// - `raster_io.shorts_35_to_37[2]`（tag 37）是 `SupportsInteractive`，不是透明度。
+fn layer_effects(
+    tail: Option<&RasterLayerTail10_1>,
+) -> (Option<i32>, Option<(Option<i32>, Option<i32>)>) {
+    let Some(tail) = tail else {
+        return (None, None);
+    };
+    let transparency = (tail.long_f4 != 0).then_some(tail.long_f4);
+    let contrast_brightness = tail.raster_io.as_ref().map(|io| {
+        let contrast = io.shorts_35_to_37[0] as i16;
+        let brightness = io.shorts_35_to_37[1] as i16;
+        (
+            (contrast != 0).then_some(i32::from(contrast)),
+            (brightness != 0).then_some(i32::from(brightness)),
+        )
+    });
+    (transparency, contrast_brightness)
+}
+
+/// 10.1 显示参数 → 模型。
+///
+/// 透明度来自图层尾段 `long_f4`（`ILayerEffects::Transparency`）；若图层尾段含
+/// `raster_io`，则按 `docs/mxd-10.1-raster-discrete-audit.md` §1.2 的覆盖关系
+/// 用 tag 35（`Contrast`）/ tag 36（`Brightness`）覆盖渲染器共用体值。
+/// 若 `tail.raster_io` 缺失，则保留旧共用体 v1 的 `Legacy[1]`/`Legacy[2]`；
+/// v2–v9 的 RasterIO 分支把 tag 2/3 写到 `+0xd0`/`+0xd4`（色表类字段），不写
+/// `+0x114`/`+0x118`。原生 0 即恒等，归一为 `None`。超出 ±100 的值没有从 10.1
+/// 外部 API 核对取值范围，仍按原生公式投影并诊断，由写出层钳制。
+fn project_discrete_effects(
+    layout: &RasterRendererSharedLayout10_1,
+    transparency: Option<i32>,
+    layer_contrast_brightness: Option<(Option<i32>, Option<i32>)>,
+    notes: &mut Vec<String>,
+) -> RasterDisplayEffects {
+    let effects = if let Some((contrast, brightness)) = layer_contrast_brightness {
+        RasterDisplayEffects {
+            transparency,
+            brightness,
+            contrast,
+        }
+    } else {
+        match layout {
+            RasterRendererSharedLayout10_1::Legacy(values) => RasterDisplayEffects {
+                transparency,
+                brightness: (values[1] != 0).then_some(values[1]),
+                contrast: (values[2] != 0).then_some(values[2]),
+            },
+            _ => {
+                notes.push(
+                    "raster-discrete-effects-partial: 共用体 RasterIO（v2–v9）不持久化亮度/对比度\
+                     （tag 2/3 写入 obj+0xd0/+0xd4 的色表类字段），且缺少图层侧 RasterIO tag 35/36，未映射"
+                        .to_string(),
+                );
+                RasterDisplayEffects {
+                    transparency,
+                    brightness: None,
+                    contrast: None,
+                }
+            }
+        }
+    };
+    for (name, value) in [("亮度", effects.brightness), ("对比度", effects.contrast)] {
+        if let Some(value) = value.filter(|value| value.unsigned_abs() > 100) {
+            notes.push(format!(
+                "raster-discrete-effects-out-of-range: 离散颜色渲染器的{name} {value} 超出 \
+                 −100..100（10.1 外部 API 的取值范围未从证据核对），仍按原生公式映射，QGIS 侧钳制"
+            ));
+        }
+    }
+    effects
+}
+
 /// 离散颜色渲染器：持久化颜色数组按像元值索引，元素按 `0xAARRGGBB` 解码。
 ///
 /// 梯度路径写 `0xFFRRGGBB`，`IRasterColormap::RemappedColors` 路径写
 /// `0xAABBGGRR`；流内无法区分，这里按梯度路径解码（后者会红蓝互换）。
 /// 数组为空时原生在运行时由梯度/文本生成，该路径未还原；数组非空时梯度与
-/// 文本不参与颜色数组，因此不投影。
+/// 文本不参与颜色数组，因此不投影。显示参数见 [`project_discrete_effects`]。
 fn project_discrete_color(
     body: &DiscreteColorRenderer10_1,
+    transparency: Option<i32>,
+    layer_contrast_brightness: Option<(Option<i32>, Option<i32>)>,
     notes: &mut Vec<String>,
 ) -> Option<RasterRenderer> {
     if body.colors.is_empty() {
@@ -448,6 +552,12 @@ fn project_discrete_color(
         );
         return None;
     }
+    let effects = project_discrete_effects(
+        &body.shared.layout,
+        transparency,
+        layer_contrast_brightness,
+        notes,
+    );
     Some(RasterRenderer::DiscreteColor {
         colors: body
             .colors
@@ -459,6 +569,7 @@ fn project_discrete_color(
                 alpha: (value >> 24) as u8,
             })
             .collect(),
+        effects,
     })
 }
 
@@ -466,11 +577,11 @@ fn project_discrete_color(
 ///
 /// 槽为空或回引时投影为 `None`；可识别的类按已确认字段投影，其余类保留
 /// 说明。`body` 不完整（读取器在体内停止）时仍投影已确认前缀，并追加说明。
-/// 没有图层波段信息时等价于 `bands` 为空。
+/// 没有图层波段信息与尾段时等价于 `bands` 为空、`tail` 为 `None`。
 pub fn project_raster_drawing(
     slot: &RasterRendererSlot10_1,
 ) -> (Option<RasterDrawing>, Vec<String>) {
-    project_raster_drawing_with_bands(slot, &[])
+    project_raster_drawing_with_tail(slot, &[], None)
 }
 
 /// 同 [`project_raster_drawing`]，`bands` 为图层已保存的 `(BandByName 名称, 零基索引)`，
@@ -478,6 +589,17 @@ pub fn project_raster_drawing(
 pub fn project_raster_drawing_with_bands(
     slot: &RasterRendererSlot10_1,
     bands: &[RasterBandLookup<'_>],
+) -> (Option<RasterDrawing>, Vec<String>) {
+    project_raster_drawing_with_tail(slot, bands, None)
+}
+
+/// 同 [`project_raster_drawing_with_bands`]，`tail` 为图层尾段；从中提取
+/// `long_f4`（`ILayerEffects::Transparency`），并在存在 `raster_io` 时用
+/// tag 35/36（`Contrast`/`Brightness`）覆盖离散颜色渲染器的显示参数。
+pub fn project_raster_drawing_with_tail(
+    slot: &RasterRendererSlot10_1,
+    bands: &[RasterBandLookup<'_>],
+    tail: Option<&RasterLayerTail10_1>,
 ) -> (Option<RasterDrawing>, Vec<String>) {
     let mut notes = Vec::new();
     let Some(body) = &slot.body else {
@@ -532,7 +654,10 @@ pub fn project_raster_drawing_with_bands(
             notes.push("SAIRenderer 的显示语义未闭合，未投影".to_string());
             return (None, notes);
         }
-        RasterRendererPrefix10_1::Discrete(body) => project_discrete_color(body, &mut notes),
+        RasterRendererPrefix10_1::Discrete(body) => {
+            let (transparency, layer_contrast_brightness) = layer_effects(tail);
+            project_discrete_color(body, transparency, layer_contrast_brightness, &mut notes)
+        }
         RasterRendererPrefix10_1::UniqueValue(body) => {
             project_unique_value(body, bands, &mut notes)
         }

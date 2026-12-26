@@ -1,10 +1,14 @@
-//! 旧体（v1/v2）栅格唯一值渲染器的颜色枚举与采样统计合成流。
+//! 旧体（v1/v2）栅格唯一值渲染器的颜色枚举与采样统计合成流，以及离散颜色
+//! 渲染器显示参数（亮度/对比度）的共用体读取与投影。
 
 use super::common::*;
+use mxd2qgz::layers::raster_renderer::RasterRendererSlot10_1;
 use mxd2qgz::layers::raster_unique_value::{
     RASTER_UNIQUE_VALUE_COLORS_CLASS_ID, RASTER_UNIQUE_VALUE_RENDERER_CLASS_ID,
     RasterUniqueValueColorKey10_1, RasterUniqueValueLayout10_1, UNIQUE_VALUES_CLASS_ID,
 };
+use mxd2qgz::model::{Color, RasterDisplayEffects, RasterRenderer};
+use mxd2qgz::raster_style_projection::project_raster_drawing;
 use mxd2qgz::storage::object_refs::{ObjectEntry10_1, read_object_entry_10_1};
 use std::io::ErrorKind;
 
@@ -389,4 +393,246 @@ fn legacy_colors_and_samples_truncate_at_every_byte() {
     assert!(slot.is_complete());
     assert_eq!(reader.read_bytes(1).unwrap(), [0x7e]);
     assert_eq!(reader.position(), end + 1);
+}
+
+/// 离散颜色渲染器的共用体：v1 的四个无标签 int32，或 RasterIO v2 的标签记录。
+enum DiscreteShared {
+    Legacy([i32; 4]),
+    /// `None` 时省略 tag 2/3，原生直接读 tag 4。
+    RasterIo {
+        tag2_tag3: Option<(i32, i32)>,
+    },
+}
+
+/// 构造离散颜色渲染器流：颜色数组、空串、Null 梯度与共用体。
+fn discrete_stream(shared: DiscreteShared, colors: &[u32]) -> Vec<u8> {
+    use mxd2qgz::layers::raster_renderer::DISCRETE_COLOR_RENDERER_CLASS_ID;
+
+    let mut bytes = DISCRETE_COLOR_RENDERER_CLASS_ID.to_vec();
+    bytes.extend(71_u32.to_le_bytes());
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend((colors.len() as i32).to_le_bytes());
+    for color in colors {
+        bytes.extend(color.to_le_bytes());
+    }
+    bytes.extend(2_u32.to_le_bytes()); // AfCore String：2 字节只含终止零。
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend([0; 16]); // Null 梯度。
+    match shared {
+        DiscreteShared::Legacy(values) => {
+            bytes.extend(1_i32.to_le_bytes());
+            for value in values {
+                bytes.extend(value.to_le_bytes());
+            }
+        }
+        DiscreteShared::RasterIo { tag2_tag3 } => {
+            bytes.extend(2_i32.to_le_bytes());
+            record(&mut bytes, 0x00ff_00ff, &[]);
+            record(&mut bytes, 1, &5_i32.to_le_bytes());
+            if let Some((tag2, tag3)) = tag2_tag3 {
+                record(&mut bytes, 2, &tag2.to_le_bytes());
+                record(&mut bytes, 3, &tag3.to_le_bytes());
+            }
+            record(&mut bytes, 4, &6_i32.to_le_bytes());
+            record(&mut bytes, 5, &7_i32.to_le_bytes());
+            bytes.extend(6_i32.to_le_bytes()); // Null 颜色对象。
+            bytes.extend((-1_i32).to_le_bytes());
+            bytes.extend([0; 16]);
+            record(&mut bytes, 7, &[0; 24]);
+            bytes.extend((-1_i32).to_le_bytes()); // RasterIO 结束记录。
+            bytes.extend((-1_i32).to_le_bytes());
+        }
+    }
+    bytes
+}
+
+/// 读取完整流并包成投影层接受的渲染器槽。
+fn discrete_slot(bytes: &[u8]) -> RasterRendererSlot10_1 {
+    use mxd2qgz::layers::raster_renderer::DISCRETE_COLOR_RENDERER_CLASS_ID;
+
+    let mut refs = RefTable10_1::new();
+    let (reader, body) = parse(bytes, &mut refs);
+    assert_eq!(reader.remaining(), 0, "流应被完整消费");
+    RasterRendererSlot10_1 {
+        entry: ObjectEntry10_1::NewObject {
+            class_id: DISCRETE_COLOR_RENDERER_CLASS_ID,
+            key: 71,
+        },
+        body: Some(body),
+    }
+}
+
+fn discrete_effects(renderer: RasterRenderer) -> RasterDisplayEffects {
+    match renderer {
+        RasterRenderer::DiscreteColor { effects, .. } => effects,
+        other => panic!("应投影为离散颜色渲染器：{other:?}"),
+    }
+}
+
+/// v1 共用体的 `Legacy[1]`/`Legacy[2]` 是亮度/对比度，进入模型；`Legacy[0]`
+/// 与 `Legacy[3]` 不是显示参数；透明度不在渲染器流内。
+#[test]
+fn discrete_effects_legacy_shared_maps_brightness_and_contrast() {
+    let slot = discrete_slot(&discrete_stream(
+        DiscreteShared::Legacy([7, 25, -13, 0]),
+        &[0xff11_2233],
+    ));
+    let Some(RasterRendererPrefix10_1::Discrete(body)) = &slot.body else {
+        panic!("应读到离散色渲染器");
+    };
+    assert_eq!(body.shared.version, 1);
+    assert_eq!(
+        body.shared.layout,
+        RasterRendererSharedLayout10_1::Legacy([7, 25, -13, 0])
+    );
+    let (drawing, notes) = project_raster_drawing(&slot);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(
+        drawing.unwrap().renderer,
+        RasterRenderer::DiscreteColor {
+            colors: vec![Color::Rgb {
+                r: 0x11,
+                g: 0x22,
+                b: 0x33,
+                alpha: 0xff,
+            }],
+            effects: RasterDisplayEffects {
+                transparency: None,
+                brightness: Some(25),
+                contrast: Some(-13),
+            },
+        }
+    );
+}
+
+/// 原生 0 即恒等，归一为 `None`；RasterIO（v2–v9）的 tag 2/3 是色表类字段
+/// `+0xd0`/`+0xd4`，不是亮度/对比度，有无 tag 2/3 都不映射并给出说明。
+#[test]
+fn discrete_effects_zero_and_raster_io_do_not_map() {
+    let slot = discrete_slot(&discrete_stream(
+        DiscreteShared::Legacy([0; 4]),
+        &[0xff00_0000],
+    ));
+    let (drawing, notes) = project_raster_drawing(&slot);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(
+        discrete_effects(drawing.unwrap().renderer),
+        RasterDisplayEffects::default()
+    );
+
+    let slot = discrete_slot(&discrete_stream(
+        DiscreteShared::RasterIo {
+            tag2_tag3: Some((99, 99)),
+        },
+        &[0xff00_0000],
+    ));
+    let Some(RasterRendererPrefix10_1::Discrete(body)) = &slot.body else {
+        panic!("应读到离散色渲染器");
+    };
+    let RasterRendererSharedLayout10_1::RasterIo { integers, .. } = &body.shared.layout else {
+        panic!("应为 RasterIO 布局");
+    };
+    assert_eq!(
+        integers[..],
+        [Some(5), Some(99), Some(99), Some(6), Some(7)]
+    );
+    let (drawing, notes) = project_raster_drawing(&slot);
+    assert_eq!(
+        discrete_effects(drawing.unwrap().renderer),
+        RasterDisplayEffects::default()
+    );
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("raster-discrete-effects-partial: ") && notes[0].contains("RasterIO"),
+        "{notes:?}"
+    );
+
+    let slot = discrete_slot(&discrete_stream(
+        DiscreteShared::RasterIo { tag2_tag3: None },
+        &[0xff00_0000],
+    ));
+    let (drawing, notes) = project_raster_drawing(&slot);
+    assert_eq!(
+        discrete_effects(drawing.unwrap().renderer),
+        RasterDisplayEffects::default()
+    );
+    assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+/// 超出 ±100 的亮度/对比度没有从 10.1 外部 API 核对取值范围：保留原值，
+/// 由写出层钳制，并逐项诊断。
+#[test]
+fn discrete_effects_out_of_range_are_kept_with_diagnostic() {
+    let slot = discrete_slot(&discrete_stream(
+        DiscreteShared::Legacy([0, 150, -120, 3]),
+        &[0xff00_0000],
+    ));
+    let (drawing, notes) = project_raster_drawing(&slot);
+    let effects = discrete_effects(drawing.unwrap().renderer);
+    assert_eq!(
+        (effects.brightness, effects.contrast),
+        (Some(150), Some(-120))
+    );
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(
+        notes
+            .iter()
+            .all(|note| note.starts_with("raster-discrete-effects-out-of-range: "))
+    );
+    assert!(
+        notes[0].contains("亮度 150") && notes[1].contains("对比度 -120"),
+        "{notes:?}"
+    );
+}
+
+/// 颜色数组为空时整体不投影，只保留原有说明，不再附带显示参数诊断。
+#[test]
+fn discrete_effects_empty_colors_skip_effects_diagnostics() {
+    let slot = discrete_slot(&discrete_stream(
+        DiscreteShared::Legacy([0, 25, -13, 0]),
+        &[],
+    ));
+    let (drawing, notes) = project_raster_drawing(&slot);
+    assert!(drawing.is_none());
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("raster-discrete-partial: "),
+        "{notes:?}"
+    );
+}
+
+/// 两种共用体的流在每个字节处截断都应报错并回退游标与引用表。
+#[test]
+fn discrete_effects_streams_truncate_at_every_byte() {
+    let streams = [
+        discrete_stream(
+            DiscreteShared::Legacy([7, 25, -13, 0]),
+            &[0xff11_2233, 0x8044_5566],
+        ),
+        discrete_stream(
+            DiscreteShared::RasterIo {
+                tag2_tag3: Some((99, 99)),
+            },
+            &[0xff11_2233],
+        ),
+        discrete_stream(DiscreteShared::RasterIo { tag2_tag3: None }, &[0xff11_2233]),
+    ];
+    for bytes in streams {
+        for cut in 0..bytes.len() {
+            let mut reader = Reader::new(&bytes[..cut]);
+            let mut refs = RefTable10_1::new();
+            assert!(
+                read_raster_renderer_slot_prefix_10_1(&mut reader, 4096, &mut refs).is_err(),
+                "cut={cut}"
+            );
+            assert_eq!(reader.position(), 0, "cut={cut}");
+            assert!(refs.is_empty(), "cut={cut}");
+        }
+        // 完整流之后不吞掉后续字节。
+        let mut input = bytes.clone();
+        input.push(0x7e);
+        let mut refs = RefTable10_1::new();
+        let (mut reader, _) = parse(&input, &mut refs);
+        assert_eq!(reader.read_bytes(1).unwrap(), [0x7e]);
+    }
 }
