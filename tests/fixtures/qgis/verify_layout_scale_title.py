@@ -53,12 +53,25 @@ assert numeric.linkedMap() is map_item, numeric.linkedMap()
 position = numeric.positionWithUnits()
 assert (position.x(), position.y()) == (20.0, 190.0), position
 
-# ScaleLine → Line Ticks Middle：分划数、单位与单位标签与模型一致。
+# ScaleLine → Line Ticks Middle：Divisions 4 拆为零点左 2 段、右 2 段；细分 3；
+# 两个刻度高度源为 5 / 2 磅，QGIS 以毫米保存（1 pt = 25.4 / 72 mm）；三个
+# ILineSymbol 槽按流序写入 lineSymbol / divisionLineSymbol / subdivisionLineSymbol。
 line = scalebars["{5d2a7b1c-0000-4000-8000-000000000003}"]
 assert line.style() == "Line Ticks Middle", line.style()
 assert line.linkedMap() is map_item, line.linkedMap()
-assert line.numberOfSegments() == 3, line.numberOfSegments()
-assert line.numberOfSegmentsLeft() == 0, line.numberOfSegmentsLeft()
+assert line.numberOfSegments() == 2, line.numberOfSegments()
+assert line.numberOfSegmentsLeft() == 2, line.numberOfSegmentsLeft()
+assert line.numberOfSubdivisions() == 3, line.numberOfSubdivisions()
+assert abs(line.height() - 5.0 * 25.4 / 72.0) < 1e-5, line.height()
+assert abs(line.subdivisionsHeight() - 2.0 * 25.4 / 72.0) < 1e-5, line.subdivisionsHeight()
+for symbol, color in (
+    (line.lineSymbol(), "#ff0000"),
+    (line.divisionLineSymbol(), "#0000ff"),
+    (line.subdivisionLineSymbol(), "#ff00ff"),
+):
+    assert symbol.color().name() == color, (symbol.color().name(), color)
+    # 线宽同样以磅保存，读回为毫米。
+    assert abs(symbol.width() - 0.4 * 25.4 / 72.0) < 1e-6, symbol.width()
 assert line.units() == Qgis.DistanceUnit.Meters, line.units()
 assert line.unitLabel() == "米", line.unitLabel()
 assert line.segmentSizeMode() == Qgis.ScaleBarSegmentSizeMode.FitWidth, line.segmentSizeMode()

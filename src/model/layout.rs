@@ -4,9 +4,10 @@ use super::labels::LabelFont;
 use super::symbols::{Color, PictureImage, Symbol};
 use super::{CoordinateSystem, Extent};
 
-/// 页面布局。仅保留解析器已确认的元素：MapTitle 映射为文本，ScaleText
-/// （仅 Absolute 样式）与 ScaleLine 映射为带 [`ScaleBarStyle`] 的比例尺，
-/// 其余 ScaleText 样式只保留诊断，不进入模型。
+/// 页面布局。仅保留解析器已确认的元素：MapTitle 与 ScaleText（Relative /
+/// Custom 动态表达式）映射为文本，ScaleText（Absolute 样式）与 ScaleLine
+/// 映射为带 [`ScaleBarStyle`] 的比例尺；不可换算或未绑定地图框的 ScaleText
+/// 只保留诊断，不进入模型。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     /// 布局名称；源没有可确认的名称字段时为 `None`。
@@ -81,6 +82,28 @@ pub struct TextItem {
     pub height: f64,
     pub font: Option<LabelFont>,
     pub color: Option<Color>,
+    /// 动态比例文本参数（ScaleText Relative / Custom 映射为 QGIS 表达式文本项）。
+    pub dynamic_scale: Option<DynamicScaleText>,
+}
+
+/// ScaleText Relative / Custom 样式的动态比例文本参数。
+///
+/// 写出层将其渲染为 QGIS `QgsLayoutItemLabel`（`type="65641"`）中的
+/// `[% concat(...) %]` 动态表达式，通过 `item_variables('<map_id>')` 联动地图项比例。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DynamicScaleText {
+    /// 绑定数据框序号；对应地图项的 `id="map-{frame_index}"`。
+    pub map_frame_index: Option<usize>,
+    /// `IScaleText::PageUnitLabel`。
+    pub page_unit_label: String,
+    /// `IScaleText::MapUnitLabel`。
+    pub map_unit_label: String,
+    /// `IScaleText2::Separator`；版本 `<3` 缺省为 `" = "`。
+    pub separator: String,
+    /// 线型单位换算因子：`meters_per(PageUnit) / meters_per(MapUnit)`。
+    pub scale_factor: f64,
+    /// 近似小数位数（来自 `NumericFormat.RoundingValue`）；`None` 时按 2 位小数默认格式化。
+    pub decimals: Option<u32>,
 }
 
 /// 布局中的图例。位置与大小为页面单位下的轴对齐包围盒。
@@ -123,6 +146,110 @@ pub struct ScaleBarItem {
     pub unit_label: Option<String>,
     /// `IScaleBar::Division`（每个分划的地图单位数）；未读到时为 `None`。
     pub division: Option<f64>,
+    /// `IScaleBar` 剩余标签与数字格式属性；`Numeric` 样式不使用，为 `None`。
+    pub labels: Option<ScaleBarLabels>,
+}
+
+/// 比例尺标签与数字格式属性（填充比例尺子类与线刻度共用；`Numeric` 样式不使用）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ScaleBarLabels {
+    /// 单位标签位置（已映射为 QGIS `Qgis.ScaleBarUnitLabelPlacement` 标志名组合）。
+    pub unit_label_placement: Option<UnitLabelPlacement>,
+    /// 距离标签相对于比例尺的垂直位置（`AboveSegment=0` / `BelowSegment=1`）。
+    pub label_vertical_placement: Option<ScaleLabelVerticalPlacement>,
+    /// 标签与比例尺间距（磅 `pt`），写出层换算为毫米（`× 25.4 / 72.0`）。
+    pub label_bar_space_pt: Option<f64>,
+    /// 数字格式（一期支持 `NumericFormat` → `<numericFormat id="basic">`）。
+    pub numeric_format: Option<BasicNumberFormat>,
+}
+
+/// 单位标签位置（10.1 `esriScaleBarPos` 0..13 → QGIS `unitLabelPlacement` 属性值）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitLabelPlacement {
+    Above,
+    BeforeLabels,
+    AfterLabels,
+    BeforeBar,
+    AfterBar,
+    Below,
+    AboveLeft,
+    AboveRight,
+    AboveEnds,
+    BeforeAndAfterLabels,
+    BeforeAndAfterBar,
+    BelowLeft,
+    BelowRight,
+    BelowEnds,
+}
+
+impl UnitLabelPlacement {
+    /// QGIS 4.4 `Qgis.ScaleBarUnitLabelPlacement` 标志名字符串（多标志用 `|` 连接）。
+    pub fn qgis_flag(self) -> &'static str {
+        match self {
+            Self::Above => "CenteredAbove",
+            Self::BeforeLabels => "BeforeFirstDistanceLabel",
+            Self::AfterLabels => "AfterLastDistanceLabel",
+            Self::BeforeBar => "BeforeBar",
+            Self::AfterBar => "AfterBar",
+            Self::Below => "CenteredBelow",
+            Self::AboveLeft => "LeftAbove",
+            Self::AboveRight => "RightAbove",
+            Self::AboveEnds => "LeftAbove|RightAbove",
+            Self::BeforeAndAfterLabels => "BeforeFirstDistanceLabel|AfterLastDistanceLabel",
+            Self::BeforeAndAfterBar => "BeforeBar|AfterBar",
+            Self::BelowLeft => "LeftBelow",
+            Self::BelowRight => "RightBelow",
+            Self::BelowEnds => "LeftBelow|RightBelow",
+        }
+    }
+}
+
+/// 距离标签相对于比例尺的垂直位置（QGIS `labelVerticalPlacement`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScaleLabelVerticalPlacement {
+    /// `AboveSegment`（`0`）。
+    Above,
+    /// `BelowSegment`（`1`）。
+    Below,
+}
+
+impl ScaleLabelVerticalPlacement {
+    /// QGIS 4.4 `Qgis.ScaleBarDistanceLabelVerticalPlacement` 枚举值。
+    pub fn qgis_value(self) -> u8 {
+        match self {
+            Self::Above => 0,
+            Self::Below => 1,
+        }
+    }
+}
+
+/// `INumericFormat::RoundingOption`（`esriRoundingOptionEnum`）→ QGIS `rounding_type`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumericRoundingType {
+    /// `0 = esriRoundNumberOfDecimals` → QGIS `DecimalPlaces (0)`。
+    DecimalPlaces,
+    /// `1 = esriRoundNumberOfSignificantDigits` → QGIS `SignificantFigures (1)`。
+    SignificantFigures,
+}
+
+impl NumericRoundingType {
+    /// QGIS 4.4 `QgsBasicNumericFormat.RoundingType` 枚举值。
+    pub fn qgis_value(self) -> u8 {
+        match self {
+            Self::DecimalPlaces => 0,
+            Self::SignificantFigures => 1,
+        }
+    }
+}
+
+/// 比例尺数字格式（一期仅覆盖 `NumericFormat` → `<numericFormat id="basic">`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BasicNumberFormat {
+    pub decimals: u32,
+    pub rounding_type: NumericRoundingType,
+    pub show_thousand_separator: bool,
+    pub show_trailing_zeros: bool,
+    pub show_plus: bool,
 }
 
 /// 比例尺的源类别；写出层据此选择 QGIS `QgsLayoutItemScaleBar` 的样式。
@@ -130,11 +257,20 @@ pub struct ScaleBarItem {
 pub enum ScaleBarStyle {
     /// 填充比例尺子类（Hollow/SingleDivision/Alternating/DoubleAlternating）。
     /// 四类的填充交替方式没有逐一取证，统一按 QGIS 默认的单框样式写出。
-    Bar,
+    Bar(ScaleBarSegments),
     /// ScaleText 的 `esriScaleTextAbsolute` 样式，只显示地图比例 1:N。
     Numeric,
     /// ScaleLine / SteppedScaleLine 的线刻度样式与刻度细节。
     LineTicks(ScaleLineTicks),
+}
+
+/// 比例尺的零点前分划数与细分刻度数（填充比例尺子类与线刻度共用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ScaleBarSegments {
+    /// `IScaleBar::DivisionsBeforeZero`；源值为负时按原生 putter 钳为 0。
+    pub divisions_before_zero: Option<u16>,
+    /// 按原生 MarkFrequency 裁决后的 QGIS `numSubdivisions`。
+    pub subdivisions: Option<u16>,
 }
 
 impl ScaleBarStyle {
@@ -142,7 +278,7 @@ impl ScaleBarStyle {
     /// 实测：`Single Box`、`Numeric`、`Line Ticks Up/Down/Middle`）。
     pub fn qgis_style(&self) -> &'static str {
         match self {
-            Self::Bar => "Single Box",
+            Self::Bar(_) => "Single Box",
             Self::Numeric => "Numeric",
             Self::LineTicks(ticks) => ticks.position.qgis_style(),
         }

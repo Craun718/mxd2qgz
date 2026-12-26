@@ -63,7 +63,9 @@ assert scalebar.uuid() == "{5d2a7b1c-0000-4000-8000-000000000002}", scalebar.uui
 assert scalebar.linkedMap() is map_item
 assert scalebar.units() == Qgis.DistanceUnit.Meters, scalebar.units()
 assert scalebar.unitLabel() == "米", scalebar.unitLabel()
-assert scalebar.numberOfSegments() == 2, scalebar.numberOfSegments()
+assert scalebar.numberOfSegments() == 1, scalebar.numberOfSegments()
+assert scalebar.numberOfSegmentsLeft() == 1, scalebar.numberOfSegmentsLeft()
+assert scalebar.numberOfSubdivisions() == 2, scalebar.numberOfSubdivisions()
 assert scalebar.segmentSizeMode() == Qgis.ScaleBarSegmentSizeMode.FitWidth
 assert (scalebar.positionWithUnits().x(), scalebar.positionWithUnits().y()) == (20.0, 190.0)
 

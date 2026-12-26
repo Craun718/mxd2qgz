@@ -128,11 +128,13 @@ pub fn layout_xml_with_diagnostics(
             (None, None)
         }
     };
-    // 第一遍：为会写出的地图项分配 uuid，并记录「数据框序号 → uuid」，供
-    // 图例与比例尺绑定。同一数据框有多个地图项时取序号最小者；无效地图项
-    // （位置非有限或宽高为零）不参与绑定。
+    // 第一遍：为会写出的地图项分配 uuid 与唯一 id，并记录「数据框序号 → uuid/id」，
+    // 供图例、比例尺及动态比例文本绑定。同一数据框有多个地图项时取序号最小者；
+    // 无效地图项（位置非有限或宽高为零）不参与绑定。
     let mut map_uuid_by_frame: HashMap<usize, String> = HashMap::new();
+    let mut map_id_by_frame: HashMap<usize, String> = HashMap::new();
     let mut map_uuid_by_item: HashMap<usize, &str> = HashMap::new();
+    let mut map_id_by_item: HashMap<usize, String> = HashMap::new();
     let uuids: Vec<String> = (0..layout.items.len()).map(item_uuid).collect();
     layout
         .items
@@ -148,9 +150,17 @@ pub fn layout_xml_with_diagnostics(
         })
         .for_each(|(index, frame_index)| {
             map_uuid_by_item.insert(index, uuids[index].as_str());
+            let is_primary = !map_id_by_frame.contains_key(&frame_index);
+            let id = if is_primary {
+                format!("map-{frame_index}")
+            } else {
+                format!("map-item-{index}")
+            };
+            map_id_by_item.insert(index, id.clone());
             map_uuid_by_frame
                 .entry(frame_index)
                 .or_insert_with(|| uuids[index].clone());
+            map_id_by_frame.entry(frame_index).or_insert(id);
         });
     let mut skipped = 0usize;
     for (index, item) in layout.items.iter().enumerate() {
@@ -161,6 +171,11 @@ pub fn layout_xml_with_diagnostics(
                     .get(&index)
                     .copied()
                     .unwrap_or(&uuids[index]);
+                let fallback_id = format!("map-item-{index}");
+                let map_id = map_id_by_item
+                    .get(&index)
+                    .map(String::as_str)
+                    .unwrap_or(&fallback_id);
                 write_map_frame(
                     &mut xml,
                     &mut diagnostics,
@@ -170,11 +185,19 @@ pub fn layout_xml_with_diagnostics(
                     frame_layers,
                     page_height,
                     uuid,
+                    map_id,
                 )
                 .map_err(|reason| format!("layout-xml-invalid-char: {reason}"))?;
             }
             LayoutItem::Text(text) => {
-                match write_text(&mut xml, &mut diagnostics, text, index, page_height) {
+                match write_text(
+                    &mut xml,
+                    &mut diagnostics,
+                    text,
+                    index,
+                    &map_id_by_frame,
+                    page_height,
+                ) {
                     Ok(true) => {}
                     Ok(false) => skipped += 1,
                     Err(reason) => return Err(format!("layout-xml-invalid-char: {reason}")),
@@ -333,6 +356,7 @@ fn write_map_frame(
     frame_layers: &[Vec<FrameLayerRef>],
     page_height: Option<f64>,
     uuid: &str,
+    map_id: &str,
 ) -> Result<(), String> {
     let Some((x, y, width, height)) =
         positioned(frame.x, frame.y, frame.width, frame.height, page_height)
@@ -355,7 +379,7 @@ fn write_map_frame(
     };
     write!(
         xml,
-        "<LayoutItem type=\"65639\" uuid=\"{uuid}\" position=\"{x},{y},mm\" \
+        "<LayoutItem type=\"65639\" id=\"{map_id}\" uuid=\"{uuid}\" position=\"{x},{y},mm\" \
          size=\"{width},{height},mm\" visibility=\"1\" keepLayerSet=\"{}\" frame=\"true\">",
         // 选中框跟随工程图层树；其余框固定为该框图层集（可为空）。
         if selected { "false" } else { "true" }
@@ -732,14 +756,48 @@ fn write_text(
     diagnostics: &mut Vec<String>,
     text: &TextItem,
     index: usize,
+    map_id_by_frame: &HashMap<usize, String>,
     page_height: Option<f64>,
 ) -> Result<bool, String> {
-    if text.text.is_empty() {
-        diagnostics.push(format!(
-            "layout-item-skipped: 文本项 {index} 的文本为空，未写出"
-        ));
-        return Ok(false);
-    }
+    let label_text = match &text.dynamic_scale {
+        Some(dynamic) => {
+            let Some(map_id) = dynamic
+                .map_frame_index
+                .and_then(|frame_index| map_id_by_frame.get(&frame_index))
+            else {
+                diagnostics.push(format!(
+                    "layout-surround-partial: 动态比例文本 {index} 没有可用的绑定地图项，未写出"
+                ));
+                return Ok(false);
+            };
+            if !dynamic.scale_factor.is_finite() || dynamic.scale_factor <= 0.0 {
+                diagnostics.push(format!(
+                    "layout-item-skipped: 动态比例文本 {index} 的单位换算因子无效，未写出"
+                ));
+                return Ok(false);
+            }
+            let prefix = escape_qgis_expr_literal(&format!(
+                "1 {}{}",
+                dynamic.page_unit_label, dynamic.separator
+            ));
+            let suffix = escape_qgis_expr_literal(&format!(" {}", dynamic.map_unit_label));
+            let map_id_expr = escape_qgis_expr_literal(map_id);
+            let factor = factor_number(dynamic.scale_factor);
+            let decimals = dynamic.decimals.unwrap_or(2);
+            format!(
+                "[% concat('{prefix}', format_number(map_get(item_variables('{map_id_expr}'), 'map_scale') * {factor}, {decimals}), '{suffix}') %]"
+            )
+        }
+        None => {
+            if text.text.is_empty() {
+                diagnostics.push(format!(
+                    "layout-item-skipped: 文本项 {index} 的文本为空，未写出"
+                ));
+                return Ok(false);
+            }
+            text.text.clone()
+        }
+    };
     let Some((x, y, width, height)) =
         positioned(text.x, text.y, text.width, text.height, page_height)
     else {
@@ -752,7 +810,7 @@ fn write_text(
         xml,
         "<LayoutItem type=\"65641\" position=\"{x},{y},mm\" size=\"{width},{height},mm\" \
          labelText=\"{}\" visibility=\"1\">",
-        escape(&text.text)?
+        escape(&label_text)?
     )
     .unwrap();
     xml.push_str("<text-style");
@@ -820,6 +878,25 @@ fn positioned(
 /// 厘米 → 毫米的数值文本。
 fn millimetres(centimetres: f64) -> String {
     number(centimetres * 10.0)
+}
+
+/// QGIS 表达式字符串字面量转义：单引号加倍。
+fn escape_qgis_expr_literal(value: &str) -> String {
+    value.replace('\'', "''")
+}
+
+/// 单位换算因子数值文本（最多 12 位小数去尾随零，避免 `pt → km` 等极小值截断为 0）。
+fn factor_number(value: f64) -> String {
+    let mut text = format!("{value:.12}");
+    if text.contains('.') {
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
+    if text == "-0" { "0".to_owned() } else { text }
 }
 
 /// 去掉尾随零的定点数值文本（最多 6 位小数）。

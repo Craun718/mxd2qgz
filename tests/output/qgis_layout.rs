@@ -81,6 +81,7 @@ fn text(name: &str, text: &str) -> TextItem {
             b: 6,
             alpha: 255,
         }),
+        dynamic_scale: None,
     }
 }
 

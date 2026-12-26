@@ -39,7 +39,6 @@
 //! 的 Y 轴方向未由 10.1 原生取证确认（ArcObjects 页面坐标为左下原点、Y
 //! 向上），写出层按该约定换算并在诊断中说明。
 
-use super::layout_surrounds::esri_units_name;
 use super::style_projection::{font_from_std, project_color, project_symbol};
 use crate::maps::map_frame::{FrameGeometrySlot10_1, MapFrame10_1};
 use crate::maps::map_object::MapSurroundElement10_1;
@@ -52,8 +51,7 @@ use crate::maps::rectangle_element::{
 use crate::maps::surround_frame::{MapSurroundFrame10_1, SurroundFrameBounds10_1};
 use crate::model::{
     CoordinateSystem, Extent, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem,
-    PageSize, PageUnit, PictureImage, PictureItem, ScaleBarItem, ScaleBarStyle, ShapeItem,
-    ShapeKind, Symbol, TextItem,
+    PageSize, PageUnit, PictureImage, PictureItem, ShapeItem, ShapeKind, Symbol, TextItem,
 };
 use crate::objects::element_body::{FontSlot10_1, GeometrySlot10_1, TextElementBody10_1};
 use crate::objects::envelope::Envelope10_1;
@@ -272,33 +270,15 @@ impl<F: FrameLookup> Context<'_, F> {
                 }));
             }
             MapSurroundElement10_1::ScalebarSubclass(element) => {
-                let body = &element.body;
-                // base_shorts[0] 是 IScaleBar.Divisions（填充比例尺子类基类段
-                // 的字段序已由 docs/arcmap-10.1-legend-family.md 确认）。
-                let divisions = u32::from(body.base_shorts[0]);
-                let units = esri_units_name(body.base_int32_a).map(str::to_owned);
-                if units.is_none() {
-                    notes.push(LayoutNote {
-                        key: Some(key),
-                        reason: format!(
-                            "比例尺 IScaleBar.Units 值 {} 不在 10.1 esriUnits 枚举中，单位未投影",
-                            body.base_int32_a
-                        ),
-                    });
-                }
-                items.push(LayoutItem::ScaleBar(ScaleBarItem {
+                super::layout_surrounds::project_scalebar_subclass(
+                    key,
+                    &element.body,
                     name,
-                    x: placement.x,
-                    y: placement.y,
-                    width: placement.width,
-                    height: placement.height,
-                    map_frame_index: index,
-                    style: ScaleBarStyle::Bar,
-                    divisions: Some(divisions),
-                    units,
-                    unit_label: Some(body.base_number_string.clone()),
-                    division: body.division(),
-                }));
+                    placement,
+                    index,
+                    items,
+                    notes,
+                );
             }
             MapSurroundElement10_1::MarkerNorthArrow(_) => {
                 items.push(LayoutItem::NorthArrow(NorthArrowItem {
@@ -593,6 +573,7 @@ pub(super) fn project_text(
         height: placement.height,
         font,
         color,
+        dynamic_scale: None,
     }));
 }
 

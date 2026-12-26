@@ -20,7 +20,7 @@
 //!   对应字段，只写绑定与几何。
 
 use super::qgis_layout::{escape, item_uuid, linked_map_uuid, number, surround_position};
-use crate::model::{ScaleBarItem, ScaleBarStyle, ScaleLineTicks};
+use crate::model::{BasicNumberFormat, ScaleBarItem, ScaleBarStyle, ScaleLineTicks};
 use crate::output::qgis_symbols::{
     ImageRegistry, SymbolDimension, symbol_dimension, symbol_xml_with_images,
 };
@@ -76,12 +76,18 @@ pub(super) fn write_scalebar(
             write_line_ticks(xml, diagnostics, ticks, scalebar.divisions, index);
             Some(ticks)
         }
-        ScaleBarStyle::Bar | ScaleBarStyle::Numeric => {
-            if let Some(divisions) = scalebar.divisions {
-                write!(xml, " numSegments=\"{divisions}\"").unwrap();
-            }
+        ScaleBarStyle::Bar(segments) => {
+            write_segments(
+                xml,
+                diagnostics,
+                scalebar.divisions,
+                segments.divisions_before_zero,
+                segments.subdivisions,
+                index,
+            );
             None
         }
+        ScaleBarStyle::Numeric => None,
     };
     if let Some(unit_label) = scalebar.unit_label.as_deref() {
         match escape(unit_label) {
@@ -150,9 +156,32 @@ pub(super) fn write_scalebar(
             });
         }
     }
-    match ticks {
-        Some(ticks) => write_line_symbols(xml, diagnostics, ticks, index),
-        None => xml.push_str("/>"),
+    if let Some(labels) = &scalebar.labels {
+        if let Some(placement) = labels.unit_label_placement {
+            write!(xml, " unitLabelPlacement=\"{}\"", placement.qgis_flag()).unwrap();
+        }
+        if let Some(vertical) = labels.label_vertical_placement {
+            write!(xml, " labelVerticalPlacement=\"{}\"", vertical.qgis_value()).unwrap();
+        }
+        if let Some(gap_pt) = labels.label_bar_space_pt {
+            write!(xml, " labelBarSpace=\"{}\"", number(gap_pt * 25.4 / 72.0)).unwrap();
+        }
+    }
+    let numeric_format = scalebar
+        .labels
+        .as_ref()
+        .and_then(|labels| labels.numeric_format);
+    if ticks.is_some() || numeric_format.is_some() {
+        xml.push('>');
+        if let Some(numeric) = numeric_format {
+            write_numeric_format(xml, numeric);
+        }
+        if let Some(ticks) = ticks {
+            write_line_symbols(xml, diagnostics, ticks, index);
+        }
+        xml.push_str("</LayoutItem>");
+    } else {
+        xml.push_str("/>");
     }
     if let Some(reason) = division_note {
         diagnostics.push(format!(
@@ -162,26 +191,25 @@ pub(super) fn write_scalebar(
     }
 }
 
-/// 写出线刻度比例尺的段数、细分数与两个刻度高度。
+/// 写出比例尺的段数与细分数（`Bar` 与 `LineTicks` 共用）。
 ///
 /// Divisions 是总段数，零点在 DivisionsBeforeZero × 段长处：10.1 刻度绘制
 /// `0x79454730` 从 0 到 Divisions × 段长逐段画分划刻度，左端标签
 /// （`0x794522a0`）取 DivisionsBeforeZero × 段长。QGIS `numSegmentsLeft` 是
 /// 零点左侧的段数，`numSegments` 是右侧段数。Divisions 为负时 10.1 按有符号
 /// short 比较而不画分划刻度，按 0 段写出并说明。
-fn write_line_ticks(
+fn write_segments(
     xml: &mut String,
     diagnostics: &mut Vec<String>,
-    ticks: &ScaleLineTicks,
     divisions: Option<u32>,
+    divisions_before_zero: Option<u16>,
+    subdivisions: Option<u16>,
     index: usize,
 ) {
     match divisions.map(|raw| raw as u16 as i16) {
         Some(divisions) if divisions >= 0 => {
             let divisions = divisions as u16;
-            let left = ticks
-                .divisions_before_zero
-                .map_or(0, |before| before.min(divisions));
+            let left = divisions_before_zero.map_or(0, |before| before.min(divisions));
             write!(
                 xml,
                 " numSegments=\"{}\" numSegmentsLeft=\"{left}\"",
@@ -198,9 +226,27 @@ fn write_line_ticks(
         }
         None => {}
     }
-    if let Some(subdivisions) = ticks.subdivisions {
+    if let Some(subdivisions) = subdivisions {
         write!(xml, " numSubdivisions=\"{subdivisions}\"").unwrap();
     }
+}
+
+/// 写出线刻度比例尺的段数、细分数与两个刻度高度。
+fn write_line_ticks(
+    xml: &mut String,
+    diagnostics: &mut Vec<String>,
+    ticks: &ScaleLineTicks,
+    divisions: Option<u32>,
+    index: usize,
+) {
+    write_segments(
+        xml,
+        diagnostics,
+        divisions,
+        ticks.divisions_before_zero,
+        ticks.subdivisions,
+        index,
+    );
     // 两个刻度高度以磅保存，QGIS 以毫米保存（1 pt = 25.4 / 72 mm）。
     if let Some(height) = ticks.division_mark_height {
         write!(xml, " height=\"{}\"", number(height * 25.4 / 72.0)).unwrap();
@@ -215,6 +261,29 @@ fn write_line_ticks(
     }
 }
 
+/// 写出 `<numericFormat id="basic">` 子元素（QGIS 4.4.1 `writeXml()` 实测结构）。
+fn write_numeric_format(xml: &mut String, format: BasicNumberFormat) {
+    let bool_str = |v: bool| if v { "true" } else { "false" };
+    write!(
+        xml,
+        "<numericFormat id=\"basic\"><Option type=\"Map\">\
+         <Option name=\"decimal_separator\" type=\"invalid\"/>\
+         <Option name=\"decimals\" type=\"int\" value=\"{}\"/>\
+         <Option name=\"rounding_type\" type=\"int\" value=\"{}\"/>\
+         <Option name=\"show_plus\" type=\"bool\" value=\"{}\"/>\
+         <Option name=\"show_thousand_separator\" type=\"bool\" value=\"{}\"/>\
+         <Option name=\"show_trailing_zeros\" type=\"bool\" value=\"{}\"/>\
+         <Option name=\"thousand_separator\" type=\"invalid\"/>\
+         </Option></numericFormat>",
+        format.decimals,
+        format.rounding_type.qgis_value(),
+        bool_str(format.show_plus),
+        bool_str(format.show_thousand_separator),
+        bool_str(format.show_trailing_zeros),
+    )
+    .unwrap();
+}
+
 /// 写出线刻度比例尺的三个 ILineSymbol 子元素；QGIS 4.4 `writeXml()` 依次写
 /// `<lineSymbol>`、`<divisionLineSymbol>`、`<subdivisionLineSymbol>`。
 /// 比例尺项没有图片侧车，含图片层的线符号不写出并说明。
@@ -224,7 +293,6 @@ fn write_line_symbols(
     ticks: &ScaleLineTicks,
     index: usize,
 ) {
-    xml.push('>');
     for (tag, label, symbol) in [
         ("lineSymbol", "横线", &ticks.line_symbol),
         (
@@ -265,7 +333,6 @@ fn write_line_symbols(
             )),
         }
     }
-    xml.push_str("</LayoutItem>");
 }
 
 /// `esriUnits` 名称 → QGIS `unitType` 编码。

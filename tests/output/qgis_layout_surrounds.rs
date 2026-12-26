@@ -371,11 +371,15 @@ fn scalebar_item() -> ScaleBarItem {
         width: 10.0,
         height: 1.0,
         map_frame_index: Some(0),
-        style: ScaleBarStyle::Bar,
+        style: ScaleBarStyle::Bar(ScaleBarSegments {
+            divisions_before_zero: Some(1),
+            subdivisions: Some(2),
+        }),
         divisions: Some(2),
         units: Some("esriMeters".into()),
         unit_label: Some("米".into()),
         division: Some(500.0),
+        labels: None,
     }
 }
 
@@ -444,9 +448,26 @@ fn synthetic_surround_frames_project_to_layout_items() {
         "IMapFrame 回引 → 地图框 30007 → IMap 键 29 → 数据框 0"
     );
     assert_eq!(item.divisions, Some(2));
+    assert_eq!(
+        item.style,
+        ScaleBarStyle::Bar(ScaleBarSegments {
+            divisions_before_zero: Some(1),
+            subdivisions: Some(2),
+        })
+    );
     assert_eq!(item.units.as_deref(), Some("esriMeters"));
     assert_eq!(item.unit_label.as_deref(), Some("米"));
     assert_eq!(item.division, Some(500.0));
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.contains("布局元素键 30010")
+                && diagnostic.contains("零点左侧 1 段")
+                && diagnostic.contains("MarkFrequency 5")),
+        "{:?}",
+        report.diagnostics
+    );
     let item = north_arrow(items[2]);
     assert_eq!(item.name, "指北针");
     assert_eq!(
@@ -537,7 +558,9 @@ fn surround_items_write_xml_bound_to_map_item() {
     assert_eq!(scalebar.attribute("mapUuid"), Some(map_uuid));
     assert_eq!(scalebar.attribute("unitType"), Some("meters"));
     assert_eq!(scalebar.attribute("unitLabelString"), Some("米"));
-    assert_eq!(scalebar.attribute("numSegments"), Some("2"));
+    assert_eq!(scalebar.attribute("numSegments"), Some("1"));
+    assert_eq!(scalebar.attribute("numSegmentsLeft"), Some("1"));
+    assert_eq!(scalebar.attribute("numSubdivisions"), Some("2"));
     assert_eq!(scalebar.attribute("segmentSizeMode"), Some("1"));
     assert!(scalebar.attribute("numUnitsPerSegment").is_none());
     assert_eq!(scalebar.attribute("position"), Some("20,190,mm"));
@@ -900,4 +923,172 @@ fn qgis_api_reads_back_surround_items() {
         String::from_utf8_lossy(&result.stderr)
     );
     print!("{}", String::from_utf8_lossy(&result.stdout));
+}
+
+/// 填充比例尺子类的 DivisionsBeforeZero 与 Subdivisions 按 ScaleLine 同一裁决
+/// 投影（10.1 putter 与 MarkFrequency）。
+#[test]
+fn bar_scalebar_segments_follow_scale_line_rules() {
+    let custom_bar =
+        |key: u32, divisions: u16, before_zero: u16, subdivisions: u16, mark_frequency: i32| {
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend(1_u16.to_le_bytes()); // 基类段版本
+            bytes.extend(common_prefix("比例尺", Some(ROOT_MAP_KEY)));
+            bytes.extend(500.0_f64.to_le_bytes()); // Division
+            bytes.extend(divisions.to_le_bytes());
+            bytes.extend(before_zero.to_le_bytes());
+            bytes.extend(subdivisions.to_le_bytes());
+            bytes.extend(9_i32.to_le_bytes()); // esriMeters
+            bytes.extend(string("米"));
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(3.0_f64.to_le_bytes());
+            bytes.extend(null_slot());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(2.0_f64.to_le_bytes());
+            bytes.extend(null_slot());
+            bytes.extend(1_u16.to_le_bytes()); // 中段版本
+            bytes.extend(5.0_f64.to_le_bytes()); // BarHeight
+            bytes.extend(null_slot());
+            bytes.extend(null_slot());
+            bytes.extend(2_u16.to_le_bytes()); // 尾段版本
+            bytes.extend(null_slot());
+            bytes.extend(null_slot());
+            bytes.extend(6.0_f64.to_le_bytes());
+            bytes.extend(3.0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes()); // MarkPosition
+            bytes.extend(mark_frequency.to_le_bytes());
+            let mut surround = entry(&ALTERNATING_SCALEBAR_CLASS_ID, key + 1);
+            surround.extend(bytes);
+            surround_element(key, &surround, &null_slot(), [2.0, 1.0, 12.0, 2.0])
+        };
+    let rows = [
+        // 负 DivisionsBeforeZero 钳 0；MF 6 且细分 3 → numSubdivisions=3。
+        (
+            3,
+            0xffff,
+            3,
+            6,
+            Some(0),
+            Some(3),
+            Some("DivisionsBeforeZero 源值 -1 为负"),
+        ),
+        // DivisionsBeforeZero > Divisions；MF 4 → numSubdivisions=2。
+        (
+            3,
+            5,
+            1,
+            4,
+            Some(5),
+            Some(2),
+            Some("DivisionsBeforeZero 5 大于 Divisions 3"),
+        ),
+        // MF 0 → 不细分。
+        (3, 0, 4, 0, Some(0), Some(0), Some("MarkFrequency 为 0")),
+        // 负 Subdivisions + MF 6 → 0。
+        (3, 0, 0xffff, 6, Some(0), Some(0), None),
+        // MF 5 且 Subdivisions 1 (< 2) → 0。
+        (3, 0, 1, 5, Some(0), Some(0), None),
+    ];
+    let mut page = PAGE_LAYOUT_CLASS_ID.to_vec();
+    page.extend(1_u32.to_le_bytes());
+    page.extend(9_u16.to_le_bytes());
+    page.extend([0; 4]);
+    page.extend(((rows.len() + 1) as u32).to_le_bytes());
+    push_element(&mut page, &map_frame_element(30_007, ROOT_MAP_KEY));
+    for (index, &(divisions, before_zero, subdivisions, freq, ..)) in rows.iter().enumerate() {
+        let key = 30_200 + index as u32 * 200;
+        push_element(
+            &mut page,
+            &custom_bar(key, divisions, before_zero, subdivisions, freq),
+        );
+    }
+    let report = mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1(&sample_maps(), Some(&page))
+        .expect("解析样本 /Maps 与合成 Bar 比例尺");
+    let layout = report.map.layout.expect("布局应投影");
+    let bars: Vec<_> = layout
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            LayoutItem::ScaleBar(bar) => Some(bar),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bars.len(), rows.len());
+    for (index, (bar, &(_, _, _, _, left, subs, note_fragment))) in
+        bars.iter().zip(&rows).enumerate()
+    {
+        let key = 30_200 + index as u32 * 200;
+        assert_eq!(
+            bar.style,
+            ScaleBarStyle::Bar(ScaleBarSegments {
+                divisions_before_zero: left,
+                subdivisions: subs,
+            }),
+            "第 {index} 行键 {key}"
+        );
+        if let Some(fragment) = note_fragment {
+            assert!(
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.contains(&format!("布局元素键 {key} ")) && d.contains(fragment)),
+                "第 {index} 行键 {key} 缺少说明 {fragment}：{:?}",
+                report.diagnostics
+            );
+        }
+    }
+}
+
+/// 填充比例尺写出边界：负 Divisions 写 0/0 段并说明，DivisionsBeforeZero
+/// 大于 Divisions 写右侧 0 段，subdivisions 为 None 时不写 numSubdivisions。
+#[test]
+fn bar_scalebar_segment_edges_write_qgis_xml() {
+    let bare = ScaleBarItem {
+        style: ScaleBarStyle::Bar(ScaleBarSegments {
+            divisions_before_zero: Some(0),
+            subdivisions: None,
+        }),
+        divisions: Some(0x8000),
+        ..scalebar_item()
+    };
+    let overflow = ScaleBarItem {
+        style: ScaleBarStyle::Bar(ScaleBarSegments {
+            divisions_before_zero: Some(5),
+            subdivisions: Some(3),
+        }),
+        divisions: Some(3),
+        ..scalebar_item()
+    };
+    let rendered = layout_xml_with_diagnostics(
+        Some(&layout(vec![
+            LayoutItem::MapFrame(map_frame()),
+            LayoutItem::ScaleBar(bare),
+            LayoutItem::ScaleBar(overflow),
+        ])),
+        Some(0),
+        &[],
+    )
+    .unwrap();
+    let document = Document::parse(rendered.xml.as_ref().unwrap()).unwrap();
+    let bars: Vec<_> = document
+        .descendants()
+        .filter(|node| node.has_tag_name("LayoutItem") && node.attribute("type") == Some("65646"))
+        .collect();
+    assert_eq!(bars.len(), 2);
+    assert_eq!(bars[0].attribute("numSegments"), Some("0"));
+    assert_eq!(bars[0].attribute("numSegmentsLeft"), Some("0"));
+    assert!(bars[0].attribute("numSubdivisions").is_none());
+    assert_eq!(bars[1].attribute("numSegments"), Some("0"));
+    assert_eq!(bars[1].attribute("numSegmentsLeft"), Some("3"));
+    assert_eq!(bars[1].attribute("numSubdivisions"), Some("3"));
+    assert!(
+        rendered
+            .diagnostics
+            .iter()
+            .any(|d| d.contains("比例尺 1 的 Divisions 源值 -32768 为负")),
+        "{:?}",
+        rendered.diagnostics
+    );
 }

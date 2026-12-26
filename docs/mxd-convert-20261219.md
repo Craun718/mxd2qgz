@@ -1750,3 +1750,53 @@ DisplayCore 的 PrepareDC、Draw、刻线与偏移函数以及 ITemplate 推进�
 2. ParagraphTextElement 缺 TextElement 体时读取器拒绝整段布局（输出
    「/PageLayout 根未解析」），其余已解析元素也随之不投影；该既有行为
    未改。
+
+## ScaleLine/SteppedScaleLine 刻度细节（2026-12-26）
+
+本节闭合「映射 ScaleLine/SteppedScaleLine 的 DivisionsBeforeZero、
+Subdivisions、刻度符号与 IScaleMarks 标量到 QGIS 比例尺，并区分
+SteppedScaleLine」。原生证据、QGIS 实测与裁决表见
+[布局装饰记录第三节](mxd-layout-surrounds-20261226.md#三scaleline--steppedscaleline--线刻度比例尺)，
+剩余缺口见[第七节](mxd-layout-surrounds-20261226.md#七未解决问题)。
+
+### 实现
+
+- 模型：`ScaleBarStyle::LineTicksMiddle` 改为 `LineTicks(ScaleLineTicks)`；
+  `ScaleLineTicks` 含 `stepped`、`position: ScaleTickPosition`
+  （Up / Down / Middle，`qgis_style()` 给出 `Line Ticks Up / Down /
+  Middle`）、`divisions_before_zero: Option<u16>`、
+  `subdivisions: Option<u16>`、两个刻度高度（磅）与三个 `Option<Symbol>`。
+- 投影（`mapping/layout_surrounds.rs`）：`base_shorts` 三项按 10.1
+  putter（Map.dll `0x7944fa80`）与刻度布局（`0x79454730`）裁决——
+  DivisionsBeforeZero 负值钳 0、大于 Divisions 时说明；Subdivisions 按
+  MarkFrequency 取 0 / 2 / 原值；MarkPosition（单刻度绘制 `0x79454540`）
+  0/3 → Up、1/4 → Down、2 → Middle；高度只保留有限非负值；三个
+  ILineSymbol 槽经 `project_symbol` 投影；Stepped 置 `stepped` 并说明
+  BarHeight。说明合并为一条挂在装饰框键上。
+- 写出（`output/qgis_layout_surrounds.rs`）：`write_line_ticks` 写
+  `numSegments` / `numSegmentsLeft`（Divisions 按有符号 short 解释，负值
+  写 0/0 并说明）、`numSubdivisions`、`height` / `subdivisionsHeight`
+  （磅 × 25.4 / 72）；`write_line_symbols` 按 QGIS 4.4 `writeXml()` 顺序
+  写三个刻度线符号，含图片线层或不是线符号时不写并说明。
+
+### 验证
+
+- `cargo fmt --check` 通过；`cargo test --test output scale` 9 passed /
+  1 ignored，`cargo test --test output qgis_layout_surrounds` 9 passed /
+  1 ignored。
+- `qgis_api_reads_back_title_and_scale_items`（`--ignored`，QGIS
+  4.4.1-Auckland offscreen）读回：`Line Ticks Middle`、左 2 右 2 段、
+  细分 3、`height` 1.763889 / `subdivisionsHeight` 0.705556 mm、三个
+  刻度符号 `#ff0000` / `#0000ff` / `#ff00ff` 且线宽 0.4 pt →
+  0.141111 mm，300 dpi 渲染页三块区域有暗像素。
+- 投影测试以合成 `/PageLayout`（`/Maps` 沿用样本）经真实读取器覆盖
+  17 种刻度组合；参考样本没有 ScaleLine。未在 ArcMap 10.1 / QGIS 界面
+  目视验证。
+
+### 未解决问题
+
+1. UnitLabelPosition/Gap、LabelFrequency/Position/Gap 与数字格式未写出。
+2. SteppedScaleLine 没有等价的 QGIS 阶梯样式，BarHeight 未写出。
+3. MarkPosition 的页面 y 方向只依据 ArcObjects 约定，未由 10.1 运行取证。
+4. 含图片线层的刻度符号没有图片侧车，不写出。
+5. 填充比例尺子类的 DivisionsBeforeZero/Subdivisions 尚未按同一裁决接入。

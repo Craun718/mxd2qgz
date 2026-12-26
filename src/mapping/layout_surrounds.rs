@@ -12,7 +12,8 @@
 //! - **ScaleText**：`esriScaleTextStyleEnum` 的 Absolute（0）与 QGIS
 //!   `Numeric` 比例尺同为显示地图比例 1:N，映射为 [`ScaleBarStyle::Numeric`]；
 //!   Format、PageUnits、MapUnits、单位标签与 Separator 没有 QGIS 对应字段，
-//!   不写出并附说明。Relative（1）/Custom（2）的格式语义未闭合，只保留诊断。
+//!   不写出并附说明。Relative（1）/Custom（2）映射为带
+//!   [`DynamicScaleText`] 的 [`TextItem`]，由写出层生成 QGIS 动态表达式文本项。
 //! - **ScaleLine / SteppedScaleLine**：实现 IScaleBar，基类段与四个填充比例尺
 //!   子类同构，按同一组字段取 Divisions/Units/UnitLabel/Division，映射为
 //!   [`ScaleBarStyle::LineTicks`]。DivisionsBeforeZero、Subdivisions 与
@@ -24,10 +25,14 @@ use super::layout_projection::{LayoutNote, Placement};
 use super::style_projection::project_symbol;
 use crate::maps::map_surround_family::{
     MapTitleBody10_1, ScaleLineBody10_1, ScaleLineField10_1, ScaleLineKind10_1, ScaleTextBody10_1,
+    ScalebarSubclassBody10_1, SlotEntry10_1,
 };
 use crate::model::{
-    LayoutItem, ScaleBarItem, ScaleBarStyle, ScaleLineTicks, ScaleTickPosition, Symbol, TextItem,
+    BasicNumberFormat, DynamicScaleText, LayoutItem, NumericRoundingType, ScaleBarItem,
+    ScaleBarLabels, ScaleBarSegments, ScaleBarStyle, ScaleLabelVerticalPlacement, ScaleLineTicks,
+    ScaleTickPosition, Symbol, TextItem, UnitLabelPlacement,
 };
+use crate::objects::number_format::NumericFormatBody10_1;
 
 /// `esriUnits` 枚举名（10.1 esriSystem.olb，`LoadTypeLibEx` 解析）；超出
 /// 枚举范围返回 `None`。
@@ -51,8 +56,29 @@ pub(super) fn esri_units_name(value: i32) -> Option<&'static str> {
     })
 }
 
-/// `esriScaleTextStyleEnum::esriScaleTextAbsolute`（esriCarto.olb 10.1 实测）。
+/// `esriScaleTextStyleEnum`（esriCarto.olb 10.1 实测）。
 const SCALE_TEXT_STYLE_ABSOLUTE: i32 = 0;
+const SCALE_TEXT_STYLE_RELATIVE: i32 = 1;
+const SCALE_TEXT_STYLE_CUSTOM: i32 = 2;
+
+/// 线型 `esriUnits` 到米的精确 SI/国际英尺换算系数；未知单位、经纬度或
+/// 枚举外值返回 `None`。
+pub(super) fn meters_per_esri_unit(unit: i32) -> Option<f64> {
+    Some(match unit {
+        1 => 0.0254,        // esriInches
+        2 => 0.0254 / 72.0, // esriPoints
+        3 => 0.3048,        // esriFeet
+        4 => 0.9144,        // esriYards
+        5 => 1609.344,      // esriMiles
+        6 => 1852.0,        // esriNauticalMiles
+        7 => 0.001,         // esriMillimeters
+        8 => 0.01,          // esriCentimeters
+        9 => 1.0,           // esriMeters
+        10 => 1000.0,       // esriKilometers
+        12 => 0.1,          // esriDecimeters
+        _ => return None,
+    })
+}
 
 /// MapTitle → 文本项；名称取元素名称，文本取共同前缀的名称字段。
 pub(super) fn project_map_title(
@@ -71,10 +97,11 @@ pub(super) fn project_map_title(
         // MapTitle 体只有共同前缀，没有 TextSymbol；字体与颜色未投影。
         font: None,
         color: None,
+        dynamic_scale: None,
     }));
 }
 
-/// ScaleText → Numeric 比例尺（仅 Absolute 样式）；其余样式只保留诊断。
+/// ScaleText → Numeric 比例尺（Absolute）或动态表达式文本项（Relative / Custom）。
 pub(super) fn project_scale_text(
     key: u32,
     text: &ScaleTextBody10_1,
@@ -99,6 +126,7 @@ pub(super) fn project_scale_text(
                 units: None,
                 unit_label: None,
                 division: None,
+                labels: None,
             }));
             notes.push(LayoutNote {
                 key: Some(key),
@@ -107,13 +135,248 @@ pub(super) fn project_scale_text(
                     .to_owned(),
             });
         }
+        Some(style @ (SCALE_TEXT_STYLE_RELATIVE | SCALE_TEXT_STYLE_CUSTOM)) => {
+            project_relative_scale_text(
+                key,
+                text,
+                style,
+                name,
+                placement,
+                map_frame_index,
+                items,
+                notes,
+            );
+        }
         style => notes.push(LayoutNote {
             key: Some(key),
             reason: format!(
-                "ScaleText 样式 {} 的格式语义未闭合，未投影到中间模型",
+                "ScaleText 样式 {} 不在 10.1 已知枚举中，未投影到中间模型",
                 style.map_or("未读到".to_owned(), |value| value.to_string())
             ),
         }),
+    }
+}
+
+/// Relative（1）/ Custom（2）ScaleText → 带 [`DynamicScaleText`] 的文本项。
+#[allow(clippy::too_many_arguments)]
+fn project_relative_scale_text(
+    key: u32,
+    text: &ScaleTextBody10_1,
+    style: i32,
+    name: String,
+    placement: Placement,
+    map_frame_index: Option<usize>,
+    items: &mut Vec<LayoutItem>,
+    notes: &mut Vec<LayoutNote>,
+) {
+    let style_label = if style == SCALE_TEXT_STYLE_RELATIVE {
+        "Relative"
+    } else {
+        "Custom"
+    };
+    let Some(frame_index) = map_frame_index else {
+        notes.push(LayoutNote {
+            key: Some(key),
+            reason: format!(
+                "ScaleText 为 {style_label}（{style}）样式，但未绑定数据框，无法生成动态比例表达式，未投影到中间模型"
+            ),
+        });
+        return;
+    };
+    let (Some(page_units), Some(map_units)) = (text.page_units(), text.map_units()) else {
+        notes.push(LayoutNote {
+            key: Some(key),
+            reason: format!(
+                "ScaleText 为 {style_label}（{style}）样式，但 PageUnits/MapUnits 未读到，未投影到中间模型"
+            ),
+        });
+        return;
+    };
+    let (Some(page_meters), Some(map_meters)) = (
+        meters_per_esri_unit(page_units),
+        meters_per_esri_unit(map_units),
+    ) else {
+        let page_name = esri_units_name(page_units).unwrap_or("未知枚举值");
+        let map_name = esri_units_name(map_units).unwrap_or("未知枚举值");
+        notes.push(LayoutNote {
+            key: Some(key),
+            reason: format!(
+                "ScaleText 为 {style_label}（{style}）样式，单位换算不支持 \
+                 （PageUnits={page_name}({page_units})，MapUnits={map_name}({map_units})），\
+                 无法用固定比例系数表达，未投影到中间模型"
+            ),
+        });
+        return;
+    };
+    let scale_factor = page_meters / map_meters;
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        notes.push(LayoutNote {
+            key: Some(key),
+            reason: format!(
+                "ScaleText 为 {style_label}（{style}）样式，单位换算因子 {scale_factor} 无效，未投影到中间模型"
+            ),
+        });
+        return;
+    }
+    let mut reasons = Vec::new();
+    let decimals = extract_scale_text_decimals(text, &mut reasons);
+    let page_unit_label = text.page_unit_label().unwrap_or_default().to_owned();
+    let map_unit_label = text.map_unit_label().unwrap_or_default().to_owned();
+    // 版本 <3 未序列化 Separator，10.1 内存默认值为 " = "（0x79455df0）。
+    let separator = text.separator().unwrap_or(" = ").to_owned();
+    if text.separator().is_none() {
+        reasons.push("ScaleText 版本 <3 未存 Separator，按 10.1 默认值 \" = \" 写出".to_owned());
+    }
+    if !matches!(text.text_element, SlotEntry10_1::Null) {
+        reasons.push("ScaleText 的 ITextElement 字体/颜色尚未投影，沿用文本项默认样式".to_owned());
+    }
+    items.push(LayoutItem::Text(TextItem {
+        name,
+        // 实际显示文本由写出层按 dynamic_scale 生成 QGIS 动态表达式。
+        text: String::new(),
+        x: placement.x,
+        y: placement.y,
+        width: placement.width,
+        height: placement.height,
+        font: None,
+        color: None,
+        dynamic_scale: Some(DynamicScaleText {
+            map_frame_index: Some(frame_index),
+            page_unit_label,
+            map_unit_label,
+            separator,
+            scale_factor,
+            decimals,
+        }),
+    }));
+    if !reasons.is_empty() {
+        notes.push(LayoutNote {
+            key: Some(key),
+            reason: reasons.join("；"),
+        });
+    }
+}
+
+/// 从 ScaleText 的 `INumberFormat` 槽读取近似小数位数并收集未完整映射的细节诊断。
+fn extract_scale_text_decimals(text: &ScaleTextBody10_1, reasons: &mut Vec<String>) -> Option<u32> {
+    if text.other_number_format.is_some() {
+        reasons.push(
+            "ScaleText 的 INumberFormat 不是 NumericFormat 子类，未完整映射，按默认 2 位小数格式化"
+                .to_owned(),
+        );
+        return None;
+    }
+    match &text.number_format {
+        SlotEntry10_1::Body(numeric) => {
+            let [rounding_option, rounding_value, align_option, align_width] = numeric.int32s;
+            let [_use_sep, zero_pad, show_plus] = numeric.shorts;
+            if rounding_option != 0 {
+                reasons.push(format!(
+                    "ScaleText NumericFormat.RoundingOption={rounding_option} 无法由 QGIS format_number 精确表达，\
+                     仅近似使用 RoundingValue"
+                ));
+            }
+            if align_option != 0 || align_width != 0 || zero_pad != 0 || show_plus != 0 {
+                reasons.push(
+                    "ScaleText NumericFormat 的 Alignment/ZeroPad/ShowPlusSign 未在 QGIS format_number 中表达"
+                        .to_owned(),
+                );
+            }
+            if rounding_value >= 0 {
+                Some(rounding_value as u32)
+            } else {
+                reasons.push(format!(
+                    "ScaleText NumericFormat.RoundingValue={rounding_value} 为负，按默认 2 位小数格式化"
+                ));
+                None
+            }
+        }
+        SlotEntry10_1::Null => None,
+        SlotEntry10_1::BackReference { .. } | SlotEntry10_1::Unsupported { .. } => {
+            reasons.push(
+                "ScaleText 的 INumberFormat 槽未内联为 NumericFormat，按默认 2 位小数格式化"
+                    .to_owned(),
+            );
+            None
+        }
+    }
+}
+
+/// 填充比例尺子类（Hollow/SingleDivision/Alternating/DoubleAlternating）
+/// → `Bar` 比例尺。
+///
+/// 基类段与 ScaleLine 同构：`base_shorts` 依次是 Divisions、
+/// DivisionsBeforeZero、Subdivisions；`DivisionsBeforeZero` 与 `Subdivisions`
+/// 按 10.1 putter 与 IScaleMarks.MarkFrequency 走同一裁决。
+pub(super) fn project_scalebar_subclass(
+    key: u32,
+    body: &ScalebarSubclassBody10_1,
+    name: String,
+    placement: Placement,
+    map_frame_index: Option<usize>,
+    items: &mut Vec<LayoutItem>,
+    notes: &mut Vec<LayoutNote>,
+) {
+    let mut reasons = Vec::new();
+    let divisions = u32::from(body.base_shorts[0]);
+    let before_zero =
+        project_divisions_before_zero(body.base_shorts[1] as i16, divisions, &mut reasons);
+    let raw_subdivisions = body.base_shorts[2] as i16;
+    let subdivisions = match body.scale_mark_properties() {
+        Some(marks) => project_subdivisions(
+            marks.mark_frequency,
+            Some(raw_subdivisions),
+            before_zero,
+            &mut reasons,
+        ),
+        None => {
+            reasons.push(
+                "填充比例尺刻度尾段未读完，IScaleMarks.MarkFrequency 不可用，\
+                 Subdivisions 未裁决，按不细分写出"
+                    .to_owned(),
+            );
+            None
+        }
+    };
+    let units = esri_units_name(body.base_int32_a).map(str::to_owned);
+    if units.is_none() {
+        reasons.push(format!(
+            "比例尺 IScaleBar.Units 值 {} 不在 10.1 esriUnits 枚举中，单位未投影",
+            body.base_int32_a
+        ));
+    }
+    let labels = project_scale_bar_labels(
+        body.base_int32_b,
+        Some(body.base_double_b),
+        body.base_int32_c,
+        body.base_int32_d,
+        body.base_double_c,
+        &body.number_format,
+        body.other_number_format.is_some(),
+        &mut reasons,
+    );
+    items.push(LayoutItem::ScaleBar(ScaleBarItem {
+        name,
+        x: placement.x,
+        y: placement.y,
+        width: placement.width,
+        height: placement.height,
+        map_frame_index,
+        style: ScaleBarStyle::Bar(ScaleBarSegments {
+            divisions_before_zero: Some(before_zero),
+            subdivisions,
+        }),
+        divisions: Some(divisions),
+        units,
+        unit_label: Some(body.base_number_string.clone()),
+        division: body.division(),
+        labels,
+    }));
+    if !reasons.is_empty() {
+        notes.push(LayoutNote {
+            key: Some(key),
+            reason: reasons.join("；"),
+        });
     }
 }
 
@@ -220,6 +483,24 @@ pub(super) fn project_scale_line(
     }
     let [division_mark_height, subdivision_mark_height] = heights;
     let [line_symbol, division_mark_symbol, subdivision_mark_symbol] = symbols;
+    let unit_label_pos = raw_field::<4>(line, "base_int_b").map(i32::from_le_bytes);
+    let unit_label_gap = raw_field::<8>(line, "base_double_b").map(f64::from_le_bytes);
+    let label_frequency = raw_field::<4>(line, "base_int_c").map(i32::from_le_bytes);
+    let label_position = raw_field::<4>(line, "base_int_d").map(i32::from_le_bytes);
+    let label_gap = raw_field::<8>(line, "base_double_c").map(f64::from_le_bytes);
+    let (number_format_slot, has_other_number_format) = scale_line_number_format(line);
+    let labels = unit_label_pos.map(|pos| {
+        project_scale_bar_labels(
+            pos,
+            unit_label_gap,
+            label_frequency,
+            label_position,
+            label_gap,
+            number_format_slot,
+            has_other_number_format,
+            &mut reasons,
+        )
+    });
     items.push(LayoutItem::ScaleBar(ScaleBarItem {
         name,
         x: placement.x,
@@ -242,6 +523,7 @@ pub(super) fn project_scale_line(
         units: units_raw.and_then(esri_units_name).map(str::to_owned),
         unit_label: text_field(line, "base_string").map(str::to_owned),
         division: line.division(),
+        labels: labels.flatten(),
     }));
     if !reasons.is_empty() {
         notes.push(LayoutNote {
@@ -427,4 +709,191 @@ fn text_field<'a>(line: &'a ScaleLineBody10_1, key: &str) -> Option<&'a str> {
         ScaleLineField10_1::Text { name, value } if *name == key => Some(value.as_str()),
         _ => None,
     })
+}
+
+/// 从 ScaleLine 已消费字段中提取 `INumberFormat` 槽。
+fn scale_line_number_format(
+    line: &ScaleLineBody10_1,
+) -> (&SlotEntry10_1<NumericFormatBody10_1>, bool) {
+    let mut slot = &SlotEntry10_1::Null;
+    let mut has_other = false;
+    for field in &line.fields {
+        match field {
+            ScaleLineField10_1::NumberFormat(entry) => slot = entry,
+            ScaleLineField10_1::OtherNumberFormat(_) => has_other = true,
+            _ => {}
+        }
+    }
+    (slot, has_other)
+}
+
+/// 投影 `IScaleBar` 剩余标签属性与 `INumberFormat`（`Scalebar` 子类与 `ScaleLine` 共用）。
+#[allow(clippy::too_many_arguments)]
+fn project_scale_bar_labels(
+    unit_label_position: i32,
+    unit_label_gap: Option<f64>,
+    label_frequency: Option<i32>,
+    label_position: Option<i32>,
+    label_gap: Option<f64>,
+    number_format: &SlotEntry10_1<NumericFormatBody10_1>,
+    has_other_number_format: bool,
+    reasons: &mut Vec<String>,
+) -> Option<ScaleBarLabels> {
+    let unit_label_placement = project_unit_label_position(unit_label_position, reasons);
+    if let Some(gap) = unit_label_gap
+        && (gap != 0.0 || !gap.is_finite())
+    {
+        reasons.push(format!(
+            "IScaleBar.UnitLabelGap ({gap} pt) 没有 QGIS 独立属性（单位标签与距离标签共用 labelBarSpace），未单独写出"
+        ));
+    }
+    if let Some(freq) = label_frequency
+        && freq != 3
+    {
+        // 10.1 esriScaleBarFrequency 0..6；3 = esriScaleBarDivisions 最接近 QGIS 默认。
+        reasons.push(format!(
+            "IScaleBar.LabelFrequency ({freq}) 在 QGIS 4.4.1 中无对应属性（始终标注主分划边界/段），未写出"
+        ));
+    }
+    let label_vertical_placement = project_label_vertical_placement(label_position, reasons);
+    let label_bar_space_pt = project_label_gap(label_gap, reasons);
+    let numeric_format = project_numeric_format(number_format, has_other_number_format, reasons);
+    let labels = ScaleBarLabels {
+        unit_label_placement,
+        label_vertical_placement,
+        label_bar_space_pt,
+        numeric_format,
+    };
+    (labels.unit_label_placement.is_some()
+        || labels.label_vertical_placement.is_some()
+        || labels.label_bar_space_pt.is_some()
+        || labels.numeric_format.is_some())
+    .then_some(labels)
+}
+
+/// 10.1 `esriScaleBarPos`（`carto.tlb` TypeInfo `[675]`，0..13）→ [`UnitLabelPlacement`]。
+fn project_unit_label_position(raw: i32, reasons: &mut Vec<String>) -> Option<UnitLabelPlacement> {
+    let placement = match raw {
+        0 => UnitLabelPlacement::Above,
+        1 => UnitLabelPlacement::BeforeLabels,
+        2 => UnitLabelPlacement::AfterLabels,
+        3 => UnitLabelPlacement::BeforeBar,
+        4 => UnitLabelPlacement::AfterBar,
+        5 => UnitLabelPlacement::Below,
+        6 => UnitLabelPlacement::AboveLeft,
+        7 => UnitLabelPlacement::AboveRight,
+        8 => UnitLabelPlacement::AboveEnds,
+        9 => UnitLabelPlacement::BeforeAndAfterLabels,
+        10 => UnitLabelPlacement::BeforeAndAfterBar,
+        11 => UnitLabelPlacement::BelowLeft,
+        12 => UnitLabelPlacement::BelowRight,
+        13 => UnitLabelPlacement::BelowEnds,
+        other => {
+            reasons.push(format!(
+                "IScaleBar.UnitLabelPosition 值 {other} 不在 10.1 esriScaleBarPos 枚举（0..13）中，未写出"
+            ));
+            return None;
+        }
+    };
+    Some(placement)
+}
+
+/// 10.1 `esriVertPosEnum`（`carto.tlb` TypeInfo `[623]`，0..4）→ [`ScaleLabelVerticalPlacement`]。
+fn project_label_vertical_placement(
+    raw: Option<i32>,
+    reasons: &mut Vec<String>,
+) -> Option<ScaleLabelVerticalPlacement> {
+    match raw? {
+        0 | 1 => Some(ScaleLabelVerticalPlacement::Above),
+        3 | 4 => Some(ScaleLabelVerticalPlacement::Below),
+        2 => {
+            reasons.push(
+                "IScaleBar.LabelPosition 为 2（esriOn），QGIS labelVerticalPlacement 无垂直居中叠加对应，回退为 AboveSegment"
+                    .to_owned(),
+            );
+            Some(ScaleLabelVerticalPlacement::Above)
+        }
+        other => {
+            reasons.push(format!(
+                "IScaleBar.LabelPosition 值 {other} 不在 10.1 esriVertPosEnum 枚举（0..4）中，未写出"
+            ));
+            None
+        }
+    }
+}
+
+/// `IScaleBar.LabelGap`（磅 `pt`）：仅保留有限非负值；负值或 NaN/Inf 不写并诊断。
+fn project_label_gap(raw: Option<f64>, reasons: &mut Vec<String>) -> Option<f64> {
+    let value = raw?;
+    if value.is_finite() && value >= 0.0 {
+        return Some(value);
+    }
+    reasons.push(format!(
+        "IScaleBar.LabelGap 源值 {value} 不是有限非负数，未写出"
+    ));
+    None
+}
+
+/// `INumberFormat` 槽 → [`BasicNumberFormat`]（一期仅支持 `NumericFormat`）。
+fn project_numeric_format(
+    slot: &SlotEntry10_1<NumericFormatBody10_1>,
+    has_other: bool,
+    reasons: &mut Vec<String>,
+) -> Option<BasicNumberFormat> {
+    if has_other {
+        reasons.push(
+            "比例尺的 INumberFormat 不是 NumericFormat 子类，未映射到 <numericFormat id=\"basic\">"
+                .to_owned(),
+        );
+        return None;
+    }
+    match slot {
+        SlotEntry10_1::Body(numeric) => {
+            let [rounding_option, rounding_value, align_option, align_width] = numeric.int32s;
+            let [use_sep, zero_pad, show_plus] = numeric.shorts;
+            let rounding_type = match rounding_option {
+                0 => NumericRoundingType::DecimalPlaces,
+                1 => NumericRoundingType::SignificantFigures,
+                other => {
+                    reasons.push(format!(
+                        "比例尺 NumericFormat.RoundingOption={other} 不在 10.1 esriRoundingOptionEnum（0/1）中，按 DecimalPlaces 写出"
+                    ));
+                    NumericRoundingType::DecimalPlaces
+                }
+            };
+            let decimals = if rounding_value >= 0 {
+                rounding_value as u32
+            } else {
+                reasons.push(format!(
+                    "比例尺 NumericFormat.RoundingValue={rounding_value} 为负，钳为 0"
+                ));
+                0
+            };
+            if zero_pad != 0 {
+                reasons.push(
+                    "比例尺 NumericFormat.ZeroPad 与 QGIS show_trailing_zeros 语义近似".to_owned(),
+                );
+            }
+            if align_option != 0 || align_width != 0 {
+                reasons.push(format!(
+                    "比例尺 NumericFormat 的 AlignmentOption={align_option}/AlignmentWidth={align_width} 在 QGIS 中无对应，已忽略"
+                ));
+            }
+            Some(BasicNumberFormat {
+                decimals,
+                rounding_type,
+                show_thousand_separator: use_sep != 0,
+                show_trailing_zeros: zero_pad != 0,
+                show_plus: show_plus != 0,
+            })
+        }
+        SlotEntry10_1::Null => None,
+        SlotEntry10_1::BackReference { .. } | SlotEntry10_1::Unsupported { .. } => {
+            reasons.push(
+                "比例尺的 INumberFormat 槽未内联为 NumericFormat，未映射到 <numericFormat id=\"basic\">"
+                    .to_owned(),
+            );
+            None
+        }
+    }
 }

@@ -165,9 +165,9 @@ fn scale_line_body(map_key: u32, symbol_key: u32, options: &ScaleLineOptions) ->
     bytes.extend(options.units.to_le_bytes()); // base_int_a
     bytes.extend(string(options.unit_label)); // base_string
     bytes.extend(0_i32.to_le_bytes()); // base_int_b
-    bytes.extend(2.0_f64.to_le_bytes()); // base_double_b
+    bytes.extend(0.0_f64.to_le_bytes()); // base_double_b
     bytes.extend(null_slot()); // label_symbol
-    bytes.extend(0_i32.to_le_bytes()); // base_int_c
+    bytes.extend(3_i32.to_le_bytes()); // base_int_c
     bytes.extend(0_i32.to_le_bytes()); // base_int_d
     bytes.extend(3.0_f64.to_le_bytes()); // base_double_c
     bytes.extend(null_slot()); // second_symbol
@@ -257,9 +257,7 @@ fn page_stream() -> Vec<u8> {
     page
 }
 
-/// 投影：MapTitle → 文本；Absolute ScaleText → Numeric 比例尺；ScaleLine →
-/// 线刻度比例尺；Relative ScaleText 只保留诊断；组内装饰框经 IMapFrame 回引
-/// 根地图框解析到数据框 0。投影顺序为根地图框 → 组（递归）→ 根装饰框。
+/// 投影：MapTitle、ScaleText（Absolute/Relative）、ScaleLine 与组内装饰框。
 #[test]
 fn title_scale_text_scale_line_and_group_surround_project() {
     let report =
@@ -284,7 +282,7 @@ fn title_scale_text_scale_line_and_group_surround_project() {
         .layout
         .as_ref()
         .unwrap_or_else(|| panic!("布局应投影：{:?}", report.diagnostics));
-    assert_eq!(layout.items.len(), 5, "{:?}", layout.items);
+    assert_eq!(layout.items.len(), 6, "{:?}", layout.items);
     assert!(matches!(layout.items[0], LayoutItem::MapFrame(_)));
 
     let LayoutItem::Legend(legend) = &layout.items[1] else {
@@ -336,8 +334,15 @@ fn title_scale_text_scale_line_and_group_surround_project() {
     assert_eq!(numeric.unit_label, None);
     assert_eq!(numeric.division, None);
 
-    let LayoutItem::ScaleBar(line) = &layout.items[4] else {
-        panic!("ScaleLine 应投影为比例尺，得到 {:?}", layout.items[4]);
+    let LayoutItem::Text(relative_text) = &layout.items[4] else {
+        panic!(
+            "Relative ScaleText 应投影为动态文本，得到 {:?}",
+            layout.items[4]
+        );
+    };
+    assert!(relative_text.dynamic_scale.is_some());
+    let LayoutItem::ScaleBar(line) = &layout.items[5] else {
+        panic!("ScaleLine 应投影为比例尺，得到 {:?}", layout.items[5]);
     };
     assert_eq!(line.name, "比例线");
     assert_eq!(
@@ -373,19 +378,13 @@ fn title_scale_text_scale_line_and_group_surround_project() {
         report.diagnostics
     );
 
-    // Relative 样式只保留诊断；Absolute 附带未写出字段的说明。
+    // Absolute 附带未写出字段的说明；Relative 已投影为动态文本。
     let notes: Vec<&str> = report
         .diagnostics
         .iter()
         .map(String::as_str)
         .filter(|diagnostic| diagnostic.contains("布局元素键 3102"))
         .collect();
-    assert!(
-        notes
-            .iter()
-            .any(|note| note.contains("ScaleText 样式 1 的格式语义未闭合")),
-        "{notes:?}"
-    );
     assert!(
         notes
             .iter()
@@ -396,7 +395,7 @@ fn title_scale_text_scale_line_and_group_surround_project() {
         report
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.contains("文本 1，图例 1，比例尺 2")),
+            .any(|diagnostic| diagnostic.contains("文本 2，图例 1，比例尺 2")),
         "{:?}",
         report.diagnostics
     );
@@ -412,6 +411,7 @@ fn text_item() -> TextItem {
         height: 1.5,
         font: None,
         color: None,
+        dynamic_scale: None,
     }
 }
 
@@ -428,6 +428,7 @@ fn numeric_scalebar_item() -> ScaleBarItem {
         units: None,
         unit_label: None,
         division: None,
+        labels: None,
     }
 }
 
@@ -447,8 +448,7 @@ fn line_symbol(r: u8, g: u8, b: u8, width: f64) -> Symbol {
     }
 }
 
-/// Divisions 4、零点前 2 段、细分 3、居中刻度，高度 5/2 磅，三个线符号
-/// 依次为红、蓝、洋红。
+/// Divisions 4、零点前 2、细分 3、居中刻度（高度 5/2 磅），线符号为红/蓝/洋红。
 fn line_scalebar_item() -> ScaleBarItem {
     ScaleBarItem {
         name: "比例线".into(),
@@ -472,11 +472,11 @@ fn line_scalebar_item() -> ScaleBarItem {
         units: Some("esriMeters".into()),
         unit_label: Some("米".into()),
         division: Some(500.0),
+        labels: None,
     }
 }
 
-/// 线刻度细节写出：Divisions 拆为右侧段数与左侧段数、细分数、两个刻度高度
-/// （pt → mm）以及三个 ILineSymbol 子元素。
+/// 线刻度细节写出：段数拆分、细分数、刻度高度（pt→mm）与三个线符号子元素。
 #[test]
 fn line_ticks_write_segments_heights_and_symbols() {
     let mut item = line_scalebar_item();
