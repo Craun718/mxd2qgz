@@ -2,6 +2,7 @@
 
 mod qgis;
 mod qgis_frames;
+mod qgis_label_background;
 mod qgis_label_style;
 mod qgis_labels;
 mod qgis_layout;

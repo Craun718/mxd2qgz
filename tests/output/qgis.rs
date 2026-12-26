@@ -805,6 +805,8 @@ fn qgis_api_loads_constructed_qgs_qgz_and_baseline() {
                 line_position: None,
                 color: None,
                 halo: None,
+                background: None,
+                callout: None,
             }],
         });
     }

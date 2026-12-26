@@ -1259,3 +1259,91 @@ QGIS 4.4.0-Auckland 实测（`QgsSymbolLayerUtils::saveSymbol` 与像素渲染�
    参数用途未定名。
 3. 仓库样本与 10.1 介质模板没有刻线模板实例；只有合成流与 QGIS API/像素
    读回，未在 ArcMap 10.1 / QGIS 界面目视验证。
+
+## 标注文字背景与引线（2026-12-26）
+
+本节闭合「标注类投影未处理 `ITextSymbol::Background`」的缺口。字段语义、
+10.1 esriDisplay.olb 枚举值与 QGIS 4.4 序列化实测见
+[G 轮研究记录](arcmap-10.1-display-slots-round3.md#字段语义复核枚举取证与-qgis-44-序列化实测2026-12-26)。
+
+### 模型与投影
+
+- `src/model/labels.rs` 新增 `LabelBackground`（形状、填充色、四边边距、
+  轮廓色/宽、标记符号、原始样式值）与 `LabelCallout`（来源类、整只线
+  符号、原始样式值、Gap）；`LabelClass` 增加 `background` / `callout`。
+  `LabelBackgroundShape` 为矩形、圆角矩形、椭圆、标记四类。
+- 新增 `src/mapping/style_projection/label_background.rs`，在
+  `project_label_class` 的 TextSymbol 分支把 `TextSymbolBody10_1.background`
+  投影为上述模型：
+  - BalloonCallout：`style` 按 10.1 `esriBalloonCalloutStyle` 映射
+    0/1/2 → 矩形/圆角矩形/椭圆；`margins` 按 getter 对位取
+    [Left, Top, Right, Bottom]；填充符号槽取单层主色（渐变取首色）与
+    简单线轮廓；`rounded_rate` 实为 `ICallout::LeaderTolerance`，不使用。
+  - LineCallout：`symbols[0]` Border → 背景，`symbols[2]` LeaderLine →
+    引线；`style` 与 `double_1`（Gap）保留在模型中。
+  - SimpleLineCallout：`line_symbol` → 引线，没有背景。
+  - MarkerTextBackground：`symbol` → 标记背景（QGIS
+    `ShapeMarkerSymbol=5`）。
+  - 槽为空或 TextSymbol 体在背景槽前停止时保持 `None` 且不诊断；回引、
+    嵌套停止、样式值不在枚举内或符号不可投影时输出
+    `label-background-partial` / `label-callout-partial` 并保留 `None`。
+
+### QGIS 写出
+
+- `src/output/qgis_labels/background.rs` 新增 `background_element` 与
+  `callout_element`，`class_settings` 的元素顺序为
+  `{buffer}{background}{placement}{rendering}{callout}`；有引线时
+  `<settings>` 同时写 `calloutType="simple"`，否则 QGIS 读回为禁用。
+- `<background>` 按 QGIS 4.4 实测属性写出：`shapeDraw="1"`、
+  `shapeType`（0/2/5）、`shapeSizeType="0"`、`shapeSizeUnit="Point"`、
+  `shapeSizeX/Y`、`shapeFillColor`、`shapeBorderColor`、
+  `shapeBorderWidth`、`shapeBorderWidthUnit="Point"`、`shapeJoinStyle`
+  （矩形 0=MiterJoin、圆角矩形 128=RoundJoin）。
+  ArcMap 四边边距折算为 QGIS 水平/垂直缓冲：X=(左+右)/2、
+  Y=(上+下)/2；左右或上下不等时诊断 `label-background-approximate`，
+  任一边缺失、非有限或为负时不写尺寸并诊断 `label-background-partial`。
+  圆角矩形按矩形加圆角连接近似，诊断 `label-background-approximate`。
+  标记背景内嵌 `<symbol name="markerSymbol" type="marker">`，含图片
+  （需要侧车文件）时不写背景。
+- `<callout type="simple">` 写 `<Option type="Map">`，含
+  `enabled`（QString "1"）与 `lineSymbol`（QString，值为转义的完整
+  `<symbol type="line">` XML）；引线颜色/线宽/线型沿用图层线符号写出
+  约定（线宽磅→毫米、`line_width_unit=MM`）。省略 `minLength`，
+  QGIS 读回为 0 MM。引线符号非线维度或含图片时不写并诊断
+  `label-callout-partial`；LineCallout 样式值无 QGIS 对应，只诊断。
+- 诊断码 `label-background-partial`、`label-background-approximate`、
+  `label-callout-partial` 已登记到 `src/output/qgis/frames.rs` 的
+  `SUBMODULE_DIAGNOSTIC_CODES`；`labeling-partial` 文案补入「文字背景与
+  引线」。
+
+### 测试与结果
+
+- `tests/output/qgis_label_background.rs` 新增 5 项普通测试与 1 项 QGIS API
+  读回测试。合成流覆盖 Balloon 三种样式、LineCallout（边框背景 + 引线，
+  含空 Border）、SimpleLineCallout、MarkerTextBackground 与填充槽停止
+  情形；QGIS 读回在一个 Python 进程内校验 6 个工程的形状、尺寸、单位、
+  填充/轮廓颜色、`MiterJoin`/`RoundJoin`、引线颜色/线宽与标记层颜色和
+  尺寸。
+- `src/mapping/style_projection/label_background.rs` 内 8 项单测、
+  `src/output/qgis_labels/background.rs` 内 7 项单测覆盖投影分支、
+  边距折算、连接样式、非法边距、标记符号、引线启用与不可投影情形。
+- `cargo fmt --check` 通过；全量 `cargo test` 为 2,010 passed、
+  0 failed、66 ignored（lib 707、bin 7、cli 7、display 266、layers 237、
+  maps 180、output 226、research 306、stream 74）。
+  `cargo test --test output qgis_label_background -- --ignored
+  --nocapture --test-threads=1` 为 1 passed、0 failed，PyQGIS
+  4.4.1-Auckland 读回 6 个用例全部通过。
+- 参考样本 `samples/测试底图.mxd` 中四类 callout 为 0 实例；合成流 +
+  QGIS API 读回通过，未在 ArcMap 10.1 / QGIS 界面目视验证。
+
+### 未解决问题
+
+1. 边距按 ArcObjects 属性惯例假定为磅，未经 10.1 运行取证；`Gap` 与
+   `LeaderTolerance` 的物理单位同样未确认。
+2. 圆角矩形只能按矩形加圆角连接近似；四边边距折算为水平/垂直均值，
+   左右或上下不等时有损失，均输出近似诊断。
+3. QGIS 没有 `esriLineCalloutStyle` 的 Base/Midpoint/ThreePoint/
+   FourPoint/Underline/Custom/Circular 形态，也没有 AccentBar、
+   AnchorPoint、AutoSnap、ScaleToFit 对应；样式值只保留在模型中。
+4. 仅完成合成流与 QGIS API 读回，未在 ArcMap 10.1 或 QGIS 界面目视
+   验收。

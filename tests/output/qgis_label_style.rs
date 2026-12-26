@@ -30,6 +30,8 @@ fn class(name: &str, color: Option<Color>, halo: Option<LabelHalo>) -> LabelClas
         line_position: None,
         color,
         halo,
+        background: None,
+        callout: None,
     }
 }
 

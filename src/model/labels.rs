@@ -1,6 +1,6 @@
 //! 标注配置的中间模型。
 
-use super::symbols::Color;
+use super::symbols::{Color, Symbol};
 
 /// 标注配置（仅已确认字段）。
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +80,12 @@ pub struct LabelClass {
     /// `IMask` 光晕；`MaskStyle` 为 `esriMSNone`、体在遮罩字段前停止或
     /// 遮罩符号不可投影时为 `None`。
     pub halo: Option<LabelHalo>,
+    /// `ITextSymbol::Background` 文字背景；槽为空、回引、体停止或填充
+    /// 符号不可投影时为 `None`。
+    pub background: Option<LabelBackground>,
+    /// 标注引线（`LineCallout::LeaderLine` 或 `SimpleLineCallout::LineSymbol`）；
+    /// 没有引线、槽为空或引线符号不可投影时为 `None`。
+    pub callout: Option<LabelCallout>,
 }
 
 /// `IMask` 的文字光晕。
@@ -92,6 +98,67 @@ pub struct LabelHalo {
     /// `IMask::MaskStyle` 原始值（10.1 esriDisplay.olb：0 `esriMSNone`、
     /// 1 `esriMSHalo`）。投影只在值为 1 时构造光晕，原值保留供诊断。
     pub style: Option<i32>,
+}
+
+/// 标注文字背景的形状。
+///
+/// Balloon 的取值来自 10.1 esriDisplay.olb 的 `esriBalloonCalloutStyle`
+/// （GUID `{84BCE18A-6132-11D1-9A8D-0080C7EC5C96}`：0 `esriBCSRectangle`、
+/// 1 `esriBCSRoundedRectangle`、2 `esriBCSOval`），对应 QGIS 4.4
+/// `QgsTextBackgroundSettings` 的 `ShapeRectangle=0`、`ShapeEllipse=2`；
+/// QGIS 没有圆角矩形，`RoundedRectangle` 写出时按矩形加圆角连接近似。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelBackgroundShape {
+    Rectangle,
+    RoundedRectangle,
+    Oval,
+    /// `MarkerTextBackground` 的标记符号（QGIS `ShapeMarkerSymbol=5`）。
+    Marker,
+}
+
+/// `ITextSymbol::Background` 文字背景。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelBackground {
+    pub shape: LabelBackgroundShape,
+    /// 填充符号的主色；渐变填充取首色，图片与图案填充没有可取的主色时为
+    /// `None`。
+    pub fill_color: Option<Color>,
+    /// `ITextMargins` 的四边边距。按 ArcObjects 属性惯例以磅计；10.1
+    /// 原生 setter 只原样存储，单位未由运行取证确认。
+    pub margin_left_pt: Option<f64>,
+    pub margin_right_pt: Option<f64>,
+    pub margin_top_pt: Option<f64>,
+    pub margin_bottom_pt: Option<f64>,
+    /// 填充符号轮廓的颜色与线宽（磅）；源无轮廓或轮廓不可投影时为 `None`。
+    pub outline_color: Option<Color>,
+    pub outline_width_pt: Option<f64>,
+    /// `shape == Marker` 时的标记符号整体。
+    pub marker: Option<Symbol>,
+    /// `esriBalloonCalloutStyle` 原始值；非 Balloon 来源为 `None`。
+    pub style: Option<i32>,
+}
+
+/// 标注引线的来源类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelCalloutKind {
+    /// `LineCallout::LeaderLine`。
+    Line,
+    /// `SimpleLineCallout::LineSymbol`。
+    SimpleLine,
+}
+
+/// 标注引线。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelCallout {
+    pub kind: LabelCalloutKind,
+    /// 引线符号的整体投影；颜色、线宽与线型都在符号层内。
+    pub symbol: Symbol,
+    /// `esriLineCalloutStyle` 原始值（10.1 esriDisplay.olb：0 Base、
+    /// 1 Midpoint、2 ThreePoint、3 FourPoint、4 Underline、5 Custom、
+    /// 6 CircularCW、7 CircularCCW）；SimpleLine 来源为 `None`。
+    pub style: Option<i32>,
+    /// `LineCallout::Gap` 原始值；单位未取证，SimpleLine 来源为 `None`。
+    pub gap: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

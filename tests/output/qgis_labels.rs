@@ -33,6 +33,8 @@ fn class(visible: bool, expression: &str, name: &str, font: Option<LabelFont>) -
         line_position: None,
         color: None,
         halo: None,
+        background: None,
+        callout: None,
     }
 }
 
@@ -122,6 +124,8 @@ fn where_clause_is_preserved_as_a_diagnostic_not_a_filter() {
             line_position: None,
             color: None,
             halo: None,
+            background: None,
+            callout: None,
         }],
     };
     let (xml, diagnostics) = ok(&labeling);

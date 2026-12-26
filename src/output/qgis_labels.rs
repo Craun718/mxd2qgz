@@ -1,10 +1,10 @@
 //! 从中间模型 [`Labeling`] 构造 QGIS 图层标注 XML（`<labeling>` 元素）。
 //!
-//! 只映射模型中已确认的字段：标注表达式、字体、文字颜色、光晕与放置属性。
-//! 文字背景、点放置优先级等模型没有的属性一律不写，由 QGIS 读回时取自身
-//! 默认值。元素与属性名来自 QGIS 4.4.0-Auckland 的 API 实测
+//! 只映射模型中已确认的字段：标注表达式、字体、文字颜色、光晕、文字背景、
+//! 引线与放置属性。点放置优先级等模型没有的属性一律不写，由 QGIS 读回时
+//! 取自身默认值。元素与属性名来自 QGIS 4.4.0-Auckland 的 API 实测
 //! （`temp/probe_qgis_labels.py`、`temp/h-labels/probe_qgis_placement.py`，
-//! 不提交）：
+//! `temp/probe_qgis_background.py`，不提交）：
 //!
 //! * 单标注类：`<labeling type="simple"><settings>`；
 //! * 多标注类或含隐藏类：`<labeling type="rule-based"><rules><rule>`，规则
@@ -20,6 +20,9 @@
 //!   `bufferDraw="1"`（只写颜色不启用），`bufferSize`、
 //!   `bufferSizeUnits="Point"`、`bufferColor="r,g,b,a"`。QGIS 4.4 没有
 //!   `bufferColorAlpha` 属性，alpha 直接写在 `bufferColor` 第四位。
+//! * 文字背景是 `<text-buffer>` 之后的 `<background>`，引线是 `<settings>`
+//!   末尾的 `<callout type="simple">`（见子模块 [`background`]）；
+//!   有引线时 `<settings>` 还必须写 `calloutType="simple"`。
 //! * 放置属性写在 `<placement>` 与 `<rendering>` 上：
 //!   `placement`（`Qgis.LabelPlacement`：0 AroundPoint、1 OverPoint、
 //!   2 Line、3 Curved、4 Horizontal、5 Free）、`dist`/`distUnits`、
@@ -27,7 +30,10 @@
 //!   4 BelowLine、8 MapOrientation）、`priority`（0–10）、
 //!   `scaleVisibility`/`scaleMin`/`scaleMax`、`mergeLines`。
 
+mod background;
+
 use crate::model::{Color, LabelClass, LabelFont, LabelWhichFeatures, Labeling};
+use background::{background_element, callout_element};
 
 /// QGIS `Qgis.LabelLinePlacementFlag` 位值（QGIS 4.4.0-Auckland 实测）。
 const LINE_ON_LINE: u32 = 1;
@@ -252,6 +258,8 @@ fn class_settings(
     let placement = placement_element(class, diagnostics)?;
     let rendering = rendering_element(class);
     let buffer = buffer_element(class, diagnostics)?;
+    let background = background_element(class, diagnostics)?;
+    let callout = callout_element(class, diagnostics)?;
     if !rendering.is_empty() {
         diagnostics.push(format!(
             "labeling-scale-approximate: 标注类 {:?} 的比例范围按「ArcMap 最大/最小比例\
@@ -261,9 +269,15 @@ fn class_settings(
         ));
     }
     let text_color = text_color.unwrap_or_default();
+    // calloutType 与 <callout> 必须同时存在，缺任一 QGIS 都把引线读回为禁用。
+    let callout_type = if callout.is_empty() {
+        ""
+    } else {
+        " calloutType=\"simple\""
+    };
     Ok(format!(
-        "<settings><text-style{field} isExpression=\"{is_expression}\"{font}{text_color}/>\
-         {buffer}{placement}{rendering}</settings>"
+        "<settings{callout_type}><text-style{field} isExpression=\"{is_expression}\"{font}{text_color}/>\
+         {buffer}{background}{placement}{rendering}{callout}</settings>"
     ))
 }
 
@@ -591,8 +605,8 @@ pub fn labeling_xml(labeling: &Labeling) -> Result<(Option<String>, Vec<String>)
     }
 
     diagnostics.push(
-        "labeling-partial: 已映射标注表达式、字体、文字颜色、光晕与放置属性\
-         （线放置标志、偏移、优先级、比例范围）；文字背景、点放置优先级与 \
+        "labeling-partial: 已映射标注表达式、字体、文字颜色、光晕、文字背景与引线，\
+         以及放置属性（线放置标志、偏移、优先级、比例范围）；点放置优先级与 \
          BOLP 前缀字段未映射"
             .to_owned(),
     );

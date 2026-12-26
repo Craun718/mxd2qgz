@@ -45,9 +45,13 @@
 //!   LabelWhichFeatures、Priority、标注比例范围与 LineLabelPosition 各标志）
 //!   只搬运读取器已确认的字段，未读到时保持 `None`；文字颜色取 TextSymbol
 //!   颜色槽 #1（`ITextSymbol::Color`），光晕取 `IMask` 三项（MaskStyle 为
-//!   `esriMSHalo` 时，MaskSize 与 MaskSymbol 填充色进入模型）。
+//!   `esriMSHalo` 时，MaskSize 与 MaskSymbol 填充色进入模型）；文字背景与
+//!   引线见子模块 [`label_background`]（`ITextSymbol::Background` 槽的四类
+//!   callout）。
 //!
 //! 投影结果只在读取器契约内成立；未在 ArcMap 10.1 或 QGIS 中人工验证。
+
+mod label_background;
 
 use crate::layers::annotate_props::{
     AlpcEntrySlot10_1, AnnotatePropsBody10_1, BolpSlot10_1, ExpressionEngineSlot10_1, LelpBody10_1,
@@ -71,6 +75,8 @@ use crate::objects::element_body::{FontSlot10_1, TextSymbolBody10_1};
 use crate::objects::ole_font::StdFontBody10_1;
 use crate::objects::picture_fill_symbol::PICTURE_FILL_SYMBOL_CLASS_ID;
 use crate::storage::class_id_hex;
+
+pub use label_background::project_label_background;
 
 /// 投影过程中产生的说明；不改变已投影字段的语义。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -602,12 +608,15 @@ pub fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Opti
     let mut font = None;
     let mut color = None;
     let mut halo = None;
+    let mut background = None;
+    let mut callout = None;
     match &body.text_symbol {
         // 空槽是合法状态（旧工程或不带符号的标注类），不产生诊断。
         LelpTextSymbolSlot10_1::Null => {}
         LelpTextSymbolSlot10_1::BackReference { key, .. } => {
             notes.push(format!(
-                "标注类 {:?} 的文字符号为回引（键 {key}），字体、文字颜色与光晕未投影",
+                "标注类 {:?} 的文字符号为回引（键 {key}），字体、文字颜色、光晕、\
+                 文字背景与引线未投影",
                 body.name
             ));
         }
@@ -615,6 +624,10 @@ pub fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Opti
             font = project_font(text, notes);
             color = project_label_color(text, notes);
             halo = project_label_halo(text, &body.name, notes);
+            let (projected_background, projected_callout) =
+                project_label_background(text, &body.name, notes);
+            background = projected_background;
+            callout = projected_callout;
         }
     }
     if let ExpressionEngineSlot10_1::Unsupported { class_id, key } = &body.engine {
@@ -674,6 +687,8 @@ pub fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Opti
         line_position,
         color,
         halo,
+        background,
+        callout,
     })
 }
 
