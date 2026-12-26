@@ -1134,3 +1134,56 @@ QGIS 4.4.0-Auckland 实测（`QgsSymbolLayerUtils::saveSymbol` 与像素渲染�
 5. 点密度只是固定网格近似：按字段值随机布点、多个点标记、`DotCount`、
    掩膜与背景色均未映射。
 6. 全部为合成流与 API 读回，参考样本与介质无实例。
+
+## 线装饰（2026-12-26）
+
+本节闭合上一节「线装饰未映射」的缺口。10.1 DisplayCore
+`SimpleLineDecorationElement` 的 Draw 指令对位见
+[绘制与翻转取证](arcmap-10.1-display-symbols-round2.md#简单线装饰元素的绘制与翻转2026-12-26)。
+
+### 模型与投影
+
+- 新增 `LineDecorationElement`，保留装饰标记符号、原始位置数组、
+  `PositionAsRatio`、`Rotate`、`FlipFirst`、`FlipAll`。制图线与标记线的
+  `line_decoration` 从布尔占位改为元素列表。
+- `MarkerLineSymbol` 增加 `placements`、`offset_along_line` 与
+  `rotate_along_line`；主标记线仍使用 `Interval`，线装饰按位置投影为独立
+  `MarkerLine` 层。
+- 比例位置精确映射：0 → `FirstVertex`，0.5 → `CentralPoint`，1 →
+  `LastVertex`。同一装饰元素内翻转结果相同的已知位置合并为一个放置位掩码。
+  其余 0..1 比例写为独立 `FirstVertex` 层，通过数据定义
+  `offsetAlongLine = length($geometry) * ratio`、单位 `MapUnit` 按当前要素
+  长度计算位置。
+- 绝对位置按 `FirstVertex + offset_along_line` 逐项写成独立层，避免
+  `Interval` 在线的末端多放标记。ArcObjects 符号位置按磅处理并折算为
+  QGIS 毫米，输出 `line-decoration-distance-unit-assumed`。
+- 不在 0..1 内的比例、负的绝对位置与非有限位置跳过，并输出
+  `line-decoration-position-unconverted`。
+- `Rotate` 写入 `MarkerLine.rotate`。10.1 的翻转指令在数值位置为 0 时
+  应用 `FlipFirst`，随后 `FlipAll` 可再次翻转；转换按该异或规则把 180°
+  加到装饰标记自身的角度。
+- `DecorationOnTop=false` 时把装饰层写在 `SimpleLine` 之前，否则写在主线
+  之后。标记线自身的装饰层紧随主标记线。
+
+### 写出与验证
+
+- QGIS `MarkerLine` 的 `placements` 写 `|` 分隔名；静态 `offset_along_line`
+  按磅换毫米，比例表达式使用 `MapUnit` 与层内 `data_defined_properties`。
+  主层无旋转字段时仍输出 `marker-line-rotation-unconfirmed`，线装饰有明确
+  `Rotate` 字段时不输出该诊断。
+- 新增 `tests/output/qgis_line_decorations.rs` 8 项普通测试，覆盖比例合并
+  放置、绝对位置、翻转异或、零值而非首数组项触发 FlipFirst、无效位置与
+  两类宿主；QGIS 4.4 API 读回确认 `0/0.25/0.5/1` 四个比例点的渲染中心、
+  绝对偏移 `0/12.7 mm`、`rotate` 与 FlipFirst 箭头角度 270°。
+- `cargo fmt --check` 通过；全量 `cargo test` 为 1,990 passed、64 ignored，
+  `cargo test --test output -- --ignored` 的 16 项 QGIS API 读回全部通过。
+
+### 未解决问题
+
+1. 比例数据定义表达式只在单段直线要素上做像素验证，多段线或曲线的
+   逐段语义尚未验证。
+2. 绝对位置按符号磅换算仍属单位假设，未由 10.1 显示变换运行取证确认。
+3. 非 `SimpleLineDecorationElement` 的线装饰实现类仍为读取器停止点；
+   线装饰回引也无法在当前投影阶段恢复。
+4. 仅完成合成流与 QGIS API/像素读回，未在 ArcMap 10.1 或 QGIS 界面目视
+   验收。

@@ -432,7 +432,7 @@ fn cartographic_line_projects_cap_join_width_and_offset() {
     assert_eq!(line.miter_limit, Some(1.5));
     assert_eq!(line.line_start_offset, Some(2.5));
     assert_eq!(line.decoration_on_top, Some(true));
-    assert!(!line.line_decoration);
+    assert!(line.line_decoration.is_empty());
     let template = line.template.as_ref().expect("应有模板");
     assert_eq!(template.interval, 10.0);
     assert_eq!(template.marks, vec![[1.0, 1.0], [0.0, 0.5]]);
@@ -566,9 +566,10 @@ fn marker_line_projects_interval_marker_and_offset() {
     assert_eq!(line.offset, 0.5);
     assert!(!line.flip);
     assert!(!line.template_pattern);
-    assert!(!line.line_decoration);
+    assert!(line.line_decoration.is_empty());
     assert_eq!(line.rotate_along_line, None);
-    assert_eq!(line.placement, None);
+    assert_eq!(line.placements, vec![MarkerLinePlacement::Interval]);
+    assert_eq!(line.offset_along_line, MarkerLineOffset::Points(0.0));
     let [SymbolLayer::Marker(marker)] = line.marker.layers.as_slice() else {
         panic!("标记线内应为单层点符号：{:?}", line.marker);
     };

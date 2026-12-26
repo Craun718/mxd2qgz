@@ -397,10 +397,8 @@ pub enum SymbolLayer {
     /// 点状填充（MarkerFillSymbol）：面内按网格重复一个点符号，写出为 QGIS
     /// `PointPatternFill`，内嵌点符号作为其子符号。
     PointPatternFill(PointPatternFillSymbol),
-    /// 制图线（CartographicLineSymbol）：写出为 QGIS `SimpleLine`，端点与
-    /// 连接样式、线宽、偏移按 10.1 类型库的 `esriLineCapStyle` /
-    /// `esriLineJoinStyle` 成员映射；刻线模板的缩放语义未闭合，不写
-    /// `customdash`。
+    /// 制图线（CartographicLineSymbol）：主层写出为 QGIS `SimpleLine`，
+    /// 线装饰按位置另写为 `MarkerLine`；刻线模板缩放语义未闭合。
     CartographicLine(CartographicLineSymbol),
     /// 标记线（MarkerLineSymbol）：沿线按固定间隔重复一个点符号，写出为
     /// QGIS `MarkerLine`，内嵌点符号作为其子符号。
@@ -611,6 +609,38 @@ pub struct LineTemplate {
     pub marks: Vec<[f64; 2]>,
 }
 
+/// 标记线的放置方式（与 QGIS `MarkerLine` 的放置位对应）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerLinePlacement {
+    Interval,
+    Vertex,
+    FirstVertex,
+    LastVertex,
+    CentralPoint,
+}
+
+/// 标记线的沿线起点偏移。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MarkerLineOffset {
+    /// 磅值；写出层折算为毫米。
+    Points(f64),
+    /// 沿线长度比例；写出层用几何长度表达式动态计算。
+    Fraction(f64),
+}
+
+/// 线装饰的单个位置元素；字段身份见 `SimpleLineDecorationElement`。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineDecorationElement {
+    pub marker: Symbol,
+    /// `PositionAsRatio=true` 时为沿线 0..1 比例；否则为沿线绝对距离。
+    pub positions: Vec<f64>,
+    pub position_as_ratio: bool,
+    pub rotate: bool,
+    /// 数值位置为 0 的标记翻转；与 [`Self::flip_all`] 同时为真时抵消。
+    pub flip_first: bool,
+    pub flip_all: bool,
+}
+
 /// 制图线符号层（`ICartographicLineSymbol`）。
 ///
 /// 流内标量依次为 Cap、Join、Width、Flip、Offset，其后是颜色槽与模板 /
@@ -634,25 +664,23 @@ pub struct CartographicLineSymbol {
     pub miter_limit: Option<f64>,
     /// `LineStartOffset`（体停止时为 `None`）；只保留不写出。
     pub line_start_offset: Option<f64>,
-    /// `DecorationOnTop`（体停止时为 `None`）；只保留不写出。
+    /// `DecorationOnTop`（体停止时为 `None`）；控制线装饰层与主线的上下顺序。
     pub decoration_on_top: Option<bool>,
     /// 刻线模板；槽为空或回引时为 `None`。
     pub template: Option<LineTemplate>,
-    /// 线装饰槽是否含装饰元素（元素本身未映射）。
-    pub line_decoration: bool,
+    pub line_decoration: Vec<LineDecorationElement>,
 }
 
 /// 标记线符号层（`IMarkerLineSymbol`）。
 ///
 /// 流内标记槽之前是 Flip 与 Offset；标记间隔取自模板的 `ITemplate::Interval`
-/// （getter 对位同 [`LineTemplate`]），「Interval 即相邻标记的间距」依据
-/// ArcObjects 属性约定，未由 10.1 绘制路径确认。模板槽为空或回引时无法
-/// 得到间隔，不构造本层。
+/// （getter 对位同 [`LineTemplate`]）。模板槽为空或回引时无法得到间隔，
+/// 不构造本层。线装饰另写为 `MarkerLine` 层。
 #[derive(Debug, Clone, PartialEq)]
 pub struct MarkerLineSymbol {
     /// 沿线重复的点符号（`IMarkerLineSymbol::MarkerSymbol`），递归投影结果。
     pub marker: Symbol,
-    /// 相邻标记的间距（模板 `Interval`，磅）。
+    /// 相邻标记的间距（模板 `Interval`，磅）；非 `Interval` 放置时为 0。
     pub interval: f64,
     /// 线偏移（`Offset`，磅）。
     pub offset: f64,
@@ -660,12 +688,12 @@ pub struct MarkerLineSymbol {
     pub flip: bool,
     /// 模板是否含空段或多个图案元素（标记沿线的具体落点未映射）。
     pub template_pattern: bool,
-    /// 线装饰槽是否含装饰元素；未映射。
-    pub line_decoration: bool,
-    /// 流内没有已对位的「标记沿线旋转」字段，恒为 `None`。
+    pub line_decoration: Vec<LineDecorationElement>,
+    /// 主标记线没有流内旋转字段；线装饰取 `ISimpleLineDecorationElement::Rotate`。
     pub rotate_along_line: Option<bool>,
-    /// 流内没有已对位的放置方式字段，恒为 `None`。
-    pub placement: Option<i32>,
+    pub placements: Vec<MarkerLinePlacement>,
+    /// 沿线起点偏移；仅 `FirstVertex` 等放置使用。
+    pub offset_along_line: MarkerLineOffset,
 }
 
 /// 箭头标记符号层（`IArrowMarkerSymbol`）。

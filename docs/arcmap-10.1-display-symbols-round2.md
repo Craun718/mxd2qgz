@@ -447,6 +447,33 @@ GradientFillSymbol 的 Color getter 0x6eb51540 直接取接口 +0x28，即持久
 
 DisplayCore.dll 10.1.0.3035 的 RTTI 将持久化接口（虚表 0x6ec10d54）定位到对象 +0x58，将 ISimpleLineDecorationElement（0x6ec10cec）定位到 +0x18。按 esriDisplay.olb 的属性方法顺序检查，Rotate、FlipFirst、FlipAll 的 getter 0x6eb837e0、0x6eb83830、0x6eb83880 分别读取接口 +0x28、+0x29、+0x2a，正好对应 Save 0x6eb84270 写出的前三个字节。继承的 PositionAsRatio getter 0x6eb835d0 读取 +0x2c 的 short，对应持久化 −0x14。MarkerSymbol getter 0x6eb83650 读取 +0x1c，对应持久化 −0x24。PositionCount 0x6eb3bec0 和 Position 0x6eb83600 分别读取数目与索引位置。位置值由解析器保留为原始 double。尚未进行原生目视验证。
 
+### 简单线装饰元素的绘制与翻转（2026-12-26）
+
+继续复核同一 DisplayCore.dll 10.1.0.3035（SHA-256
+`9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`）。
+`ISimpleLineDecorationElement` 虚表 `0x6ec10cec` 的 Draw 入口为
+`0x6eb839e0`，它在 `0x6eb83ad8` 调用实际绘制函数 `0x6eb83b10`。
+后者在 `0x6eb83bf3` 起按 `PositionCount` 逐项读取位置数组，并把位置交给
+`0x6eb83db0`。`0x6eb83db0` 在对象 `+0x44`（接口 `+0x2c`，
+`PositionAsRatio`）非零时把位置乘以线长，否则直接按位置值使用。
+
+翻转在 `0x6eb83b10` 内完成。`0x6eb83c3f` 把当前位置值与
+`.rdata:0x6ec18a10` 的 `0.0` 比较；相等且对象 `+0x41`（`FlipFirst`）非零
+时，按 `.rdata:0x6ec18c18` 的 `180.0` 加减半周。随后 `0x6eb83c87` 检查
+对象 `+0x42`（`FlipAll`），非零时再对每个位置加减半周。因此 FlipFirst
+匹配的是数值位置 `0`，不是数组首项；两个开关同时为真时位置 0 被翻转两次
+而抵消。对象 `+0x40`（`Rotate`）决定标记是否随线方向旋转。
+
+这些指令只闭合了位置、旋转与翻转的相对语义。绝对距离与线长在显示变换
+中的具体物理单位未由该路径进一步定名；转换层暂按 ArcObjects 符号磅值
+折算为 QGIS 毫米并输出 `line-decoration-distance-unit-assumed`。比例 0、
+0.5、1 映射为 QGIS 静态 `FirstVertex`/`CentralPoint`/`LastVertex`；其余
+0..1 比例写为 `FirstVertex`，并用 QGIS `MarkerLine` 的数据定义
+`offsetAlongLine = length($geometry) * ratio`、单位 `MapUnit` 计算。该
+表达式在 QGIS 4.4 的直线要素上实测落在准确比例位置；多段几何的逐段语义
+仍未验证。绝对距离逐个写为 `FirstVertex + offset_along_line`。仍未在
+ArcMap 10.1 中目视核对。
+
 ### 线型模板的实段与空段
 
 DisplayCore.dll 10.1.0.3035 的 Template 持久化接口位于对象 +0xb4，ITemplate 位于 +0x18（虚表 0x6ec11104）。esriDisplay.olb 的 GetPatternElement 参数依次命名为 index、mark、Gap。实现 0x6eb86fa0 以 index × 16 寻址，将元素 +0 的 double 写入 mark，+8 的 double 写入 Gap。Save 0x6eb87bb0 从同一数组逐项写出 16 字节。Interval getter 0x6eba9f50 读取接口 +8，对应 Save 的 −0x94。PatternElementCount getter 0x6ebead30 读取接口 +0x18，对应 Save 的 −0x84。解析器保留原始数值；尚未目视验证线型在目标软件中的显示。

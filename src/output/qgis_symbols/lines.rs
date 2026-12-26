@@ -5,11 +5,11 @@
 //!   `square`，`joinstyle` 取 `miter`/`round`/`bevel`（`QgsSymbolLayerUtils::
 //!   encodePenCapStyle/encodePenJoinStyle` 的全部合法值）；`MiterLimit` 没有
 //!   对应属性（Qt 画笔固定斜接限制），`Flip`、`LineStartOffset`、
-//!   `DecorationOnTop` 与线装饰也不写出。
+//!   `DecorationOnTop` 只影响层序；线装饰另写为 `MarkerLine` 层。
 //! - `MarkerLine`（源 MarkerLineSymbol）：属性为 `interval`、`interval_unit`、
-//!   `offset`、`offset_unit`、`rotate`、`placements`；子符号是层内
+//!   `offset`、`offset_unit`、`offset_along_line`、`rotate`、`placements`；子符号是层内
 //!   `data_defined_properties` 之后的 `<symbol type="marker">`。`placements`
-//!   接受 `|` 分隔的名字（`Interval|LastVertex`）或数值；本层只写 `Interval`。
+//!   接受 `|` 分隔的名字（`FirstVertex|CentralPoint|LastVertex`）或数值。
 //!   最小属性集（只含 interval/offset/rotate/placements 与单位）读回正确，
 //!   这里仍写出 QGIS 自身保存时的完整默认属性。`rotate` 默认为沿线旋转
 //!   （`QgsMarkerLineSymbolLayer::rotateSymbols()` 默认 `True`）。
@@ -24,11 +24,24 @@
 //!   `DotSpacing`，点子符号取第一个标记。ArcMap 的点密度按渲染器字段值
 //!   生成随机点，QGIS 没有对应的填充层，这里只是固定网格的视觉近似。
 
-use super::{ImageRegistry, color_xml, degrees, layer_open_xml, layer_xml, points_to_mm};
+use super::{
+    EMPTY_DATA_DEFINED, ImageRegistry, color_xml, degrees, layer_open_xml_with_data_defined,
+    layer_xml, points_to_mm,
+};
 use crate::model::{
     ArrowMarkerSymbol, CartographicLineSymbol, DotDensityFillSymbol, LineCap, LineJoin,
-    MarkerLineSymbol, Symbol,
+    MarkerLineOffset, MarkerLinePlacement, MarkerLineSymbol, Symbol,
 };
+
+fn placement_name(placement: MarkerLinePlacement) -> &'static str {
+    match placement {
+        MarkerLinePlacement::Interval => "Interval",
+        MarkerLinePlacement::Vertex => "Vertex",
+        MarkerLinePlacement::FirstVertex => "FirstVertex",
+        MarkerLinePlacement::LastVertex => "LastVertex",
+        MarkerLinePlacement::CentralPoint => "CentralPoint",
+    }
+}
 
 /// 把图层元素与内嵌子符号拼成完整的层元素。
 fn layer_with_sub_symbol(
@@ -36,10 +49,11 @@ fn layer_with_sub_symbol(
     properties: &mut Vec<(&str, String)>,
     kind: &str,
     symbol: &Symbol,
+    data_defined: &str,
     images: &mut ImageRegistry,
     diagnostics: &mut Vec<String>,
 ) -> String {
-    let mut out = layer_open_xml(class, properties);
+    let mut out = layer_open_xml_with_data_defined(class, properties, data_defined);
     out.push_str(&super::patterns::sub_symbol_xml(
         kind,
         symbol,
@@ -78,12 +92,6 @@ pub(super) fn cartographic_line_layer_xml(
     }
     if line.line_start_offset.is_some_and(|value| value != 0.0) {
         unmapped.push("LineStartOffset".to_string());
-    }
-    if line.decoration_on_top == Some(true) {
-        unmapped.push("DecorationOnTop".to_string());
-    }
-    if line.line_decoration {
-        unmapped.push("线装饰".to_string());
     }
     if !unmapped.is_empty() {
         diagnostics.push(format!(
@@ -137,15 +145,13 @@ pub(super) fn marker_line_layer_xml(
     images: &mut ImageRegistry,
     diagnostics: &mut Vec<String>,
 ) -> String {
-    if !(line.interval > 0.0) {
+    let has_interval = line.placements.contains(&MarkerLinePlacement::Interval);
+    if has_interval && !(line.interval > 0.0) {
         diagnostics.push("marker-line-interval-invalid".into());
     }
     let mut unmapped = Vec::new();
     if line.flip {
         unmapped.push("Flip".to_string());
-    }
-    if line.line_decoration {
-        unmapped.push("线装饰".to_string());
     }
     if !unmapped.is_empty() {
         diagnostics.push(format!(
@@ -153,12 +159,47 @@ pub(super) fn marker_line_layer_xml(
             unmapped.join("、")
         ));
     }
-    // 源流没有「标记沿线旋转」字段；ArcMap 是否按线方向旋转标记未由 10.1
-    // 原生取证确认，按 QGIS 默认（沿线旋转）写出并说明。
-    diagnostics.push(
-        "marker-line-rotation-unconfirmed: 标记按线方向旋转（QGIS 默认）；ArcMap 标记线是否沿线旋转标记未由 10.1 原生取证确认"
-            .into(),
-    );
+    let rotate = match line.rotate_along_line {
+        Some(true) => "1",
+        Some(false) => "0",
+        None => {
+            // 主标记线源流没有旋转字段，按 QGIS 默认并说明。
+            diagnostics.push(
+                "marker-line-rotation-unconfirmed: 标记按线方向旋转（QGIS 默认）；ArcMap 标记线是否沿线旋转标记未由 10.1 原生取证确认"
+                    .into(),
+            );
+            "1"
+        }
+    };
+    let placements = if line.placements.is_empty() {
+        diagnostics.push("marker-line-placement-invalid".into());
+        "Interval".to_string()
+    } else {
+        line.placements
+            .iter()
+            .map(|placement| placement_name(*placement))
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let (offset_along_line, offset_along_line_unit, data_defined) = match line.offset_along_line {
+        MarkerLineOffset::Points(value) => (
+            points_to_mm(value, diagnostics),
+            "MM",
+            EMPTY_DATA_DEFINED.to_string(),
+        ),
+        MarkerLineOffset::Fraction(ratio) if ratio.is_finite() && (0.0..=1.0).contains(&ratio) => {
+            let ratio = degrees(ratio, diagnostics);
+            let expression = format!("length($geometry) * {ratio}");
+            let data_defined = format!(
+                "<data_defined_properties><Option type=\"Map\"><Option name=\"name\" type=\"QString\" value=\"\"/><Option name=\"properties\" type=\"Map\"><Option name=\"offsetAlongLine\" type=\"Map\"><Option name=\"active\" type=\"bool\" value=\"true\"/><Option name=\"expression\" type=\"QString\" value=\"{expression}\"/><Option name=\"type\" type=\"int\" value=\"3\"/></Option></Option><Option name=\"type\" type=\"QString\" value=\"collection\"/></Option></data_defined_properties>"
+            );
+            ("0".to_string(), "MapUnit", data_defined)
+        }
+        MarkerLineOffset::Fraction(_) => {
+            diagnostics.push("marker-line-offset-invalid".into());
+            ("0".to_string(), "MM", EMPTY_DATA_DEFINED.to_string())
+        }
+    };
     let mut properties: Vec<(&str, String)> = vec![
         ("average_angle_length", "4".into()),
         ("average_angle_map_unit_scale", "3x:0,0,0,0,0,0".into()),
@@ -168,15 +209,15 @@ pub(super) fn marker_line_layer_xml(
         ("interval_map_unit_scale", "3x:0,0,0,0,0,0".into()),
         ("interval_unit", "MM".into()),
         ("offset", points_to_mm(line.offset, diagnostics)),
-        ("offset_along_line", "0".into()),
+        ("offset_along_line", offset_along_line),
         ("offset_along_line_map_unit_scale", "3x:0,0,0,0,0,0".into()),
-        ("offset_along_line_unit", "MM".into()),
+        ("offset_along_line_unit", offset_along_line_unit.into()),
         ("offset_map_unit_scale", "3x:0,0,0,0,0,0".into()),
         ("offset_unit", "MM".into()),
         ("place_on_every_part", "true".into()),
-        ("placements", "Interval".into()),
+        ("placements", placements),
         ("ring_filter", "0".into()),
-        ("rotate", "1".into()),
+        ("rotate", rotate.into()),
         ("trim_distance_end", "0".into()),
         ("trim_distance_end_map_unit_scale", "3x:0,0,0,0,0,0".into()),
         ("trim_distance_end_unit", "MM".into()),
@@ -192,6 +233,7 @@ pub(super) fn marker_line_layer_xml(
         &mut properties,
         "marker",
         &line.marker,
+        &data_defined,
         images,
         diagnostics,
     )
@@ -314,6 +356,7 @@ pub(super) fn dot_density_fill_layer_xml(
         &mut properties,
         "marker",
         marker,
+        EMPTY_DATA_DEFINED,
         images,
         diagnostics,
     )

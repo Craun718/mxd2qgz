@@ -9,10 +9,10 @@
 //! - CartographicLineSymbol：Cap、Join、Width、Flip、Offset、MiterLimit 与
 //!   颜色槽进入模型；`ITemplate` 的 `Interval` 与图案元素原样保留为
 //!   [`LineTemplate`]，但 `Interval` 如何缩放 mark/gap 在静态导出中没有
-//!   消费方，写出层不据此生成虚线（只诊断）。
+//!   消费方，写出层不据此生成虚线（只诊断）。线装饰元素转为独立的标记线层。
 //! - MarkerLineSymbol：标记间隔取模板 `Interval`，「Interval 即相邻标记
 //!   间距」依据 ArcObjects 属性约定；模板槽为空或回引时无法得到间隔，
-//!   保留 `Unsupported`。
+//!   保留 `Unsupported`；其线装饰同样转为独立的标记线层。
 //! - HashLineSymbol：`IHashLineSymbol::HashSymbol` getter `0x6eb54500` 已把
 //!   首槽定名为被刻线的线符号，但刻线模板与该线符号的几何关系（刻线角度、
 //!   间距的含义）未闭合，整层保留 `Unsupported` + `hash-line-unconverted`。
@@ -28,14 +28,14 @@
 use super::pattern_fills::{Dimension, append_outline, describe, embedded_symbol, is_dimension};
 use super::style_projection::{project_color, project_symbol};
 use crate::model::{
-    ArrowMarkerSymbol, CartographicLineSymbol, DotDensityFillSymbol, LineCap, LineJoin,
-    LineTemplate, MarkerLineSymbol, Symbol, SymbolLayer,
+    ArrowMarkerSymbol, CartographicLineSymbol, DotDensityFillSymbol, LineCap,
+    LineDecorationElement, LineJoin, LineTemplate, MarkerLineOffset, MarkerLinePlacement,
+    MarkerLineSymbol, Symbol, SymbolLayer,
 };
-use crate::objects::display_symbol::DecorationSlot10_1;
 use crate::objects::display_symbol::{
     ARROW_MARKER_SYMBOL_CLASS_ID, CARTOGRAPHIC_LINE_SYMBOL_CLASS_ID,
-    DOT_DENSITY_FILL_SYMBOL_CLASS_ID, HASH_LINE_SYMBOL_CLASS_ID, MARKER_LINE_SYMBOL_CLASS_ID,
-    SymbolSlotFull10_1, TemplateBody10_1,
+    DOT_DENSITY_FILL_SYMBOL_CLASS_ID, DecorationSlot10_1, HASH_LINE_SYMBOL_CLASS_ID,
+    LineDecorationElement10_1, MARKER_LINE_SYMBOL_CLASS_ID, SymbolSlotFull10_1, TemplateBody10_1,
 };
 
 /// 四类符号的投影入口：`slot` 必须是 CartographicLine/MarkerLine/HashLine/
@@ -46,9 +46,9 @@ pub(super) fn project_line_symbol(
 ) -> Vec<SymbolLayer> {
     match slot {
         SymbolSlotFull10_1::CartographicLineSymbol(body) => {
-            vec![project_cartographic_line(body, notes)]
+            project_cartographic_line_layers(body, notes)
         }
-        SymbolSlotFull10_1::MarkerLineSymbol(body) => vec![project_marker_line(body, notes)],
+        SymbolSlotFull10_1::MarkerLineSymbol(body) => project_marker_line_layers(body, notes),
         SymbolSlotFull10_1::HashLineSymbol(body) => vec![project_hash_line(body, notes)],
         SymbolSlotFull10_1::ArrowMarkerSymbol(body) => vec![project_arrow_marker(body, notes)],
         SymbolSlotFull10_1::DotDensityFillSymbol(body) => project_dot_density_fill(body, notes),
@@ -57,9 +57,32 @@ pub(super) fn project_line_symbol(
     }
 }
 
+fn project_cartographic_line_layers(
+    body: &crate::objects::display_symbol::CartographicLineSymbolBody10_1,
+    notes: &mut Vec<String>,
+) -> Vec<SymbolLayer> {
+    let (decorations, mut decoration_layers) = project_line_decorations(
+        body.line_decoration.as_ref(),
+        "CartographicLineSymbol",
+        body.double_108c,
+        notes,
+    );
+    let base = project_cartographic_line(body, decorations, notes);
+    if body.byte_1060 == Some(0) {
+        // QGIS 按符号层顺序依次绘制，后者盖在前者上；装饰在底时先写。
+        decoration_layers.push(base);
+        decoration_layers
+    } else {
+        let mut layers = vec![base];
+        layers.extend(decoration_layers);
+        layers
+    }
+}
+
 /// 制图线体到制图线层。颜色不可用时整层 `Unsupported`。
 fn project_cartographic_line(
     body: &crate::objects::display_symbol::CartographicLineSymbolBody10_1,
+    decorations: Vec<LineDecorationElement>,
     notes: &mut Vec<String>,
 ) -> SymbolLayer {
     let unsupported = || SymbolLayer::Unsupported {
@@ -126,14 +149,6 @@ fn project_cartographic_line(
             ));
         }
     }
-    if body.line_decoration.is_some()
-        && !matches!(body.line_decoration, Some(DecorationSlot10_1::Null))
-    {
-        notes.push(
-            "cartographic-line-decoration-unconverted: CartographicLineSymbol 含线装饰，未映射"
-                .to_string(),
-        );
-    }
     SymbolLayer::CartographicLine(CartographicLineSymbol {
         color,
         width: body.double_109c,
@@ -145,7 +160,7 @@ fn project_cartographic_line(
         line_start_offset: body.double_105c,
         decoration_on_top: body.byte_1060.map(|value| value != 0),
         template,
-        line_decoration: decoration_has_elements(body.line_decoration.as_ref()),
+        line_decoration: decorations,
     })
 }
 
@@ -164,18 +179,26 @@ fn template_from_body(body: &TemplateBody10_1) -> LineTemplate {
     }
 }
 
-/// 线装饰槽是否含元素（空槽与回引都不算）。
-fn decoration_has_elements(slot: Option<&DecorationSlot10_1>) -> bool {
-    matches!(
-        slot,
-        Some(DecorationSlot10_1::LineDecoration(body)) if !body.elements.is_empty()
-    )
-}
-
 /// 标记线体到标记线层。间隔取模板 `Interval`；模板槽为空、回引或未闭合
 /// 时无法得到间隔，整层 `Unsupported`。
+fn project_marker_line_layers(
+    body: &crate::objects::display_symbol::MarkerLineSymbolBody10_1,
+    notes: &mut Vec<String>,
+) -> Vec<SymbolLayer> {
+    let (decorations, decoration_layers) = project_line_decorations(
+        body.line_decoration.as_ref(),
+        "MarkerLineSymbol",
+        body.double_20d4,
+        notes,
+    );
+    let mut layers = vec![project_marker_line(body, decorations, notes)];
+    layers.extend(decoration_layers);
+    layers
+}
+
 fn project_marker_line(
     body: &crate::objects::display_symbol::MarkerLineSymbolBody10_1,
+    decorations: Vec<LineDecorationElement>,
     notes: &mut Vec<String>,
 ) -> SymbolLayer {
     let unsupported = || SymbolLayer::Unsupported {
@@ -252,10 +275,287 @@ fn project_marker_line(
         offset: body.double_20d4,
         flip: body.byte_20d8 != 0,
         template_pattern,
-        line_decoration: decoration_has_elements(body.line_decoration.as_ref()),
+        line_decoration: decorations,
         rotate_along_line: None,
-        placement: None,
+        placements: vec![MarkerLinePlacement::Interval],
+        offset_along_line: MarkerLineOffset::Points(0.0),
     })
+}
+
+/// 线装饰槽投影为模型元素，并为可表达的每个位置生成 `MarkerLine` 层。
+fn project_line_decorations(
+    slot: Option<&DecorationSlot10_1>,
+    owner: &str,
+    offset: f64,
+    notes: &mut Vec<String>,
+) -> (Vec<LineDecorationElement>, Vec<SymbolLayer>) {
+    let Some(slot) = slot else {
+        return (Vec::new(), Vec::new());
+    };
+    let body = match slot {
+        DecorationSlot10_1::Null => return (Vec::new(), Vec::new()),
+        DecorationSlot10_1::LineDecoration(body) => body,
+        DecorationSlot10_1::BackReference { .. } => {
+            notes.push(format!(
+                "line-decoration-unconverted: {owner} 的线装饰槽为回引，元素体未投影"
+            ));
+            return (Vec::new(), Vec::new());
+        }
+        DecorationSlot10_1::Template(_) => {
+            notes.push(format!(
+                "line-decoration-unconverted: {owner} 的线装饰槽实际为 Template，未投影"
+            ));
+            return (Vec::new(), Vec::new());
+        }
+    };
+    if body.stop.is_some() {
+        notes.push(format!(
+            "line-decoration-partial: {owner} 的线装饰体含未闭合元素，仅投影体停止前的内容"
+        ));
+    }
+
+    let mut elements = Vec::new();
+    for entry in &body.elements {
+        match entry {
+            LineDecorationElement10_1::Null => {}
+            LineDecorationElement10_1::BackReference { .. } => notes.push(format!(
+                "line-decoration-unconverted: {owner} 的线装饰元素为回引，未投影"
+            )),
+            LineDecorationElement10_1::Unsupported { .. } => notes.push(format!(
+                "line-decoration-unconverted: {owner} 的线装饰元素实现类未闭合，未投影"
+            )),
+            LineDecorationElement10_1::Element(element) => {
+                if element.stop.is_some() {
+                    notes.push(format!(
+                        "line-decoration-partial: {owner} 的简单线装饰元素未完整消费，仅投影已读字段"
+                    ));
+                }
+                let Some(marker) = embedded_symbol(
+                    element.symbol.as_ref(),
+                    "SimpleLineDecorationElement",
+                    "装饰标记",
+                    notes,
+                ) else {
+                    notes.push(format!(
+                        "line-decoration-unconverted: {owner} 的装饰标记槽不可用，未投影"
+                    ));
+                    continue;
+                };
+                if !is_dimension(&marker, Dimension::Marker) {
+                    notes.push(format!(
+                        "line-decoration-unconverted: {owner} 的装饰标记含非点层（{}），未投影",
+                        describe(&marker)
+                    ));
+                    continue;
+                }
+                let Some(positions) = element.positions.as_ref() else {
+                    notes.push(format!(
+                        "line-decoration-unconverted: {owner} 的装饰标记后没有可读位置，未投影"
+                    ));
+                    continue;
+                };
+                elements.push(LineDecorationElement {
+                    marker,
+                    positions: positions.clone(),
+                    position_as_ratio: element.position_as_ratio(),
+                    rotate: element.rotate(),
+                    flip_first: element.flip_first(),
+                    flip_all: element.flip_all(),
+                });
+            }
+        }
+    }
+    let layers = decoration_marker_layers(&elements, offset, notes);
+    (elements, layers)
+}
+
+/// 把源装饰位置映射为 QGIS 可表达的 MarkerLine 放置。
+///
+/// 比例 0、0.5、1 写静态放置，其余 0..1 位置写 `length($geometry) * ratio`
+/// 的数据定义偏移。绝对位置按符号单位（磅）写为
+/// `FirstVertex + offset_along_line`，每个位置一个层。
+fn decoration_marker_layers(
+    elements: &[LineDecorationElement],
+    offset: f64,
+    notes: &mut Vec<String>,
+) -> Vec<SymbolLayer> {
+    let mut layers = Vec::new();
+    let mut distance_assumed = false;
+    for element in elements {
+        if element.positions.is_empty() {
+            notes.push("line-decoration-unconverted: 线装饰元素没有位置，未生成标记层".to_string());
+            continue;
+        }
+        if element.position_as_ratio {
+            let mut groups: Vec<DecorationPlacementGroup> = Vec::new();
+            for &position in &element.positions {
+                if !position.is_finite() || !(0.0..=1.0).contains(&position) {
+                    notes.push(format!(
+                        "line-decoration-position-unconverted: 比例位置 {position} 不在 0..1 内，已跳过"
+                    ));
+                    continue;
+                }
+                let flipped = flip_applies(element, position);
+                if let Some(placement) = fixed_ratio_placement(position) {
+                    let placements = match groups.iter_mut().find_map(|group| match group {
+                        DecorationPlacementGroup::Static {
+                            flipped: group_flipped,
+                            placements,
+                        } if *group_flipped == flipped => Some(placements),
+                        _ => None,
+                    }) {
+                        Some(placements) => placements,
+                        None => {
+                            groups.push(DecorationPlacementGroup::Static {
+                                flipped,
+                                placements: Vec::new(),
+                            });
+                            let Some(DecorationPlacementGroup::Static { placements, .. }) =
+                                groups.last_mut()
+                            else {
+                                unreachable!()
+                            };
+                            placements
+                        }
+                    };
+                    if !placements.contains(&placement) {
+                        placements.push(placement);
+                    }
+                } else if !groups.iter().any(|group| {
+                    matches!(
+                        group,
+                        DecorationPlacementGroup::Fraction {
+                            flipped: group_flipped,
+                            position: group_position,
+                        } if *group_flipped == flipped && *group_position == position
+                    )
+                }) {
+                    groups.push(DecorationPlacementGroup::Fraction { flipped, position });
+                }
+            }
+            for group in groups {
+                match group {
+                    DecorationPlacementGroup::Static {
+                        flipped,
+                        placements,
+                    } => layers.push(SymbolLayer::MarkerLine(decoration_layer(
+                        &element.marker,
+                        offset,
+                        MarkerLineOffset::Points(0.0),
+                        element.rotate,
+                        placements,
+                        flipped,
+                    ))),
+                    DecorationPlacementGroup::Fraction { flipped, position } => {
+                        layers.push(SymbolLayer::MarkerLine(decoration_layer(
+                            &element.marker,
+                            offset,
+                            MarkerLineOffset::Fraction(position),
+                            element.rotate,
+                            vec![MarkerLinePlacement::FirstVertex],
+                            flipped,
+                        )))
+                    }
+                }
+            }
+        } else {
+            for &position in &element.positions {
+                if !position.is_finite() || position < 0.0 {
+                    notes.push(format!(
+                        "line-decoration-position-unconverted: 绝对位置 {position} 不是非负有限数值，已跳过"
+                    ));
+                    continue;
+                }
+                distance_assumed = true;
+                layers.push(SymbolLayer::MarkerLine(decoration_layer(
+                    &element.marker,
+                    offset,
+                    MarkerLineOffset::Points(position),
+                    element.rotate,
+                    vec![MarkerLinePlacement::FirstVertex],
+                    flip_applies(element, position),
+                )));
+            }
+        }
+    }
+    if distance_assumed {
+        notes.push(
+            "line-decoration-distance-unit-assumed: PositionAsRatio=false 的位置按符号磅值映射为 QGIS 毫米；10.1 绘制路径未单独确认该单位"
+                .to_string(),
+        );
+    }
+    layers
+}
+
+enum DecorationPlacementGroup {
+    Static {
+        flipped: bool,
+        placements: Vec<MarkerLinePlacement>,
+    },
+    Fraction {
+        flipped: bool,
+        position: f64,
+    },
+}
+
+fn fixed_ratio_placement(position: f64) -> Option<MarkerLinePlacement> {
+    if (position - 0.0).abs() <= 1e-12 {
+        Some(MarkerLinePlacement::FirstVertex)
+    } else if (position - 0.5).abs() <= 1e-12 {
+        Some(MarkerLinePlacement::CentralPoint)
+    } else if (position - 1.0).abs() <= 1e-12 {
+        Some(MarkerLinePlacement::LastVertex)
+    } else {
+        None
+    }
+}
+
+fn flip_applies(element: &LineDecorationElement, position: f64) -> bool {
+    (element.flip_first && position == 0.0) ^ element.flip_all
+}
+
+fn decoration_layer(
+    marker: &Symbol,
+    offset: f64,
+    offset_along_line: MarkerLineOffset,
+    rotate_along_line: bool,
+    placements: Vec<MarkerLinePlacement>,
+    flipped: bool,
+) -> MarkerLineSymbol {
+    MarkerLineSymbol {
+        marker: if flipped {
+            half_turned_marker(marker)
+        } else {
+            marker.clone()
+        },
+        interval: 0.0,
+        offset,
+        flip: false,
+        template_pattern: false,
+        line_decoration: Vec::new(),
+        rotate_along_line: Some(rotate_along_line),
+        placements,
+        offset_along_line,
+    }
+}
+
+fn half_turned_marker(marker: &Symbol) -> Symbol {
+    let mut marker = marker.clone();
+    for layer in &mut marker.layers {
+        let angle = match layer {
+            SymbolLayer::Marker(marker) => Some(&mut marker.angle),
+            SymbolLayer::FontMarker(marker) => Some(&mut marker.angle),
+            SymbolLayer::Picture(marker) => Some(&mut marker.angle),
+            SymbolLayer::ArrowMarker(marker) => Some(&mut marker.angle),
+            _ => None,
+        };
+        if let Some(angle) = angle {
+            if angle.is_finite() {
+                *angle = (*angle + 180.0).rem_euclid(360.0);
+            }
+        }
+    }
+    marker
 }
 
 /// 刻线符号：模板与线符号的几何关系未闭合，整层保留 `Unsupported`。

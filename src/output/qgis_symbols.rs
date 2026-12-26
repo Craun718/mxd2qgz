@@ -637,6 +637,14 @@ fn layer_xml(class: &str, properties: &mut Vec<(&str, String)>) -> String {
 /// 层元素的开头：起始标签、属性块与 data-defined 属性块，不含子符号与
 /// 结束标签（图案填充在其后内嵌子符号）。
 fn layer_open_xml(class: &str, properties: &mut Vec<(&str, String)>) -> String {
+    layer_open_xml_with_data_defined(class, properties, EMPTY_DATA_DEFINED)
+}
+
+fn layer_open_xml_with_data_defined(
+    class: &str,
+    properties: &mut Vec<(&str, String)>,
+    data_defined: &str,
+) -> String {
     properties.sort_by(|a, b| a.0.cmp(b.0));
     let mut out = String::new();
     let _ = write!(
@@ -655,7 +663,7 @@ fn layer_open_xml(class: &str, properties: &mut Vec<(&str, String)>) -> String {
         );
     }
     out.push_str("</Option>");
-    out.push_str(&data_defined_xml());
+    out.push_str(data_defined);
     out
 }
 
