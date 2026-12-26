@@ -120,6 +120,7 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "raster-band-field-unresolved",
     "raster-classify-partial",
     "raster-unique-value-partial",
+    "raster-unique-value-legacy",
     "raster-classify-boundary-approximate",
     "raster-discrete-partial",
     "raster-discrete-index-approximate",

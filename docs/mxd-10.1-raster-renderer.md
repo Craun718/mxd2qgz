@@ -304,7 +304,8 @@ Save 版本表 `0x7c9b0f80` 为 `[2,3,4]`，旧 Load 拒绝小于 1；
   的波段字段在 `strings[0]`，现代体 v3/v4 在 `strings[1]`。
 - 现代体 v3/v4 没有独立颜色数组，只有 IUniqueValues 与可选 IColorRamp；
   `RasterUniqueValueColors` 属于 RasterRendererUI.dll 的 UI 侧枚举
-  （见[旧版唯一值颜色枚举](#旧版唯一值颜色枚举)），本投影不使用。
+  （见[旧版唯一值颜色枚举](#旧版唯一值颜色枚举)）。10.1 旧 Load 读完该
+  对象即释放，没有消费方，本投影不把它作为颜色来源。
 - Draw 未取证：主虚表 `0x7c9b6334` 的 +0x18 是裸 `ret` 桩，实际绘制
   经其他接口转发，本轮未追到像元值到符号的分派。
 
@@ -356,6 +357,33 @@ Load 在 `0x10069e03` 以有符号比较检查色值索引和当前类别的色�
 参考工程及 66 个 10.1、68 个 10.8 介质 /Maps 流未见该 CLSID。
 合成测试覆盖两个键分支、后继采样与共用体、超大计数和逐字节截断后的
 游标及键回滚。尚无旧版生产文件或 ArcMap 运行佐证。
+
+消费方核对（同一 RasterRenderer.dll 10.1 映像，objdump 与 pyghidra）：
+旧 Load `0x7c9a3960` 用 `LoadObject(&local_1058, &DAT_7c9b5ce8, …)` 请求
+上述 IID，把对象读入局部变量；读完采样并调用共用体 `0x7c98c3b0` 后，
+`0x7c9a3f47..0x7c9a3f4d` 对 `local_1058` 调虚表 +8（Release），从未写入
+`this` 的任何字段。旧 Save `0x7c9a40b0` 在该槽恒写空对象。对
+`temp/fl-envelope/desktop/` 全部 10.1 模块按 IID 字节序列
+`B5 B8 FD FA E3 5F D2 11` 搜索，只命中 RasterRenderer.dll（LoadObject）、
+RasterRendererUI.dll（实现自身的 QI）与各 `.olb` 类型库描述，没有其它
+可执行模块引用。结论：持久化 u32 色值在 10.1 中没有消费方，无法判定
+它是 OLE_COLOR（`0x00BBGGRR`）还是 `IColor::get_RGB` 的 `0x00RRGGBB`；
+esriCarto 10.1 类型库 `IRasterUniqueValueRenderer`（TypeInfo 32）的 26 个
+方法只有 UseDefaultSymbol、DefaultSymbol、DefaultLabel、Field、ColorScheme、
+HeadingCount、Heading、ClassCount、Symbol、Label、Description、AddValue、
+RemoveValues、ValueCount、Value（各一取一置），没有颜色数组入口；
+`IEnumRasterUniqueValueColor`（TypeInfo 46）为 nClasses、set_Class、Next、
+Reset、KeyType、DoubleKey、StringKey。
+
+采样对的语义（同映像）：`0x7c9a3d57..0x7c9a3d5d` 判断 int32 计数为正后，
+`0x7c9a3d67` 调 `FUN_7c9a5c30` 初始化临时表（大于 1024 时堆分配，否则
+8 字节内联）；循环读 `(double, int32)`，`0x7c9a3dd0..0x7c9a3dda` 用
+`cvttsd2si` 做 `table[index] = (int)value`（仅 `index < count` 时写入）；
+随后 `0x7c9a3df4..0x7c9a3e0f` 对每个 i 调 `obj+0x20c` 虚表 +0x10，参数为
+`(this, table[i], 0, &out)`。即采样是「值 + 唯一值集合索引」对，只重建
+`+0x20c` 的 IUniqueValues 集合（`get_UniqueValues` 一侧），不参与像元值
+到图例类的分派；分派仍由 AddValue 登记 `obj+0x1d8` 的分组值记录决定。
+采样索引越界时原样保留，不做映射。
 
 ### RasterClassifyRenderer
 
@@ -738,6 +766,23 @@ RasterRenderer.dll 10.1 的离散颜色数组有两条原生来源，持久化�
 实际来自 `RemappedColors`，红蓝通道会互换。每次写出离散颜色都追加
 `raster-discrete-index-approximate` 诊断，其中注明该歧义。
 
+### 旧体归一（v1/v2）
+
+旧体与现代体投影到同一 `RasterRenderer::UniqueValue`：类别、值与图例类
+的读取路径不区分版本，只有波段字段位置不同（旧体 `strings[0]`，现代体
+`strings[1]`，`project_unique_value` 按 `version >= 3` 选下标）。旧体
+`layout` 中的两个字段按上文消费方证据处理：
+
+- `RasterUniqueValueColors`：10.1 旧 Load 读完即释放，枚举色值没有消费
+  方，字节序无从判定。投影不把它作为颜色来源，颜色仍取图例类符号，只
+  记录 `raster-unique-value-legacy: 旧体颜色枚举 N 类 M 个色值未参与投影`。
+- `samples`：`(double, int32)` 对只按索引回填唯一值集合，不参与分派。
+  投影忽略，记录 `raster-unique-value-legacy: 旧体采样统计 N 对未参与投影`。
+  越界索引按原值保留，不做映射。
+
+两条说明以 `raster-unique-value-legacy` 登记在 `src/output/qgis/frames.rs`
+的静态诊断码表，码后保留说明全文。空对象槽或零采样不产生说明。
+
 ### QGIS 写出
 
 `src/output/qgis_raster.rs` 的选择：
@@ -774,6 +819,15 @@ RasterRenderer.dll 10.1 的离散颜色数组有两条原生来源，持久化�
   `[(0, '#112233', 255, '0'), (1, '#445566', 128, '1')]`。
 - 本地 SDK Portland 工程的分级体辅助验证通过：6 个断点、5 个图例类，
   ClassField `"<VALUE>"` 回退第 1 波段并诊断。
+- 旧体读取：新增 `tests/layers/raster_renderer/part03.rs`（已登记
+  `mod.rs`），合成流覆盖数值/字符串键与多色值往返、v1 键高低半字交换、
+  空对象/回引不消费体、非法版本/负计数/未知类（`InvalidData`/
+  `Unsupported` 且游标与引用表回滚）、负采样计数保留颜色、逐字节截断。
+- 旧体投影与写出：`legacy_unique_value_projection_ignores_color_enum_and_samples`
+  对 v1/v2 断言投影为 `UniqueValue`、颜色取图例类（枚举 `0x11223344`
+  不覆盖）、两条旧体说明；`qgs_output_keeps_raster_projection_diagnostics`
+  断言两条说明经 `to_qgs` 进入诊断；QGIS API 读回新增「旧体唯一值」图层，
+  读回 `paletted`、band 2、`[(1.0, '#ff0000', '低')]`。
 - 参考工程 `samples/测试底图.mxd` 只有色表与 RGB；三类渲染器在参考
   工程、66 个 10.1 与 68 个 10.8 介质 `/Maps` 流中均为 0 实例，测试
   只用合成流与 Portland 分级体。未在 ArcMap 10.1 或 QGIS 界面目视验证。
@@ -788,7 +842,10 @@ RasterRenderer.dll 10.1 的离散颜色数组有两条原生来源，持久化�
    来自梯度路径（`0xFFRRGGBB`）还是 `RemappedColors`（`0xAABBGGRR`）
    在流内无法区分，当前按前者解码，后者会红蓝互换。
 4. 离散颜色的透明度、亮度、对比度显示参数未映射。
-5. 唯一值旧体（v1/v2）的 `RasterUniqueValueColors` 与采样统计未投影；
-   现代体只有合成流测试，无实档。
+5. 旧体色值字节序没有消费方可供判定；若后续发现其它版本或模块读取
+   `IEnumRasterUniqueValueColor`，需重新评估。
+5. 唯一值旧体（v1/v2）的 `RasterUniqueValueColors` 色值字节序无从判定
+   （10.1 无消费方），采样对只回填唯一值集合；二者已按保守方案不投影并
+   诊断，待旧版实档或运行取证确认。现代体只有合成流测试，无实档。
 6. Portland 样本的 MXD 版本未核对，完整 RasterLayer 解析被未知类阻断。
 7. 未在 ArcMap 10.1 或 QGIS 界面目视验证转换结果。

@@ -12,8 +12,9 @@ use mxd2qgz::layers::raster_renderer::{
     RasterRendererSlot10_1,
 };
 use mxd2qgz::layers::raster_unique_value::{
-    RasterUniqueClass10_1, RasterUniqueValueColorsSlot10_1, RasterUniqueValueLayout10_1,
-    RasterUniqueValueRenderer10_1, UniqueValuesSlot10_1,
+    RASTER_UNIQUE_VALUE_COLORS_CLASS_ID, RasterUniqueClass10_1, RasterUniqueValueColorEntry10_1,
+    RasterUniqueValueColorKey10_1, RasterUniqueValueColors10_1, RasterUniqueValueColorsSlot10_1,
+    RasterUniqueValueLayout10_1, RasterUniqueValueRenderer10_1, UniqueValuesSlot10_1,
 };
 use mxd2qgz::maps::map_surround::LegendItemSlot10_1;
 use mxd2qgz::model::*;
@@ -418,6 +419,125 @@ fn unique_value_v1_reads_band_field_from_first_header_string() {
     assert_eq!(entries[0].values, [1.0]);
 }
 
+/// 构造带 UI 侧颜色枚举与采样统计的旧体槽，其余字段沿用 `unique_slot`。
+fn legacy_unique_slot(
+    version: i32,
+    colors: Vec<u32>,
+    samples: Vec<(f64, i32)>,
+) -> RasterRendererSlot10_1 {
+    let slot = unique_slot(
+        version,
+        vec!["Band_2".into(), String::new()],
+        vec![legend_group(vec![new_class("低", 255, 0, 0)])],
+        vec![unique_class(0, vec![i4(1)])],
+    );
+    let RasterRendererSlot10_1 {
+        entry,
+        body: Some(RasterRendererPrefix10_1::UniqueValue(mut body)),
+    } = slot
+    else {
+        panic!("unique_slot 应构造唯一值渲染器");
+    };
+    body.layout = RasterUniqueValueLayout10_1::Legacy {
+        before_groups: 0,
+        legend_item: LegendItemSlot10_1::Null,
+        colors: RasterUniqueValueColorsSlot10_1 {
+            entry: ObjectEntry10_1::NewObject {
+                class_id: RASTER_UNIQUE_VALUE_COLORS_CLASS_ID,
+                key: 7,
+            },
+            body: Some(Box::new(RasterUniqueValueColors10_1 {
+                version: 1,
+                string_flag: 0,
+                entries: vec![RasterUniqueValueColorEntry10_1 {
+                    value: RasterUniqueValueColorKey10_1::Number(1.0),
+                    colors,
+                }],
+            })),
+        },
+        samples,
+    };
+    RasterRendererSlot10_1 {
+        entry,
+        body: Some(RasterRendererPrefix10_1::UniqueValue(body)),
+    }
+}
+
+/// 10.1 旧 Load 读完颜色对象即释放、采样只回填唯一值集合，二者都不影响
+/// 类别分派；投影按图例类符号取色并记录两条说明。
+#[test]
+fn legacy_unique_value_projection_ignores_color_enum_and_samples() {
+    for version in [1, 2] {
+        let slot = legacy_unique_slot(version, vec![0x1122_3344], vec![(1.0, 0), (2.0, 1)]);
+        let (drawing, notes) = project(&slot);
+        let Some(RasterRenderer::UniqueValue { band, entries }) = drawing.map(|d| d.renderer)
+        else {
+            panic!("v{version} 旧体应投影为唯一值渲染器：{notes:?}");
+        };
+        assert_eq!(band, 1, "v{version} 旧体波段字段在 strings[0]");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].values, [1.0]);
+        assert_eq!(entries[0].label, "低");
+        // 枚举中的 0x11223344 没有消费方，不得覆盖图例类符号的红色。
+        assert_eq!(entries[0].color, rgb(255, 0, 0, 255), "v{version}");
+        let legacy: Vec<&String> = notes
+            .iter()
+            .filter(|note| note.starts_with("raster-unique-value-legacy:"))
+            .collect();
+        assert_eq!(legacy.len(), 2, "v{version} {notes:?}");
+        assert!(
+            legacy[0].contains("颜色枚举 1 类 1 个色值未参与投影"),
+            "v{version} {:?}",
+            legacy[0]
+        );
+        assert!(
+            legacy[1].contains("采样统计 2 对"),
+            "v{version} {:?}",
+            legacy[1]
+        );
+    }
+
+    // 空对象槽与零采样：没有旧体说明，仍正常投影。
+    let slot = legacy_unique_slot(2, Vec::new(), Vec::new());
+    let RasterRendererSlot10_1 {
+        body: Some(RasterRendererPrefix10_1::UniqueValue(mut body)),
+        ..
+    } = slot
+    else {
+        panic!("应构造唯一值渲染器");
+    };
+    let RasterUniqueValueLayout10_1::Legacy {
+        colors, samples, ..
+    } = &mut body.layout
+    else {
+        panic!("应为旧体布局");
+    };
+    *colors = RasterUniqueValueColorsSlot10_1 {
+        entry: ObjectEntry10_1::Null,
+        body: None,
+    };
+    samples.clear();
+    let renderer_class_id = [
+        0x95, 0xb5, 0x42, 0x08, 0x2f, 0x4f, 0xd2, 0x11, 0x9f, 0x43, 0x00, 0xc0, 0x4f, 0x8e, 0xce,
+        0x3d,
+    ];
+    let slot = RasterRendererSlot10_1 {
+        entry: ObjectEntry10_1::NewObject {
+            class_id: renderer_class_id,
+            key: 1,
+        },
+        body: Some(RasterRendererPrefix10_1::UniqueValue(body)),
+    };
+    let (drawing, notes) = project(&slot);
+    assert!(drawing.is_some(), "{notes:?}");
+    assert!(
+        !notes
+            .iter()
+            .any(|note| note.starts_with("raster-unique-value-legacy:")),
+        "{notes:?}"
+    );
+}
+
 #[test]
 fn unique_value_projection_skips_missing_classes_and_non_numeric_values() {
     let mut classes = vec![
@@ -698,6 +818,12 @@ fn qgs_output_keeps_raster_projection_diagnostics() {
                 notes: vec!["未登记的普通说明".into()],
             },
         ),
+        raster_layer(
+            "旧体",
+            project(&legacy_unique_slot(1, vec![0x1122_3344], vec![(1.0, 0)]))
+                .0
+                .unwrap(),
+        ),
     ]);
     let codes: Vec<_> = output.diagnostics.iter().map(|d| d.code).collect();
     assert!(codes.contains(&"raster-unique-value-partial"), "{codes:?}");
@@ -706,6 +832,19 @@ fn qgs_output_keeps_raster_projection_diagnostics() {
         "{codes:?}"
     );
     assert!(codes.contains(&"drawing-incomplete"), "{codes:?}");
+    // 旧体说明已登记静态码：颜色枚举与采样统计各一条。
+    let legacy: Vec<_> = output
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "raster-unique-value-legacy")
+        .collect();
+    assert_eq!(legacy.len(), 2, "{:?}", output.diagnostics);
+    assert!(
+        legacy[0]
+            .message
+            .contains("旧体颜色枚举 1 类 1 个色值未参与投影")
+    );
+    assert!(legacy[1].message.contains("旧体采样统计 1 对"));
 }
 
 #[test]
@@ -727,6 +866,12 @@ fn qgis_api_reads_back_classify_and_unique_value_renderers() {
                 notes: Vec::new(),
             },
         ),
+        raster_layer(
+            "旧体唯一值",
+            project(&legacy_unique_slot(2, vec![0x1122_3344], vec![(1.0, 0)]))
+                .0
+                .unwrap(),
+        ),
     ]);
     let temp = tempfile::tempdir().unwrap();
     let project_path = temp.path().join("raster_classify.qgs");
@@ -739,7 +884,7 @@ app.initQgis()
 project = QgsProject()
 if not project.read(sys.argv[1]):
     raise SystemExit("read failed")
-for name in ("分级", "唯一值"):
+for name in ("分级", "唯一值", "旧体唯一值"):
     found = project.mapLayersByName(name)
     if len(found) != 1:
         raise SystemExit("layer count for " + name + ": " + str(len(found)))
@@ -782,8 +927,13 @@ for name in ("分级", "唯一值"):
             raise SystemExit("unique band")
         classes = [(c.value, c.color.name(), c.label) for c in renderer.classes()]
         print("unique classes:", classes)
-        if classes != [(1.0, "#ff0000", "低"), (2.5, "#ff0000", "低"), (3.0, "#0000ff", "高")]:
-            raise SystemExit("unique classes")
+        expected = (
+            [(1.0, "#ff0000", "低"), (2.5, "#ff0000", "低"), (3.0, "#0000ff", "高")]
+            if name == "唯一值"
+            else [(1.0, "#ff0000", "低")]
+        )
+        if classes != expected:
+            raise SystemExit("unique classes for " + name + ": " + str(classes))
 print("QGIS_API_OK")
 "##;
     let script_path = temp.path().join("raster_classify_probe.py");

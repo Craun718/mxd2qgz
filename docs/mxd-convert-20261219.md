@@ -1649,3 +1649,66 @@ DisplayCore 的 PrepareDC、Draw、刻线与偏移函数以及 ITemplate 推进�
    ParagraphTextElement）仍静默丢弃，没有诊断。
 2. 组的持久化几何槽不保留到模型；若后续需要组的包围盒，可由子元素
    几何合并得到，与原生缓存一致。
+
+## 栅格唯一值渲染器旧体归一（2026-12-26）
+
+本节闭合「投影旧体（v1/v2）的 `RasterUniqueValueColors` 与采样统计」。
+原生证据见
+[旧版唯一值颜色枚举的消费方核对](mxd-10.1-raster-renderer.md#旧版唯一值颜色枚举)。
+
+### 证据
+
+- RasterRenderer.dll 10.1.0.3035 旧 Load `0x7c9a3960`：用
+  `LoadObject(&local_1058, &DAT_7c9b5ce8, …)` 请求 IID
+  `{FAFDB8B5-5FE3-11D2-9F24-00C04F8ED1D7}`（`IEnumRasterUniqueValueColor`），
+  把颜色对象读入局部变量；读完采样并调共用体 `0x7c98c3b0` 后，
+  `0x7c9a3f47..0x7c9a3f4d` 对其调虚表 +8（Release），从未写入 `this`。
+  旧 Save `0x7c9a40b0` 在该槽恒写空对象。
+- 对 `temp/fl-envelope/desktop/` 全部 10.1 模块按 IID 字节序列搜索，
+  可执行模块只命中 RasterRenderer.dll（LoadObject）与
+  RasterRendererUI.dll（实现自身的 QI），其余均为 `.olb` 类型库描述。
+  esriCarto 10.1 类型库 `IRasterUniqueValueRenderer`（TypeInfo 32）的
+  26 个方法没有颜色数组入口。结论：枚举色值在 10.1 中没有消费方，
+  OLE_COLOR（`0x00BBGGRR`）与 `IColor::get_RGB`（`0x00RRGGBB`）字节序
+  无从判定。
+- 采样对：`0x7c9a3d57..0x7c9a3d67` 判断计数为正后初始化临时表；
+  `0x7c9a3dd0..0x7c9a3dda` 用 `cvttsd2si` 做 `table[index] = (int)value`
+  （仅 `index < count`）；`0x7c9a3df4..0x7c9a3e0f` 逐项调 `obj+0x20c`
+  虚表 +0x10，参数 `(this, table[i], 0, &out)`。采样是「值 + 唯一值
+  集合索引」对，只重建 IUniqueValues 集合，不参与像元值到图例类的分派。
+
+### 投影与写出
+
+- 旧体 v1/v2 与现代体 v3/v4 归一到同一 `RasterRenderer::UniqueValue`：
+  类别、值与图例类路径不区分版本，仅波段字段下标按 `version >= 3`
+  选择（旧体 `strings[0]`，现代体 `strings[1]`）。
+- `src/mapping/raster_style_projection.rs` 新增 `legacy_layout_notes`：
+  颜色枚举非空时记录 `raster-unique-value-legacy: 旧体颜色枚举 N 类
+  M 个色值未参与投影`，采样非空时记录 `… 旧体采样统计 N 对未参与投影`。
+  颜色仍取图例类符号；采样索引越界按原值保留，不做映射。空对象槽或
+  零采样不产生说明。
+- `src/model/raster.rs` 的 `UniqueValue` 文档注明旧体归一。
+  `src/output/qgis_raster.rs` 无需改动，`paletted` 路径直接复用。
+- 两条说明以 `raster-unique-value-legacy` 登记在 `src/output/qgis/frames.rs`
+  的静态诊断码表，码后保留说明全文。
+
+### 验证
+
+- 新增 `tests/layers/raster_renderer/part03.rs` 6 项：数值/字符串键与
+  多色值往返、v1 键高低半字交换、空对象/回引不消费体、非法版本/负计数/
+  未知类（`InvalidData`/`Unsupported`，游标与引用表回滚）、负采样计数
+  保留颜色、逐字节截断。
+- `tests/output/qgis_raster_classify.rs`：旧体 v1/v2 投影为 `UniqueValue`
+  且颜色不被枚举 `0x11223344` 覆盖、两条说明进入 `to_qgs` 诊断；
+  QGIS 4.4 API 读回新增「旧体唯一值」图层，`paletted`、band 2、
+  `[(1.0, '#ff0000', '低')]`。
+- `cargo fmt --check` 通过；`cargo test --test layers part03` 6 passed；
+  `cargo test --test output qgis_raster` 27 passed、3 ignored；
+  `--ignored` QGIS API 读回通过。
+- 参考工程与介质 `/Maps` 流无旧体唯一值实例，现代体亦只有合成流；
+  未在 ArcMap 10.1 / QGIS 界面目视验证。
+
+### 未解决问题
+
+1. 旧体色值字节序没有消费方可供判定；若后续发现其它版本或模块读取
+  `IEnumRasterUniqueValueColor`，需重新评估。

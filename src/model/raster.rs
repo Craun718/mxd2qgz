@@ -60,6 +60,7 @@ pub enum RasterRenderer {
     /// 唯一值渲染器（`IRasterUniqueValueRenderer`）。原生 `AddValue(h, i, v)`
     /// 的键为 `(h << 16) | (i & 0xFFFF)`，持久化类别沿用同一键，符号与标签取
     /// `ILegendGroup[h].Class(i)`；一个类可含多个像元值。`band` 为零基索引。
+    /// 旧体（v1/v2）经同一投影归一：其 UI 侧颜色枚举与采样统计不进入模型。
     UniqueValue {
         band: i32,
         entries: Vec<RasterUniqueEntry>,

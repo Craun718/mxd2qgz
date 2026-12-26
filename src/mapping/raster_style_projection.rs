@@ -29,8 +29,11 @@
 //!   `(heading << 16) | class` 为键登记值，Load（`0x7c99f180`）把流内类别记录按
 //!   同一键写入同一映射；`put_Symbol`/`get_Symbol`/`get_Label`
 //!   （`0x7c99e8d0`/`0x7c99e9e0`/`0x7c99eae0`）取 `ILegendGroup[heading].Class(class)`。
-//!   现代体（v3/v4）没有独立颜色数组；旧体（v1/v2）另有 UI 侧颜色枚举，本投影
-//!   不使用。旧体的波段字段在 `strings[0]`，现代体在 `strings[1]`。
+//!   现代体（v3/v4）没有独立颜色数组；旧体（v1/v2）另有 UI 侧颜色枚举
+//!   （`RasterUniqueValueColors`）与采样统计：10.1 旧 Load `0x7c9a3960` 读完
+//!   颜色对象即释放（`0x7c9a3f47`），采样对只按索引回填 `+0x20c` 的唯一值
+//!   集合，二者都不参与像元值到图例类的分派，投影只记录说明。旧体的波段
+//!   字段在 `strings[0]`，现代体在 `strings[1]`。
 //! - **离散颜色**：持久化 `colors` 是按像元值索引的数组，但两条原生来源的
 //!   字节序不同：梯度路径（`FUN_7c968500`）逐色经 `IColor::get_RGB`
 //!   （返回 `B<<16|G<<8|R`）写入 byte2/byte1/byte0、byte3 置 `0xff`，即
@@ -55,7 +58,9 @@ use crate::layers::raster_classify_renderer::RasterClassifyRenderer10_1;
 use crate::layers::raster_renderer::{
     DiscreteColorRenderer10_1, RasterRendererPrefix10_1, RasterRendererSlot10_1,
 };
-use crate::layers::raster_unique_value::RasterUniqueValueRenderer10_1;
+use crate::layers::raster_unique_value::{
+    RasterUniqueValueLayout10_1, RasterUniqueValueRenderer10_1,
+};
 use crate::mapping::style_projection::{flatten_legend_classes, project_color, project_symbol};
 use crate::model::{
     ArrowMarkerSymbol, CartographicLineSymbol, Color, FillSymbol, FontMarker, HashLineStroke,
@@ -310,12 +315,45 @@ fn variant_number(value: &PropertyValueObjectStream10_1, value_type: u16) -> Opt
     number.is_finite().then_some(number)
 }
 
+/// 旧体（v1/v2）的 UI 侧颜色枚举与采样统计只记录说明，不进入投影。
+///
+/// 10.1 旧 Load `0x7c9a3960` 把 `RasterUniqueValueColors` 对象读入局部变量后
+/// 在 `0x7c9a3f47..0x7c9a3f4d` 直接释放，没有存入渲染器，也没有其它可执行
+/// 模块引用该接口 IID；因此枚举中的 4 字节色值没有消费方，字节序（OLE_COLOR
+/// 还是 `0xAARRGGBB`）无从判定，保守不作为颜色来源。采样对
+/// `(double 值, int32 集合索引)` 在 `0x7c9a3dd0..0x7c9a3dda` 按索引回填临时表，
+/// 再在 `0x7c9a3df4..0x7c9a3e0f` 逐项加入 `obj+0x20c` 的唯一值集合；该集合
+/// 只用于 `get_UniqueValues` 一侧，像元值到图例类的分派仍由分组值记录决定。
+fn legacy_layout_notes(layout: &RasterUniqueValueLayout10_1, notes: &mut Vec<String>) {
+    let RasterUniqueValueLayout10_1::Legacy {
+        colors, samples, ..
+    } = layout
+    else {
+        return;
+    };
+    if let Some(body) = &colors.body {
+        let color_count: usize = body.entries.iter().map(|entry| entry.colors.len()).sum();
+        notes.push(format!(
+            "raster-unique-value-legacy: 旧体颜色枚举 {} 类 {} 个色值未参与投影（10.1 旧 Load 读取后即释放该对象，颜色取图例类符号）",
+            body.entries.len(),
+            color_count
+        ));
+    }
+    if !samples.is_empty() {
+        notes.push(format!(
+            "raster-unique-value-legacy: 旧体采样统计 {} 对（值与唯一值集合索引）未参与投影（Load 仅按索引回填唯一值集合，类别以分组值记录为准）",
+            samples.len()
+        ));
+    }
+}
+
 /// 唯一值渲染器：类别键指向图例类，像元值列表在类别记录中。
 fn project_unique_value(
     body: &RasterUniqueValueRenderer10_1,
     bands: &[RasterBandLookup<'_>],
     notes: &mut Vec<String>,
 ) -> Option<RasterRenderer> {
+    legacy_layout_notes(&body.layout, notes);
     // 旧体 Load `0x7c9a3960`：strings[0] → Field；现代体 Load `0x7c99f180`：strings[1]。
     let field_index = usize::from(body.version >= 3);
     let Some(field) = body.strings.get(field_index) else {
