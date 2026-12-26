@@ -591,7 +591,7 @@ fn which_features_other_than_all_is_reported_as_unmapped() {
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test qgis_labels qgis_api -- --ignored --nocapture"]
 fn qgis_api_round_trips_labeling_xml() {
-    let _guard = super::QGIS_API_LOCK.lock().unwrap();
+    let _guard = crate::QGIS_API_LOCK.lock().unwrap();
     let mut bold = font(Some("SimSun"));
     bold.weight = 700;
     bold.style_bits = 0b011;
@@ -838,7 +838,7 @@ fn label_visibility_combinations_survive_project_write() {
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test output qgis_labels -- --ignored --nocapture"]
 fn qgis_api_round_trips_placement_xml() {
-    let _guard = super::QGIS_API_LOCK.lock().unwrap();
+    let _guard = crate::QGIS_API_LOCK.lock().unwrap();
     let mut line = class(true, "[JZDH]", "线标注", Some(font(Some("Arial"))));
     line.offset = Some(2.5);
     line.units = Some(2);

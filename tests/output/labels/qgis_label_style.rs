@@ -304,7 +304,7 @@ fn sample_label_color_and_halo_projection_smoke() {
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test output qgis_label_style -- --ignored --nocapture"]
 fn qgis_api_round_trips_text_color_and_buffer() {
-    let _guard = super::QGIS_API_LOCK.lock().unwrap();
+    let _guard = crate::QGIS_API_LOCK.lock().unwrap();
     let (xml, _) = labeling_xml(&Labeling {
         enabled: true,
         classes: vec![class(

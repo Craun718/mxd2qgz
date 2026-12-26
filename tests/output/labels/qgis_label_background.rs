@@ -493,7 +493,7 @@ fn stopped_fill_slot_is_diagnosed_and_writes_no_background() {
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test output qgis_label_background -- --ignored --nocapture --test-threads=1"]
 fn qgis_api_round_trips_background_and_callout() {
-    let _guard = super::QGIS_API_LOCK.lock().unwrap();
+    let _guard = crate::QGIS_API_LOCK.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
 
     // 各用例：合成流 → 投影 → to_qgs → 工程文件。

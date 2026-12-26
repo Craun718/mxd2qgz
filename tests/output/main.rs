@@ -1,10 +1,8 @@
 //! 输出层集成测试：QGIS 工程写出、样式投影与 QGIS API 读回。
 
+mod labels;
 mod qgis;
 mod qgis_frames;
-mod qgis_label_background;
-mod qgis_label_style;
-mod qgis_labels;
 mod qgis_layout;
 mod qgis_layout_picture_shape;
 mod qgis_layout_scale_title;
