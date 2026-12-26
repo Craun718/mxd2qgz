@@ -1711,4 +1711,42 @@ DisplayCore 的 PrepareDC、Draw、刻线与偏移函数以及 ITemplate 推进�
 ### 未解决问题
 
 1. 旧体色值字节序没有消费方可供判定；若后续发现其它版本或模块读取
-  `IEnumRasterUniqueValueColor`，需重新评估。
+   `IEnumRasterUniqueValueColor`，需重新评估。
+
+## 布局没有 QGIS 对应项的元素（2026-12-26）
+
+本节闭合「为 MultiPatchElement、Text3dElement、InkGraphic 输出诊断」。
+原生与 QGIS 证据、读取与投影细节见
+[布局装饰记录第九节](mxd-layout-surrounds-20261226.md#九没有-qgis-对应项的元素)。
+
+### 实现
+
+- 读取：`PageFrame::Other(u32, Box<ElementBody10_1>)` 保留键与体，
+  `PageLayoutElements10_1::other_elements` 按序保存根级的 Marker、Line、
+  Polygon、MultiPatch、Text3d、InkGraphic 元素体，不再读完即丢。
+- 投影：`mapping/layout_groups.rs` 新增 `unprojected_body_reason`、
+  `note_root_unprojected` 与组内 `Element` 兜底分支的说明；已说明的
+  三类计入 `projected_element_keys`，回引它们的槽不再重复说明。
+  `note_paragraph_without_text` 为防御分支（读取器已拒绝这类体）。
+- 解析摘要同步为「组本身不进入模型、子元素逐个投影，无子类的 Scalebar
+  与没有 QGIS 对应项的元素不进入模型，按元素说明」。
+
+### 验证
+
+- `cargo fmt --check`、`cargo test`：以暂存内容导出的隔离树全量 2075
+  passed / 0 failed / 71 ignored；`parse samples/测试底图.mxd` 退出码 0。
+- `tests/maps/page_layout_groups.rs` 新增 2 项并扩展样本断言：根级三类
+  元素体保留、回引不重复说明、三条说明挂在各自键上；组内 InkGraphic
+  与回引只说明一次；参考样本没有这类说明。
+- QGIS 4.4.1 `QgsLayoutItemRegistry` 实测 18 种布局项类型，没有三维或
+  墨迹项，故不近似。
+- 参考工程与 84 份本地 MXD 没有 InkGraphic，三类均未在 ArcMap 10.1 /
+  QGIS 界面目视验证。
+
+### 未解决问题
+
+1. MarkerElement、LineElement、PolygonElement 的元素体已保留但尚未
+   投影为带符号的布局项，回引它们的槽仍按未投影报告。
+2. ParagraphTextElement 缺 TextElement 体时读取器拒绝整段布局（输出
+   「/PageLayout 根未解析」），其余已解析元素也随之不投影；该既有行为
+   未改。

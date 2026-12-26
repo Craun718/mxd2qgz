@@ -217,10 +217,10 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
    ScaleLine 区分。
 3. MapTitle 没有字体与颜色字段；ArcMap 渲染它时使用的字体来源未取证，
    当前按无字体文本写出。
-4. 根级 `PageFrame::Other` 与组内 `GroupChild10_1::Element` 中已解析但
-   未投影的元素体（MarkerElement、LineElement、PolygonElement、
-   MultiPatchElement、Text3dElement、InkGraphic，以及缺 TextElement 的
-   ParagraphTextElement）仍静默丢弃，没有诊断。
+4. 根级 `other_elements` 与组内 `GroupChild10_1::Element` 中的
+   MarkerElement、LineElement、PolygonElement 已保留元素体，但仍未投影
+   为带符号的布局项；没有 QGIS 对应项的三类已逐元素说明（见
+   [第九节](#九没有-qgis-对应项的元素)）。
 5. 无子类的 Scalebar 仍未进入模型，只保留诊断。
 6. `esriUnknownUnits`「按地图单位显示」的约定未经原生确认；具体单位下
    Division 以地图单位保存，写出层无法换算，仍按适应宽度由 QGIS 取整。
@@ -279,7 +279,8 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
 
 ### 测试
 
-- 新增 `tests/maps/page_layout_groups.rs` 3 项，合成 `/PageLayout`
+- 新增 `tests/maps/page_layout_groups.rs` 3 项（后续在同一文件追加的
+  2 项见第九节），合成 `/PageLayout`
   （`/Maps` 沿用样本，根 Map 键 29；只有元素段、没有尾段，尾段错误
   不在断言内）经真实解析器与投影：
   1. 根地图框、版本 3 组（内含嵌套地图框、回引根地图框、空槽，几何槽
@@ -290,3 +291,61 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
      回引键 1：输出组与根级两条说明，地图框仍投影。
   3. 参考样本 `/Maps` + `/PageLayout` 无回引说明。
 - 参考样本没有组元素；未在 ArcMap 10.1 / QGIS 界面目视验证。
+
+## 九、没有 QGIS 对应项的元素
+
+此前根级 `PageFrame::Other` 不带键与体，Marker、Line、Polygon 与三维、
+墨迹元素读完即丢；组内 `GroupChild10_1::Element` 的兜底分支同样静默。
+本节只处理其中没有 QGIS 对应项的三类，其余三类保留元素体等待映射。
+
+### 原生与 QGIS 证据
+
+- 三类都是 `GraphicElements.dll` 10.1.0.3035 的 IElement 实现，读取器
+  已闭合（证据见
+  [依赖尾段记录](arcmap-10.1-dep-tail.md#三维图形容器中的-multipatchelement)）：
+  MultiPatchElement CLSID `E91AE5C9-2C16-11D4-80E2-00C04FA0ADF8`，Load
+  `0x75052f50` / Save `0x75053050`；Text3DElement CLSID
+  `B9865D0B-EB37-11D4-A116-00508BD60CB9`，Load `0x75061e80` / Save
+  `0x750620b0`；InkGraphic CLSID `F42249E8-6280-4CE2-A779-45691B68274A`，
+  Load `0x7503b930` / Save `0x7503bdc0`。
+- QGIS 4.4.1-Auckland 的 `QgsLayoutItemRegistry.populate()` 登记的布局项
+  类型（`/usr/bin/python3` offscreen 实测）：65637 Group、65638 Page、
+  65639 Map、65640 Picture、65641 Label、65642 Legend、65643 Shape、
+  65644 Polygon、65645 Polyline、65646 Scalebar、65647 Frame、65648
+  HTML、65649 Attribute Table、65650 Text Table、65652 Fixed Table、
+  65653 Marker、65654 Elevation Profile、65655 Chart。没有三维图形、
+  三维文字或墨迹项；用文本、形状或图片近似无法承载源语义，故不近似，
+  逐元素说明。
+
+### 读取与投影
+
+- `PageFrame::Other(u32, Box<ElementBody10_1>)` 保留键与体，
+  `PageLayoutElements10_1::other_elements` 按出现顺序保存根级的
+  Marker、Line、Polygon、MultiPatch、Text3d、InkGraphic 元素体。
+- `mapping/layout_groups.rs` 的 `unprojected_body_reason` 对三类各给出
+  一条说明；根级由 `note_root_unprojected` 挂在元素自身的键上，组内
+  `Element` 子元素挂在子元素键上（`布局元素键 K 未完整投影：…`）。
+  `projected_element_keys` 把已说明的三类计入，回引它们的槽不再重复
+  说明；Marker、Line、Polygon 尚未投影，其回引仍按「未投影」报告。
+- ParagraphTextElement 缺 TextElement 体时读取器以 `Unsupported` 拒绝
+  该体，整段布局输出「/PageLayout 根未解析」而不投影，不会静默进入
+  投影层；投影层的同名说明只是防御分支。这一整段失败的既有行为本轮
+  未改。
+
+### 测试
+
+`tests/maps/page_layout_groups.rs` 追加 2 项，合成 `/PageLayout` 沿用
+样本 `/Maps`：
+
+1. 根级 MultiPatch、Text3d、InkGraphic 与回引 MultiPatch 的槽：三个
+   元素体按序保留在 `other_elements`，回引归入 `indirect_elements` 且
+   不重复说明，三条说明挂在 31301–31303 上，地图框仍投影。
+2. 版本 3 组内的 InkGraphic 与回引它的槽：子元素为 `Element` 与
+   `Indirect(BackReference)`，只有一条说明挂在 31303 上，组内不产生
+   布局项。
+
+参考样本测试追加「没有对应项的说明为空」。合成字节沿用三维容器研究
+测试的构造；InkGraphic 内联几何体不带对象头也没有键，记录以几何类型字
+开头（点 1、折线 3），测试首次把键写进了声明长度位置，已改正。参考
+工程与 84 份本地 MXD 没有 InkGraphic，三类均未在 ArcMap 10.1 / QGIS
+界面目视验证。

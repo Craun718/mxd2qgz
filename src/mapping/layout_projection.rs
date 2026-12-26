@@ -24,7 +24,8 @@
 //!   Scalebar 不进入模型，仅保留诊断。
 //! - **组**：组本身不进入模型，子元素使用自身几何；原生 Draw 不对子元素
 //!   施加组变换，持久化几何槽只是子元素几何的缓存。组的遍历、回引子元素
-//!   与根级回引槽的说明见 [`super::layout_groups`]。
+//!   与根级回引槽的说明见 [`super::layout_groups`]；没有 QGIS 布局对应项
+//!   的 MultiPatchElement、Text3DElement、InkGraphic 也由该模块逐个说明。
 //! - **图片**：几何取 `BaseFrameElement`（版本 ≥3）或旧 `RectShapeElement`
 //!   （版本 ≤2）几何槽的包围盒；图像字节优先取内嵌 StdPicture 槽，其次
 //!   取历史路径的内嵌位图块，魔数识别复用符号层的 `sniff_picture_format`。
@@ -130,8 +131,9 @@ pub(crate) fn project_layout(
         project_text(Some(*key), text, &mut items, notes);
     }
     for (key, paragraph) in &layout.paragraphs {
-        if let Some(text) = &paragraph.text_element {
-            project_text(Some(*key), text, &mut items, notes);
+        match &paragraph.text_element {
+            Some(text) => project_text(Some(*key), text, &mut items, notes),
+            None => super::layout_groups::note_paragraph_without_text(*key, notes),
         }
     }
     for (key, picture) in &layout.pictures {
@@ -143,6 +145,7 @@ pub(crate) fn project_layout(
     for (class_id, shape) in &layout.circles_and_ellipses {
         project_circle_or_ellipse(class_id, shape, &mut items, notes);
     }
+    super::layout_groups::note_root_unprojected(&layout.other_elements, notes);
     Layout {
         name: None,
         page: project_page(layout, notes),

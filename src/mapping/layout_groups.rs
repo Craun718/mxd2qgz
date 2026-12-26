@@ -14,6 +14,10 @@
 //! 已登记的键直接查询该实例的接口，得到的是此前已读入的同一元素，几何
 //! 与原元素相同，再投影一次会生成重复项。所以只有回引目标不是本布局
 //! 已逐个投影过的元素时才输出说明；空槽忽略。
+//!
+//! 没有 QGIS 布局对应项的元素体（MultiPatchElement、Text3DElement、
+//! InkGraphic）在根级 `other_elements` 与组内 `Element` 子元素两处用
+//! 同一说明逐个报告；段落文本缺 TextElement 体时同样说明。
 
 use super::layout_projection::{
     Context, FrameLookup, LayoutNote, project_circle_or_ellipse, project_picture, project_shape,
@@ -70,6 +74,12 @@ pub(super) fn projected_element_keys(layout: &PageLayoutElements10_1) -> HashSet
     for group in &layout.groups {
         keys.insert(group.key);
         remember_child_keys(group, &mut keys);
+    }
+    // 已输出说明的根级元素体计入；等待映射的体不说明，其回引仍按未投影报告。
+    for (key, body) in &layout.other_elements {
+        if unprojected_body_reason(body).is_some() {
+            keys.insert(*key);
+        }
     }
     keys
 }
@@ -155,6 +165,52 @@ fn indirect_reason(
     }
 }
 
+/// 没有 QGIS 布局对应项的元素体说明；有映射路径或等待映射的体返回 `None`。
+///
+/// 三类都是 10.1 `GraphicElements.dll` 的三维图形容器或墨迹元素，类标识
+/// 与 Load/Save 地址见 `docs/arcmap-10.1-dep-tail.md`。
+pub(super) fn unprojected_body_reason(body: &ElementBody10_1) -> Option<&'static str> {
+    match body {
+        ElementBody10_1::MultiPatchElement(_) => {
+            Some("MultiPatchElement 是三维图形容器的元素，QGIS 布局没有对应项")
+        }
+        ElementBody10_1::Text3dElement(_) => {
+            Some("Text3DElement 是三维图形容器的文字元素，QGIS 布局没有对应项")
+        }
+        ElementBody10_1::InkGraphic(_) => Some("InkGraphic 是墨迹元素，QGIS 布局没有对应项"),
+        _ => None,
+    }
+}
+
+fn push_note(key: u32, reason: &str, notes: &mut Vec<LayoutNote>) {
+    notes.push(LayoutNote {
+        key: Some(key),
+        reason: reason.to_owned(),
+    });
+}
+
+/// 根级已解析但没有 QGIS 对应项的元素体：说明挂在元素自身的键上。
+pub(super) fn note_root_unprojected(
+    elements: &[(u32, ElementBody10_1)],
+    notes: &mut Vec<LayoutNote>,
+) {
+    for (key, body) in elements {
+        if let Some(reason) = unprojected_body_reason(body) {
+            push_note(*key, reason, notes);
+        }
+    }
+}
+
+/// 段落文本缺 TextElement 体：读取器拒绝带停止原因的体，读取成功时不会
+/// 出现，这里只是不让防御分支静默。
+pub(super) fn note_paragraph_without_text(key: u32, notes: &mut Vec<LayoutNote>) {
+    push_note(
+        key,
+        "ParagraphTextElement 缺少 TextElement 体，没有可投影的文本",
+        notes,
+    );
+}
+
 impl<F: FrameLookup> Context<'_, F> {
     /// 遍历组的子元素；组本身不进入模型，子元素使用自身几何。
     fn group(
@@ -177,14 +233,21 @@ impl<F: FrameLookup> Context<'_, F> {
                         project_text(Some(*key), text, items, notes)
                     }
                     ElementBody10_1::ParagraphTextElement(paragraph) => {
-                        if let Some(text) = &paragraph.text_element {
-                            project_text(Some(*key), text, items, notes);
+                        match &paragraph.text_element {
+                            Some(text) => project_text(Some(*key), text, items, notes),
+                            None => note_paragraph_without_text(*key, notes),
                         }
                     }
                     ElementBody10_1::PictureElement(picture) => {
                         project_picture(Some(*key), picture, items, notes)
                     }
-                    _ => {}
+                    // Marker、Line、Polygon 等待映射；没有 QGIS 对应项的体
+                    // 挂在子元素自身的键上说明。
+                    body => {
+                        if let Some(reason) = unprojected_body_reason(body) {
+                            push_note(*key, reason, notes);
+                        }
+                    }
                 },
                 GroupChild10_1::Rectangle(rectangle) => {
                     project_shape(rectangle, ShapeKind::Rectangle, items, notes);

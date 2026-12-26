@@ -532,8 +532,8 @@ pub fn parse_mxd_streams_10_1_with_limits(
 
     // 布局元素 → 中间模型。只投影已确认的地图框、文本（含 MapTitle）、
     // 图例、比例尺（含 ScaleText 的 Absolute 样式与 ScaleLine）、指北针、
-    // 图片与形状（矩形、圆、椭圆）；组容器本身与无子类的 Scalebar 不进入
-    // 模型，按类别在此说明。
+    // 图片与形状（矩形、圆、椭圆）；组本身不进入模型、子元素逐个投影，
+    // 无子类的 Scalebar 与没有 QGIS 对应项的元素不进入模型，按元素说明。
     let layout = page_layout.as_ref().map(|parsed| {
         let mut notes = Vec::new();
         // map_indices 的值是 (数据框序号, 对象体长度)；布局只按序号回引。
@@ -567,8 +567,8 @@ pub fn parse_mxd_streams_10_1_with_limits(
         }
         diagnostics.push(format!(
             "布局元素已投影：地图框 {}，文本 {}，图例 {}，比例尺 {}，指北针 {}，\
-             图片 {}，矩形 {}，圆/椭圆 {}；组容器本身与无子类的 Scalebar \
-             尚未映射，不进入模型",
+             图片 {}，矩形 {}，圆/椭圆 {}；组本身不进入模型、子元素逐个投影，\
+             无子类的 Scalebar 与没有 QGIS 对应项的元素不进入模型，按元素说明",
             counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7]
         ));
         for note in notes {

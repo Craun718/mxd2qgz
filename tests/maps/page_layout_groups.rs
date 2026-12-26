@@ -1,15 +1,20 @@
 //! 组元素的投影：子元素使用自身几何；回引子元素与根级回引槽只在目标不是
-//! 本布局已投影的元素时说明。
+//! 本布局已投影的元素时说明；没有 QGIS 对应项的元素体逐个说明。
 //!
-//! 参考样本 `samples/测试底图.mxd` 没有组元素，合成 `/PageLayout`（`/Maps`
-//! 沿用样本，根 Map 键 29）只覆盖代码契约，不代表格式已在目标软件中验证。
+//! 参考样本 `samples/测试底图.mxd` 没有组元素与三维、墨迹元素，合成
+//! `/PageLayout`（`/Maps` 沿用样本，根 Map 键 29）只覆盖代码契约，不代表
+//! 格式已在目标软件中验证。
 
 use mxd2qgz::maps::group_element::{GROUP_ELEMENT_CLASS_ID, GroupChild10_1};
+use mxd2qgz::maps::ink_graphic::INK_GRAPHIC_CLASS_ID;
 use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1;
 use mxd2qgz::maps::page_layout_prefix::{MAP_FRAME_CLASS_ID, PAGE_LAYOUT_CLASS_ID};
 use mxd2qgz::model::LayoutItem;
+use mxd2qgz::objects::element_body::{
+    ElementBody10_1, MULTIPATCH_ELEMENT_CLASS_ID, TEXT_3D_ELEMENT_CLASS_ID,
+};
 use mxd2qgz::objects::envelope::ENVELOPE_CLASS_ID;
-use mxd2qgz::objects::geometry::GeometryBody10_1;
+use mxd2qgz::objects::geometry::{GeometryBody10_1, POINT_CLASS_ID};
 use mxd2qgz::storage::class_id_hex;
 use mxd2qgz::storage::object_refs::ObjectEntry10_1;
 use std::io::Read;
@@ -55,6 +60,98 @@ fn base_frame() -> Vec<u8> {
         bytes.extend(0_u16.to_le_bytes());
     }
     bytes.extend([0; 4 + 16 + 16 + 16 + 2]);
+    bytes
+}
+
+/// AfCore String 的空串：字节长度 2，只含终止零。
+fn empty_string(bytes: &mut Vec<u8>) {
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend([0; 2]);
+}
+
+/// ElementProperties 共同前缀的空实例：版本 0、两个空串、旧 int32 与空
+/// CustomProperty 槽（与三维容器研究测试的字节模式一致）。
+fn empty_element_properties() -> Vec<u8> {
+    let mut bytes = 0_u16.to_le_bytes().to_vec();
+    for _ in 0..2 {
+        empty_string(&mut bytes);
+    }
+    bytes.extend([0; 4 + 16]);
+    bytes
+}
+
+/// MultiPatchElement：空属性、空填充符号、空几何槽与两个尾标量。
+fn multi_patch_element(key: u32) -> Vec<u8> {
+    let mut bytes = entry(&MULTIPATCH_ELEMENT_CLASS_ID, key);
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(empty_element_properties());
+    bytes.extend(null_slot());
+    bytes.extend(null_slot());
+    bytes.extend((-17_i32).to_le_bytes());
+    bytes.extend(7_u16.to_le_bytes());
+    bytes
+}
+
+/// Text3DElement：与 MultiPatch 相同的前缀，几何为 Point 新对象，锚点回引
+/// 该 Point；字符串、锚点短整型与首尾标量取任意位模式。
+fn text_3d_element(key: u32) -> Vec<u8> {
+    let mut bytes = entry(&TEXT_3D_ELEMENT_CLASS_ID, key);
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(empty_element_properties());
+    bytes.extend(null_slot());
+    bytes.extend(entry(&POINT_CLASS_ID, key + 100));
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(20_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(2.5_f64.to_le_bytes());
+    bytes.extend(3.5_f64.to_le_bytes());
+    bytes.extend(null_slot());
+    bytes.extend((-8_i32).to_le_bytes());
+    bytes.extend(3_u16.to_le_bytes());
+    for _ in 0..2 {
+        empty_string(&mut bytes);
+    }
+    bytes.extend([4_u16, 5].into_iter().flat_map(u16::to_le_bytes));
+    bytes.extend(entry(&POINT_CLASS_ID, key + 100));
+    bytes.extend([0_u64, 10].into_iter().flat_map(u64::to_le_bytes));
+    bytes.extend([-6_i32, 7, 8, 9].into_iter().flat_map(i32::to_le_bytes));
+    bytes.extend([20_u64, 21].into_iter().flat_map(u64::to_le_bytes));
+    bytes
+}
+
+/// InkGraphic 版本 0：内联点与折线体、标量、两个空串、空 SafeArray 与
+/// 颜色、宽度、两个标志字节。内联几何体不带对象头也没有键，记录以
+/// 几何类型字开头（点 1、折线 3）；点体声明长度 20，折线体 80。
+fn ink_graphic_element(key: u32) -> Vec<u8> {
+    let mut bytes = entry(&INK_GRAPHIC_CLASS_ID, key);
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(20_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(2.5_f64.to_le_bytes());
+    bytes.extend(3.5_f64.to_le_bytes());
+    bytes.extend(null_slot());
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(80_u32.to_le_bytes());
+    bytes.extend(3_u32.to_le_bytes());
+    for value in [2.0_f64, 3.0, 4.0, 5.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    for value in [2.0_f64, 3.0, 4.0, 5.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(null_slot());
+    bytes.extend(7.25_f64.to_le_bytes());
+    for _ in 0..2 {
+        empty_string(&mut bytes);
+    }
+    bytes.extend((-1_i32).to_le_bytes());
+    bytes.extend(0x1020_3040_u32.to_le_bytes());
+    bytes.extend(0x5060_7080_u32.to_le_bytes());
+    bytes.extend([0xaa, 0xbb]);
     bytes
 }
 
@@ -180,6 +277,16 @@ fn back_reference_notes(report: &mxd2qgz::maps::mxd_maps::MapsParseReport10_1) -
         .collect()
 }
 
+/// 没有 QGIS 布局对应项的元素说明。
+fn counterpart_notes(report: &mxd2qgz::maps::mxd_maps::MapsParseReport10_1) -> Vec<&str> {
+    report
+        .diagnostics
+        .iter()
+        .filter(|note| note.contains("没有对应项"))
+        .map(String::as_str)
+        .collect()
+}
+
 #[test]
 fn group_children_keep_their_own_geometry_and_projected_back_references_stay_silent() {
     let elements = vec![
@@ -268,6 +375,82 @@ fn back_references_to_objects_outside_the_projected_elements_are_reported() {
 }
 
 #[test]
+fn root_elements_without_a_qgis_counterpart_keep_their_bodies_and_are_reported() {
+    // 地图框的包络新对象占用键 31_101 + 100，元素键取 31_3xx 以免被当成回引。
+    let elements = vec![
+        map_frame_element(31_101, [2.0, 2.0, 22.0, 17.0]),
+        multi_patch_element(31_301),
+        text_3d_element(31_302),
+        ink_graphic_element(31_303),
+        // 回引已说明的 MultiPatch：同一实例，不再重复说明。
+        entry(&MULTIPATCH_ELEMENT_CLASS_ID, 31_301),
+    ];
+    let report = parse(&elements);
+    let layout = report.page_layout.as_ref().expect("布局已解析");
+
+    let [(first, multi_patch), (second, text_3d), (third, ink)] = layout.other_elements.as_slice()
+    else {
+        panic!("应保留三个元素体：{:?}", layout.other_elements)
+    };
+    assert_eq!((*first, *second, *third), (31_301, 31_302, 31_303));
+    assert!(matches!(
+        (multi_patch, text_3d, ink),
+        (
+            ElementBody10_1::MultiPatchElement(_),
+            ElementBody10_1::Text3dElement(_),
+            ElementBody10_1::InkGraphic(_)
+        )
+    ));
+    assert!(matches!(
+        layout.indirect_elements.as_slice(),
+        [(4, _, ObjectEntry10_1::BackReference { key: 31_301, .. })]
+    ));
+
+    assert_eq!(map_frames(&report), [(2.0, 2.0, 20.0, 15.0)]);
+    assert_eq!(report.map.layout.as_ref().unwrap().items.len(), 1);
+    assert_eq!(
+        counterpart_notes(&report),
+        [
+            "布局元素键 31301 未完整投影：MultiPatchElement 是三维图形容器的元素，QGIS 布局没有对应项",
+            "布局元素键 31302 未完整投影：Text3DElement 是三维图形容器的文字元素，QGIS 布局没有对应项",
+            "布局元素键 31303 未完整投影：InkGraphic 是墨迹元素，QGIS 布局没有对应项",
+        ]
+    );
+    assert!(back_reference_notes(&report).is_empty());
+}
+
+#[test]
+fn group_children_without_a_qgis_counterpart_are_reported_on_their_own_key() {
+    let elements = vec![group_element(
+        31_102,
+        3,
+        &[
+            ink_graphic_element(31_303),
+            // 组内回引同一墨迹元素：已说明，不再重复。
+            entry(&INK_GRAPHIC_CLASS_ID, 31_303),
+        ],
+        None,
+    )];
+    let report = parse(&elements);
+    let layout = report.page_layout.as_ref().expect("布局已解析");
+    let [group] = layout.groups.as_slice() else {
+        panic!("应有一个组：{:?}", layout.groups)
+    };
+    assert!(matches!(
+        group.children.as_slice(),
+        [
+            GroupChild10_1::Element(31_303, _),
+            GroupChild10_1::Indirect(ObjectEntry10_1::BackReference { key: 31_303, .. })
+        ]
+    ));
+    assert!(report.map.layout.as_ref().unwrap().items.is_empty());
+    assert_eq!(
+        counterpart_notes(&report),
+        ["布局元素键 31303 未完整投影：InkGraphic 是墨迹元素，QGIS 布局没有对应项"]
+    );
+}
+
+#[test]
 fn sample_layout_has_no_back_reference_notes() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/测试底图.mxd");
     let mut document = cfb::open(&path).expect("打开 OLE 复合文档");
@@ -287,6 +470,11 @@ fn sample_layout_has_no_back_reference_notes() {
     assert!(layout.stop.is_none(), "{:?}", layout.stop);
     assert!(
         back_reference_notes(&report).is_empty(),
+        "{:?}",
+        report.diagnostics
+    );
+    assert!(
+        counterpart_notes(&report).is_empty(),
         "{:?}",
         report.diagnostics
     );
