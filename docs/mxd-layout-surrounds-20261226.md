@@ -474,6 +474,27 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
   `IDisplay::hDC` 当前的字体与文本颜色绘制。
 - `MapTitle::QueryBounds`（`Map.dll` `0x794425c0`）计算宽度 =
   `len * 72.0 * 0.75`、高度 = `72.0` pt。
+- 2026-12-27 续查宿主侧，结论不变：`Map.dll` `0x79442600` 的调用序列
+  是自身 IElement 视图 +0x54 → `IDisplay` +0x0c 取变换对象并调其
+  +0x8c `(rect, 9)` → `IDisplay` +0x40 `get_hDC` → 导入
+  `USER32!DrawTextW(hdc, str, len, &rect, 1)` → 自身 +0x58，中间没有
+  `SelectObject`/`SetTextColor`/`CreateFontIndirectW`。
+- `DisplayLib.dll` 10.1（ImageBase `0x6ed60000`）的
+  `Display::StartDrawing 0x6ed7d980` 只把 HDC 存入 `Display+0x68`、置
+  `+0x64` 标志，再初始化 `+0x34` 的变换对象与调色板；该函数的导入调用
+  只有 `SelectPalette`、`GdiGetBatchLimit`/`GdiSetBatchLimit` 与
+  `_fpreset`，不选字体。
+- `PageLayout.dll` 10.1 不导入 `DrawTextW`/`ExtTextOut`，其
+  `SelectObject` 调用点选入的是先前保存的对象、`AfBitmap` 位图、
+  `CreatePatternBrush`/`CreatePen`/`DisplayLib!CreateDotPen` 的结果以及
+  `GetStockObject(5/8)`（空画刷/空画笔），没有字体。
+- `ArcMap.exe` 10.1 导入 `AfCore!GetI18DefaultFont(LOGFONTW&)`，全文件
+  只有 `0x481f98` 一处调用，位于取 `+0x40` 接口后构造默认文本符号的
+  对话框路径，未发现它与布局视图 `hDC` 关联。
+- 因此 MapTitle 的字体取决于布局视图交给 `IDisplay` 的 HDC 当时选中的
+  字体，MXD 不持久化该字体；10.1 静态分析不能确定视图实际选入的字体，
+  需要在 ArcMap 10.1 运行取证（读取布局视图 HDC 的 `GetCurrentObject(
+  OBJ_FONT)`）。
 
 ### 3. `esriUnknownUnits`（0）处理
 
@@ -489,3 +510,5 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
   运行取证，也未在 ArcMap / QGIS 界面人工验收。
 - ScaleText Relative/Custom 当前仍按未接入处理（不生成 QGIS 比例尺项），
   后续如需支持可依据 `0x79456a70` 的拼装语义另行实现。
+- MapTitle 字体只确认到「宿主 HDC 当前字体、MXD 不持久化」；布局视图
+  实际选入的字体未由运行取证确认，QGIS 文本项目前沿用 QGIS 默认字体。

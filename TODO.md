@@ -1760,6 +1760,7 @@
       - [x] 原生验证独立 Scalebar 首个字体槽前的 20 个 DWORD 原样往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-字体槽前-dword-的原生往返)
       - [x] 原生验证独立 Scalebar 字体槽间及尾部的八个 DWORD 和非空字符串往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-字体槽间字段的原生往返)
       - [ ] 定性独立 Scalebar 类的其余标量字段。[比例尺续查](docs/mxd-terra-nextpass-scale.md)
+      - [x] 核对独立 Scalebar 自有标量 +0xd8..+0x1a0 在 10.1 Map.dll 中的消费方：12 个虚表的 103 个入口连同 Load、Save、构造器与 IClone 共用实现共 107 个根函数，再沿直接调用追四层到达 154 个函数，只有构造、Load、Save 与析构触及该区间；虚表中三处 `[reg+0xdc]` 是对其他对象的虚调用；全模块 24 个多偏移候选函数的布局均不符。10.1 没有绘制、属性页或接口访问器消费这些标量，业务名称需更早版本的二进制或运行取证，读取器继续原样保留。[消费方核对](docs/mxd-terra-nextpass-scale.md#独立-scalebar-自有标量的消费方核对)
       - [x] 核对独立 Scalebar 的 IClone 复制、赋值和比较路径。[虚表取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的-iclone-字段访问边界)
       - [x] 核对独立 Scalebar 主表 +0x70 的两个 double 输出来源。[指令取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的双输出槽)
       - [x] 核对独立 Scalebar 聚合与非聚合激活，以及固定尺寸访问器对旧字段定名的证据边界。[取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-类工厂与固定尺寸)
@@ -2178,7 +2179,8 @@
 - [x] 填充比例尺子类（Single/Double/Alternating 等）的 DivisionsBeforeZero/Subdivisions 按同一裁决接入 `Bar` 样式。
 - [x] 2026-12-27 填充比例尺分段与细分结果：`ScaleBarStyle::Bar(ScaleBarSegments)` 与 `LineTicks` 共用 `project_divisions_before_zero`/`project_subdivisions` 与写出层 `write_segments`，统一输出 `numSegments`/`numSegmentsLeft`/`numSubdivisions`；PyQGIS 4.4.1 读回与 32 项布局单测通过；未做 ArcMap 10.1 / QGIS 界面目视验收。
 - [x] 2026-12-26 布局装饰原生取证（`Map.dll`/`AfCore.dll` 10.1.0.3035）：`ScaleText` Relative/Custom 走同一函数 `0x79456a70` 且从不读取 `Format (+0xf4)`，输出 `1 {PageUnitLabel}{Separator}{numStr} {MapUnitLabel}`（默认 Separator `" = "`）；`MapTitle::Draw` `0x79442600` 无 TextSymbol，直接用宿主 `IDisplay::hDC` 当前字体调用 `USER32!DrawTextW`；`esriUnknownUnits`（0）在绑定地图时（`0x7944ca20`/`0x79456830`）取 `IMap->vtable[+0x3c]` 回写，在 `ConvertUnits` `0x68abbf60` 中恒等返回原值。仅静态机器码取证，未做 10.1 运行验证。
-- [ ] 取证 ArcMap 渲染 MapTitle 所用字体来源并映射到布局文本项。[研究记录](docs/mxd-layout-surrounds-20261226.md)
+- [ ] 取证 ArcMap 布局视图为 MapTitle 选入 hDC 的实际字体，并决定 QGIS 文本项的字体映射。[研究记录](docs/mxd-layout-surrounds-20261226.md)
+- [x] 2026-12-27 MapTitle 字体来源续查：`MapTitle::Draw` `0x79442600` 在 `get_hDC` 与 `DrawTextW` 之间不选字体、不设颜色；`DisplayLib!Display::StartDrawing` `0x6ed7d980` 只存 HDC 并初始化变换与调色板；`PageLayout.dll` 不导入 `DrawTextW`/`ExtTextOut`，`SelectObject` 调用点没有字体；`ArcMap.exe` 的 `AfCore!GetI18DefaultFont` 只有 `0x481f98` 一处调用，未发现与布局视图关联。字体由宿主 HDC 决定且 MXD 不持久化，布局视图实际选入的字体仍待 10.1 运行取证，QGIS 文本项沿用默认字体。[研究记录](docs/mxd-layout-surrounds-20261226.md#2-maptitle-字体来源)
 - [x] 把组元素的几何槽与变换接入布局投影，并遍历 `GroupChild10_1::Indirect` 子元素。[研究记录](docs/mxd-layout-surrounds-20261226.md)
 - [x] 2026-12-26 组元素结果：10.1 `GroupElement::Draw`（GraphicElements.dll `0x75035560`）对子元素用同一 display 逐个调 `IElement::Draw`、不施加组变换，版本 ≥3 的 IGeometry 槽是由子元素几何合并出的缓存（`FUN_75037090`），故不引入组变换、子元素按自身几何投影；组遍历迁入 `mapping/layout_groups`，回引子元素与根级回引槽只在目标不是本布局已投影的元素时说明（SystemCore 对已登记键直接返回同一实例）。新增 `tests/maps/page_layout_groups.rs` 3 项，全量测试通过；参考样本无组元素，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-convert-20261219.md#组元素回引与几何槽2026-12-26)
 - [x] 把布局中已解析的 MarkerElement、LineElement、PolygonElement 体投影为带符号的布局项（根级 `other_elements` 与组内 `Element` 已保留元素体，等待映射）。[研究记录](docs/mxd-layout-surrounds-20261226.md#八组元素的几何槽与回引子元素)
