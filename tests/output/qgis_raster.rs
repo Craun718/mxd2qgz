@@ -1,8 +1,15 @@
 //! 栅格渲染器的投影、写出与 QGIS API 读回测试。
 
+use mxd2qgz::layers::raster_renderer::{
+    DISCRETE_COLOR_RENDERER_CLASS_ID, DiscreteColorRenderer10_1, RasterRendererPrefix10_1,
+    RasterRendererShared10_1, RasterRendererSharedLayout10_1, RasterRendererSlot10_1,
+};
 use mxd2qgz::model::*;
+use mxd2qgz::objects::color_ramp::ColorRampSlot10_1;
 use mxd2qgz::output::qgis::*;
 use mxd2qgz::output::qgis_raster::{raster_renderer_xml, raster_renderer_xml_with_diagnostics};
+use mxd2qgz::raster_style_projection::project_raster_drawing;
+use mxd2qgz::storage::object_refs::ObjectEntry10_1;
 use roxmltree::Document;
 use std::io::Read;
 use std::path::Path;
@@ -89,6 +96,34 @@ fn stretch(stretch_type: i32, deviations: Option<f64>) -> RasterRenderer {
     }
 }
 
+/// 构造离散颜色渲染器槽：已解析的 `Discrete` 体，供投影测试直接使用。
+fn discrete_slot(colors: Vec<u32>) -> RasterRendererSlot10_1 {
+    RasterRendererSlot10_1 {
+        entry: ObjectEntry10_1::NewObject {
+            class_id: DISCRETE_COLOR_RENDERER_CLASS_ID,
+            key: 1,
+        },
+        body: Some(RasterRendererPrefix10_1::Discrete(Box::new(
+            DiscreteColorRenderer10_1 {
+                version: 1,
+                colors,
+                text: String::new(),
+                ramp: ColorRampSlot10_1::Null,
+                shared: RasterRendererShared10_1 {
+                    version: 1,
+                    layout: RasterRendererSharedLayout10_1::Legacy([0; 4]),
+                    shared_short_a: None,
+                    shared_long_a: None,
+                    shared_long_b: None,
+                    shared_byte: None,
+                    shared_short_b: None,
+                    color_ramp: None,
+                },
+            },
+        ))),
+    }
+}
+
 /// 单次写出的 `<algorithm>`、`<limits>`、`<stdDevFactor>` 与 `<minValue>`/`<maxValue>`。
 #[derive(Debug)]
 struct Enhancement {
@@ -167,6 +202,79 @@ fn paletted_xml_writes_values_colors_and_alpha() {
             ("15".into(), "#12ab34".into(), "128".into(), String::new()),
             ("255".into(), "#ffffff".into(), "255".into(), "255".into()),
         ]
+    );
+}
+
+/// 离散颜色持久化元素按 `0xAARRGGBB` 解码；投影拆成 RGB 与 alpha，
+/// 数组为空时投影为 `None` 并保留诊断。
+#[test]
+fn discrete_projection_decodes_argb_and_skips_empty_colors() {
+    let (drawing, notes) = project_raster_drawing(&discrete_slot(vec![0xff11_2233, 0x8044_5566]));
+    assert!(notes.is_empty(), "{notes:?}");
+    let renderer = drawing.expect("应投影为离散颜色渲染器").renderer;
+    assert_eq!(
+        renderer,
+        RasterRenderer::DiscreteColor {
+            colors: vec![rgb(0x11, 0x22, 0x33, 0xff), rgb(0x44, 0x55, 0x66, 0x80)],
+        }
+    );
+
+    let (drawing, notes) = project_raster_drawing(&discrete_slot(Vec::new()));
+    assert!(drawing.is_none());
+    assert!(
+        notes
+            .first()
+            .is_some_and(|note| note.starts_with("raster-discrete-partial:")),
+        "{notes:?}"
+    );
+}
+
+/// 离散颜色写出为 `paletted`：像元值取数组序号，颜色/alpha 取投影值，
+/// 并始终输出索引近似诊断；空数组为致命错误。
+#[test]
+fn discrete_xml_is_paletted_with_index_values() {
+    let renderer = RasterRenderer::DiscreteColor {
+        colors: vec![rgb(0x11, 0x22, 0x33, 0xff), rgb(0x44, 0x55, 0x66, 0x80)],
+    };
+    let output = raster_renderer_xml_with_diagnostics(&renderer).unwrap();
+    assert!(output.xml.starts_with("<rasterrenderer "), "{}", output.xml);
+    assert!(output.xml.contains("type=\"paletted\""), "{}", output.xml);
+    assert!(output.xml.contains("band=\"1\""), "{}", output.xml);
+    let wrapped = format!("<root>{}</root>", output.xml);
+    let document = Document::parse(&wrapped).unwrap();
+    let entries: Vec<_> = document
+        .descendants()
+        .filter(|n| n.has_tag_name("paletteEntry"))
+        .map(|n| {
+            (
+                n.attribute("value").unwrap().to_owned(),
+                n.attribute("color").unwrap().to_owned(),
+                n.attribute("alpha").unwrap().to_owned(),
+                n.attribute("label").unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            ("0".into(), "#112233".into(), "255".into(), "0".into()),
+            ("1".into(), "#445566".into(), "128".into(), "1".into()),
+        ]
+    );
+    let diagnostic = output.diagnostics.first().expect("应有离散颜色诊断");
+    assert!(
+        diagnostic.starts_with("raster-discrete-index-approximate:"),
+        "{diagnostic}"
+    );
+    // 诊断必须同时注明 0xAABBGGRR 路径的字节序歧义。
+    assert!(diagnostic.contains("0xAABBGGRR"), "{diagnostic}");
+
+    let error =
+        raster_renderer_xml_with_diagnostics(&RasterRenderer::DiscreteColor { colors: Vec::new() })
+            .unwrap_err();
+    assert!(
+        error.first().is_some_and(|e| e.starts_with("no-entries:")),
+        "{error:?}"
     );
 }
 
@@ -482,7 +590,6 @@ fn synthetic_v9_stretch_projects_typed_fields_through_real_parser() {
     use mxd2qgz::layers::raster_stretch_renderer::RASTER_STRETCH_RENDERER_CLASS_ID;
     use mxd2qgz::objects::color_ramp::RANDOM_COLOR_RAMP_CLASS_ID;
     use mxd2qgz::objects::display_color::GRAY_COLOR_CLASS_ID;
-    use mxd2qgz::raster_style_projection::project_raster_drawing;
     use mxd2qgz::storage::object_refs::RefTable10_1;
     use mxd2qgz::stream::reader::Reader;
 
@@ -657,6 +764,9 @@ fn sample_raster_layers_project_to_colormap_and_rgb() {
                 assert_eq!((*red_band, *green_band, *blue_band), (0, 1, 2));
             }
             RasterRenderer::Stretch { .. } => panic!("样本没有拉伸渲染器"),
+            RasterRenderer::Classify { .. } => panic!("样本没有分级渲染器"),
+            RasterRenderer::UniqueValue { .. } => panic!("样本没有唯一值渲染器"),
+            RasterRenderer::DiscreteColor { .. } => panic!("样本没有离散颜色渲染器"),
         }
     }
     assert!(has_colormap && has_rgb, "{seen:?}");
@@ -749,6 +859,15 @@ fn qgis_api_reads_back_raster_renderers() {
                 notes: Vec::new(),
             },
         ),
+        raster_layer(
+            "离散颜色",
+            RasterDrawing {
+                renderer: RasterRenderer::DiscreteColor {
+                    colors: vec![rgb(0x11, 0x22, 0x33, 0xff), rgb(0x44, 0x55, 0x66, 0x80)],
+                },
+                notes: Vec::new(),
+            },
+        ),
     ]));
     let temp = tempfile::tempdir().unwrap();
     let project_path = temp.path().join("raster_probe.qgs");
@@ -784,6 +903,15 @@ for layer in layers:
         print("rgb bands:", r.redBand(), r.greenBand(), r.blueBand())
         if (r.redBand(), r.greenBand(), r.blueBand()) != (1, 2, 3):
             raise SystemExit("rgb band numbers")
+    elif layer.name() == "离散颜色":
+        if r.type() != "paletted":
+            raise SystemExit("paletted expected for discrete: " + r.type())
+        classes = [(c.value, c.color.name(), c.color.alpha(), c.label) for c in r.classes()]
+        print("discrete classes:", classes)
+        if r.band() != 1:
+            raise SystemExit("discrete band")
+        if classes != [(0.0, "#112233", 255, "0"), (1.0, "#445566", 128, "1")]:
+            raise SystemExit("discrete classes mismatch")
     elif layer.name() in ("拉伸最值", "拉伸标准差", "拉伸直方图", "拉伸自定义", "拉伸反转"):
         if r.type() != "singlebandgray":
             raise SystemExit("singlebandgray expected: " + r.type())

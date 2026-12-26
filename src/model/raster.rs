@@ -47,6 +47,31 @@ pub enum RasterRenderer {
         min: Option<f64>,
         max: Option<f64>,
     },
+    /// 分级渲染器（`IRasterClassifyColorRampRenderer`）。原生
+    /// `get_ClassCount = breaks.len() − 1`，`get_Break(i) = breaks[i]`，
+    /// `get_Symbol(i)`/`get_Label(i)` 取 `ILegendGroup[0].Class(i)`，即第 i 个
+    /// 区间对应第 i 个图例类。`breaks` 因此是 `entries.len() + 1` 个断点，
+    /// 区间开闭未取证。`band` 为零基波段索引。
+    Classify {
+        band: i32,
+        breaks: Vec<f64>,
+        entries: Vec<RasterClassEntry>,
+    },
+    /// 唯一值渲染器（`IRasterUniqueValueRenderer`）。原生 `AddValue(h, i, v)`
+    /// 的键为 `(h << 16) | (i & 0xFFFF)`，持久化类别沿用同一键，符号与标签取
+    /// `ILegendGroup[h].Class(i)`；一个类可含多个像元值。`band` 为零基索引。
+    UniqueValue {
+        band: i32,
+        entries: Vec<RasterUniqueEntry>,
+    },
+    /// 离散颜色渲染器（`IRasterDiscreteColorRenderer`）。持久化颜色数组按
+    /// 像元值索引：`colors[i]` 是像元值 i 的颜色。原生有两条来源：梯度
+    /// 路径（`IColor::get_RGB`）写 `0xFFRRGGBB`；`IRasterColormap::
+    /// RemappedColors` 路径写 `0xAABBGGRR`（OLE_COLOR 序）。两条路径在
+    /// 流内无法区分，投影按梯度路径拆成 RGB 与 alpha；若源实际来自
+    /// `RemappedColors`，红蓝通道会互换。字节序证据见
+    /// `docs/mxd-10.1-raster-renderer.md` 的「2026-12-26 实现记录」。
+    DiscreteColor { colors: Vec<Color> },
 }
 
 /// 色表条目。
@@ -56,5 +81,21 @@ pub struct RasterColorEntry {
     pub value: i32,
     pub color: Color,
     /// 图例类标签；源为空串时保留为空。
+    pub label: String,
+}
+
+/// 分级渲染器的一个图例类：第 i 个断点区间使用的颜色与标签。
+#[derive(Debug, Clone, PartialEq)]
+pub struct RasterClassEntry {
+    pub color: Color,
+    pub label: String,
+}
+
+/// 唯一值渲染器的一个图例类：归入该类的全部像元值及其颜色与标签。
+#[derive(Debug, Clone, PartialEq)]
+pub struct RasterUniqueEntry {
+    /// 已按 VARTYPE 换算的有限数值；写出层按值精确匹配。
+    pub values: Vec<f64>,
+    pub color: Color,
     pub label: String,
 }

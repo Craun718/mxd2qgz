@@ -226,6 +226,15 @@ fn raster_unique_value_reads_both_layouts_and_nested_values() {
         } else {
             assert_eq!(body.classes[0].values.len(), 2);
         }
+        // 读取器在标量/对象值之前窥视 VARTYPE，供投影层换算像元值。
+        assert_eq!(
+            body.classes[0].value_types,
+            if version >= 4 {
+                vec![3, 0x2011, 9, 13, 13, 13]
+            } else {
+                vec![3, 0x2011]
+            }
+        );
         assert_eq!((body.first_short, body.second_short), (7, 9));
         match body.layout {
             RasterUniqueValueLayout10_1::Legacy {

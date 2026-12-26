@@ -15,6 +15,7 @@ mod qgis_pattern_fills;
 mod qgis_picture_fills;
 mod qgis_pictures;
 mod qgis_raster;
+mod qgis_raster_classify;
 mod qgis_renderers;
 mod qgis_sources;
 mod qgis_symbols;

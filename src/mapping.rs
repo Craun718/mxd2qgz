@@ -10,6 +10,7 @@ mod layout_surrounds;
 mod line_symbols;
 mod pattern_fills;
 mod raster;
+mod raster_bands;
 pub mod raster_style_projection;
 mod source;
 pub mod style_projection;

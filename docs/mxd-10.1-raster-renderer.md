@@ -239,6 +239,8 @@ TypeDescriptor `0x7c9c4910`）定位 IPersistStream 虚表；GetClassID 复制
 大于 1 的输入。较低版本仍进入相同的颜色数组、梯度和共用体布局。
 构造版本 0、-1 和最小 int32 验证边界，版本 2 验证回滚。
 较低版本尚无实档或 ArcMap/QGIS 人工验证。
+持久化颜色数组的两条原生来源与字节序见
+[2026-12-26 实现记录](#2026-12-26-实现记录)。
 
 ### RasterUniqueValueRenderer
 
@@ -276,6 +278,42 @@ Save 版本表 `0x7c9b0f80` 为 `[2,3,4]`，旧 Load 拒绝小于 1；
 参考工程、66 个 10.1 及 68 个 10.8 介质 /Maps 流中未检出这两个类。
 合成测试覆盖四个版本、v4 额外梯度、数组值、非空 UniqueValues、数量越界和
 逐字节截断后的引用表回退；未做 ArcMap 运行验证。
+
+#### 类别键与图例类的绑定
+
+同一 RasterRenderer.dll 10.1.0.3035 映像（ImageBase `0x7c960000`，SHA-256
+`cc56825cdf91d4b5aed88d0f766ee253ad30000c3079c40a21a2e9e6c6ce1390`）。
+主接口对象 this=obj+0x1c0，IPersistStream 子对象 this=obj+0x44。以下地址
+由 objdump 反汇编核对，未做运行取证。
+
+- `put_Field 0x7c99e510` 写 obj+0x200；`put_HeadingCount 0x7c99e650`
+  按组数创建图例组数组（obj+0x90，组数 obj+0x94）；
+  `put_ClassCount 0x7c99e780` 按组设置类数。
+- `put_Symbol 0x7c99e8d0` 取 `ILegendGroup[heading].Class(class)` 后调用
+  该类的 `put_Symbol`（虚表 +0x10，QI 的 IID 常量位于 `0x7c9b2a34`）；
+  `get_Symbol 0x7c99e9e0` 与 `get_Label 0x7c99eae0` 同样取
+  `groups[heading].Class(class)`。
+- `AddValue 0x7c99ec60` 以 `(heading << 16) | (class & 0xFFFF)` 为键把值
+  登记 obj+0x1d8 的映射（辅助函数 `0x7c9a5590`）；`ValueCount 0x7c99ee90`
+  与 `Value 0x7c99ef20` 按同一键查询。持久化类别记录的 4 字节键沿用同一
+  编码，v1 在 `0x7c9a3bb4..0x7c9a3bbd` 做 `rotate_left(16)`。
+- 现代 Load `0x7c99f180`：strings[0]→obj+0x1fc，strings[1]→obj+0x200
+  （Field），strings[2]→obj+0x168。旧体 Load `0x7c9a3960`（this=obj）：
+  `0x7c9a3a0c` strings[1]→obj+0x168，`0x7c9a3a22` 把 obj+0x1fc 置空，
+  `0x7c9a3a33..0x7c9a3a3e` strings[0]→obj+0x200（Field）。即旧体 v1/v2
+  的波段字段在 `strings[0]`，现代体 v3/v4 在 `strings[1]`。
+- 现代体 v3/v4 没有独立颜色数组，只有 IUniqueValues 与可选 IColorRamp；
+  `RasterUniqueValueColors` 属于 RasterRendererUI.dll 的 UI 侧枚举
+  （见[旧版唯一值颜色枚举](#旧版唯一值颜色枚举)），本投影不使用。
+- Draw 未取证：主虚表 `0x7c9b6334` 的 +0x18 是裸 `ret` 桩，实际绘制
+  经其他接口转发，本轮未追到像元值到符号的分派。
+
+结论：类别键的高 16 位是图例组、低 16 位是组内类号，符号与标签取
+`ILegendGroup[heading].Class(class)`；颜色取图例类符号，不取独立颜色数组。
+证据强度为静态反编译的直接对应（Load 写入、访问器读取与 AddValue 键一致），
+无运行取证。样本实例数：参考工程及 66 个 10.1、68 个 10.8 介质 `/Maps`
+流均为 0；投影与写出只有合成流测试，见
+[实现记录](#2026-12-26-实现记录)。
 
 旧式与现代 Load 分别在 `0x7c9a3af1` 和 `0x7c99f2d3` 对非正图例组
 计数跳过循环。构造 v1 和 v3 验证最小 int32 计数之后的类别值、共用体和
@@ -361,6 +399,30 @@ INumberFormat（请求常量 `0x7c9b29e4`）同样按 SystemCore 的查键顺序
 （`0x7c971d2f`、`0x7c971dab`），Rust 仍实查其非负范围。
 构造 v1 验证负图例组数后能继续读取图例项、断点和共用体。
 负计数组合尚无实档或人工验证。
+
+#### 断点与图例类的绑定
+
+同一 RasterRenderer.dll 10.1.0.3035 映像，主接口 this=obj+0x1c0，
+IPersistStream 子对象 this=obj+0x44。以下地址由 objdump 反汇编核对。
+
+- `get_ClassField 0x7c970cb0` 返回 obj+0x1e4；`get_NormField 0x7c970dd0`
+  返回 obj+0x1e8。
+- `get_ClassCount 0x7c970ef0` 为 `(vec.end − vec.begin) / 8 − 1`；
+  `get_Break 0x7c971050` 返回 `breaks[i]`。断点向量位于 obj+0x1f0。
+- `get_Symbol 0x7c9710f0` 与 `get_Label 0x7c971290` 都取
+  `ILegendGroup[0].Class(i)`（图例组数组位于 obj+0x90），再调用该类的
+  `get_Symbol`（虚表 +0xc）/`get_Label`（+0x14）。
+- Load `0x7c971ac0`：`0x7c971b62` strings[0]→obj+0x1e4，
+  `0x7c971b73` strings[1]→obj+0x1e8，`0x7c971c51` strings[2]→obj+0x168；
+  断点数组→obj+0x1f0。
+
+结论：`breaks` 有 `ClassCount + 1` 个值，第 i 个断点区间对应
+`ILegendGroup[0].Class(i)`；颜色取图例类符号，没有独立颜色数组。
+区间开闭（上界是否包含）在访问器与 Load 中没有证据，未取证；Draw 未取证。
+证据强度为静态反编译的直接对应，无运行取证。样本实例数：参考工程及
+66 个 10.1、68 个 10.8 介质 `/Maps` 流均为 0；本地 SDK Portland 工程有
+1 个实例，见[样本与待查项](#样本与待查项)。投影与写出见
+[实现记录](#2026-12-26-实现记录)。
 
 ### RasterStretchRenderer
 
@@ -607,3 +669,126 @@ IPersistStream Load（`0x10069ad0`）也接入共享 Variant 分派。
 识别回引实例。合成用例交叉使用 RasterUniqueValueColors 与 UniqueValues
 的类标识，验证分派依据是登记类，并核对有效回引后的字节和已有键表。
 ArcMap 10.1 与 QGIS 人工验收待验证。
+
+### Portland SDK 工程的分级实例（辅助）
+
+本地 10.1 SDK 介质提取工程
+`temp/terra-round8-old/sdk-java/portland.mxd.4896861F_D89C_46BA_ABEC_17591162B2B1`
+（文件日期 2012-04-20，MXD 版本未单独核对）在 `/Maps` 偏移
+`0x73b30`–`0x75da0` 有一个 RasterClassifyRenderer：6 个断点
+`[0, 44.17391304347827, 114.45059288537517, 160.63241106719352,
+200.79051383399224, 254.0]` 与 5 个图例类（ColorSymbol 键
+953/956/959/962/965），标签为各区间文本。该工程的 RasterLayer 名称列表
+在渲染器之前遇未知 FileGDB 名称类，完整解析到不了渲染器，因此只对
+渲染器体做辅助验证（`#[ignore]` 测试，样本缺失时跳过）。ClassField 为
+`"<VALUE>"`，在图层未提供波段名时按第 1 波段回退并诊断
+`raster-band-field-unresolved`。样本仅作辅助，不替代目标软件验证。
+
+## 2026-12-26 实现记录
+
+本节记录唯一值、分级与离散颜色渲染器从读取器接入中间模型并写出 QGIS 的
+实现。原生证据见上文各类小节；未在 ArcMap 10.1 或 QGIS 界面目视验证。
+
+### 中间模型与投影
+
+`src/model/raster.rs` 新增三个变体：
+
+- `Classify { band, breaks, entries }`：`band` 为零基波段索引，
+  `breaks` 有 `entries.len() + 1` 个断点，`entries[i]` 对应
+  `ILegendGroup[0].Class(i)` 的颜色与标签。
+- `UniqueValue { band, entries }`：`entries[i]` 是一个图例类，`values`
+  为该类登记的全部像元值；类别键为 `(heading << 16) | class`，符号与
+  标签取 `ILegendGroup[heading].Class(class)`。
+- `DiscreteColor { colors }`：`colors[i]` 是像元值 i 的颜色，投影时已
+  拆成 RGB 与 alpha。
+
+`src/mapping/raster_style_projection.rs` 只搬运读取器已确认的字段：
+
+- 分级：断点少于 2 个、前若干断点非有限或未严格递增、图例类为空/回引、
+  颜色不可用时整体不投影并记录 `raster-classify-partial`；断点区间数与
+  图例类数不一致时按较小数量配对并诊断。
+- 唯一值：键越界、值与 VARTYPE 数量不一致、非数值、空类时逐类跳过并
+  记录 `raster-unique-value-partial`；`src/layers/raster_unique_value.rs`
+  在每个类别值之前窥视 VARTYPE，只接受 VT_I1/UI1/I2/UI2/I4/UI4/R4/R8。
+- 离散颜色：数组为空时原生在运行时由梯度/文本生成，该路径未还原，
+  记录 `raster-discrete-partial`；数组非空时投影为 `DiscreteColor`。
+- 波段：分级与唯一值只持久化波段名（ClassField/Field），投影用图层
+  名称条目中的 `BandByName` 名称与索引定位；失败时按第 1 波段并诊断
+  `raster-band-field-unresolved`。
+
+### 离散颜色的字节序
+
+RasterRenderer.dll 10.1 的离散颜色数组有两条原生来源，持久化流只保存
+`count × 4` 字节，没有来源标记：
+
+- 梯度路径 `0x7c968500`：`IColor::get_RGB` 的返回值按 byte2/byte1/byte0
+  写入，byte3 置 `0xff`，即 `0xFFRRGGBB`；`0x7c968250` 展开显示表时把
+  byte3 当 alpha，并应用亮度（obj+0x118）/对比度（obj+0x114）与背景色
+  （obj+0xcc）。
+- `IRasterColormap::RemappedColors` 路径：RasterDB.dll `0x7c09bb80`
+  （`get_RemappedColors`）按 `A<<24 | B<<16 | G<<8 | R` 打包，即
+  `0xAABBGGRR`；`0x7c09bd60` 把同一数组的 byte0/byte1/byte2 分别作为
+  Red/Green/Blue（各 `/255.0`）展开。RasterRenderer.dll `0x7c9676a0`
+  把 `RemappedColors` 的 `count×4` 字节原样复制到渲染器对象
+  `obj+0x1c8`。类型库中 `IRasterColormap2` 的 IID 为
+  `{A4D0D354-B981-4088-9384-2F82A19783A6}`，`RemappedColors` 位于
+  oVft `0x34`，Red/Green/Blue 位于 `0x38/0x3c/0x40`。
+
+两条路径在流内无法区分；当前投影按梯度路径的 `0xAARRGGBB` 解码，若源
+实际来自 `RemappedColors`，红蓝通道会互换。每次写出离散颜色都追加
+`raster-discrete-index-approximate` 诊断，其中注明该歧义。
+
+### QGIS 写出
+
+`src/output/qgis_raster.rs` 的选择：
+
+- 分级 → `singlebandpseudocolor`。PyQGIS 4.4.1-Auckland 实测：
+  `Qgis.ShaderClassificationMethod` 的 Continuous/EqualInterval/Quantile
+  分别为 1/2/3；`QgsSingleBandPseudoColorRenderer::writeXml` 对
+  `colorRampType="DISCRETE"` 与 `"INTERPOLATED"` 都写
+  `classificationMode="1"`（Continuous），`classificationMode="2"` 是
+  EqualInterval，不是离散。因此写出用
+  `colorRampType="DISCRETE"` + `classificationMode="1"`，每个 `<item>`
+  的 `value` 取下一个断点（上界含），并始终诊断
+  `raster-classify-boundary-approximate`。
+- 唯一值 → `paletted`，每个像元值一条 `<paletteEntry>`；`paletted`
+  支持精确的离散值匹配（包括 double），不插值。一个类含多个值时图例
+  显示为多条；重复值只保留首个类别并诊断
+  `raster-unique-value-partial`。
+- 离散颜色 → `paletted`，`band="1"`，每个颜色按数组序号写成
+  `<paletteEntry value=i>`；Draw 的实际索引、越界与背景色未取证，始终
+  诊断 `raster-discrete-index-approximate`。
+
+### 测试与结果
+
+- 新增 `tests/output/qgis_raster_classify.rs`（已登记
+  `tests/output/main.rs`），覆盖分级/唯一值投影正反例、XML 结构、重复值、
+  非法断点与 NaN、`to_qgs` 诊断码；`tests/output/qgis_raster.rs` 扩展
+  离散颜色的投影与写出。
+- QGIS API 读回（`#[ignore]`，`/usr/bin/python3`，QGIS 4.4.1-Auckland）：
+  分级读回 `singlebandpseudocolor`、band 2、条目
+  `[(10, '#ff0000', '低'), (20, '#0000ff', '高')]`，`shade(-1/0/10)` 为
+  第一类、`10.0001/20` 为第二类、`25` 不着色；唯一值读回 `paletted`、
+  band 2、`[(1, '#ff0000', '低'), (2.5, '#ff0000', '低'),
+  (3, '#0000ff', '高')]`；离散颜色读回 `paletted`、band 1、
+  `[(0, '#112233', 255, '0'), (1, '#445566', 128, '1')]`。
+- 本地 SDK Portland 工程的分级体辅助验证通过：6 个断点、5 个图例类，
+  ClassField `"<VALUE>"` 回退第 1 波段并诊断。
+- 参考工程 `samples/测试底图.mxd` 只有色表与 RGB；三类渲染器在参考
+  工程、66 个 10.1 与 68 个 10.8 介质 `/Maps` 流中均为 0 实例，测试
+  只用合成流与 Portland 分级体。未在 ArcMap 10.1 或 QGIS 界面目视验证。
+
+### 未解决问题
+
+1. 分级区间的开闭未取证；QGIS 写出按离散着色的上界（含）近似，并始终
+   输出 `raster-classify-boundary-approximate`。
+2. 分级与唯一值的 Draw 路径未取证；类别颜色取自图例类符号只有静态
+   证据，未做运行取证。
+3. 离散颜色的 Draw 索引、越界像元值与背景色行为未取证；持久化数组
+   来自梯度路径（`0xFFRRGGBB`）还是 `RemappedColors`（`0xAABBGGRR`）
+   在流内无法区分，当前按前者解码，后者会红蓝互换。
+4. 离散颜色的透明度、亮度、对比度显示参数未映射。
+5. 唯一值旧体（v1/v2）的 `RasterUniqueValueColors` 与采样统计未投影；
+   现代体只有合成流测试，无实档。
+6. Portland 样本的 MXD 版本未核对，完整 RasterLayer 解析被未知类阻断。
+7. 未在 ArcMap 10.1 或 QGIS 界面目视验证转换结果。

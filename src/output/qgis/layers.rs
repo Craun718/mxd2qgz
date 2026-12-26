@@ -237,6 +237,20 @@ impl Builder<'_> {
             }
             self.layers.push_str(&rendered.xml);
         } else if let Some(raster_drawing) = &layer.raster_drawing {
+            for note in &raster_drawing.notes {
+                // 与矢量绘制描述相同：已登记的 `code: 说明` 归入静态码，
+                // 其余说明保留原文并归入 drawing-incomplete。
+                let (code, message) = split_diagnostic(note);
+                if code == "style-diagnostic" {
+                    self.warn_owned(
+                        "drawing-incomplete",
+                        &location,
+                        format!("栅格绘制描述：{note}"),
+                    );
+                } else {
+                    self.warn_owned(code, &location, format!("栅格绘制描述：{message}"));
+                }
+            }
             let rendered = crate::output::qgis_raster::raster_renderer_xml_with_diagnostics(
                 &raster_drawing.renderer,
             )

@@ -1,5 +1,6 @@
 //! 影像服务、栅格图层及波段数据源映射。
 
+use super::raster_bands::{band_lookups, raster_band_parts};
 use super::variant_bool_to_model;
 use crate::layers::raster_dataset_name::RasterDatasetWorkspaceSlot10_1;
 use crate::model::{DataSource, Layer, LayerNode};
@@ -43,8 +44,14 @@ pub(crate) fn raster_node(
     if let Some(note) = note {
         diagnostics.push(format!("条目 {}：{note}", entry_index + 1));
     }
+    // 分级与唯一值渲染器只持久化波段名，用图层名称条目中已对位的
+    // `BandByName` 名称与索引定位。
+    let band_lookups = band_lookups(prefix);
     let (raster_drawing, style_notes) = match &prefix.renderer {
-        Some(slot) => crate::mapping::raster_style_projection::project_raster_drawing(slot),
+        Some(slot) => crate::mapping::raster_style_projection::project_raster_drawing_with_bands(
+            slot,
+            &band_lookups,
+        ),
         None => (None, Vec::new()),
     };
     for note in &style_notes {
@@ -89,32 +96,25 @@ pub(crate) fn raster_node(
                         entry_index + 1
                     ));
                 }
-                raster_band_sources.extend(std::iter::once(first).chain(second).chain(names).filter_map(
-                    |name| match name.entry {
-                        ObjectEntry10_1::NewObject { class_id, key }
-                        | ObjectEntry10_1::BackReference { class_id, key } => {
-                            Some(crate::model::RasterBandSource {
-                                class_id,
-                                object_key: key,
-                                band_name: match &name.body {
-                                    Some(crate::layers::raster_dataset_name::RasterDatasetNameEntryBody10_1::Band(band)) => {
-                                        Some(band.band_lookup_name().to_owned())
-                                    }
-                                    _ => name.source_reference.as_ref().and_then(|source| source.band_name.as_deref()).map(str::to_owned),
-                                },
-                                band_indices: match &name.body {
-                                    _ if let Some((_, Some(index))) = name.legacy => Some(vec![index]),
-                                    Some(crate::layers::raster_dataset_name::RasterDatasetNameEntryBody10_1::BandCollection(collection)) => {
-                                        collection.array.as_ref().map(|(_, values)| values.clone())
-                                    }
-                                    _ => name.source_reference.as_ref().and_then(|source| source.band_indices.as_deref()).map(<[i32]>::to_vec),
-                                },
-                                source: raster_name_source(name),
-                            })
-                        }
-                        ObjectEntry10_1::Null => None,
-                    },
-                ));
+                raster_band_sources.extend(
+                    std::iter::once(first)
+                        .chain(second)
+                        .chain(names)
+                        .filter_map(|name| match name.entry {
+                            ObjectEntry10_1::NewObject { class_id, key }
+                            | ObjectEntry10_1::BackReference { class_id, key } => {
+                                let (band_name, band_indices) = raster_band_parts(name);
+                                Some(crate::model::RasterBandSource {
+                                    class_id,
+                                    object_key: key,
+                                    band_name: band_name.map(str::to_owned),
+                                    band_indices: band_indices.map(<[i32]>::to_vec),
+                                    source: raster_name_source(name),
+                                })
+                            }
+                            ObjectEntry10_1::Null => None,
+                        }),
+                );
             } else {
                 source = raster_name_source(first);
             }
@@ -257,6 +257,9 @@ fn describe_raster_renderer(renderer: &crate::model::RasterRenderer) -> &'static
         crate::model::RasterRenderer::Colormap { .. } => "色表渲染器",
         crate::model::RasterRenderer::Rgb { .. } => "RGB 渲染器",
         crate::model::RasterRenderer::Stretch { .. } => "拉伸渲染器",
+        crate::model::RasterRenderer::Classify { .. } => "分级渲染器",
+        crate::model::RasterRenderer::UniqueValue { .. } => "唯一值渲染器",
+        crate::model::RasterRenderer::DiscreteColor { .. } => "离散颜色渲染器",
     }
 }
 

@@ -1447,3 +1447,66 @@ Numeric 自闭合、不写单位与分划；`qgis_layout.rs` 977 → 841 行，�
 3. MapTitle 渲染字体来源未取证；组元素几何槽/变换与 `Indirect` 子元素
    未接入。
 4. 四个填充比例尺子类的交替方式未逐一取证，统一写 `Single Box`。
+
+## 栅格分级/唯一值/离散颜色渲染器（2026-12-26）
+
+### 原生依据
+
+RasterRenderer.dll / RasterDB.dll 10.1（取证见
+`docs/mxd-10.1-raster-renderer.md`「2026-12-26 实现记录」）。分级：
+`get_ClassCount`（`0x7c970ef0`）= `breaks.size() − 1`，`get_Break(i)`
+（`0x7c971050`）= `breaks[i]`，`get_Symbol(i)`/`get_Label(i)` 取
+`ILegendGroup[0].Class(i)`。唯一值：`AddValue(heading, class, value)`
+（`0x7c99ec60`）以 `(heading << 16) | class` 为键，符号与标签取
+`ILegendGroup[heading].Class(class)`；旧体（v1/v2）波段字段在
+`strings[0]`，现代体（v3/v4）在 `strings[1]`。离散颜色：梯度路径
+`0x7c968500` 按字节写 `[B,G,R,FF]`（即 `0xFFRRGGBB`），
+`IRasterColormap::RemappedColors`（RasterDB.dll `0x7c09bb80`）按
+`A<<24|B<<16|G<<8|R` 打包（即 `0xAABBGGRR`），`0x7c9676a0` 原样复制
+`count×4` 字节；流内没有来源标记。
+
+### 模型与投影
+
+`RasterRenderer::Classify { band, breaks, entries }`、`UniqueValue { band,
+entries }`、`DiscreteColor { colors }`。`mapping/raster_style_projection.rs`
+只搬运已确认字段：断点非法、图例类空/回引或颜色不可用时整体不投影并诊断
+`raster-classify-partial`；唯一值逐类跳过并诊断
+`raster-unique-value-partial`；离散颜色数组为空（原生运行期生成）诊断
+`raster-discrete-partial`，非空按 `0xAARRGGBB` 拆成 RGB 与 alpha。分级与
+唯一值只持久化波段名，`resolve_band` 按图层 `BandByName` 名称定位，失败
+回退第 1 波段并诊断 `raster-band-field-unresolved`。波段名/索引提取从
+`mapping/raster.rs`（964 行）拆到新模块 `mapping/raster_bands.rs`。
+`layers/raster_unique_value.rs` 在类别值前窥视 VARTYPE，只接受数值类型。
+
+### 写出
+
+`output/qgis_raster.rs`：分级 → `singlebandpseudocolor`。PyQGIS
+4.4.1-Auckland 实测 `DISCRETE` 与 `INTERPOLATED` 都写
+`classificationMode="1"`，离散语义靠 `colorRampType="DISCRETE"` 表达；
+每个 `<item>` 的 `value` 取下一个断点（上界含）并始终诊断
+`raster-classify-boundary-approximate`。唯一值与离散颜色 → `paletted`
+（精确离散值，不插值）；离散颜色每次写出都诊断
+`raster-discrete-index-approximate`，注明红蓝互换风险。`output/qgis/layers.rs`
+把栅格绘制说明按已登记码或 `drawing-incomplete` 转成诊断。
+
+### 验证
+
+- `tests/output/qgis_raster_classify.rs`（新）覆盖分级/唯一值投影正反例、
+  XML 结构、重复值、非法断点与 NaN、诊断码；`tests/output/qgis_raster.rs`
+  扩展离散颜色；`tests/layers/raster_renderer/part02.rs` 覆盖 VARTYPE 窥视。
+- QGIS API 读回：分级 `singlebandpseudocolor` band 2、`shade(-1/0/10)` 第一类、
+  `10.0001/20` 第二类、`25` 不着色；唯一值 `paletted` band 2 三条；离散
+  颜色 `paletted` band 1 两条含 alpha。
+- 本地 SDK Portland 工程分级体辅助验证（6 断点、5 图例类，ClassField
+  `<VALUE>` 回退第 1 波段并诊断）。
+- 参考工程与 66 个 10.1、68 个 10.8 介质 `/Maps` 流中三类均为 0 实例；
+  未在 ArcMap 10.1 / QGIS 界面目视验收。
+
+### 未解决问题
+
+1. 分级区间开闭与 Draw 路径未取证；QGIS 按上界（含）近似。
+2. 离散颜色的 Draw 索引、越界与背景色未取证；两条来源的字节序在流内
+   无法区分，`RemappedColors` 来源会红蓝互换。
+3. 离散颜色的透明度、亮度、对比度未映射。
+4. 唯一值旧体的 `RasterUniqueValueColors` 与采样统计未投影；现代体无实档。
+5. Portland 样本的 MXD 版本未核对。
