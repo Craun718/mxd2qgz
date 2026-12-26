@@ -5,6 +5,7 @@ mod crs;
 mod diagnostics;
 mod frame;
 mod layer;
+mod layout_groups;
 pub mod layout_projection;
 mod layout_surrounds;
 mod line_symbols;

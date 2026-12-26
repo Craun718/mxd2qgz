@@ -22,6 +22,9 @@
 //!   [`super::layout_surrounds`] 按同一路径投影；组内装饰框
 //!   （`GroupChild10_1::SurroundFrame`）与根级装饰框走同一分派。无子类的
 //!   Scalebar 不进入模型，仅保留诊断。
+//! - **组**：组本身不进入模型，子元素使用自身几何；原生 Draw 不对子元素
+//!   施加组变换，持久化几何槽只是子元素几何的缓存。组的遍历、回引子元素
+//!   与根级回引槽的说明见 [`super::layout_groups`]。
 //! - **图片**：几何取 `BaseFrameElement`（版本 ≥3）或旧 `RectShapeElement`
 //!   （版本 ≤2）几何槽的包围盒；图像字节优先取内嵌 StdPicture 槽，其次
 //!   取历史路径的内嵌位图块，魔数识别复用符号层的 `sniff_picture_format`。
@@ -37,7 +40,6 @@
 
 use super::layout_surrounds::esri_units_name;
 use super::style_projection::{font_from_std, project_color, project_symbol};
-use crate::maps::group_element::{GroupChild10_1, GroupElement10_1};
 use crate::maps::map_frame::{FrameGeometrySlot10_1, MapFrame10_1};
 use crate::maps::map_object::MapSurroundElement10_1;
 use crate::maps::map_surround::MapSurroundCommonPrefix10_1;
@@ -52,9 +54,7 @@ use crate::model::{
     PageSize, PageUnit, PictureImage, PictureItem, ScaleBarItem, ScaleBarStyle, ShapeItem,
     ShapeKind, Symbol, TextItem,
 };
-use crate::objects::element_body::{
-    ElementBody10_1, FontSlot10_1, GeometrySlot10_1, TextElementBody10_1,
-};
+use crate::objects::element_body::{FontSlot10_1, GeometrySlot10_1, TextElementBody10_1};
 use crate::objects::envelope::Envelope10_1;
 use crate::objects::geometry::{GeometryBody10_1, PointBody10_1, ShapeRecord10_1};
 use crate::storage::object_refs::ObjectEntry10_1;
@@ -108,17 +108,24 @@ pub(crate) fn project_layout(
         remember_frame_key(frame, &mut frame_key_to_map_key);
     }
     for group in &layout.groups {
-        remember_group_frame_keys(group, &mut frame_key_to_map_key);
+        super::layout_groups::remember_group_frame_keys(group, &mut frame_key_to_map_key);
     }
+    let projected_keys = super::layout_groups::projected_element_keys(layout);
     for frame in &layout.map_frames {
         context.map_frame(frame, &mut items, notes);
     }
-    for group in &layout.groups {
-        context.group(group, &frame_key_to_map_key, &mut items, notes);
-    }
+    super::layout_groups::project_groups(
+        &mut context,
+        &layout.groups,
+        &frame_key_to_map_key,
+        &projected_keys,
+        &mut items,
+        notes,
+    );
     for frame in &layout.surround_frames {
         context.surround_frame(frame, &frame_key_to_map_key, &mut items, notes);
     }
+    super::layout_groups::note_root_indirect(&layout.indirect_elements, &projected_keys, notes);
     for (key, text) in &layout.text_elements {
         project_text(Some(*key), text, &mut items, notes);
     }
@@ -144,19 +151,9 @@ pub(crate) fn project_layout(
 }
 
 /// 记录 MapFrame 对象键与其 IMap 槽回引的 Map 键。
-fn remember_frame_key(frame: &MapFrame10_1, keys: &mut HashMap<u32, u32>) {
+pub(super) fn remember_frame_key(frame: &MapFrame10_1, keys: &mut HashMap<u32, u32>) {
     if let ObjectEntry10_1::BackReference { key: map_key, .. } = frame.prefix.map {
         keys.insert(frame.prefix.frame_key, map_key);
-    }
-}
-
-fn remember_group_frame_keys(group: &GroupElement10_1, keys: &mut HashMap<u32, u32>) {
-    for child in &group.children {
-        match child {
-            GroupChild10_1::MapFrame(frame) => remember_frame_key(frame, keys),
-            GroupChild10_1::Group(nested) => remember_group_frame_keys(nested, keys),
-            _ => {}
-        }
     }
 }
 
@@ -187,15 +184,15 @@ fn project_page(layout: &PageLayoutElements10_1, notes: &mut Vec<LayoutNote>) ->
     })
 }
 
-struct Context<'a, F: FrameLookup> {
-    map_index_by_key: &'a HashMap<u32, usize>,
-    frame_count: usize,
-    frames: &'a mut F,
-    map_coordinates: &'a mut super::crs::MapCoordinates,
+pub(super) struct Context<'a, F: FrameLookup> {
+    pub(super) map_index_by_key: &'a HashMap<u32, usize>,
+    pub(super) frame_count: usize,
+    pub(super) frames: &'a mut F,
+    pub(super) map_coordinates: &'a mut super::crs::MapCoordinates,
 }
 
 impl<F: FrameLookup> Context<'_, F> {
-    fn surround_frame(
+    pub(super) fn surround_frame(
         &mut self,
         frame: &MapSurroundFrame10_1,
         frame_key_to_map_key: &HashMap<u32, u32>,
@@ -320,7 +317,7 @@ impl<F: FrameLookup> Context<'_, F> {
         }
     }
 
-    fn map_frame(
+    pub(super) fn map_frame(
         &mut self,
         frame: &MapFrame10_1,
         items: &mut Vec<LayoutItem>,
@@ -393,48 +390,6 @@ impl<F: FrameLookup> Context<'_, F> {
             extent,
             crs,
         }));
-    }
-
-    fn group(
-        &mut self,
-        group: &GroupElement10_1,
-        frame_key_to_map_key: &HashMap<u32, u32>,
-        items: &mut Vec<LayoutItem>,
-        notes: &mut Vec<LayoutNote>,
-    ) {
-        for child in &group.children {
-            match child {
-                GroupChild10_1::MapFrame(frame) => self.map_frame(frame, items, notes),
-                GroupChild10_1::Group(nested) => {
-                    self.group(nested, frame_key_to_map_key, items, notes)
-                }
-                GroupChild10_1::Element(key, body) => match body.as_ref() {
-                    ElementBody10_1::TextElement(text)
-                    | ElementBody10_1::PmfTitleTextElement(text) => {
-                        project_text(Some(*key), text, items, notes)
-                    }
-                    ElementBody10_1::ParagraphTextElement(paragraph) => {
-                        if let Some(text) = &paragraph.text_element {
-                            project_text(Some(*key), text, items, notes);
-                        }
-                    }
-                    ElementBody10_1::PictureElement(picture) => {
-                        project_picture(Some(*key), picture, items, notes)
-                    }
-                    _ => {}
-                },
-                GroupChild10_1::Rectangle(rectangle) => {
-                    project_shape(rectangle, ShapeKind::Rectangle, items, notes);
-                }
-                GroupChild10_1::CircleOrEllipse(class_id, shape) => {
-                    project_circle_or_ellipse(class_id, shape, items, notes);
-                }
-                GroupChild10_1::SurroundFrame(frame) => {
-                    self.surround_frame(frame, frame_key_to_map_key, items, notes);
-                }
-                GroupChild10_1::Indirect(_) => {}
-            }
-        }
     }
 }
 
@@ -562,7 +517,7 @@ fn describe_surround_body(body: &MapSurroundElement10_1) -> &'static str {
     }
 }
 
-fn project_text(
+pub(super) fn project_text(
     key: Option<u32>,
     text: &TextElementBody10_1,
     items: &mut Vec<LayoutItem>,
@@ -635,7 +590,7 @@ fn picture_placement(base: &PictureElementBase10_1) -> Option<Placement> {
 
 /// 图片元素到布局图片项：图像字节取内嵌 StdPicture 槽，按魔数识别为可落盘
 /// 的位图；只有路径引用、EMF/WMF、未识别字节或无数据时只保留诊断。
-fn project_picture(
+pub(super) fn project_picture(
     key: Option<u32>,
     picture: &PictureElement10_1,
     items: &mut Vec<LayoutItem>,
@@ -715,7 +670,7 @@ fn describe_picture_geometry(base: &PictureElementBase10_1) -> &'static str {
 /// 矩形、圆与椭圆元素到布局形状项：几何取 `shape` 的包围盒，填充符号经
 /// [`project_symbol`] 投影；投影结果不是纯填充符号时降级为无填充并诊断。
 /// 三者共用同一读取体，只由类标识决定 [`ShapeKind`]。
-fn project_shape(
+pub(super) fn project_shape(
     element: &RectShapeElement10_1,
     kind: ShapeKind,
     items: &mut Vec<LayoutItem>,
@@ -781,7 +736,7 @@ fn circle_or_ellipse_kind(class_id: &[u8; 16]) -> Option<ShapeKind> {
 }
 
 /// 圆/椭圆元素到布局形状项；类标识不属于已确认两类时保留诊断。
-fn project_circle_or_ellipse(
+pub(super) fn project_circle_or_ellipse(
     class_id: &[u8; 16],
     element: &RectShapeElement10_1,
     items: &mut Vec<LayoutItem>,

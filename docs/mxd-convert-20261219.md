@@ -1606,3 +1606,46 @@ DisplayCore 的 PrepareDC、Draw、刻线与偏移函数以及 ITemplate 推进�
    未追完。
 5. 参考样本 `samples/测试底图.mxd` 不含 HashLineSymbol 实例：合成流 +
    QGIS API 读回通过，未在 ArcMap 10.1 / QGIS 界面目视验证。
+
+## 组元素回引与几何槽（2026-12-26）
+
+本节闭合「把组元素的几何槽与变换接入布局投影，并遍历
+`GroupChild10_1::Indirect` 子元素」。原生证据（GraphicElements.dll
+10.1 的 `GroupElement::Load/Draw` 与几何缓存重建函数）见
+[组元素的几何槽与回引子元素](mxd-layout-surrounds-20261226.md#八组元素的几何槽与回引子元素)。
+
+### 模型与投影
+
+- 组本身仍不进入模型：`Draw` 对每个子元素用同一个 display 调
+  `IElement::Draw`，不施加组变换；版本 ≥3 的 IGeometry 槽只是子元素
+  几何合并出的缓存。因此不引入组变换，子元素继续按自身几何投影。
+- 组遍历迁入 `src/mapping/layout_groups.rs`：`project_groups` 递归
+  遍历，`Indirect` 子元素由静默跳过改为说明。投影前由
+  `projected_element_keys` 收集本布局逐个投影过的元素键（根级各列表与
+  组内递归，含投影失败但已说明的元素）；回引目标在集合内或为空槽时
+  静默（与原元素是同一实例，再投影会重复），否则输出
+  `布局元素键 K 未完整投影：组子元素槽回引键 …（类 …）不是本布局
+  已投影的元素，未投影`。
+- 根级 `indirect_elements` 用同一判定（`note_root_indirect`），说明挂
+  在布局上：`布局：/PageLayout 元素 N 槽回引键 …`。
+- `layout_projection.rs` 的 `Context` 与五个投影函数改为 `pub(super)`
+  供新模块复用。
+
+### 验证
+
+- 新增 `tests/maps/page_layout_groups.rs` 3 项：合成流经真实解析器与
+  投影，覆盖组内子元素按自身几何、已投影回引静默、未投影回引（组内与
+  根级）两条说明，以及参考样本无回引说明。
+- `cargo fmt --check` 通过；全量 `cargo test` 2,066 passed、0 failed、
+  70 ignored。
+- 参考样本没有组元素，也没有含回引槽的根级元素；未在 ArcMap 10.1 /
+  QGIS 界面目视验证。
+
+### 未解决问题
+
+1. 根级 `PageFrame::Other` 与组内 `GroupChild10_1::Element` 中已解析但
+   未投影的元素体（MarkerElement、LineElement、PolygonElement、
+   MultiPatchElement、Text3dElement、InkGraphic，以及缺 TextElement 的
+   ParagraphTextElement）仍静默丢弃，没有诊断。
+2. 组的持久化几何槽不保留到模型；若后续需要组的包围盒，可由子元素
+   几何合并得到，与原生缓存一致。

@@ -23,7 +23,7 @@ MapTitle 名称字段的取证、ScaleText 样式枚举与 QGIS 4.4 的结构实
 | ScaleText，Style = Absolute（0） | `ScaleBarItem{style: Numeric}` | `type="65646" style="Numeric"` + `mapUuid` | 绑定、几何 | Format、PageUnits、MapUnits、单位标签、Separator、ITextElement、INumberFormat |
 | ScaleText，Style = Relative（1）/ Custom（2） | 不进入模型 | 无 | — | 格式语义未闭合，只保留诊断 |
 | ScaleLine / SteppedScaleLine | `ScaleBarItem{style: LineTicksMiddle}` | `style="Line Ticks Middle"` + 单位、分划数、单位标签 | Divisions、Units、UnitLabel、Division | DivisionsBeforeZero、Subdivisions、刻度符号与位置、BarHeight、数字格式、Stepped 附加值 |
-| 组内 `MapSurroundFrame` | 与根级同类元素一致 | 与根级一致 | 同根级 | `Indirect` 子元素、组变换 |
+| 组内 `MapSurroundFrame` | 与根级同类元素一致 | 与根级一致 | 同根级 | —（回引子元素与组几何见第八节） |
 
 ## 一、MapTitle：名称字段就是标题文本
 
@@ -146,7 +146,7 @@ line.division() }`。Units 不在 10.1 `esriUnits` 枚举时 `units` 为
 取装饰物 IMap 回引、内嵌 MapFrame 与 IMapFrame 回引所指根地图框，几何取
 装饰框自身 `bounds`，名称与写出同根级。子元素直接使用自身几何，与组内
 既有文本、地图框一致；组的几何槽与变换不进入模型。`Indirect` 子元素
-仍未遍历。
+的遍历与组几何槽的取证见第八节。
 
 ## 五、QGIS 4.4 布局项结构实测
 
@@ -179,12 +179,15 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
 | --- | --- |
 | `src/model/layout.rs` | `ScaleBarItem` 新增 `style: ScaleBarStyle`；枚举 `Bar`/`Numeric`/`LineTicksMiddle` 与 `qgis_style()` |
 | `src/mapping/layout_surrounds.rs`（新） | MapTitle/ScaleText/ScaleLine 投影；`esri_units_name` 自 `layout_projection.rs` 迁入 |
-| `src/mapping/layout_projection.rs` | 三类元素改调新模块；`group()` 遍历 `SurroundFrame`；填充比例尺标 `Bar` |
+| `src/mapping/layout_projection.rs` | 三类元素改调新模块；`group()` 迁入 `layout_groups`；填充比例尺标 `Bar` |
+| `src/mapping/layout_groups.rs`（新） | 组遍历、回引子元素与根级回引槽的说明（第八节） |
+| `src/mapping.rs` | 登记 `layout_groups` 模块 |
 | `src/output/qgis_layout_surrounds.rs`（新） | `write_scalebar`（自 `qgis_layout.rs` 迁入）写 `style`，Numeric 自闭合；`esri_units_to_qgis` |
 | `src/output/qgis_layout.rs` | 删除迁出的两个函数，分派到新模块 |
 | `src/maps/mxd_maps.rs` | 布局汇总诊断文案更新 |
 | `tests/output/qgis_layout_scale_title.rs`（新）、`tests/fixtures/qgis/verify_layout_scale_title.py`（新） | 投影、写出与 QGIS API 读回 |
 | `tests/output/qgis_layout_surrounds.rs` | 助手改 `pub(crate)`，`scalebar_item()` 补 `style: Bar` |
+| `tests/maps/page_layout_groups.rs`（新） | 组子元素几何、回引说明与参考样本冒烟（第八节） |
 
 测试（`tests/output/qgis_layout_scale_title.rs`）：
 
@@ -214,10 +217,76 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
    ScaleLine 区分。
 3. MapTitle 没有字体与颜色字段；ArcMap 渲染它时使用的字体来源未取证，
    当前按无字体文本写出。
-4. 组元素的几何槽与变换未进入模型；`GroupChild10_1::Indirect` 子元素
-   未遍历。
+4. 根级 `PageFrame::Other` 与组内 `GroupChild10_1::Element` 中已解析但
+   未投影的元素体（MarkerElement、LineElement、PolygonElement、
+   MultiPatchElement、Text3dElement、InkGraphic，以及缺 TextElement 的
+   ParagraphTextElement）仍静默丢弃，没有诊断。
 5. 无子类的 Scalebar 仍未进入模型，只保留诊断。
 6. `esriUnknownUnits`「按地图单位显示」的约定未经原生确认；具体单位下
    Division 以地图单位保存，写出层无法换算，仍按适应宽度由 QGIS 取整。
 7. 以上均未在 ArcMap 10.1 与 QGIS 界面人工目视验证，也没有含这些元素
    的真实 MXD 样本。
+
+## 八、组元素的几何槽与回引子元素
+
+研究对象为 `GraphicElements.dll`（10.1.0.3035，SHA-256
+`f24451c8bf25cce7c1906ea67e5fa3ce351b8f9918c6ddcd2a40083151f77ae9`）。
+伪代码取自 Ghidra 工程
+`temp/goal-ink-audit/ghidra-project/GraphicElements10_1` 的反编译
+（`temp/group-element-audit/*.c`）；下文 `P` 指组对象的持久化部分
+（对象 `+0x24`）。
+
+### 持久化几何槽
+
+- `Load` `0x75035ef0`：对每个子元素执行 `LoadObject(IID_IElement)`，
+  非空即加入 `P+0x130` 的数组（缓冲 `P+0x134`，计数 `P+0x138`）；
+  版本 >2 时再 `LoadObject` 一个 IGeometry 到 `P+0x118`（对象
+  `+0x13c`）。`Save` `0x75035ff0` 对称。
+- `Draw` `0x75035560`（`this` = 对象 `+0x18`）：先
+  `DisplayHelper(display, refScale = obj+0x60)` 并画背景；草稿模式走
+  `DrawDraftMode`，否则遍历子元素（计数 `this+0x144`，数组
+  `this+0x140`）调用 `IElement::Draw`（虚表 `+0x24`），传入同一个
+  display，**不读取持久化几何槽，也不对子元素施加变换**；最后画前景。
+- `FUN_75037090` 重建 `P+0x118`：先清空几何（虚表 `+0x20`）；计数 >0
+  时用 `DisplayHelper`（display `obj+0x58`，refScale `obj+0x60`）建立
+  显示变换，逐个子元素调用 `FUN_75034410` 收集几何并合并（虚表
+  `+0x1c`），空间参考工厂码不同时投影，再以
+  `RectShapeElement::GetOutputSpatialRef` 设空间参考（虚表 `+0x18`）
+  并简化（虚表 `+0x30`）。触发点：`FUN_75037f50` 在 display 已设
+  （`+0x58`）、保护位（`+0x168`）未置且几何为空或脏位 `+0x169` 置位
+  时；`FUN_750380b0`（`get_Geometry` `0x75035320` 的 `IsEmpty` 分支 →
+  `FUN_75037370`）与 `FUN_75038130`（display 变更 → `FUN_75037750`）。
+
+结论：版本 ≥3 的 IGeometry 槽是由子元素几何合并出的包围盒缓存，只
+服务 `get_Geometry`、命中测试与选择，绘制不经过它。转换器无需还原组
+变换，子元素按自身几何投影即为原生绘制结果；组本身不进入模型。
+
+### 回引子元素
+
+- `GroupChild10_1::Indirect` 是 `LoadObject(IID_IElement)` 命中已登记
+  键的结果：SystemCore 10.1.0.3035 `0x7ffd0063`–`0x7ffd007d` 对命中的
+  键直接查询已登记实例的接口，流中没有对象体（见
+  [布局尾段记录](mxd-page-layout-tail-20261118.md#已登记元素回引的声明边界)）。
+  得到的是此前已读入的同一元素，几何与原元素相同，再投影一次会生成
+  重复项。
+- 投影前先收集「本布局逐个投影过的元素键」（根级各列表与组内递归，
+  含投影失败但已说明的元素）。回引目标在集合内或为空槽时不输出；
+  否则说明挂在所属组上（`布局元素键 K 未完整投影：组子元素槽回引键
+  … 不是本布局已投影的元素，未投影`）。根级 `indirect_elements` 用
+  同一判定，说明挂在布局上（`布局：/PageLayout 元素 N 槽回引键 …`）。
+- 新对象出现在该槽按读取器契约不可达（`read_group` 对新对象直接读体
+  并归入 `Element`），保留分支只给出「体未读取」的说明。
+
+### 测试
+
+- 新增 `tests/maps/page_layout_groups.rs` 3 项，合成 `/PageLayout`
+  （`/Maps` 沿用样本，根 Map 键 29；只有元素段、没有尾段，尾段错误
+  不在断言内）经真实解析器与投影：
+  1. 根地图框、版本 3 组（内含嵌套地图框、回引根地图框、空槽，几何槽
+     Envelope `[0,0,1,1]`）、根级回引嵌套地图框：子元素按自身几何得
+     两个地图框 `(2,2,20,15)` 与 `(3,3,7,7)`，组几何不参与，无回引
+     说明。
+  2. 组内空槽与回引 `/PageLayout` 根键 1（已登记但不是元素）、根级
+     回引键 1：输出组与根级两条说明，地图框仍投影。
+  3. 参考样本 `/Maps` + `/PageLayout` 无回引说明。
+- 参考样本没有组元素；未在 ArcMap 10.1 / QGIS 界面目视验证。
