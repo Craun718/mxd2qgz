@@ -22,7 +22,7 @@ MapTitle 名称字段的取证、ScaleText 样式枚举与 QGIS 4.4 的结构实
 | MapTitle | `TextItem`，`text` = 共同前缀名称 | `type="65641"`，`labelText` | 文本、元素名、几何 | 字体、颜色（源体没有这些字段） |
 | ScaleText，Style = Absolute（0） | `ScaleBarItem{style: Numeric}` | `type="65646" style="Numeric"` + `mapUuid` | 绑定、几何 | Format、PageUnits、MapUnits、单位标签、Separator、ITextElement、INumberFormat |
 | ScaleText，Style = Relative（1）/ Custom（2） | 不进入模型 | 无 | — | 格式语义未闭合，只保留诊断 |
-| ScaleLine / SteppedScaleLine | `ScaleBarItem{style: LineTicksMiddle}` | `style="Line Ticks Middle"` + 单位、分划数、单位标签 | Divisions、Units、UnitLabel、Division | DivisionsBeforeZero、Subdivisions、刻度符号与位置、BarHeight、数字格式、Stepped 附加值 |
+| ScaleLine / SteppedScaleLine | `ScaleBarItem{style: LineTicks(ScaleLineTicks)}`，`stepped` 区分 Stepped | `style="Line Ticks Up/Down/Middle"` + `numSegments`/`numSegmentsLeft`/`numSubdivisions`/`height`/`subdivisionsHeight` + 三个刻度线符号 + 单位、分划数、单位标签 | Divisions、DivisionsBeforeZero、Subdivisions（按 MarkFrequency 裁决）、MarkPosition、两个刻度高度、三个 ILineSymbol、Units、UnitLabel、Division | UnitLabelPosition/Gap、LabelFrequency/Position/Gap、数字格式、BarHeight、Stepped 阶梯样式（QGIS 4.4 无对应） |
 | 组内 `MapSurroundFrame` | 与根级同类元素一致 | 与根级一致 | 同根级 | —（回引子元素与组几何见第八节） |
 
 ## 一、MapTitle：名称字段就是标题文本
@@ -130,13 +130,68 @@ getter 按 MSFT TypeInfo oVft 与 objdump 复核：
 | Units | 0x54 | `0x7944fb10` | `−0x16c` | `base_int_a` |
 | UnitLabel | 0x5c | `0x794573b0` | `−0x168` | `base_string` |
 
-映射：`project_scale_line` 生成 `ScaleBarItem { style:
-LineTicksMiddle, divisions: base_shorts 首 u16, units:
-esri_units_name(base_int_a), unit_label: base_string, division:
-line.division() }`。Units 不在 10.1 `esriUnits` 枚举时 `units` 为
-`None` 并输出诊断。两类不区分（`kind` 不进入模型），均按
-`Line Ticks Middle` 写出；其余 IScaleBar/IScaleMarks 字段（见结论表）
-未写出。
+映射（`project_scale_line`，2026-12-26 刻度细节落地）：生成
+`ScaleBarItem { style: LineTicks(ScaleLineTicks { stepped, position,
+divisions_before_zero, subdivisions, division_mark_height,
+subdivision_mark_height, line_symbol, division_mark_symbol,
+subdivision_mark_symbol }), divisions, units, unit_label, division }`。
+`divisions` 取 `base_shorts` 首 u16，`units` 取
+`esri_units_name(base_int_a)`，`unit_label` 取 `base_string`，`division`
+取 `line.division()`；Units 不在 10.1 `esriUnits` 枚举时 `units` 为
+`None` 并输出诊断。`stepped` 由 `kind == SteppedScaleLine` 置位。
+
+### IScaleMarks 原生证据（Map.dll 10.1.0.3035）
+
+刻度尾段（Load `0x794537f0`）在三个 ILineSymbol 槽（横线、
+DivisionMarkSymbol、SubdivisionMarkSymbol）之后依次保存两个 double
+（DivisionMarkHeight、SubdivisionMarkHeight，磅）、MarkPosition（int32）
+与 MarkFrequency（尾段版本 ≤ 1 时由标志生成 0 / 5，版本 2 起为 int32）。
+SteppedScaleLine 在共享尾段之后再保存 IScaleBar.BarHeight
+（`0x79468340`）。相关函数：
+
+| 函数 | 地址 | 机器码语义 |
+| --- | ---: | --- |
+| `IScaleBar::put_DivisionsBeforeZero` | `0x7944fa80` | `param_2 < 0` 钳为 0 后存 `+0x22`（完整对象 `+0xfa`）；无上限检查 |
+| `get_DivisionsBeforeZero` / `get_Subdivisions` | `0x7944fa50` / `0x793a1070` | 读 `+0x22` / `+0x24`（完整对象 `+0xfa` / `+0xfc`） |
+| `IScaleMarks::get_MarkPosition` / `get_MarkFrequency` | `0x794570a0` / `0x79457130` | 读 `+0x20` / `+0x24` |
+| 单刻度绘制 | `0x79454540` | 按 MarkPosition 取 y 区间：0 从 y 到 y+h；1 从 y−h 到 y；2 以 y 为中心 ±h/2；3 从 0 到 h；4 从 −h 到 0 |
+| 刻度布局 | `0x79454730` | 按 MarkFrequency 分支，见下；调用方 `0x79453540` 传入段长 `+0x248` 与细分步长 `+0x250`（其计算点本轮未追到） |
+| 左端标签 | `0x794522a0` | 取 DivisionsBeforeZero × 段长 `+0x248`；由此 Divisions 是总段数 |
+
+`0x79454730`（this 为 IScaleMarks 子对象，`+0x24` 为 MarkFrequency；
+Divisions、Subdivisions、DivisionsBeforeZero 经 IScaleBar vtable
+`+0x3c`/`+0x4c`/`+0x44` 取回）：
+
+- 0：不画任何刻度。
+- 1 / 2（One / MajorDivisions）：只画起点 0、零点 DivisionsBeforeZero × L
+  （非 0 时）与终点 Divisions × L 三条分划刻度。
+- 其余：先在 0..Divisions × L 逐段画 Divisions + 1 条分划刻度（要求
+  `(ushort)Divisions < 0x8000`，即有符号非负；负值一条也不画），再按频率
+  细分：3 只画分划刻度；4（DivisionsAndFirstMidpoint）只在首段中点
+  `L × DAT_7948ede0`（0.5）画一条，不读 Subdivisions；
+  5（DivisionsAndFirstSubdivisions）只在首段从步长 `+0x250` 起以同一步长
+  画 `i = 1..S−1` 条；6（DivisionsAndSubdivisions）对 `0..Divisions−1`
+  每段各画 `S−1` 条。5 / 6 要求 Subdivisions ≥ 2（有符号 short 比较，
+  负值不画）。
+
+### QGIS 侧对照（PyQGIS 4.4.1，第五节）
+
+- `numSegmentsLeft` 段各画成半段宽；`numSubdivisions = N` 只细分零点右侧
+  各段（每段 N − 1 条），`N ≤ 1` 不画；`numSegments = numSegmentsLeft = 0`
+  时整条不画；`height` / `subdivisionsHeight` 以毫米保存。
+- 线刻度样式只有 `Line Ticks Up / Down / Middle` 三个方向，没有阶梯样式：
+  `Stepped Line` 读回回退 `Single Box`。
+
+### 裁决
+
+| 10.1 字段 | 模型 / 写出 | 说明 |
+| --- | --- | --- |
+| DivisionsBeforeZero | `divisions_before_zero: Some(u16)`；写出 `numSegmentsLeft = min(值, Divisions)`、`numSegments = Divisions − numSegmentsLeft` | 负值按 putter 钳 0 并说明；大于 Divisions 时右侧 0 段并说明；非 0 时说明 QGIS 半段宽且不细分左段 |
+| Subdivisions + MarkFrequency | `subdivisions: Option<u16>` → `numSubdivisions` | 0/1/2 → 0；3 → 0；4 → 2；5/6 且 ≥ 2 → 原值；5/6 且 < 2 → 0；枚举外 → 0。与 10.1 不一致处逐项说明 |
+| MarkPosition | `position`：0/3 → Up、1/4 → Down、2 → Middle；枚举外 → Middle | 按 ArcObjects 页面 +y 向上的约定，未由 10.1 运行取证确认；非 Middle 与枚举外时说明 |
+| DivisionMarkHeight / SubdivisionMarkHeight | 磅 → `height` / `subdivisionsHeight`（× 25.4 / 72） | 非有限或负值不写出并说明 |
+| 三个 ILineSymbol 槽 | → `<lineSymbol>` / `<divisionLineSymbol>` / `<subdivisionLineSymbol>` | 含图片线层或不是线符号时不写出并说明 |
+| SteppedScaleLine | `stepped: true`，仍按线刻度写出 | QGIS 4.4 无阶梯样式，BarHeight 不写出并说明 |
 
 ## 四、组内装饰框
 
@@ -170,6 +225,23 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
 - 读入时非 Numeric 比例尺按刻度标签内容放大尺寸（本轮观察为
   120.6×14.4 mm），与既有 Single Box 夹具一致；读回测试只断言位置与
   「不小于请求尺寸」。
+- 刻度细节（2026-12-26 探针 `/tmp/probe-scale-xml.py`、
+  `/tmp/probe-scale-ticks.py`，经 `QgsLayoutExporter` 写出 `.qgs` 后
+  检索；脚本未入库）：`writeXml()` 在 `<LayoutItem …>` 起始标签写
+  `height`、`numSegments`、`numSegmentsLeft`、`numSubdivisions`、
+  `style`、`subdivisionsHeight`，单位均为毫米；子元素依次为
+  `<lineSymbol>`、`<divisionLineSymbol>`、`<subdivisionLineSymbol>`，
+  之后才是填充样式的 `<fillSymbol1>`/`<fillSymbol2>`。
+  PyQGIS 读回接口：`numberOfSegments()`、`numberOfSegmentsLeft()`、
+  `numberOfSubdivisions()`、`height()`、`subdivisionsHeight()`、
+  `lineSymbol()`、`divisionLineSymbol()`、`subdivisionLineSymbol()`。
+- 渲染探针（300 dpi，segs=4 left=2 subs=3，三个符号各用不同颜色）：
+  左段 2 段总宽等于右段 1 段（半段宽），细分刻度只出现在零点右侧
+  各段（每段 2 条），左段没有；`subs ≤ 1` 不画细分刻度；
+  `segs = 0 且 left = 0` 整条不画，`left = 2` 仍画左段与分划刻度；
+  `Line Ticks Up / Down / Middle` 的刻度分别位于基线上方、下方与两侧。
+  刻度线符号只用于 `Line Ticks *`，`Single Box`/`Double Box`/`Numeric`
+  渲染时不出现三种颜色的像素。
 - `QgsLayoutItemLabel` 为 `type="65641"` + `labelText` +
   `<text-style>`，现有 `write_text` 已覆盖。
 
@@ -177,12 +249,12 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
 
 | 文件 | 改动 |
 | --- | --- |
-| `src/model/layout.rs` | `ScaleBarItem` 新增 `style: ScaleBarStyle`；枚举 `Bar`/`Numeric`/`LineTicksMiddle` 与 `qgis_style()` |
-| `src/mapping/layout_surrounds.rs`（新） | MapTitle/ScaleText/ScaleLine 投影；`esri_units_name` 自 `layout_projection.rs` 迁入 |
+| `src/model/layout.rs` | `ScaleBarItem` 新增 `style: ScaleBarStyle`；枚举 `Bar`/`Numeric`/`LineTicks(ScaleLineTicks)` 与 `qgis_style()`；`ScaleLineTicks` 承接 `stepped`、`position`、`divisions_before_zero`、`subdivisions`、两个刻度高度与三个线符号（2026-12-26） |
+| `src/mapping/layout_surrounds.rs`（新） | MapTitle/ScaleText/ScaleLine 投影；`esri_units_name` 自 `layout_projection.rs` 迁入；`project_scale_line` 按第三节的裁决填充 `ScaleLineTicks`，`project_divisions_before_zero` / `project_mark_position` / `project_subdivisions` / `project_mark_height` 逐项说明（2026-12-26） |
 | `src/mapping/layout_projection.rs` | 三类元素改调新模块；`group()` 迁入 `layout_groups`；填充比例尺标 `Bar` |
 | `src/mapping/layout_groups.rs`（新） | 组遍历、回引子元素与根级回引槽的说明（第八节） |
 | `src/mapping.rs` | 登记 `layout_groups` 模块 |
-| `src/output/qgis_layout_surrounds.rs`（新） | `write_scalebar`（自 `qgis_layout.rs` 迁入）写 `style`，Numeric 自闭合；`esri_units_to_qgis` |
+| `src/output/qgis_layout_surrounds.rs`（新） | `write_scalebar`（自 `qgis_layout.rs` 迁入）写 `style`，Numeric 自闭合；`esri_units_to_qgis`；`write_line_ticks` 写 `numSegments`/`numSegmentsLeft`/`numSubdivisions`/`height`/`subdivisionsHeight`，`write_line_symbols` 按第五节顺序写三个刻度线符号（2026-12-26） |
 | `src/output/qgis_layout.rs` | 删除迁出的两个函数，分派到新模块 |
 | `src/maps/mxd_maps.rs` | 布局汇总诊断文案更新 |
 | `tests/output/qgis_layout_scale_title.rs`（新）、`tests/fixtures/qgis/verify_layout_scale_title.py`（新） | 投影、写出与 QGIS API 读回 |
@@ -197,33 +269,51 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
   ScaleLine 与 1 个组，组内含经 IMapFrame 回引到根地图框的 Legend
   装饰框。断言 items 顺序、几何、绑定、`style` 与诊断文本。
 - 写出测试断言 `style="Numeric"` 无单位/分划属性，
-  `Line Ticks Middle` 写 `unitType="meters"`、`numSegments="3"`、
-  `unitLabelString="米"`，MapTitle 写 `labelText`；`to_qgs` 诊断码
-  全部登记。
+  `Line Ticks Middle` 写 `unitType="meters"`、`numSegments="2"`、
+  `numSegmentsLeft="2"`、`numSubdivisions="3"`、`height="1.763889"`、
+  `subdivisionsHeight="0.705556"`（5 / 2 磅）与三个刻度线符号子元素，
+  MapTitle 写 `labelText`；`to_qgs` 诊断码全部登记。
+- 刻度细节（2026-12-26）：`line_ticks_write_segments_heights_and_symbols`
+  用 Stepped + Down 核对 Divisions 5 → `numSegments="3"` /
+  `numSegmentsLeft="2"`、细分 4、7.2 / 3.6 磅与三个子元素的顺序和颜色；
+  `scale_line_tick_details_project` 以合成 `/PageLayout`（1 个地图框 +
+  17 条比例尺线，体键互不相撞）经真实读取器表驱动核对 Divisions 3、
+  绑定、单位、几何、`style` 与逐项说明（基线、负 DivisionsBeforeZero、
+  大于 Divisions、MarkFrequency 0/1/2/3/4/5/6/9、Subdivisions 1 与负值、
+  MarkPosition 7、Divisions 负、Stepped、三个符号、高度负与 NaN）；
+  `scale_line_segment_edges_write_qgis_xml` 核对 Divisions `0x8000` →
+  0/0 段并说明、DivisionsBeforeZero 5 > Divisions 3 → 0/3 段，以及没有
+  细分数、高度与符号时不写对应属性。
 - `qgis_api_reads_back_title_and_scale_items`（`#[ignore]`）经
   `write_project` 与 `verify_layout_scale_title.py` 读回：样式字符串、
-  `linkedMap`、3 段、Meters/「米」、FitWidth、标题文本与位置，并在
-  300 dpi 渲染页上检查三块区域有暗像素。
+  `linkedMap`、左 2 右 2 段、细分 3、两个刻度高度（磅 → 毫米）、三个
+  刻度线符号的颜色与线宽、Meters/「米」、FitWidth、标题文本与位置，
+  并在 300 dpi 渲染页上检查三块区域有暗像素。
 
 ## 七、未解决问题
 
-1. ScaleText Relative/Custom 的 Format 占位符与 PageUnits/MapUnits/
-   单位标签/Separator 的组合语义未取证；Absolute 显示 1:N 依据
-   ArcObjects 公开约定与默认 Separator 旁证，未由 10.1 运行取证确认。
-2. ScaleLine 的 DivisionsBeforeZero、Subdivisions、刻度符号
-   （ILineSymbol ×3）、刻度高度、MarkPosition/MarkFrequency、
-   UnitLabelPosition/Gap、LabelFrequency/Position/Gap、BarHeight、数字
-   格式与 SteppedScaleLine 附加值未写出；SteppedScaleLine 未与
-   ScaleLine 区分。
-3. MapTitle 没有字体与颜色字段；ArcMap 渲染它时使用的字体来源未取证，
-   当前按无字体文本写出。
+1. ScaleText Relative/Custom 的格式化路径及 Absolute 分支已由静态取证
+   闭合（见[第十节](#十scaletext-格式化maptitle-绘制字体与-esriunknownunits2026-12-26-静态取证补充)），
+   尚未做 10.1 运行取证或人工验收，Relative/Custom 仍未接入模型/写出。
+2. ScaleLine 刻度细节已按第三节裁决写出，剩余缺口：UnitLabelPosition/
+   Gap、LabelFrequency/Position/Gap、数字格式与 SteppedScaleLine 的
+   BarHeight 未写出（QGIS 4.4 没有阶梯刻度样式，Stepped 仍按线刻度
+   写出）；MarkPosition 的页面 y 方向只依据 ArcObjects 约定，未由
+   10.1 运行取证确认；含图片线层的刻度符号没有图片侧车，不写出；
+   四个填充比例尺子类的 DivisionsBeforeZero/Subdivisions 尚未按同一
+   裁决接到 `Bar` 样式。
+3. MapTitle 没有字体与颜色字段；静态取证已确认其绘制直接沿用宿主
+   `IDisplay::hDC` 当前字体与文本颜色（见[第十节](#十scaletext-格式化maptitle-绘制字体与-esriunknownunits2026-12-26-静态取证补充)），
+   未做 10.1 运行取证；当前仍按无字体文本写出。
 4. 根级 `other_elements` 与组内 `GroupChild10_1::Element` 中的
    MarkerElement、LineElement、PolygonElement 已保留元素体，但仍未投影
    为带符号的布局项；没有 QGIS 对应项的三类已逐元素说明（见
    [第九节](#九没有-qgis-对应项的元素)）。
 5. 无子类的 Scalebar 仍未进入模型，只保留诊断。
-6. `esriUnknownUnits`「按地图单位显示」的约定未经原生确认；具体单位下
-   Division 以地图单位保存，写出层无法换算，仍按适应宽度由 QGIS 取整。
+6. `esriUnknownUnits`（0）在绑定地图与单位换算中的原生行为已由静态
+   取证闭合（见[第十节](#十scaletext-格式化maptitle-绘制字体与-esriunknownunits2026-12-26-静态取证补充)），
+   未做 10.1 运行取证；具体单位下 Division 以地图单位保存，写出层
+   无法换算，仍按适应宽度由 QGIS 取整。
 7. 以上均未在 ArcMap 10.1 与 QGIS 界面人工目视验证，也没有含这些元素
    的真实 MXD 样本。
 
@@ -349,3 +439,53 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
 开头（点 1、折线 3），测试首次把键写进了声明长度位置，已改正。参考
 工程与 84 份本地 MXD 没有 InkGraphic，三类均未在 ArcMap 10.1 / QGIS
 界面目视验证。
+
+## 十、ScaleText 格式化、MapTitle 绘制字体与 `esriUnknownUnits`（2026-12-26 静态取证补充）
+
+本节记录针对 `Map.dll` 与 `AfCore.dll` 的机器码一级静态取证结果，
+用于闭合第七节第 1、3、6 项的原生实现语义。**尚未执行 ArcMap 10.1
+运行取证或人工目视验收。**
+
+### 取证模块与 SHA-256
+
+| 模块 | 文件名 | 版本 | SHA-256 |
+| --- | --- | --- | --- |
+| `Map.dll` | `Map.dll.6BF03936_8AC4_4632_8FB2_A6A34A19655A` | 10.1.0.3035 | `1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8` |
+| `AfCore.dll` | `AfCore.dll.017F52BF_20D0_487A_A583_436DA6406CFF` | 10.1（同批安装介质提取） | `031858c414c0105b3b978c754f3d0f31ba1d98f15d44ff15b1589c9adcc47c17` |
+
+### 1. ScaleText Relative/Custom 格式化
+
+- 分发函数 `Map.dll` `0x79456c80` 按 `Style` 派发：`Style == 0`
+  （`esriScaleTextAbsolute`）转入 `0x79456920`；否则（`Style == 1`
+  `Relative` 与 `Style == 2` `Custom`）共用 `0x79456a70`。
+- `Format (+0xf4)` 从未被绘制或格式化路径读取。
+- `0x79456a70` 通过 3 次 `AfCore!ConvertUnits` 换算比例值，经
+  `INumberFormat` 格式化后，按
+  `1 {PageUnitLabel}{Separator}{numStr} {MapUnitLabel}` 拼装
+  （RTL 场景下附加 LRM）。
+- 默认初始化 `0x79455df0` 中，`Style != 0` 的默认 `Separator`
+  为 `" = "`。
+
+### 2. MapTitle 字体来源
+
+- `MapTitle::Draw`（`Map.dll` `0x79442600`）不持有 `ITextSymbol`，
+  不选择字体也不设置文本颜色，直接调用
+  `USER32!DrawTextW(hdc, str, len, &rect, 1)`，使用宿主
+  `IDisplay::hDC` 当前的字体与文本颜色绘制。
+- `MapTitle::QueryBounds`（`Map.dll` `0x794425c0`）计算宽度 =
+  `len * 72.0 * 0.75`、高度 = `72.0` pt。
+
+### 3. `esriUnknownUnits`（0）处理
+
+- 绑定地图时（Scalebar `Map.dll` `0x7944ca20` / ScaleText `Map.dll`
+  `0x79456830`），若 `Units == 0` 且 `IMap != null`，则调用
+  `IMap->vtable[+0x3c]` 读取地图单位并回写到自身单位字段。
+- `AfCore!ConvertUnits`（`AfCore.dll` `0x68abbf60`）在
+  `from == to || from == 0 || to == 0` 时恒等返回原值。
+
+### 证据边界
+
+- 以上结论全部来自 ArcMap 10.1 二进制静态分析，未在 10.1 进程内做
+  运行取证，也未在 ArcMap / QGIS 界面人工验收。
+- ScaleText Relative/Custom 当前仍按未接入处理（不生成 QGIS 比例尺项），
+  后续如需支持可依据 `0x79456a70` 的拼装语义另行实现。

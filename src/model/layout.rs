@@ -44,6 +44,9 @@ pub enum LayoutItem {
     NorthArrow(NorthArrowItem),
     Picture(PictureItem),
     Shape(ShapeItem),
+    Marker(MarkerItem),
+    Polyline(PolylineItem),
+    Polygon(PolygonItem),
 }
 
 /// 布局中的地图框。位置与大小为页面单位下的轴对齐包围盒，坐标系原点
@@ -275,4 +278,37 @@ pub struct ShapeItem {
     pub kind: ShapeKind,
     /// 填充符号；源槽为空或符号体不可投影时为 `None`。
     pub fill: Option<Symbol>,
+}
+
+/// 布局中的点标记元素。位置保留源页面单位（左下原点、Y 向上）下的锚点坐标。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerItem {
+    /// 源元素名称（ElementProperties 的名称字段）；空串表示源没有名称。
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    /// 点符号；源槽为空或符号体不可投影时为 `None`。
+    pub symbol: Option<Symbol>,
+}
+
+/// 布局中的折线元素。节点保留源页面单位（左下原点、Y 向上）下的绝对坐标；
+/// QGIS `QgsLayoutItemPolyline` 只表达单条路径，多路径时仅保留首条。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PolylineItem {
+    /// 源元素名称（ElementProperties 的名称字段）；空串表示源没有名称。
+    pub name: String,
+    pub points: Vec<[f64; 2]>,
+    /// 线符号；源槽为空或符号体不可投影时为 `None`。
+    pub symbol: Option<Symbol>,
+}
+
+/// 布局中的多边形元素。节点保留源页面单位（左下原点、Y 向上）下的绝对坐标；
+/// QGIS `QgsLayoutItemPolygon` 只表达单个外环，多环时仅保留首环。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PolygonItem {
+    /// 源元素名称（ElementProperties 的名称字段）；空串表示源没有名称。
+    pub name: String,
+    pub points: Vec<[f64; 2]>,
+    /// 填充符号；源槽为空或符号体不可投影时为 `None`。
+    pub symbol: Option<Symbol>,
 }

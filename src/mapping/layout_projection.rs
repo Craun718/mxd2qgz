@@ -145,6 +145,20 @@ pub(crate) fn project_layout(
     for (class_id, shape) in &layout.circles_and_ellipses {
         project_circle_or_ellipse(class_id, shape, &mut items, notes);
     }
+    for (key, body) in &layout.other_elements {
+        match body {
+            crate::objects::element_body::ElementBody10_1::MarkerElement(body) => {
+                super::layout_graphics::project_marker(Some(*key), body, &mut items, notes);
+            }
+            crate::objects::element_body::ElementBody10_1::LineElement(body) => {
+                super::layout_graphics::project_line(Some(*key), body, &mut items, notes);
+            }
+            crate::objects::element_body::ElementBody10_1::PolygonElement(body) => {
+                super::layout_graphics::project_polygon(Some(*key), body, &mut items, notes);
+            }
+            _ => {}
+        }
+    }
     super::layout_groups::note_root_unprojected(&layout.other_elements, notes);
     Layout {
         name: None,
@@ -756,7 +770,7 @@ pub(super) fn project_circle_or_ellipse(
 
 /// 符号是否只含填充层（含图片、渐变与图案填充）；没有可写出层或含点/线层
 /// 时为否。
-fn is_fill_symbol(symbol: &Symbol) -> bool {
+pub(super) fn is_fill_symbol(symbol: &Symbol) -> bool {
     let mut supported = false;
     for layer in &symbol.layers {
         match layer {
@@ -774,7 +788,7 @@ fn is_fill_symbol(symbol: &Symbol) -> bool {
 }
 
 /// 符号层的类别说明（不含颜色或数值）。
-fn describe_symbol_layers(symbol: &Symbol) -> String {
+pub(super) fn describe_symbol_layers(symbol: &Symbol) -> String {
     let names: Vec<&str> = symbol
         .layers
         .iter()
@@ -863,7 +877,7 @@ fn from_bounds(xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> Option<Placement> 
     })
 }
 
-fn point_xy(body: &PointBody10_1) -> Option<(f64, f64)> {
+pub(super) fn point_xy(body: &PointBody10_1) -> Option<(f64, f64)> {
     Some((body.record.x?, body.record.y?)).filter(|(x, y)| x.is_finite() && y.is_finite())
 }
 

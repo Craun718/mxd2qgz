@@ -5,6 +5,7 @@ mod qgis;
 mod qgis_frames;
 mod qgis_hash_line;
 mod qgis_layout;
+mod qgis_layout_graphics;
 mod qgis_layout_picture_shape;
 mod qgis_layout_scale_title;
 mod qgis_layout_surrounds;

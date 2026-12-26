@@ -33,8 +33,10 @@
 //!   比例取整，并附诊断。`style` 按源类别写 `Single Box`、`Line Ticks
 //!   Middle` 或 `Numeric`；写出逻辑在 [`super::qgis_layout_surrounds`]。
 //! - 指北针用 `QgsLayoutItemPicture`（`type="65640"`）加 QGIS 内置指北针
-//!   SVG（`mode="2"`），`northMode="0"` 表示不随地图旋转；QGIS 4.4 没有
-//!   `QgsLayoutItemMarker`。
+//!   SVG（`mode="2"`），`northMode="0"` 表示不随地图旋转。
+//! - 点标记、折线与多边形项由 [`graphics`] 分别写出为
+//!   `QgsLayoutItemMarker`（`type="65653"`）、`QgsLayoutItemPolyline`
+//!   （`type="65645"`）、`QgsLayoutItemPolygon`（`type="65644"`）。
 //! - 图片项同用 `QgsLayoutItemPicture`（`type="65640"`）：`file` 为相对工程
 //!   目录的路径（与符号图片共用 `{主干}_images/` 侧车目录），
 //!   `resizeMode="0"`（Zoom）把图像等比缩放到项框内并居中，`itemRotation`
@@ -53,6 +55,9 @@
 //!
 //! 地图项写出固定格式的 `uuid`，图例与比例尺通过 `map_uuid`/`mapUuid`
 //! 引用它；没有可引用的地图项时省略绑定并输出 `layout-surround-partial`。
+
+#[path = "qgis_layout_graphics.rs"]
+mod graphics;
 
 use crate::model::{
     Color, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem, PageUnit, PictureImage,
@@ -210,6 +215,30 @@ pub fn layout_xml_with_diagnostics(
                 page_height,
                 images,
             ),
+            LayoutItem::Marker(marker) => graphics::write_marker(
+                &mut xml,
+                &mut diagnostics,
+                marker,
+                index,
+                page_height,
+                images,
+            ),
+            LayoutItem::Polyline(polyline) => graphics::write_polyline(
+                &mut xml,
+                &mut diagnostics,
+                polyline,
+                index,
+                page_height,
+                images,
+            ),
+            LayoutItem::Polygon(polygon) => graphics::write_polygon(
+                &mut xml,
+                &mut diagnostics,
+                polygon,
+                index,
+                page_height,
+                images,
+            ),
         }
     }
     xml.push_str("</Layout></Layouts>");
@@ -262,6 +291,19 @@ fn outside_page(
         LayoutItem::NorthArrow(item) => (item.x, item.y, item.width, item.height),
         LayoutItem::Picture(item) => (item.x, item.y, item.width, item.height),
         LayoutItem::Shape(item) => (item.x, item.y, item.width, item.height),
+        LayoutItem::Marker(item) => (item.x, item.y, 0.0, 0.0),
+        LayoutItem::Polyline(item) => {
+            let Some([min_x, min_y, max_x, max_y]) = graphics::points_bounds(&item.points) else {
+                return;
+            };
+            (min_x, min_y, max_x - min_x, max_y - min_y)
+        }
+        LayoutItem::Polygon(item) => {
+            let Some([min_x, min_y, max_x, max_y]) = graphics::points_bounds(&item.points) else {
+                return;
+            };
+            (min_x, min_y, max_x - min_x, max_y - min_y)
+        }
     };
     if ![x, y, width, height].iter().all(|value| value.is_finite()) {
         return;
@@ -620,7 +662,7 @@ fn rotated_top_left(
 
 /// 无填充形状（矩形/椭圆）的符号：面样式与轮廓都为 `no`，不遮挡下方的
 /// 地图与其他元素。
-const EMPTY_FILL_SYMBOL: &str = "<symbol alpha=\"1\" clip_to_extent=\"1\" force_rhr=\"0\" \
+pub(super) const EMPTY_FILL_SYMBOL: &str = "<symbol alpha=\"1\" clip_to_extent=\"1\" force_rhr=\"0\" \
  frame_rate=\"10\" is_animated=\"0\" name=\"\" type=\"fill\"><layer class=\"SimpleFill\" \
  enabled=\"1\" id=\"{00000000-0000-4000-8000-000000000001}\" locked=\"0\" pass=\"0\">\
  <Option type=\"Map\"><Option name=\"color\" type=\"QString\" value=\"255,255,255,0\"/>\

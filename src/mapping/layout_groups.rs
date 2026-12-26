@@ -75,9 +75,16 @@ pub(super) fn projected_element_keys(layout: &PageLayoutElements10_1) -> HashSet
         keys.insert(group.key);
         remember_child_keys(group, &mut keys);
     }
-    // 已输出说明的根级元素体计入；等待映射的体不说明，其回引仍按未投影报告。
+    // 已投影或已输出说明的根级元素体计入，其回引不再重复说明。
     for (key, body) in &layout.other_elements {
-        if unprojected_body_reason(body).is_some() {
+        if unprojected_body_reason(body).is_some()
+            || matches!(
+                body,
+                ElementBody10_1::MarkerElement(_)
+                    | ElementBody10_1::LineElement(_)
+                    | ElementBody10_1::PolygonElement(_)
+            )
+        {
             keys.insert(*key);
         }
     }
@@ -241,8 +248,16 @@ impl<F: FrameLookup> Context<'_, F> {
                     ElementBody10_1::PictureElement(picture) => {
                         project_picture(Some(*key), picture, items, notes)
                     }
-                    // Marker、Line、Polygon 等待映射；没有 QGIS 对应项的体
-                    // 挂在子元素自身的键上说明。
+                    ElementBody10_1::MarkerElement(marker) => {
+                        super::layout_graphics::project_marker(Some(*key), marker, items, notes)
+                    }
+                    ElementBody10_1::LineElement(line) => {
+                        super::layout_graphics::project_line(Some(*key), line, items, notes)
+                    }
+                    ElementBody10_1::PolygonElement(polygon) => {
+                        super::layout_graphics::project_polygon(Some(*key), polygon, items, notes)
+                    }
+                    // 没有 QGIS 对应项的体挂在子元素自身的键上说明。
                     body => {
                         if let Some(reason) = unprojected_body_reason(body) {
                             push_note(*key, reason, notes);

@@ -751,7 +751,7 @@ RasterRenderer.dll 10.1 的离散颜色数组有两条原生来源，持久化�
 
 - 梯度路径 `0x7c968500`：`IColor::get_RGB` 的返回值按 byte2/byte1/byte0
   写入，byte3 置 `0xff`，即 `0xFFRRGGBB`；`0x7c968250` 展开显示表时把
-  byte3 当 alpha，并应用亮度（obj+0x118）/对比度（obj+0x114）与背景色
+  byte3 当 alpha，并应用亮度（obj+0x114）/对比度（obj+0x118）与背景色
   （obj+0xcc）。
 - `IRasterColormap::RemappedColors` 路径：RasterDB.dll `0x7c09bb80`
   （`get_RemappedColors`）按 `A<<24 | B<<16 | G<<8 | R` 打包，即
@@ -832,18 +832,69 @@ RasterRenderer.dll 10.1 的离散颜色数组有两条原生来源，持久化�
   工程、66 个 10.1 与 68 个 10.8 介质 `/Maps` 流中均为 0 实例，测试
   只用合成流与 Portland 分级体。未在 ArcMap 10.1 或 QGIS 界面目视验证。
 
+### 2026-12-26 续查：分级区间开闭与离散颜色 Draw / 显示参数取证
+
+研究对象：`RasterRenderer.dll.6BF03936_8AC4_4632_8FB2_A6A34A19655A`
+（10.1.0.3035，ImageBase `0x7c960000`，SHA-256
+`cc56825cdf91d4b5aed88d0f766ee253ad30000c3079c40a21a2e9e6c6ce1390`）与
+`RasterCoreLib.dll.A3061D75_63FD_44BD_A072_7658D3C43F2A`
+（10.1.0.3035，ImageBase `0x7beb0000`，SHA-256
+`6d89601832b788177aac492e7fdfb0f1b012db86e2a75e6e480e6e647508eb1f`）。
+方法：`objdump -d -M intel` / `objdump -p` 静态分析，无运行取证。
+
+#### 栅格分级渲染器（RasterClassifyRenderer）区间开闭已闭合
+
+- `RasterRenderer.dll` 主虚表 `0x7c9b261c`：`+0x28` `0x7c970170`
+  展开颜色表（`count + 1 <= 256` 时把背景色 `obj+0xcc` 写入槽 `count`
+  并置 `obj+0xd0 = count`）；`+0x30` `0x7c970950` 调用
+  `RasterCoreLib!ClassifyPixelRect::Classify`（IAT `0x7c9b05a8`）。
+- `RasterCoreLib!ClassifyPixelRect::Init`（`0x7bed6400`）→
+  `PrepareDiapasones`（`0x7bed7430`）：对每个断点 `b_i`（`i = count-2..1`）
+  将 `-0.0` 归一化为 `+0.0` 后按符号加减 1 个 ULP，得到
+  `b_i' = nextafter(b_i, +∞)`。
+- `ClassifyPixelRect::FindIndex(double)`（`0x7bed7ad0`）将 IEEE-754 double
+  保序映射为有符号 64 位整数 `key(v)`，从高到低返回满足
+  `key(x) >= key(diap_breaks[i])` 的最大 `i`。因
+  `x >= nextafter(b_i, +∞)` 等价于 `x > b_i`，**区间为 `(b_{i-1}, b_i]`
+  （左开右闭，上界含）**，与 QGIS 写出层的 `colorRampType="DISCRETE"`
+  一致。
+- NoData 掩码（`Classify_64rl` `0x7bed9ef1` 与 `Classify_x` 助手
+  `0x7bedcde6`）使用 `ucomisd` + `jp` 显式跳过 NaN，相等时置位。
+
+#### 栅格离散颜色渲染器（RasterDiscreteColorRenderer）Draw 与显示参数
+
+- Draw `0x7c9683f0`（主虚表 `0x7c9b1944+0x30`）按输出字节数走 4 字节路径
+  （`0x7c9687b0` + `0x7c9663c0`）或 1 字节路径（`0x7c968940` +
+  `0x7c9665c0`）。8 位无符号（`0x7c968bf0`）与 16 位有符号（`0x7c968cf0`）
+  索引均为欧几里得取模 `((v % N) + N) % N`（`N = obj+0x1cc`），**越界
+  循环回绕，不截断也不映射到背景色**。
+- `0x7c968250` 在 `N < 256` 时将背景色 `obj+0xcc`（共用体 tag 6 `IColor`
+  打包 `0xAARRGGBB` 并乘以 `obj+0x11c / 255`）写入槽 `N`，仅用于
+  NoData / 掩码像素。
+- `Load` `0x7c967c60` / `Save` `0x7c967d70` 确认**不存在任何来源标记或
+  版本分支**可区分 `obj+0x1c8` 来自梯度路径（`0xFFRRGGBB`）还是
+  `IRasterColormap::RemappedColors`（`0xAABBGGRR`）。
+- 显示参数（纠正上文 `0x114`/`0x118` 注释互换）：
+  - **亮度**：`obj+0x114`（构造置 `0`，`0x7c98f660` 中执行 `sub eax, 0x32`），
+    持久化于共用体 RasterIO **tag 2**（v1 `Legacy[1]`），现有读取器已读。
+  - **对比度**：`obj+0x118`（构造置 `0`，以 `0` 为界分正/负分支），
+    持久化于共用体 RasterIO **tag 3**（v1 `Legacy[2]`），现有读取器已读。
+  - **全局 Alpha / 透明度**：`obj+0x11c`（构造置 `0xff`），**不在渲染器
+    流内持久化**（运行期由 `ILayerEffects::Transparency` 注入）。
+  - **tag 4（`obj+0x110`）**：非透明度，传给 `[obj+0x68]` 虚表 `+0x1c`。
+
 ### 未解决问题
 
-1. 分级区间的开闭未取证；QGIS 写出按离散着色的上界（含）近似，并始终
-   输出 `raster-classify-boundary-approximate`。
-2. 分级与唯一值的 Draw 路径未取证；类别颜色取自图例类符号只有静态
-   证据，未做运行取证。
-3. 离散颜色的 Draw 索引、越界像元值与背景色行为未取证；持久化数组
-   来自梯度路径（`0xFFRRGGBB`）还是 `RemappedColors`（`0xAABBGGRR`）
-   在流内无法区分，当前按前者解码，后者会红蓝互换。
-4. 离散颜色的透明度、亮度、对比度显示参数未映射。
-5. 旧体色值字节序没有消费方可供判定；若后续发现其它版本或模块读取
-   `IEnumRasterUniqueValueColor`，需重新评估。
+1. 分级渲染器：`ClassifyPixelRect::Init` 6 参重载（`0x7bed6b40`）的浮点/
+   大整数回调、像元本身为 NaN（非等于 NoData）及 `x > breaks.last()` 的
+   最终归属尚未逐指令闭合；是否保留 `raster-classify-boundary-approximate`
+   待上述边界复核后决定。
+2. 分级与唯一值的 Draw 路径及类别颜色来源未做运行取证。
+3. 离散颜色：持久化数组字节序（`0xFFRRGGBB` vs `0xAABBGGRR`）在流内
+   不可区分；其余像元类型（float/double/int32）是否同样取模未逐一核对；
+   未做 10.1 运行取证。
+4. 离散颜色的亮度（tag 2，构造 0 vs 公式减 50）/对比度（tag 3）外部 API
+   缩放关系未核对，尚未映射到 QGIS。
 5. 唯一值旧体（v1/v2）的 `RasterUniqueValueColors` 色值字节序无从判定
    （10.1 无消费方），采样对只回填唯一值集合；二者已按保守方案不投影并
    诊断，待旧版实档或运行取证确认。现代体只有合成流测试，无实档。

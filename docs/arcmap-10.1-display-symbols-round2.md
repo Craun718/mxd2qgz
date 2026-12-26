@@ -474,6 +474,27 @@ DisplayCore.dll 10.1.0.3035 的 RTTI 将持久化接口（虚表 0x6ec10d54）�
 仍未验证。绝对距离逐个写为 `FirstVertex + offset_along_line`。仍未在
 ArcMap 10.1 中目视核对。
 
+**2026-12-26 绝对位置单位与逐段语义补充**：复核 `0x6eb83b10` /
+`0x6eb83db0` 及两个调用者（`0x6eb83915` 传 flag 1 走
+`this+0x48/+0x4c/+0x50`；`0x6eb83a0b` 传 flag 0 走
+`this+0x34->vtable[+0x14]`）：
+
+- `0x6eb83db0` 在 `WORD [edi+0x44]`（`PositionAsRatio`）非 0 时计算
+  `dist = pos * curveLen`，为 0 时直接令 `dist = pos`，**内部不做
+  pt/像素/地图单位换算**。`0x6eb83b10` 先经 `0x6eb83fd0` 取标记长度并
+  乘 `0.5`（常量 `0x6ec18a00`）作为 `halfSize`（来自
+  `this+0x4c->vtable[+0x3c]`），若 `2.0 * halfSize >= curveLen` 则跳过
+  绘制；`0x6eb83db0` 对 `dist < halfSize` 与 `dist + halfSize > curveLen`
+  分别钳位到 `halfSize` 与 `curveLen - halfSize`（`asRatio=0` 调
+  `ICurve::QueryPoint` `vtable[+0x58]`，旋转时用 `FromPoint→outPoint` /
+  `outPoint→ToPoint` 方向乘 `180/π`）；其余以原始 `(pos, PositionAsRatio)`
+  调 `QueryPoint` 与 `QueryTangent`（`vtable[+0x60]`）。因此严格从静态代码看，
+  绝对 `pos` 的物理单位就是传入 `0x6eb83b10` 的 `ICurve*` 自身的坐标单位。
+- `0x6eb83b10` 及其两个调用者均**不遍历** `ISegmentCollection` /
+  `IGeometryCollection` 的子段或 part，直接对传入的单个 `ICurve*` 调
+  `get_Length`、`QueryPoint`、`QueryTangent`；逐 part / 逐段还是整条曲线
+  的语义由该层级之外的调用方决定。
+
 ### 线型模板的实段与空段
 
 DisplayCore.dll 10.1.0.3035 的 Template 持久化接口位于对象 +0xb4，ITemplate 位于 +0x18（虚表 0x6ec11104）。esriDisplay.olb 的 GetPatternElement 参数依次命名为 index、mark、Gap。实现 0x6eb86fa0 以 index × 16 寻址，将元素 +0 的 double 写入 mark，+8 的 double 写入 Gap。Save 0x6eb87bb0 从同一数组逐项写出 16 字节。Interval getter 0x6eba9f50 读取接口 +8，对应 Save 的 −0x94。PatternElementCount getter 0x6ebead30 读取接口 +0x18，对应 Save 的 −0x84。解析器保留原始数值；尚未目视验证线型在目标软件中的显示。

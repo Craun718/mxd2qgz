@@ -549,7 +549,7 @@ pub fn parse_mxd_streams_10_1_with_limits(
             &mut map_coordinates,
             &mut notes,
         );
-        let mut counts = [0usize; 8];
+        let mut counts = [0usize; 11];
         for item in &projected.items {
             let slot = match item {
                 crate::model::LayoutItem::MapFrame(_) => 0,
@@ -562,14 +562,28 @@ pub fn parse_mxd_streams_10_1_with_limits(
                     crate::model::ShapeKind::Rectangle => 6,
                     crate::model::ShapeKind::Ellipse => 7,
                 },
+                crate::model::LayoutItem::Marker(_) => 8,
+                crate::model::LayoutItem::Polyline(_) => 9,
+                crate::model::LayoutItem::Polygon(_) => 10,
             };
             counts[slot] += 1;
         }
         diagnostics.push(format!(
             "布局元素已投影：地图框 {}，文本 {}，图例 {}，比例尺 {}，指北针 {}，\
-             图片 {}，矩形 {}，圆/椭圆 {}；组本身不进入模型、子元素逐个投影，\
+             图片 {}，矩形 {}，圆/椭圆 {}，标记 {}，折线 {}，多边形 {}；\
+             组本身不进入模型、子元素逐个投影，\
              无子类的 Scalebar 与没有 QGIS 对应项的元素不进入模型，按元素说明",
-            counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7]
+            counts[0],
+            counts[1],
+            counts[2],
+            counts[3],
+            counts[4],
+            counts[5],
+            counts[6],
+            counts[7],
+            counts[8],
+            counts[9],
+            counts[10]
         ));
         for note in notes {
             match note.key {
