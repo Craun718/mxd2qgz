@@ -1187,3 +1187,75 @@ QGIS 4.4.0-Auckland 实测（`QgsSymbolLayerUtils::saveSymbol` 与像素渲染�
    线装饰回引也无法在当前投影阶段恢复。
 4. 仅完成合成流与 QGIS API/像素读回，未在 ArcMap 10.1 或 QGIS 界面目视
    验收。
+
+## 刻线模板（2026-12-26）
+
+本节闭合 TODO「转换制图线刻线模板」。10.1 DisplayCore `ITemplate` 的绘制
+路径、Interval 单位与元素循环对位见
+[刻线模板的绘制路径](arcmap-10.1-display-symbols-round2.md#刻线模板的绘制路径interval-的单位与元素循环2026-12-26)。
+
+### 原生依据
+
+- DisplayCore.dll 10.1.0.3035 的设备空间重算 `0x6eb877b0` 把每个图案元素的
+  mark、gap 乘 `DPI / 72`（常量 `0x6ec18c10` = 72.0），所以流中 `Interval`
+  以磅计，mark/gap 是 `Interval` 的倍数。
+- 逐段推进 `0x6eb874e0` 沿几何按「`Interval × mark` 实段、`Interval × gap`
+  空段」前进，图案元素按索引顺序全部循环使用（索引到计数时归零），余量
+  跨几何段延续；并非只取第一个元素。
+- `Interval` 为 0 时推进直接返回、不画实段；`put_Interval` `0x6eb86f50`
+  拒绝 0 但接受负值与 NaN，负值使位置回退并终止。
+- 旧草稿引用的 `Draw 0x6eb839e0 → 0x6eb83b10 → 0x6eb83db0` 是
+  `SimpleLineDecorationElement::Draw`，不是模板路径；符号层对 QueryNextLine
+  的调用为虚调用，未定位。
+- `0x6ec1114c` 的 8 槽虚表经 GetClassID `0x6eb87aa0` 返回 Template CLSID
+  确认为 IPersistStream，Load `0x6eb87ad0` / Save `0x6eb87bb0` 读写版本、
+  Interval、计数与逐元素 16 字节。
+
+### 模型与投影
+
+- `LineTemplate::segment_lengths` 按绘制顺序展开为
+  `[Interval × mark, Interval × gap, …]`（磅），与 QGIS `customdash` 以实段
+  开头、实段/空段交替的数组一一对应。`unconverted_reason` 给出无法逐段表达
+  的原因：`Interval` 非正或非有限、没有图案元素、任一 mark/gap 非正或非有限。
+- `project_cartographic_line` 在上述情形输出
+  `cartographic-line-template-unconverted`；模板槽为回引或新对象类未闭合
+  （读取器停止）时同样诊断；可转换的模板不诊断。
+- **多图案元素按证据写出。** 任务清单曾把「多图案元素」列为无法表达，但
+  原生推进按序循环所有元素，PyQGIS 4.4.1 也实测偶数长度的多元素数组正确
+  重复，所以每个元素都写入 `customdash`，不输出诊断。
+- 零 mark/gap 在原生被跳过继续推进，转换层按「非正即不可转换」保守处理
+  并诊断，没有把零项折叠后写出。
+
+### 写出
+
+- `SimpleLine` 属性：`customdash="10;4;6;3"`（每个元素依次
+  `Interval × mark;Interval × gap`，最多 6 位小数）、
+  `customdash_unit="Point"`、`use_custom_dash="1"`；`line_style` 仍为 `solid`。
+- 无法转换的模板保留 `customdash="5;2"`、`customdash_unit="MM"`、
+  `use_custom_dash="0"`（实线默认属性），由投影层诊断。
+- PyQGIS 4.4.1（Auckland）实测：`encodeUnit(RenderPoints)` 为 `Point`；缺少
+  `use_custom_dash` 或为 0 时渲染为实线，开关必需；奇数长度数组不会自动补
+  空段；零项被忽略；圆头线帽使实段两端各延长约半个线宽。
+
+### 验证
+
+- `src/output/qgis_symbols/lines.rs` 4 项单元测试：多元素展开、小数位数、
+  不可转换模板保持默认属性、可转换模板无原因。
+- `tests/output/qgis_template_dash.rs` 5 项普通测试：两元素与三元素模板写出、
+  `Interval` 为 0/负/NaN、无元素与零/负/非有限 mark/gap、模板槽回引与停止
+  （停止用例断言游标回退到槽起点）。
+- QGIS 4.4 API 读回 `qgis_template_dash`：`customDashVector()==[10,4,6,3]`、
+  单位 `RenderPoints`、`useCustomDashPattern()` 为真；480 px 渲染 14 个完整
+  周期按实/空/实/空循环；`Interval=0` 层保持实线 438 px。
+- `tests/output/qgis_line_symbols.rs` 的制图线用例改为断言
+  `customdash="10;10"`、`Point`、开关 1；其 QGIS API 读回通过。
+- `cargo fmt --check` 通过；全量 `cargo test` 为 1,999 passed、0 failed、
+  66 ignored；两项 QGIS API 读回各 1 passed。
+
+### 未解决问题
+
+1. `Interval ≤ 0` 时符号层是否回退为实线未知，转换层保持实线并诊断。
+2. 显示变换接口 vtbl+0x74/+0x6c 的两个 double 与 `FUN_6eb49d00` 的第 5
+   参数用途未定名。
+3. 仓库样本与 10.1 介质模板没有刻线模板实例；只有合成流与 QGIS API/像素
+   读回，未在 ArcMap 10.1 / QGIS 界面目视验证。

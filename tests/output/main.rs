@@ -16,6 +16,7 @@ mod qgis_raster;
 mod qgis_renderers;
 mod qgis_sources;
 mod qgis_symbols;
+mod qgis_template_dash;
 mod style_projection;
 mod style_projection_sample;
 mod symbol_layer_projection;

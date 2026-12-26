@@ -277,13 +277,62 @@ impl LineJoin {
 /// `(mark, gap)`。
 ///
 /// 字段身份由 10.1 getter 对位（`Interval` getter `0x6eba9f50` 读接口 +8，
-/// `GetPatternElement` `0x6eb86fa0` 按 index×16 取 mark 与 gap），但
-/// `Interval` 如何缩放 mark/gap、单位是否为磅均未在静态导出中找到消费方，
-/// 写出层不据此生成虚线。
+/// `GetPatternElement` `0x6eb86fa0` 按 index×16 取 mark 与 gap）。绘制路径
+/// （DisplayCore.dll 10.1.0.3035）确认实段/空段长度 = `Interval × mark` /
+/// `Interval × gap`：设备空间重算 `0x6eb877b0` 先把 mark、gap 乘每磅像素数
+/// （DPI ÷ 72，常量 `0x6ec18c10` = 72.0），逐段推进 `0x6eb874e0` 再乘
+/// `Interval`，所以 `Interval` 的单位是磅，mark/gap 是 `Interval` 的倍数；
+/// 图案元素按序循环使用。详见
+/// `docs/arcmap-10.1-display-symbols-round2.md`「线型模板的实段与空段」。
 #[derive(Debug, Clone, PartialEq)]
 pub struct LineTemplate {
     pub interval: f64,
     pub marks: Vec<[f64; 2]>,
+}
+
+impl LineTemplate {
+    /// 按绘制顺序展开的实段/空段长度（磅）：每个图案元素依次给出
+    /// `Interval × mark`、`Interval × gap`，与 QGIS `customdash` 以实段
+    /// 开头、实段与空段交替的数组一一对应。
+    ///
+    /// 无法逐段表达时为 `None`，原因见 [`Self::unconverted_reason`]。
+    pub fn segment_lengths(&self) -> Option<Vec<f64>> {
+        self.unconverted_reason().is_none().then(|| {
+            self.marks
+                .iter()
+                .flat_map(|[mark, gap]| [self.interval * mark, self.interval * gap])
+                .collect()
+        })
+    }
+
+    /// 无法写成逐段虚线的原因；可以写出时为 `None`。
+    ///
+    /// - `Interval` 不是正的有限数：原生逐段推进在 `Interval` 为 0 时直接
+    ///   返回，为负时位置回退并终止，都不画实段；`put_Interval`
+    ///   `0x6eb86f50` 拒绝 0 但接受负值。
+    /// - 没有图案元素：原生不画实段。
+    /// - mark 或 gap 不是正的有限数：零实段在原生被跳过，负长度无法对应
+    ///   QGIS 的自定义虚线数组。
+    pub fn unconverted_reason(&self) -> Option<String> {
+        if !self.interval.is_finite() || self.interval <= 0.0 {
+            return Some(format!(
+                "Interval={} 不是正的有限数，10.1 逐段推进不画实段",
+                self.interval
+            ));
+        }
+        if self.marks.is_empty() {
+            return Some("没有图案元素，10.1 逐段推进不画实段".into());
+        }
+        for (index, [mark, gap]) in self.marks.iter().enumerate() {
+            if !mark.is_finite() || !gap.is_finite() || *mark <= 0.0 || *gap <= 0.0 {
+                return Some(format!(
+                    "第 {} 个图案元素 mark={mark}、gap={gap} 不都是正的有限数",
+                    index + 1
+                ));
+            }
+        }
+        None
+    }
 }
 
 /// 标记线的放置方式（与 QGIS `MarkerLine` 的放置位对应）。

@@ -5,7 +5,13 @@
 //!   `square`，`joinstyle` 取 `miter`/`round`/`bevel`（`QgsSymbolLayerUtils::
 //!   encodePenCapStyle/encodePenJoinStyle` 的全部合法值）；`MiterLimit` 没有
 //!   对应属性（Qt 画笔固定斜接限制），`Flip`、`LineStartOffset`、
-//!   `DecorationOnTop` 只影响层序；线装饰另写为 `MarkerLine` 层。
+//!   `DecorationOnTop` 只影响层序；线装饰另写为 `MarkerLine` 层。刻线模板
+//!   写成 `customdash`：图案元素按绘制顺序展开为 `Interval × mark;Interval
+//!   × gap`（磅），`customdash_unit="Point"`、`use_custom_dash="1"`。
+//!   PyQGIS 4.4.1 实测：数组以实段开头、实段与空段交替并循环，任意偶数长度
+//!   的多元素数组都能正确重复；缺少 `use_custom_dash` 或为 0 时渲染为实线；
+//!   奇数长度数组不会自动补空段。无法逐段表达的模板（见
+//!   `LineTemplate::unconverted_reason`）保留实线属性，由投影层诊断。
 //! - `MarkerLine`（源 MarkerLineSymbol）：属性为 `interval`、`interval_unit`、
 //!   `offset`、`offset_unit`、`offset_along_line`、`rotate`、`placements`；子符号是层内
 //!   `data_defined_properties` 之后的 `<symbol type="marker">`。`placements`
@@ -30,8 +36,17 @@ use super::{
 };
 use crate::model::{
     ArrowMarkerSymbol, CartographicLineSymbol, DotDensityFillSymbol, LineCap, LineJoin,
-    MarkerLineOffset, MarkerLinePlacement, MarkerLineSymbol, Symbol,
+    LineTemplate, MarkerLineOffset, MarkerLinePlacement, MarkerLineSymbol, Symbol,
 };
+
+/// 磅值的十进制文本（最多 6 位小数，去掉尾零）。
+fn points_text(value: f64) -> String {
+    let mut text = format!("{value:.6}");
+    if text.contains('.') {
+        text = text.trim_end_matches('0').trim_end_matches('.').into();
+    }
+    text
+}
 
 fn placement_name(placement: MarkerLinePlacement) -> &'static str {
     match placement {
@@ -99,12 +114,31 @@ pub(super) fn cartographic_line_layer_xml(
             unmapped.join("、")
         ));
     }
+    // 刻线模板：每个图案元素依次写出 Interval × mark、Interval × gap（磅）。
+    // QGIS 的 customdash 以实段开头、实段与空段交替并循环，正好对应 10.1
+    // 逐段推进 0x6eb874e0 的元素顺序；use_custom_dash 必须为 1。
+    let (customdash, customdash_unit, use_custom_dash) = match line
+        .template
+        .as_ref()
+        .and_then(LineTemplate::segment_lengths)
+    {
+        Some(lengths) => (
+            lengths
+                .iter()
+                .map(|length| points_text(*length))
+                .collect::<Vec<_>>()
+                .join(";"),
+            "Point",
+            "1",
+        ),
+        None => ("5;2".to_string(), "MM", "0"),
+    };
     let mut properties: Vec<(&str, String)> = vec![
         ("align_dash_pattern", "0".into()),
         ("capstyle", cap.into()),
-        ("customdash", "5;2".into()),
+        ("customdash", customdash),
         ("customdash_map_unit_scale", "3x:0,0,0,0,0,0".into()),
-        ("customdash_unit", "MM".into()),
+        ("customdash_unit", customdash_unit.into()),
         ("dash_pattern_offset", "0".into()),
         (
             "dash_pattern_offset_map_unit_scale",
@@ -129,7 +163,7 @@ pub(super) fn cartographic_line_layer_xml(
         ),
         ("trim_distance_start_unit", "MM".into()),
         ("tweak_dash_pattern_on_corners", "0".into()),
-        ("use_custom_dash", "0".into()),
+        ("use_custom_dash", use_custom_dash.into()),
         ("width_map_unit_scale", "3x:0,0,0,0,0,0".into()),
     ];
     if let Some(color) = color_xml(&line.color, diagnostics) {
@@ -360,4 +394,108 @@ pub(super) fn dot_density_fill_layer_xml(
         images,
         diagnostics,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Color;
+
+    fn line(template: Option<LineTemplate>) -> CartographicLineSymbol {
+        CartographicLineSymbol {
+            color: Color::Rgb {
+                r: 0,
+                g: 0,
+                b: 255,
+                alpha: 255,
+            },
+            width: 1.5,
+            cap: Some(LineCap::Butt),
+            join: Some(LineJoin::Miter),
+            offset: 0.0,
+            flip: false,
+            miter_limit: None,
+            line_start_offset: None,
+            decoration_on_top: None,
+            template,
+            line_decoration: Vec::new(),
+        }
+    }
+
+    fn template(interval: f64, marks: &[[f64; 2]]) -> LineTemplate {
+        LineTemplate {
+            interval,
+            marks: marks.to_vec(),
+        }
+    }
+
+    /// 层 XML 中某个属性的值。
+    fn property(xml: &str, key: &str) -> Option<String> {
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        doc.descendants()
+            .find(|node| node.has_tag_name("Option") && node.attribute("name") == Some(key))
+            .and_then(|node| node.attribute("value"))
+            .map(str::to_owned)
+    }
+
+    #[test]
+    fn template_flattens_every_pattern_element_in_points() {
+        let mut diagnostics = Vec::new();
+        let xml = cartographic_line_layer_xml(
+            &line(Some(template(8.0, &[[1.0, 1.0], [0.5, 0.5], [0.25, 0.25]]))),
+            &mut diagnostics,
+        );
+        assert_eq!(property(&xml, "customdash").as_deref(), Some("8;8;4;4;2;2"));
+        assert_eq!(property(&xml, "customdash_unit").as_deref(), Some("Point"));
+        assert_eq!(property(&xml, "use_custom_dash").as_deref(), Some("1"));
+        assert_eq!(property(&xml, "line_style").as_deref(), Some("solid"));
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.contains("template")),
+            "{diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn fractional_lengths_keep_six_decimals_at_most() {
+        let mut diagnostics = Vec::new();
+        let xml = cartographic_line_layer_xml(
+            &line(Some(template(10.0, &[[1.0, 0.4], [0.6, 0.3]]))),
+            &mut diagnostics,
+        );
+        assert_eq!(property(&xml, "customdash").as_deref(), Some("10;4;6;3"));
+    }
+
+    #[test]
+    fn unconverted_templates_keep_the_solid_line_defaults() {
+        for template in [
+            template(0.0, &[[1.0, 1.0]]),
+            template(-5.0, &[[1.0, 1.0]]),
+            template(f64::NAN, &[[1.0, 1.0]]),
+            template(10.0, &[]),
+            template(10.0, &[[1.0, 0.0]]),
+            template(10.0, &[[0.0, 1.0]]),
+            template(10.0, &[[1.0, 1.0], [-1.0, 1.0]]),
+        ] {
+            assert!(template.unconverted_reason().is_some(), "{template:?}");
+            assert!(template.segment_lengths().is_none(), "{template:?}");
+            let mut diagnostics = Vec::new();
+            let xml = cartographic_line_layer_xml(&line(Some(template)), &mut diagnostics);
+            assert_eq!(property(&xml, "customdash").as_deref(), Some("5;2"));
+            assert_eq!(property(&xml, "customdash_unit").as_deref(), Some("MM"));
+            assert_eq!(property(&xml, "use_custom_dash").as_deref(), Some("0"));
+        }
+        let mut diagnostics = Vec::new();
+        let xml = cartographic_line_layer_xml(&line(None), &mut diagnostics);
+        assert_eq!(property(&xml, "use_custom_dash").as_deref(), Some("0"));
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+
+    #[test]
+    fn converted_templates_report_no_reason() {
+        let template = template(10.0, &[[1.0, 0.4], [0.6, 0.3]]);
+        assert_eq!(template.unconverted_reason(), None);
+        assert_eq!(template.segment_lengths(), Some(vec![10.0, 4.0, 6.0, 3.0]));
+    }
 }

@@ -8,8 +8,10 @@
 //!
 //! - CartographicLineSymbol：Cap、Join、Width、Flip、Offset、MiterLimit 与
 //!   颜色槽进入模型；`ITemplate` 的 `Interval` 与图案元素原样保留为
-//!   [`LineTemplate`]，但 `Interval` 如何缩放 mark/gap 在静态导出中没有
-//!   消费方，写出层不据此生成虚线（只诊断）。线装饰元素转为独立的标记线层。
+//!   [`LineTemplate`]，写出层按 10.1 逐段推进的长度（`Interval × mark`、
+//!   `Interval × gap`，磅）生成自定义虚线；无法逐段表达的模板（见
+//!   `LineTemplate::unconverted_reason`）与模板槽回引/停止在这里诊断。
+//!   线装饰元素转为独立的标记线层。
 //! - MarkerLineSymbol：标记间隔取模板 `Interval`，「Interval 即相邻标记
 //!   间距」依据 ArcObjects 属性约定；模板槽为空或回引时无法得到间隔，
 //!   保留 `Unsupported`；其线装饰同样转为独立的标记线层。
@@ -134,18 +136,24 @@ fn project_cartographic_line(
         }
     };
     let template = template_from_slot(body.template.as_ref());
+    match body.template.as_ref() {
+        Some(DecorationSlot10_1::BackReference { .. }) => notes.push(
+            "cartographic-line-template-unconverted: 模板槽为回引，当前投影阶段无法恢复，未写出自定义虚线"
+                .to_string(),
+        ),
+        // 模板槽出现未知实现类：读取器回退到槽位起点并停止，模板体未读取。
+        None if body.stop.is_some() => notes.push(
+            "cartographic-line-template-unconverted: 模板槽的新对象类未闭合，刻线模板未读取，未写出自定义虚线"
+                .to_string(),
+        ),
+        _ => {}
+    }
     if let Some(template) = &template {
-        if !template.marks.is_empty()
-            && template
-                .marks
-                .iter()
-                .any(|[mark, gap]| *mark != 0.0 || *gap != 0.0)
-        {
+        if let Some(reason) = template.unconverted_reason() {
             notes.push(format!(
-                "cartographic-line-template-unconverted: 刻线模板有 {} 个图案元素、Interval={}，\
-                 模板缩放语义未闭合，未写出自定义虚线",
-                template.marks.len(),
-                template.interval
+                "cartographic-line-template-unconverted: 刻线模板（{} 个图案元素）{reason}，\
+                 未写出自定义虚线",
+                template.marks.len()
             ));
         }
     }

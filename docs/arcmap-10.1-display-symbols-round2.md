@@ -478,6 +478,91 @@ ArcMap 10.1 中目视核对。
 
 DisplayCore.dll 10.1.0.3035 的 Template 持久化接口位于对象 +0xb4，ITemplate 位于 +0x18（虚表 0x6ec11104）。esriDisplay.olb 的 GetPatternElement 参数依次命名为 index、mark、Gap。实现 0x6eb86fa0 以 index × 16 寻址，将元素 +0 的 double 写入 mark，+8 的 double 写入 Gap。Save 0x6eb87bb0 从同一数组逐项写出 16 字节。Interval getter 0x6eba9f50 读取接口 +8，对应 Save 的 −0x94。PatternElementCount getter 0x6ebead30 读取接口 +0x18，对应 Save 的 −0x84。解析器保留原始数值；尚未目视验证线型在目标软件中的显示。
 
+#### 刻线模板的绘制路径：Interval 的单位与元素循环（2026-12-26）
+
+继续复核同一 DisplayCore.dll 10.1.0.3035（SHA-256
+`9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`，
+`binaries/DisplayCore.dll.33A02325_2485_4623_B2CE_71B5736B51DF`）。
+旧草稿曾把 `Draw 0x6eb839e0 → 0x6eb83b10 → 0x6eb83db0` 当作模板路径，
+这是误判：`0x6eb839e0` 是 4 参数（`ret 0x10`）的
+ISimpleLineDecorationElement::Draw，已在「简单线装饰元素的绘制与翻转」
+一节记录。模板真正的消费方是 ITemplate 虚表 `0x6ec11104` 的后几个槽，
+按 esriDisplay.olb 的 ITemplate 成员顺序与 objdump 读出的虚表内容对位
+如下（下列地址在 `functions.tsv` 均为 `ok`）。紧随其后的 `0x6ec1114c`
+是 Template 的 IPersistStream 虚表（8 槽）：QI/AddRef/Release 为调整
+`this` 的跳板 `0x6eb88050`/`0x6eb88020`/`0x6eb87ff0`；槽 3 GetClassID
+经跳板 `0x6eb88040` 进入 `0x6eb87aa0`，返回 `0x6ec0e148` 处的 GUID
+`{41093A71-CCE1-11D0-BFAA-0080C7E24280}`，与读取器的
+`TEMPLATE_CLASS_ID` 一致；槽 5 Load `0x6eb88010` → `0x6eb87ad0`
+（版本 ≤ 1、Interval、计数、逐元素 16 字节）；槽 6 Save `0x6eb87fe0`
+→ `0x6eb87bb0`；槽 4 IsDirty `0x6ebf6170`、槽 7 GetSizeMax
+`0x6eb32af0`。跳板的 `sub [esp+4],[this-4]` 把 +0xb4 的接口指针
+折回对象基址，所以 Save 以 −0x94/−0x88/−0x84 访问 Interval、数组与
+计数，与 ITemplate +8/+0x14/+0x18 吻合。
+
+| 槽 | 地址 | 成员 | 读取/行为 |
+| --- | --- | --- | --- |
+| 4 | 0x6ebead30 | PatternElementCount | 接口 +0x18 |
+| 5 | 0x6eb86fa0 | GetPatternElement | index × 16，数组 +0x14；mark +0、gap +8 |
+| 6–9 | 0x6eb87000 / 0x6eb87050 / 0x6eb870a0 / 0x6eb87170 | Add / Remove / Move / Clear | 维护元素数组并置脏 |
+| 10 | 0x6eba9f50 | get_Interval | 接口 +8 |
+| 11 | 0x6eb86f50 | put_Interval | 新旧相等直接 S_OK；等于 0.0 返回 `E_INVALIDARG`；其余（含负值与 NaN）写入 +8 并置脏 |
+| 13 | 0x6eb87210 | 几何准备 | 未展开 |
+| 14 | 0x6eb87410 | 取下一段并带方向角 | 未展开 |
+| 15 | 0x6eb874e0 | 逐段推进（QueryNextLine） | 见下 |
+| 16 | 0x6eb87780 | Reset | 清 +0x50 索引、+0x58 位置、+0x68 余量与 +0x70 |
+
+**设备空间重算 `0x6eb877b0`（Interval 单位为磅）。** QueryNextLine 的
+`this`（ebx）是 ITemplate 接口指针，对象基址 = this − 0x18；下文「接口 +」
+与「对象 +」分别指这两个基准。`0x6eb87505` 检查接口 +0x84（对象 +0x9c）
+的脏标志，非零时 `0x6eb8750e lea edi,[ebx-0x18]` 取对象基址调用本函数。
+它读取对象 +0x2c 的元素数组与 +0x30 的计数，把每个元素的 mark、gap 各乘
+`scale` 后追加到对象 +0x3c 的集合（数据 +0x40、计数 +0x44），末尾清对象
++0x9c 的脏标志。`scale` 在 `0x6eb8784c` 调 `FUN_6eb75f30` 取得：
+优先使用显示变换接口（vtbl+0x58）给出的非零 double，否则
+`cvtsi2sd FUN_6eb46140`；随后 `0x6eb87854 divsd xmm0,[0x6ec18c10]`，
+常量为 `0x4052000000000000` = 72.0。`FUN_6eb46140` 先取 `GetDeviceCaps(
+VERTRES=10)` ÷ 注册表 `Software\ESRI\ArcMap\Settings\Monitor\Height`
+（`ConvertUnits(…, 7, 1)`，字符串 `0x6ec0cf30`/`0x6ec0cf7c`），否则
+`GetDeviceCaps(LOGPIXELSY=0x5a)`，为 0 时取 300，即纵向 DPI。可选的接口
+vtbl+0x74 与 +0x6c 两个 double 均大于 0 时再除以其比值
+（`0x6eb878a2`/`0x6eb878c3`，接口身份未定名）。因此
+`scale = DPI / 72` = 每磅像素数，重算后的 mark、gap 是设备空间的像素长度，
+即流中 Interval 的单位是磅，mark/gap 是 Interval 的倍数。
+
+**逐段推进 `0x6eb874e0`（所有元素按序循环）。** 该函数为 stdcall
+（`ret 8`），`this` 为 ITemplate 接口指针，以下偏移均为接口相对。
+`0x6eb874f0` 读 +8 的 Interval，与 0 比较：相等则跳到 `0x6eb8774d`
+直接返回 1（NaN 按非零继续）。长度 +0x60 为 0 或位置 +0x58 已到末端时
+`0x6eb87748` 清位置与长度并返回 1。设备空间计数 +0x2c（对象 +0x44）为
+0 返回 1；索引 +0x50 不小于计数时（比较在 `0x6eb87566`）于 `0x6eb8756b`
+归零并清余量 +0x68。`0x6eb87576–0x6eb8759d` 以索引 × 16 取设备空间数组
++0x28（对象 +0x40）的当前元素：实段 = Interval × mark、空段 =
+Interval × gap；两者皆为 0 返回 1。余量 +0x68 为 0 时：
+整段放得下则 `0x6eb8762b` 索引 +1、位置 += 实段 + 空段；空段放不下则
+记余量并裁到末端；实段放不下则余量 = 剩余、位置 = 末端。余量非零时
+`0x6eb8765c` 起按已画长度续接；几何各段之间索引与余量延续。
+`0x6eb87639` 实段非零时 `0x6eb8770f call [drawer(+0x4c)->vtbl+0x3c]`
+（DrawSegment(this, 起点, 终点, 0, int)），起点 `[esp+0x38]` 为位置、
+终点 `[esp+0x30]` 为位置 + 实段，仅起点 < 终点时绘制；`param_2` 非空时
+`0x6eb876e9 call FUN_6eb49d00(&int)` 填入第 5 参数（用途未查）。实段为
+0 且空段非零时经自身 vtbl+0x3c 取下一元素，不绘制。负长度使位置回退：
+`0x6eb876d4 comisd 旧位置, 新位置; jae 0x6eb8774d` 返回 1，不调用
+DrawSegment。
+
+**结论。** 10.1 的刻线模板沿几何以「Interval × mark 实段、Interval × gap
+空段」逐段推进，图案元素按索引顺序全部循环使用，并非只取第一个元素；
+Interval 以磅计，mark/gap 为其倍数。Interval 为 0 时原生直接返回、不画
+实段，`put_Interval` 拒绝 0 但接受负值与 NaN；负值在推进中使位置回退
+而终止。转换层据此把每个元素展开为 `Interval × mark; Interval × gap`
+（磅）写入 QGIS `SimpleLine.customdash`，`customdash_unit="Point"`。
+
+**未解决。** 符号层 Draw 对 QueryNextLine 的调用为虚调用，`calls.tsv` 中
+`0x6eb874e0` 只有被调方而没有调用方，未定位；Interval ≤ 0 时符号层是否
+回退为实线未知，转换层保持实线属性并诊断。接口 vtbl+0x74/+0x6c 的两个
+double 与 `FUN_6eb49d00` 的第 5 参数用途未定名。未在 ArcMap 10.1 中目视
+核对。
+
 ### 字符标记的几何属性与字体大小
 
 DisplayCore.dll 10.1.0.3035 的持久化接口位于完整对象 +0x17c。按 esriDisplay.olb 核对 +0x98 的标记接口，CharacterIndex getter 0x6eb9a710 读取接口 +0x24。Angle、Size、XOffset、YOffset 的 getter 分别为 0x6eb5d310、0x6ebc4ae0、0x6ebbe200、0x6eb79960。+0x9c 的制图标记接口读取 XScale、YScale（0x6eb9a980、0x6eb4c020）。六个 double 在流中按上述顺序排列。

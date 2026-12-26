@@ -462,9 +462,9 @@ fn cartographic_line_reports_values_outside_the_enums() {
     assert_eq!(line.cap, None);
     assert_eq!(line.join, None);
     assert!(line.flip);
-    // 全零图案不产生模板诊断。
+    // 全零图案的 mark/gap 不是正的有限数：模板诊断。
     assert!(
-        !notes
+        notes
             .iter()
             .any(|note| note.starts_with("cartographic-line-template-unconverted:")),
         "{notes:?}"
@@ -520,6 +520,13 @@ fn cartographic_line_stopping_at_unknown_template_keeps_known_fields() {
             .any(|note| note.starts_with("cartographic-line-partial:")),
         "{notes:?}"
     );
+    // 模板槽的新对象类未闭合：除 partial 外还给出模板诊断，写出层保持实线。
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.starts_with("cartographic-line-template-unconverted:")),
+        "{notes:?}"
+    );
 }
 
 #[test]
@@ -539,12 +546,15 @@ fn cartographic_line_writes_simple_line_with_cap_and_join() {
     assert_eq!(value(&props, "capstyle"), "round");
     assert_eq!(value(&props, "joinstyle"), "miter");
     assert_eq!(value(&props, "line_style"), "solid");
-    assert_eq!(value(&props, "use_custom_dash"), "0");
+    // Interval=10、(mark, gap)=(1, 1) → 10 pt 实段 + 10 pt 空段。
+    assert_eq!(value(&props, "customdash"), "10;10");
+    assert_eq!(value(&props, "customdash_unit"), "Point");
+    assert_eq!(value(&props, "use_custom_dash"), "1");
     assert_mm(value(&props, "line_width"), 1.5);
     assert_mm(value(&props, "offset"), 0.25);
     assert_eq!(value(&props, "line_color"), "0,0,255,255");
     assert_code(&output, "cartographic-line-partial");
-    assert_code(&output, "cartographic-line-template-unconverted");
+    assert!(!diagnostic_codes(&output).contains(&"cartographic-line-template-unconverted"));
     // 线装饰槽为空是正常情形，不产生线装饰诊断。
     assert!(!diagnostic_codes(&output).contains(&"cartographic-line-decoration-unconverted"));
     assert!(!diagnostic_codes(&output).contains(&"style-diagnostic"));
@@ -923,8 +933,12 @@ assert carto.penCapStyle().name == "RoundCap", carto.penCapStyle().name
 assert carto.penJoinStyle().name == "MiterJoin", carto.penJoinStyle().name
 assert abs(carto.width() - 2.0 * PT) < 1e-6, carto.width()
 assert carto.penStyle().name == "SolidLine", carto.penStyle().name
-assert carto.useCustomDashPattern() is False, carto.useCustomDashPattern()
-print("carto:", carto.penCapStyle().name, carto.penJoinStyle().name, carto.width())
+# 模板 Interval=10、(mark, gap)=(1, 1)：10 pt 实段 + 10 pt 空段。
+assert carto.useCustomDashPattern() is True, carto.useCustomDashPattern()
+assert carto.customDashVector() == [10.0, 10.0], carto.customDashVector()
+assert carto.customDashPatternUnit() == QgsUnitTypes.RenderPoints, carto.customDashPatternUnit()
+print("carto:", carto.penCapStyle().name, carto.penJoinStyle().name, carto.width(),
+      carto.customDashVector())
 
 markers = by_name["markers"].renderer().symbol().symbolLayer(0)
 assert markers.layerType() == "MarkerLine", markers.layerType()
