@@ -377,6 +377,7 @@ fn scalebar_item() -> ScaleBarItem {
         }),
         divisions: Some(2),
         units: Some("esriMeters".into()),
+        resolved_map_units: None,
         unit_label: Some("米".into()),
         division: Some(500.0),
         labels: None,

@@ -249,6 +249,7 @@ fn scale_bar_item(ticks: ScaleLineTicks, index: usize) -> ScaleBarItem {
         style: ScaleBarStyle::LineTicks(ticks),
         divisions: Some(4),
         units: Some("esriMeters".into()),
+        resolved_map_units: None,
         unit_label: Some("m".into()),
         division: Some(500.0),
         labels: None,

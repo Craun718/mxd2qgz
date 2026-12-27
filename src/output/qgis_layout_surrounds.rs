@@ -104,16 +104,25 @@ pub(super) fn write_scalebar(
     let valid_division = scalebar
         .division
         .filter(|division| division.is_finite() && *division > 0.0);
-    // `esriUnknownUnits` 表示比例尺按地图单位显示（ArcObjects 公开约定，未由
-    // 10.1 原生取证确认）；此时 Division 可直接作为固定分划写出。具体单位
-    // 需要把地图单位换算成比例尺单位，写出层拿不到地图坐标系的单位，改用
-    // 适应宽度由 QGIS 取整。
+    // `esriUnknownUnits` 表示比例尺按地图单位显示（10.1 Map.dll 0x7944ca20
+    // 在绑定地图时取 IMap->vtable[+0x3c] 回写自身单位字段；静态取证，未由
+    // 10.1 运行取证确认）；此时 Division 可直接作为固定分划写出。若投影层
+    // 已从绑定数据框坐标系解析出具体单位，优先写出该单位对应的 unitType。
+    // 源单位为具体单位时，Division 以地图单位保存，换算需要地图坐标系单位，
+    // 当前改用适应宽度由 QGIS 取整。
+    let effective_units = match scalebar.units.as_deref() {
+        Some("esriUnknownUnits") => scalebar
+            .resolved_map_units
+            .as_deref()
+            .or(Some("esriUnknownUnits")),
+        other => other,
+    };
     let fixed_division = match scalebar.units.as_deref() {
         Some("esriUnknownUnits") => valid_division,
         _ => None,
     };
     let mut division_note = None;
-    match scalebar.units.as_deref().and_then(esri_units_to_qgis) {
+    match effective_units.and_then(esri_units_to_qgis) {
         Some(unit_type) => {
             write!(xml, " unitType=\"{unit_type}\"").unwrap();
             match fixed_division {
@@ -138,9 +147,15 @@ pub(super) fn write_scalebar(
             }
         }
         None => {
-            let reason = match scalebar.units.as_deref() {
-                Some(units) => format!("源单位 {units} 没有 QGIS 对应单位"),
-                None => "源单位未读到".to_owned(),
+            let reason = match (
+                scalebar.units.as_deref(),
+                scalebar.resolved_map_units.as_deref(),
+            ) {
+                (Some("esriUnknownUnits"), Some(resolved)) => format!(
+                    "源单位 esriUnknownUnits 解析为地图单位 {resolved}，但 QGIS 没有对应 unitType"
+                ),
+                (Some(units), _) => format!("源单位 {units} 没有 QGIS 对应单位"),
+                (None, _) => "源单位未读到".to_owned(),
             };
             diagnostics.push(format!(
                 "layout-surround-partial: 比例尺 {index} 的{reason}，未写 unitType，\

@@ -125,6 +125,7 @@ pub(super) fn project_scale_text(
                 // Numeric 样式只显示地图比例，不使用分划与单位。
                 divisions: None,
                 units: None,
+                resolved_map_units: None,
                 unit_label: None,
                 division: None,
                 labels: None,
@@ -309,12 +310,14 @@ fn extract_scale_text_decimals(text: &ScaleTextBody10_1, reasons: &mut Vec<Strin
 /// 基类段与 ScaleLine 同构：`base_shorts` 依次是 Divisions、
 /// DivisionsBeforeZero、Subdivisions；`DivisionsBeforeZero` 与 `Subdivisions`
 /// 按 10.1 putter 与 IScaleMarks.MarkFrequency 走同一裁决。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn project_scalebar_subclass(
     key: u32,
     body: &ScalebarSubclassBody10_1,
     name: String,
     placement: Placement,
     map_frame_index: Option<usize>,
+    map_crs: Option<&crate::model::CoordinateSystem>,
     items: &mut Vec<LayoutItem>,
     notes: &mut Vec<LayoutNote>,
 ) {
@@ -346,6 +349,12 @@ pub(super) fn project_scalebar_subclass(
             body.base_int32_a
         ));
     }
+    let resolved_map_units = resolve_unknown_map_units(
+        Some(body.base_int32_a),
+        map_frame_index,
+        map_crs,
+        &mut reasons,
+    );
     let labels = project_scale_bar_labels(
         body.base_int32_b,
         Some(body.base_double_b),
@@ -369,6 +378,7 @@ pub(super) fn project_scalebar_subclass(
         }),
         divisions: Some(divisions),
         units,
+        resolved_map_units,
         unit_label: Some(body.base_number_string.clone()),
         division: body.division(),
         labels,
@@ -390,12 +400,14 @@ pub(super) fn project_scalebar_subclass(
 /// `base_string` 是 UnitLabel。刻度尾段依次是横线、DivisionMarkSymbol、
 /// SubdivisionMarkSymbol 三个 ILineSymbol 槽、两个高度与 MarkPosition /
 /// MarkFrequency；裁决依据见同一记录的第三、五节。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn project_scale_line(
     key: u32,
     line: &ScaleLineBody10_1,
     name: String,
     placement: Placement,
     map_frame_index: Option<usize>,
+    map_crs: Option<&crate::model::CoordinateSystem>,
     items: &mut Vec<LayoutItem>,
     notes: &mut Vec<LayoutNote>,
 ) {
@@ -426,6 +438,8 @@ pub(super) fn project_scale_line(
             "IScaleBar.Units 值 {raw} 不在 10.1 esriUnits 枚举中，单位未投影"
         ));
     }
+    let resolved_map_units =
+        resolve_unknown_map_units(units_raw, map_frame_index, map_crs, &mut reasons);
     let (position, subdivisions, heights, symbols) = match line.scale_mark_properties() {
         Some(marks) => {
             let position = project_mark_position(marks.mark_position, &mut reasons);
@@ -517,6 +531,7 @@ pub(super) fn project_scale_line(
         }),
         divisions,
         units: units_raw.and_then(esri_units_name).map(str::to_owned),
+        resolved_map_units,
         unit_label: text_field(line, "base_string").map(str::to_owned),
         division: line.division(),
         labels: labels.flatten(),
@@ -526,6 +541,46 @@ pub(super) fn project_scale_line(
             key: Some(key),
             reason: reasons.join("；"),
         });
+    }
+}
+
+/// `IScaleBar::Units == esriUnknownUnits`（0）时，按 10.1 绑定地图语义
+/// （`Map.dll` `0x7944ca20`，取 `IMap->vtable[+0x3c]` 回写自身单位字段）
+/// 尝试从绑定数据框坐标系解析具体 `esriUnits` 名称。
+fn resolve_unknown_map_units(
+    units_raw: Option<i32>,
+    map_frame_index: Option<usize>,
+    map_crs: Option<&crate::model::CoordinateSystem>,
+    reasons: &mut Vec<String>,
+) -> Option<String> {
+    if units_raw != Some(0) {
+        return None;
+    }
+    if map_frame_index.is_none() {
+        reasons.push(
+            "IScaleBar.Units 为 esriUnknownUnits（0），未绑定数据框，无法按 10.1 绑定语义\
+             （Map.dll 0x7944ca20）解析地图单位，保留 esriUnknownUnits"
+                .to_owned(),
+        );
+        return None;
+    }
+    match map_crs.and_then(super::crs::esri_unit_from_crs) {
+        Some(unit) => {
+            reasons.push(format!(
+                "IScaleBar.Units 为 esriUnknownUnits（0），已按 10.1 绑定地图语义\
+                 （Map.dll 0x7944ca20，IMap->vtable[+0x3c]）解析为地图坐标系单位 {unit}\
+                 （静态取证，未由 10.1 运行取证确认）"
+            ));
+            Some(unit.to_owned())
+        }
+        None => {
+            reasons.push(
+                "IScaleBar.Units 为 esriUnknownUnits（0），绑定数据框坐标系单位未知或不支持，\
+                 无法解析为具体 esriUnits，保留 esriUnknownUnits"
+                    .to_owned(),
+            );
+            None
+        }
     }
 }
 
