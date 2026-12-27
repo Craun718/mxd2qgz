@@ -20,9 +20,13 @@
 //! - 唯一值 → `type="paletted"`，每个像元值一条 `<paletteEntry>`；一个类含
 //!   多个值时图例显示为多条。重复值只保留首个类别并诊断。
 //! - 离散颜色 → `type="paletted"`，`band="1"`，每个持久化颜色按数组序号写成
-//!   `<paletteEntry value=i>`。ArcMap 的 Draw 索引路径未取证，因此每次写出都
-//!   追加 `raster-discrete-index-approximate` 诊断。显示参数（透明度、亮度、
-//!   对比度）写 `opacity` 与紧随其后的 `<brightnesscontrast>`，见下文。
+//!   `<paletteEntry value=i>`。10.1 静态分析（见
+//!   `docs/mxd-10.1-raster-discrete-draw.md`）确认 Draw 对像元值按欧几里得取模
+//!   回绕至 `0..N-1`、显示固定按 `0xAARRGGBB` 解释、仅 `N < 256` 时写背景槽，
+//!   且 NaN/±Inf 静态推定越界读；由于未做运行取证且 QGIS `paletted` 不表达
+//!   取模回绕与掩码覆写，每次写出仍追加 `raster-discrete-index-approximate`
+//!   诊断。显示参数（透明度、亮度、对比度）写 `opacity` 与紧随其后的
+//!   `<brightnesscontrast>`，见下文。
 //! - 显示参数：透明度 `T` 写 `opacity="1−T/100"`（QGIS 4.4.1 实测
 //!   `QgsRasterLayer.setOpacity(0.67)` 写出 `opacity="0.67"`，`setOpacity(1)` 写出
 //!   `opacity="1"`）；10.1 的亮度/对比度按原生逐像元公式换算为
@@ -244,13 +248,22 @@ pub fn raster_renderer_xml_with_diagnostics(
                 )
                 .unwrap();
             }
-            let mut diagnostics = vec![
-                "raster-discrete-index-approximate: 离散颜色按持久化数组序号作为像元值\
-                 写出；颜色按梯度路径的 0xAARRGGBB 解码，IRasterColormap::\
-                 RemappedColors 路径为 0xAABBGGRR（红蓝互换），流内无法区分；\
-                 ArcMap 10.1 Draw 的实际索引路径、越界像元值与背景色行为未取证"
-                    .to_string(),
-            ];
+            let bg_note = if colors.len() < 256 {
+                format!(
+                    "N={} < 256 时存在背景槽 table[{}]",
+                    colors.len(),
+                    colors.len()
+                )
+            } else {
+                format!("N={} >= 256 时无背景槽且走 32bpp", colors.len())
+            };
+            let mut diagnostics = vec![format!(
+                "raster-discrete-index-approximate: 离散颜色按持久化数组序号作为像元值写出；\
+                 Draw 显示固定按 0xAARRGGBB 解释（与来源无关）；\
+                 10.1 静态分析（未运行取证）：像元值按欧几里得取模回绕至 0..N-1，\
+                 NaN/±Inf 未标记为 NoData 时静态推定负余数越界读/低字节写入，\
+                 {bg_note}，1bpp 掩码位为 1 时覆写为背景色或背景索引"
+            )];
             let opacity = opacity_text(effects.transparency, &mut diagnostics);
             let (brightness_contrast, effect_diagnostics) = brightness_contrast_xml(effects);
             diagnostics.extend(effect_diagnostics);

@@ -38,15 +38,14 @@
 //!   颜色对象即释放（`0x7c9a3f47`），采样对只按索引回填 `+0x20c` 的唯一值
 //!   集合，二者都不参与像元值到图例类的分派，投影只记录说明。旧体的波段
 //!   字段在 `strings[0]`，现代体在 `strings[1]`。
-//! - **离散颜色**：持久化 `colors` 是按像元值索引的数组，但两条原生来源的
-//!   字节序不同：梯度路径（`FUN_7c968500`）逐色经 `IColor::get_RGB`
-//!   （返回 `B<<16|G<<8|R`）写入 byte2/byte1/byte0、byte3 置 `0xff`，即
-//!   `0xFFRRGGBB`；`IRasterColormap::RemappedColors` 路径（RasterDB.dll
-//!   `0x7c09bb80`）按 `A<<24|B<<16|G<<8|R` 打包，即 `0xAABBGGRR`。流内
-//!   没有区分两条路径的标记，投影按梯度路径拆成 RGB 与 alpha；后者会
-//!   红蓝互换。`FUN_7c968250` 展开显示表时把 byte3 当 alpha。数组为空时
-//!   原生由梯度/文本在运行时生成，未还原；数组非空时梯度与文本不参与
-//!   颜色数组，不投影。
+//! - **离散颜色**：持久化 `colors` 是按像元值索引的数组。虽然存在两种写入来源
+//!   （梯度路径 `FUN_7c968500` 写 `0xFFRRGGBB`，`IRasterColormap::RemappedColors`
+//!   路径 RasterDB.dll `0x7c09bb80` 按 `0xAABBGGRR` 打包），但 10.1 静态分析
+//!   （见 `docs/mxd-10.1-raster-classify-boundary.md` 证据 3 与
+//!   `docs/mxd-10.1-raster-discrete-draw.md`）表明 `FUN_7c968250` 与 Draw 显示
+//!   路径固定按 `0xAARRGGBB`（内存 BGRA，byte3 为 alpha）解释，与来源无关。
+//!   投影按 `0xAARRGGBB` 拆成 RGB 与 alpha。数组为空时原生由梯度/文本在运行时
+//!   生成，未还原；数组非空时梯度与文本不参与颜色数组，不投影。
 //! - **离散颜色的显示参数**：透明度由图层侧 `RasterLayer` 的无版本门
 //!   `int32` 字段 `long_f4`（`ILayerEffects::Transparency`）持久化；对比度
 //!   与亮度由 `RasterLayer` 的 RasterIO `tag 35`（`shorts_35_to_37[0]`，
@@ -535,8 +534,8 @@ fn project_discrete_effects(
 
 /// 离散颜色渲染器：持久化颜色数组按像元值索引，元素按 `0xAARRGGBB` 解码。
 ///
-/// 梯度路径写 `0xFFRRGGBB`，`IRasterColormap::RemappedColors` 路径写
-/// `0xAABBGGRR`；流内无法区分，这里按梯度路径解码（后者会红蓝互换）。
+/// 10.1 Draw 显示固定按 `0xAARRGGBB`（内存 BGRA，byte3 为 alpha）解释，
+/// 与写入来源无关（见 `docs/mxd-10.1-raster-classify-boundary.md` 证据 3）。
 /// 数组为空时原生在运行时由梯度/文本生成，该路径未还原；数组非空时梯度与
 /// 文本不参与颜色数组，因此不投影。显示参数见 [`project_discrete_effects`]。
 fn project_discrete_color(

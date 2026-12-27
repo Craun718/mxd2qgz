@@ -268,8 +268,30 @@ fn discrete_xml_is_paletted_with_index_values() {
         diagnostic.starts_with("raster-discrete-index-approximate:"),
         "{diagnostic}"
     );
-    // 诊断必须同时注明 0xAABBGGRR 路径的字节序歧义。
-    assert!(diagnostic.contains("0xAABBGGRR"), "{diagnostic}");
+    // 诊断反映 10.1 Draw 静态语义：固定 0xAARRGGBB、不再提示红蓝互换，
+    // 并说明取模回绕、NaN/±Inf 边界及 N < 256 背景槽条件。
+    assert!(diagnostic.contains("0xAARRGGBB"), "{diagnostic}");
+    assert!(!diagnostic.contains("红蓝"), "{diagnostic}");
+    assert!(!diagnostic.contains("0xAABBGGRR"), "{diagnostic}");
+    assert!(diagnostic.contains("欧几里得取模"), "{diagnostic}");
+    assert!(diagnostic.contains("NaN/±Inf"), "{diagnostic}");
+    assert!(diagnostic.contains("N=2 < 256"), "{diagnostic}");
+    assert!(diagnostic.contains("table[2]"), "{diagnostic}");
+    assert!(diagnostic.contains("掩码位为 1"), "{diagnostic}");
+
+    // N >= 256 时诊断应说明无背景槽且走 32bpp。
+    let colors_256 = (0..256)
+        .map(|i| rgb(i as u8, 0, 0, 0xff))
+        .collect::<Vec<_>>();
+    let output_256 = raster_renderer_xml_with_diagnostics(&RasterRenderer::DiscreteColor {
+        colors: colors_256,
+        effects: RasterDisplayEffects::default(),
+    })
+    .unwrap();
+    let diag_256 = output_256.diagnostics.first().expect("应有离散颜色诊断");
+    assert!(diag_256.contains("N=256 >= 256"), "{diag_256}");
+    assert!(diag_256.contains("无背景槽"), "{diag_256}");
+    assert!(diag_256.contains("32bpp"), "{diag_256}");
 
     let error = raster_renderer_xml_with_diagnostics(&RasterRenderer::DiscreteColor {
         colors: Vec::new(),

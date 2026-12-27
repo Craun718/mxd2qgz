@@ -66,12 +66,11 @@ pub enum RasterRenderer {
         entries: Vec<RasterUniqueEntry>,
     },
     /// 离散颜色渲染器（`IRasterDiscreteColorRenderer`）。持久化颜色数组按
-    /// 像元值索引：`colors[i]` 是像元值 i 的颜色。原生有两条来源：梯度
-    /// 路径（`IColor::get_RGB`）写 `0xFFRRGGBB`；`IRasterColormap::
-    /// RemappedColors` 路径写 `0xAABBGGRR`（OLE_COLOR 序）。两条路径在
-    /// 流内无法区分，投影按梯度路径拆成 RGB 与 alpha；若源实际来自
-    /// `RemappedColors`，红蓝通道会互换。字节序证据见
-    /// `docs/mxd-10.1-raster-renderer.md` 的「2026-12-26 实现记录」。
+    /// 像元值索引：`colors[i]` 是像元值 i 的颜色。10.1 静态分析（见
+    /// `docs/mxd-10.1-raster-classify-boundary.md` 证据 3 与
+    /// `docs/mxd-10.1-raster-discrete-draw.md`）确认 Draw 显示固定按
+    /// `0xAARRGGBB`（内存 BGRA，byte3 为 alpha）解释，与写入来源无关；
+    /// 投影据此拆成 RGB 与 alpha。
     DiscreteColor {
         colors: Vec<Color>,
         /// 10.1 显示参数；只有旧共用体 v1 的亮度/对比度进入持久化流，
