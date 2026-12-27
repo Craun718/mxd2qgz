@@ -360,6 +360,8 @@ fn legend_item() -> LegendItem {
         height: 9.0,
         map_frame_index: Some(0),
         title: Some("图例标题".into()),
+        show_title: None,
+        spacing: None,
     }
 }
 

@@ -60,8 +60,8 @@
 mod graphics;
 
 use crate::model::{
-    Color, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem, PageUnit, PictureImage,
-    PictureItem, ShapeItem, TextItem,
+    Color, Layout, LayoutItem, MapFrameItem, NorthArrowItem, PageUnit, PictureImage, PictureItem,
+    ShapeItem, TextItem,
 };
 use crate::output::qgis_frames::FrameLayerRef;
 use crate::output::qgis_symbols::{ImageRegistry, symbol_xml_with_images};
@@ -200,7 +200,7 @@ pub fn layout_xml_with_diagnostics(
                     Err(reason) => return Err(format!("layout-xml-invalid-char: {reason}")),
                 }
             }
-            LayoutItem::Legend(legend) => write_legend(
+            LayoutItem::Legend(legend) => super::qgis_layout_legend::write_legend(
                 &mut xml,
                 &mut diagnostics,
                 legend,
@@ -494,58 +494,6 @@ pub(super) fn surround_position(
         return None;
     };
     Some(placement)
-}
-
-fn write_legend(
-    xml: &mut String,
-    diagnostics: &mut Vec<String>,
-    legend: &LegendItem,
-    index: usize,
-    map_uuid_by_frame: &HashMap<usize, String>,
-    page_height: Option<f64>,
-) {
-    let Some((x, y, width, height)) = surround_position(
-        "图例",
-        index,
-        legend.x,
-        legend.y,
-        legend.width,
-        legend.height,
-        page_height,
-        diagnostics,
-    ) else {
-        return;
-    };
-    let map_uuid = linked_map_uuid(
-        legend.map_frame_index,
-        "图例",
-        index,
-        map_uuid_by_frame,
-        diagnostics,
-    );
-    write!(
-        xml,
-        "<LayoutItem type=\"65642\" uuid=\"{}\" position=\"{x},{y},mm\" \
-         size=\"{width},{height},mm\" resizeToContents=\"0\" visibility=\"1\"",
-        item_uuid(index)
-    )
-    .unwrap();
-    if let Some(map_uuid) = map_uuid {
-        write!(
-            xml,
-            " map_uuid=\"{map_uuid}\" syncMode=\"AllProjectLayers\""
-        )
-        .unwrap();
-    }
-    if let Some(title) = legend.title.as_deref().filter(|title| !title.is_empty()) {
-        match escape(title) {
-            Ok(title) => write!(xml, " title=\"{title}\"").unwrap(),
-            Err(reason) => diagnostics.push(format!(
-                "layout-xml-invalid-char: 图例 {index} 的标题含 XML 1.0 不允许的字符，未写标题（{reason}）"
-            )),
-        }
-    }
-    xml.push_str("/>");
 }
 
 fn write_north_arrow(

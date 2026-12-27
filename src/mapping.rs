@@ -8,6 +8,7 @@ mod frame;
 mod layer;
 mod layout_graphics;
 mod layout_groups;
+mod layout_legend;
 pub mod layout_projection;
 mod layout_surrounds;
 mod line_symbols;

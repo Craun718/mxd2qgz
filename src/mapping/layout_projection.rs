@@ -50,8 +50,8 @@ use crate::maps::rectangle_element::{
 };
 use crate::maps::surround_frame::{MapSurroundFrame10_1, SurroundFrameBounds10_1};
 use crate::model::{
-    CoordinateSystem, Extent, Layout, LayoutItem, LegendItem, MapFrameItem, NorthArrowItem,
-    PageSize, PageUnit, PictureImage, PictureItem, ShapeItem, ShapeKind, Symbol, TextItem,
+    CoordinateSystem, Extent, Layout, LayoutItem, MapFrameItem, NorthArrowItem, PageSize, PageUnit,
+    PictureImage, PictureItem, ShapeItem, ShapeKind, Symbol, TextItem,
 };
 use crate::objects::element_body::{FontSlot10_1, GeometrySlot10_1, TextElementBody10_1};
 use crate::objects::envelope::Envelope10_1;
@@ -291,15 +291,9 @@ impl<F: FrameLookup> Context<'_, F> {
         }
         match body {
             MapSurroundElement10_1::Legend(legend) => {
-                items.push(LayoutItem::Legend(LegendItem {
-                    name,
-                    x: placement.x,
-                    y: placement.y,
-                    width: placement.width,
-                    height: placement.height,
-                    map_frame_index: index,
-                    title: Some(legend.title.clone()),
-                }));
+                super::layout_legend::project_legend(
+                    key, legend, name, placement, index, items, notes,
+                );
             }
             MapSurroundElement10_1::ScalebarSubclass(element) => {
                 let map_crs = index.and_then(|frame_index| self.frames.crs(frame_index));

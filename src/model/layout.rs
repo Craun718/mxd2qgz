@@ -283,6 +283,30 @@ pub struct DynamicScaleText {
     pub decimals: Option<u32>,
 }
 
+/// 布局图例的间距与默认色块尺寸（单位：磅 pt）。
+///
+/// 对应 ArcMap 10.1 `ILegendFormat` 的已对位字段；`None` 表示源对象未包含
+/// `LegendFormat` 体或相应字段不适用。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LegendSpacing {
+    /// `TitleGap`（pt）：标题下方间距 → QGIS `style[name="title"]/@marginBottom`。
+    pub title_gap_pt: Option<f64>,
+    /// `VerticalItemGap`（pt）：图例项垂直间距 → QGIS `style[name="symbol"]/@marginTop`。
+    pub vertical_item_gap_pt: Option<f64>,
+    /// `HorizontalItemGap`（pt）：列/水平项间距 → QGIS `columnSpace`。
+    pub horizontal_item_gap_pt: Option<f64>,
+    /// `LayerNameGap`（pt）：图层名间距 → QGIS `style[name="subgroup"]/@marginTop`。
+    pub layer_name_gap_pt: Option<f64>,
+    /// `GroupGap`（pt）：组间距 → QGIS `style[name="group"]/@marginTop`。
+    pub group_gap_pt: Option<f64>,
+    /// `HorizontalPatchGap`（pt）：色块与标签间距 → QGIS `style[name="symbolLabel"]/@marginLeft`。
+    pub horizontal_patch_gap_pt: Option<f64>,
+    /// `DefaultPatchWidth`（pt）：默认色块宽 → QGIS `symbolWidth`。
+    pub default_patch_width_pt: Option<f64>,
+    /// `DefaultPatchHeight`（pt）：默认色块高 → QGIS `symbolHeight`。
+    pub default_patch_height_pt: Option<f64>,
+}
+
 /// 布局中的图例。位置与大小为页面单位下的轴对齐包围盒。
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegendItem {
@@ -297,6 +321,10 @@ pub struct LegendItem {
     pub map_frame_index: Option<usize>,
     /// 图例标题（Legend 体的标题字段）；体未读到标题时为 `None`。
     pub title: Option<String>,
+    /// `ILegendFormat::ShowTitle`；`Some(false)` 时写出层隐藏标题。
+    pub show_title: Option<bool>,
+    /// `ILegendFormat` 间距与默认色块尺寸（pt）。
+    pub spacing: Option<LegendSpacing>,
 }
 
 /// 布局中的比例尺。位置与大小为页面单位下的轴对齐包围盒。
