@@ -52,6 +52,8 @@ pub struct LayerGroup {
     pub name: String,
     pub visible: bool,
     pub children: Vec<LayerNode>,
+    /// 子图层无法写出时是否保留占位条目并继续；用于附带的底图图层组。
+    pub degrade_unwritable_children: bool,
     pub unknown_fields: Vec<UnknownField>,
 }
 

@@ -243,3 +243,51 @@ fn old_letter_portrait_first_element_reads_unknown_spatial_reference() {
         assert_eq!(reader.position(), 0x336);
     }
 }
+
+#[test]
+#[ignore = "需要本地 10.1 安装介质 Africa.mxd"]
+fn africa_page_persists_inch_units_with_letter_size() {
+    use mxd2qgz::model::PageUnit;
+
+    let mut document = cfb::open("temp/arcmap101-media-mxd/Africa.mxd").unwrap();
+    let mut maps = Vec::new();
+    let mut page = Vec::new();
+    document
+        .open_stream("/Maps")
+        .unwrap()
+        .read_to_end(&mut maps)
+        .unwrap();
+    document
+        .open_stream("/PageLayout")
+        .unwrap()
+        .read_to_end(&mut page)
+        .unwrap();
+    let report = mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1(&maps, Some(&page)).unwrap();
+    let page_layout = report.page_layout.expect("页面布局应解析");
+    let stored = page_layout
+        .tail
+        .as_ref()
+        .and_then(|tail| tail.page.body.as_ref())
+        .expect("Page 正文应读到");
+    // PageLayout.dll 10.1 Load 0x7b6aaee0：orientation 之后的 esriUnits。
+    assert_eq!(stored.units, 1);
+    assert_eq!(stored.orientation, 1);
+    assert_eq!(stored.size, [8.5, 11.0]);
+
+    let size = report
+        .map
+        .layout
+        .as_ref()
+        .and_then(|layout| layout.page)
+        .expect("页面应投影");
+    assert_eq!(size.unit, PageUnit::Inches);
+    assert_eq!((size.width, size.height), (8.5, 11.0));
+    assert!(
+        !report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.contains("页面单位值")),
+        "{:?}",
+        report.diagnostics
+    );
+}

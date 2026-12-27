@@ -62,9 +62,11 @@ fn map() -> Map {
                             name: "子组".into(),
                             visible: true,
                             children: vec![layer("重复 <&> \"'", "data/points.shp", false)],
+                            degrade_unwritable_children: false,
                             unknown_fields: vec![],
                         }),
                     ],
+                    degrade_unwritable_children: false,
                     unknown_fields: vec![],
                 }),
                 layer("断链", "missing.shp", true),
@@ -720,6 +722,7 @@ fn recursion_limit_returns_error() {
             name: "g".into(),
             visible: true,
             children: vec![node],
+            degrade_unwritable_children: false,
             unknown_fields: vec![],
         });
     }

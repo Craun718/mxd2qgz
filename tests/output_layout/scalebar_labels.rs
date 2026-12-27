@@ -426,6 +426,7 @@ fn qgis_api_reads_back_scalebar_labels_and_numeric_format() {
                     map_frame_index: Some(0),
                     style: ScaleBarStyle::LineTicks(ScaleLineTicks {
                         stepped: false,
+                        stepped_subdivisions: None,
                         position: ScaleTickPosition::Up,
                         divisions_before_zero: Some(0),
                         subdivisions: Some(2),

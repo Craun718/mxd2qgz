@@ -47,10 +47,11 @@
 //!   符号直接作为 `<LayoutItem>` 的子元素 `<symbol type="fill">` 写出，
 //!   结构与图层符号一致（`qgis_symbols`）。
 //!
-//! 坐标换算：源页面单位按厘米解释（见 [`crate::model::PageUnit`]），QGIS
-//! 布局固定毫米，因此乘以 10；源坐标按左下原点、Y 向上换算为 QGIS 的左上
-//! 原点：`y_qgis = page_height - (y + height)`。这两项都是样本与
-//! ArcObjects 公开约定支持的推断，写出时各附一条诊断。
+//! 坐标换算：页面与元素几何先按源 `IPage::Units`（见
+//! [`crate::model::PageUnit`]）统一换算为厘米，QGIS 布局固定毫米，再乘以
+//! 10；源坐标按左下原点、Y 向上换算为 QGIS 的左上原点：
+//! `y_qgis = page_height - (y + height)`，其中 `page_height` 与元素坐标
+//! 同为源单位，先换算再转毫米。原点方向仍是样本推断，写出时附诊断。
 //!
 //! 地图项写出固定格式的 `uuid`，图例与比例尺通过 `map_uuid`/`mapUuid`
 //! 引用它；没有可引用的地图项时省略绑定并输出 `layout-surround-partial`。
@@ -92,6 +93,9 @@ pub fn layout_xml_with_diagnostics(
             diagnostics: Vec::new(),
         });
     };
+    // 页面与元素几何统一换算为厘米，再按左上原点换算并乘 10 写成毫米。
+    let rescaled = layout.rescaled_to(PageUnit::Centimeters);
+    let layout = &rescaled;
     let mut diagnostics = Vec::new();
     let mut xml = String::new();
     let name = layout.name.as_deref().unwrap_or("Layout");
@@ -102,7 +106,7 @@ pub fn layout_xml_with_diagnostics(
     )
     .unwrap();
     let (page_width, page_height) = match layout.page {
-        Some(page) if matches!(page.unit, PageUnit::Centimeters) => {
+        Some(page) => {
             write!(
                 xml,
                 "<PageCollection><LayoutItem type=\"65638\" position=\"0,0,mm\" size=\"{},{},mm\" visibility=\"1\"/></PageCollection>",
@@ -110,14 +114,8 @@ pub fn layout_xml_with_diagnostics(
                 millimetres(page.height)
             )
             .unwrap();
-            diagnostics.push(
-                "layout-page-unit-assumed: 页面与元素几何按源页面单位厘米换算为 QGIS 毫米；\
-                 厘米解释来自参考样本（A4 横向 29.7×21.0），原生 IPage::Units 持久化字段未定位"
-                    .to_owned(),
-            );
             (Some(page.width), Some(page.height))
         }
-        Some(_) => (None, None),
         None => {
             diagnostics.push(
                 "layout-page-unavailable: 源页面尺寸未读到，未写出页面项，QGIS 采用默认页面；\
@@ -933,7 +931,13 @@ pub(super) fn escape(value: &str) -> Result<String, String> {
             '\n' => out.push_str("&#10;"),
             '\r' => out.push_str("&#13;"),
             '\t' => out.push_str("&#9;"),
-            c if matches!(c, '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}') => out.push(c),
+            c if matches!(
+                c,
+                '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}'
+            ) =>
+            {
+                out.push(c)
+            }
             _ => return Err(format!("字符串含 XML 1.0 不允许的字符 U+{:04X}", c as u32)),
         }
     }
@@ -955,6 +959,7 @@ mod tests {
     #[test]
     fn escape_rejects_control_characters() {
         assert_eq!(escape("a&b").unwrap(), "a&amp;b");
+        assert_eq!(escape("𠀀🗺").unwrap(), "𠀀🗺");
         assert!(escape("\u{1}").is_err());
     }
 }

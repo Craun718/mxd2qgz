@@ -148,7 +148,6 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "labeling-placement-clamped",
     "frame-not-selected",
     "frame-layer-degraded",
-    "layout-page-unit-assumed",
     "layout-page-origin-assumed",
     "layout-page-unavailable",
     "layout-item-skipped",

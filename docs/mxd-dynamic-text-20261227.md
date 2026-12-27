@@ -1,0 +1,42 @@
+# ArcMap 10.1 布局动态文本标记（`<dyn .../>`）取证与转换
+
+日期：2026-12-27。对应 TODO 开放项「转换布局文本中的 ArcMap 动态文本标记，避免 Africa.mxd 的标题显示原始 `<dyn …>`」。
+
+## 原生证据
+
+模块：`DynamicText.dll.6BF03936_8AC4_4632_8FB2_A6A34A19655A`（PE32 x86，来自本机 10.1 安装介质提取目录 `temp/fl-envelope/desktop/`）。
+
+- 版本资源：`FileVersion` / `ProductVersion` = `10.1.0.3035`，`CompanyName` = `Esri`，`FileDescription` = `DynamicText DLL`。
+- SHA-256：`a1c4a981558e6ec5a716f72501addf7986d2bf87ed195fc2b472c39335e82a7c`
+- `ImageBase`：`0x6f1a0000`（`.text` VMA `0x6f1a1000` / file `0x400`；`.rdata` VMA `0x6f1b0000` / file `0xe600`）。
+
+用 `objdump -d -Mintel` 复核的关键函数与表：
+
+| 地址 | 作用 |
+| --- | --- |
+| `0x6f1a12e0` | 属性规范化：逐 UTF-16 码元跳过全部 ASCII 空格 `0x20`，随后配合 `0x6f1b0094` 做不区分大小写比较。模板中 `srProperty=" pcs"` 与 `srProperty= "centralMeridian"` 均据此合法匹配。 |
+| `0x6f1a7710..0x6f1a7970` | 读取 `srProperty`（`0x6f1b1304`）、`units`（`0x6f1b0e20`）、`decimalPlaces`（`0x6f1b122c`，空值默认 `4`）；遍历 `0x6f1b6a70..=0x6f1b6ac8` 的 23 项指针表；`units` 为 `dms` 或 `ddm` 时走 `ILatLonFormat`，否则走 `INumericFormat`（`0x6f1a8ec0`）。 |
+| `0x6f1aef40..0x6f1af0c6` | 静态初始化 `0x6f1b6a70..=0x6f1b6ac8` 的 23 项 `srProperty` 字符串：`name`、`pcs`、`gcs`、`datum`、`projection`、`remarks`、`central meridian`、`latitude of origin`、`longitude of origin`、`latitude of center`、`longitude of center`、`latitude of 1st`、`longitude of 1st`、`latitude of 2nd`、`longitude of 2nd`、`false easting`、`false northing`、`central parallel`、`standard parallel 1`、`standard parallel 2`、`scale factor`、`azimuth`、`units`。 |
+| `.rdata 0xf7d4..0xf824` | `spatialReference` 的 5 个属性别名：`spatialreference`、`sr`、`spref`、`spatialref`、`prj`。 |
+
+## 介质样本统计
+
+扫描 `temp/arcmap101-media-streams/*PageLayout*`：共发现 60 种 `<dyn type="dataFrame" .../>` 标签和 36 处 `<BOL>` / `</BOL>` 格式标记，覆盖 `property="name"` 与 `property="spatialReference"`（`pcs`、`projection`、`centralMeridian`、`latitudeOfOrigin`、`standardParallel1`、`standardParallel2`）。
+
+## 实现与边界
+
+新增 `src/mapping/dynamic_text.rs`，在 `mapping::layout_projection::project_text` 与 `layout_groups` 中对 `TextElement` 文本做保守转换：
+
+- `type="dataFrame"`：按 `name` 精确匹配数据框（未提供 `name` 时取首个数据框）。
+  - `property="name"` → 数据框名称。
+  - `property="spatialReference" | "sr" | "spref" | "spatialref" | "prj"` → 按规范化 `srProperty` 从目标数据框的 ESRI WKT 读取 `name`、`pcs`、`gcs`、`datum`、`projection`、`units` 及常用角度/数值 `PARAMETER`。
+  - `units="dms"` / `"ddm"`：按 `decimalPlaces`（默认 4，上限 10）格式化度分秒/度分并处理 60 进位与 E/W/N/S 方向后缀。
+- `<BOL>` / `</BOL>`：剥离标记并记录 `LayoutNote`，未转换为局部加粗。
+- 未支持的 `type` / `property` / `srProperty`、找不到数据框或缺少 WKT 参数：保留原标签原文并记录 `LayoutNote`。
+
+## 验证
+
+- `src/mapping/dynamic_text.rs` 内联单元测试：覆盖全部支持属性、空格/大小写规范化、XML 实体、属性内 `/>`、DMS/DDM 进位与负值、`<BOL>` 剥离以及未知/缺失保留诊断。
+- `tests/maps/dynamic_text.rs`：`Africa.mxd` 标题替换为 `"Africa & Madagascar"`，坐标系说明替换为 `"Coordinate System: World_Robinson"` 与 `"Central Meridian: 30°0'0\"E"`，不含 `<dyn` 或 `<BOL>`。
+- 批量转换 `temp/arcmap101-media-mxd/` 全部 63 份 MXD：60 份完全清除 `<dyn` / `<BOL>`；剩余 3 份为 Esri 模板自身拼写或悬空引用（`WorldRobinson.mxd` 误写 `name="Woeld"`，`SouthwesternUSA.mxd` 与 `USA.mxd` 引用不存在的 `"Central United States"`），按设计保留原文并诊断。
+- 未在 ArcMap 10.1 或 QGIS 界面中进行人工目视验收。

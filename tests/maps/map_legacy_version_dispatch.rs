@@ -1,7 +1,7 @@
 use mxd2qgz::maps::map_object::MAP_CLASS_ID;
 use mxd2qgz::maps::mxd_maps::parse_maps_10_1;
 
-fn map_with_version(version: u16, suffix: &[u8]) -> (Vec<u8>, usize) {
+pub(super) fn map_with_version(version: u16, suffix: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = 1_i32.to_le_bytes().to_vec();
     bytes.extend(MAP_CLASS_ID);
     bytes.extend(7_u32.to_le_bytes());
@@ -782,7 +782,7 @@ fn map_v28_skips_masking_for_basemap_and_its_back_reference() {
     );
 }
 
-fn map_v28_masking_suffix(layers: &[&[u8]]) -> Vec<u8> {
+pub(super) fn map_v28_masking_suffix(layers: &[&[u8]]) -> Vec<u8> {
     let mut suffix = (layers.len() as i32).to_le_bytes().to_vec();
     for object in layers {
         suffix.extend(2_u16.to_le_bytes());

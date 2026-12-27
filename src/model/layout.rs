@@ -18,8 +18,8 @@ pub struct Layout {
     pub items: Vec<LayoutItem>,
 }
 
-/// 页面尺寸与单位。数值保留源页面单位；样本观察为厘米（A4 横向
-/// 29.7 × 21.0），单位本身尚未由 10.1 原生取证确认。
+/// 页面尺寸与单位。数值保留源页面单位；单位来自 10.1 `IPage::Units` 的
+/// 持久化字段（Page 正文 orientation 之后的 `esriUnits` 整数）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageSize {
     pub width: f64,
@@ -27,12 +27,189 @@ pub struct PageSize {
     pub unit: PageUnit,
 }
 
-/// 布局页面与元素几何的源单位。
+/// 布局页面与元素几何的源单位：10.1 `IPage::Units` 可持久化的线性
+/// `esriUnits`。`PageLayout.dll` 10.1.0.3035 的 Load `0x7b6aaee0` 与
+/// Save `0x7b6ab2f0` 在 orientation 之后按 4 字节读写该值，getter
+/// `0x7b6abca0` 读完整 Page 对象 `+0x38`；`IPage::put_Units`
+/// `0x7b6abd90` 换算宽高后改写同一字段，证明宽高以该单位保存。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageUnit {
-    /// 样本页面尺寸与元素几何均按厘米解释（A4 横向 29.7 × 21.0 与
-    /// 参考样本相容）；原生 `IPage::Units` 的持久化字段尚未定位。
+    /// `esriInches`（1）；10.1 介质模板 Africa.mxd 存盘 8.5 × 11。
+    Inches,
+    /// `esriPoints`（2）。
+    Points,
+    /// `esriFeet`（3）。
+    Feet,
+    /// `esriYards`（4）。
+    Yards,
+    /// `esriMiles`（5）。
+    Miles,
+    /// `esriNauticalMiles`（6）。
+    NauticalMiles,
+    /// `esriMillimeters`（7）。
+    Millimeters,
+    /// `esriCentimeters`（8）；参考样本 `samples/测试底图.mxd` 为
+    /// A4 横向 29.7 × 21.0。
     Centimeters,
+    /// `esriMeters`（9）。
+    Meters,
+    /// `esriKilometers`（10）。
+    Kilometers,
+    /// `esriDecimeters`（12）。
+    Decimeters,
+}
+
+impl PageUnit {
+    /// 从 `IPage::Units` 的持久化整数还原线性单位。`esriUnknownUnits`（0）、
+    /// `esriDecimalDegrees`（11）、`esriUnitsLast`（13）与枚举外值不是
+    /// 页面长度单位，返回 `None`。
+    pub fn from_esri_units(value: i32) -> Option<Self> {
+        Some(match value {
+            1 => Self::Inches,
+            2 => Self::Points,
+            3 => Self::Feet,
+            4 => Self::Yards,
+            5 => Self::Miles,
+            6 => Self::NauticalMiles,
+            7 => Self::Millimeters,
+            8 => Self::Centimeters,
+            9 => Self::Meters,
+            10 => Self::Kilometers,
+            12 => Self::Decimeters,
+            _ => return None,
+        })
+    }
+
+    /// 每个源单位对应的毫米数。
+    pub fn millimetres(self) -> f64 {
+        match self {
+            Self::Inches => 25.4,
+            Self::Points => 25.4 / 72.0,
+            Self::Feet => 304.8,
+            Self::Yards => 914.4,
+            Self::Miles => 1_609_344.0,
+            Self::NauticalMiles => 1_852_000.0,
+            Self::Millimeters => 1.0,
+            Self::Centimeters => 10.0,
+            Self::Meters => 1_000.0,
+            Self::Kilometers => 1_000_000.0,
+            Self::Decimeters => 100.0,
+        }
+    }
+}
+
+impl Layout {
+    /// 返回页面与所有元素几何按 `unit` 换算后的副本。地图框显示范围与
+    /// 比例尺参数属于地图单位，保持不变；页面缺失或单位相同时直接克隆。
+    pub fn rescaled_to(&self, unit: PageUnit) -> Layout {
+        let factor = self
+            .page
+            .map_or(1.0, |page| page.unit.millimetres() / unit.millimetres());
+        let mut layout = self.clone();
+        if factor == 1.0 {
+            return layout;
+        }
+        if let Some(page) = layout.page.as_mut() {
+            scale_point(&mut page.width, &mut page.height, factor);
+            page.unit = unit;
+        }
+        for item in &mut layout.items {
+            match item {
+                LayoutItem::MapFrame(frame) => {
+                    scale_box(
+                        &mut frame.x,
+                        &mut frame.y,
+                        &mut frame.width,
+                        &mut frame.height,
+                        factor,
+                    );
+                }
+                LayoutItem::Text(text) => {
+                    scale_box(
+                        &mut text.x,
+                        &mut text.y,
+                        &mut text.width,
+                        &mut text.height,
+                        factor,
+                    );
+                }
+                LayoutItem::Legend(legend) => {
+                    scale_box(
+                        &mut legend.x,
+                        &mut legend.y,
+                        &mut legend.width,
+                        &mut legend.height,
+                        factor,
+                    );
+                }
+                LayoutItem::ScaleBar(scalebar) => {
+                    scale_box(
+                        &mut scalebar.x,
+                        &mut scalebar.y,
+                        &mut scalebar.width,
+                        &mut scalebar.height,
+                        factor,
+                    );
+                }
+                LayoutItem::NorthArrow(arrow) => {
+                    scale_box(
+                        &mut arrow.x,
+                        &mut arrow.y,
+                        &mut arrow.width,
+                        &mut arrow.height,
+                        factor,
+                    );
+                }
+                LayoutItem::Picture(picture) => {
+                    scale_box(
+                        &mut picture.x,
+                        &mut picture.y,
+                        &mut picture.width,
+                        &mut picture.height,
+                        factor,
+                    );
+                }
+                LayoutItem::Shape(shape) => {
+                    scale_box(
+                        &mut shape.x,
+                        &mut shape.y,
+                        &mut shape.width,
+                        &mut shape.height,
+                        factor,
+                    );
+                }
+                LayoutItem::Marker(marker) => {
+                    scale_point(&mut marker.x, &mut marker.y, factor);
+                }
+                LayoutItem::Polyline(polyline) => {
+                    for point in &mut polyline.points {
+                        let [x, y] = point;
+                        scale_point(x, y, factor);
+                    }
+                }
+                LayoutItem::Polygon(polygon) => {
+                    for point in &mut polygon.points {
+                        let [x, y] = point;
+                        scale_point(x, y, factor);
+                    }
+                }
+            }
+        }
+        layout
+    }
+}
+
+/// 按因子换算轴对齐包围盒的位置与大小。
+fn scale_box(x: &mut f64, y: &mut f64, width: &mut f64, height: &mut f64, factor: f64) {
+    scale_point(x, y, factor);
+    *width *= factor;
+    *height *= factor;
+}
+
+/// 按因子换算页面单位下的一个坐标。
+fn scale_point(x: &mut f64, y: &mut f64, factor: f64) {
+    *x *= factor;
+    *y *= factor;
 }
 
 /// 布局元素。
@@ -320,9 +497,10 @@ impl ScaleTickPosition {
 /// `subdivision_mark_height` 以磅保存，写出层换算为 QGIS 毫米。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScaleLineTicks {
-    /// 是否为 SteppedScaleLine；QGIS 4.4 没有等价的阶梯刻度样式，仍按
-    /// 线刻度写出并附说明。
+    /// 是否为 SteppedScaleLine；写出时按阶梯参数裁决原生样式或线刻度回退。
     pub stepped: bool,
+    /// SteppedScaleLine 生成首段阶梯时使用的原始有符号 Subdivisions。
+    pub stepped_subdivisions: Option<i16>,
     /// 刻度方向；由 IScaleMarks.MarkPosition 按绘制几何映射。
     pub position: ScaleTickPosition,
     /// `IScaleBar::DivisionsBeforeZero`；源值为负时按原生 putter 钳为 0。
@@ -334,8 +512,7 @@ pub struct ScaleLineTicks {
     /// `IScaleMarks::SubdivisionMarkHeight`（磅）。
     pub subdivision_mark_height: Option<f64>,
     /// SteppedScaleLine 的 `IScaleBar::BarHeight`（磅）；10.1 绘制用它作为
-    /// 相邻阶梯横线的纵向偏移。QGIS 4.4 无阶梯样式，写出时参与线刻度
-    /// `height` 的近似，不还原交替基线。
+    /// 相邻阶梯横线的纵向偏移；线刻度回退时参与 `height` 的近似。
     pub bar_height: Option<f64>,
     /// ScaleLine 中段的横线 ILineSymbol。
     pub line_symbol: Option<Symbol>,
@@ -456,4 +633,81 @@ pub struct PolygonItem {
     pub points: Vec<[f64; 2]>,
     /// 填充符号；源槽为空或符号体不可投影时为 `None`。
     pub symbol: Option<Symbol>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linear_esri_units_are_accepted_and_non_length_values_rejected() {
+        assert_eq!(PageUnit::from_esri_units(1), Some(PageUnit::Inches));
+        assert_eq!(PageUnit::from_esri_units(8), Some(PageUnit::Centimeters));
+        assert_eq!(PageUnit::from_esri_units(12), Some(PageUnit::Decimeters));
+        for raw in [0, 11, 13, -1, 14] {
+            assert_eq!(PageUnit::from_esri_units(raw), None, "esriUnits {raw}");
+        }
+        assert!((PageUnit::Inches.millimetres() - 25.4).abs() < 1e-12);
+        assert!((PageUnit::Centimeters.millimetres() - 10.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rescaled_to_changes_page_geometry_but_keeps_map_extent() {
+        let layout = Layout {
+            name: None,
+            page: Some(PageSize {
+                width: 8.5,
+                height: 11.0,
+                unit: PageUnit::Inches,
+            }),
+            items: vec![
+                LayoutItem::MapFrame(MapFrameItem {
+                    name: String::new(),
+                    map_frame_index: Some(0),
+                    x: 0.5,
+                    y: 0.5,
+                    width: 7.5,
+                    height: 10.0,
+                    extent: Some(Extent {
+                        xmin: 0.0,
+                        ymin: 0.0,
+                        xmax: 20.0,
+                        ymax: 15.0,
+                    }),
+                    crs: None,
+                }),
+                LayoutItem::Polygon(PolygonItem {
+                    name: String::new(),
+                    points: vec![[1.0, 2.0], [3.0, 4.0]],
+                    symbol: None,
+                }),
+            ],
+        };
+
+        let rescaled = layout.rescaled_to(PageUnit::Centimeters);
+        let page = rescaled.page.unwrap();
+        assert_eq!(page.unit, PageUnit::Centimeters);
+        assert!((page.width - 21.59).abs() < 1e-9);
+        assert!((page.height - 27.94).abs() < 1e-9);
+        let [LayoutItem::MapFrame(frame), LayoutItem::Polygon(polygon)] = rescaled.items.as_slice()
+        else {
+            panic!("布局项顺序应保持");
+        };
+        assert!((frame.x - 1.27).abs() < 1e-9);
+        assert!((frame.width - 19.05).abs() < 1e-9);
+        assert_eq!(
+            frame.extent,
+            Some(Extent {
+                xmin: 0.0,
+                ymin: 0.0,
+                xmax: 20.0,
+                ymax: 15.0,
+            })
+        );
+        assert_eq!(polygon.points, vec![[2.54, 5.08], [7.62, 10.16]]);
+
+        // 源布局保持源单位，换算只作用于副本。
+        assert_eq!(layout.page.unwrap().unit, PageUnit::Inches);
+        assert_eq!(layout.rescaled_to(PageUnit::Inches), layout);
+    }
 }

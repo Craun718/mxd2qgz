@@ -1,4 +1,6 @@
 //! 按主题分组的集成测试。
+mod basemap_projection;
+mod dynamic_text;
 mod map_frame;
 mod map_late_tail;
 mod map_legacy_version_dispatch;

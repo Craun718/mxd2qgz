@@ -135,10 +135,16 @@ pub enum BasemapStop10_1 {
 pub struct BasemapPrefix10_1 {
     pub version: u16,
     pub name: String,
+    /// BasemapLayer.dll 10.1 的 ILayer::Visible 原始 short，绘制时按非零判断。
+    pub visibility_raw: u16,
     pub results_count: Option<u32>,
     pub shader_entries: Vec<ShaderEntry10_1>,
     /// 已完整读取并登记的结果列表 FeatureLayer 键。
     pub feature_keys: Vec<u32>,
+    /// 准备结果中的要素图层体，供正式子图层列表按键解析回引。
+    pub prepare_feature_bodies: Vec<(u32, Box<super::feature_layer::FeatureLayerPrefix10_1>)>,
+    /// 准备结果内嵌 Map 的直接图层体，与正式列表共享同一对象键表。
+    pub prepare_map_bodies: Vec<(u32, Box<super::layer_list::LayerBodyPrefix10_1>)>,
     pub sublayers: Vec<ObjectEntry10_1>,
     pub sublayer_bodies: Vec<(u32, Box<super::layer_list::LayerBodyPrefix10_1>)>,
     pub stop: BasemapStop10_1,
@@ -157,14 +163,18 @@ fn slot(
     reader: &mut Reader<'_>,
     table: &mut RefTable10_1,
     max_bytes: usize,
-    feature_keys: &mut Vec<u32>,
-    allow_feature: bool,
+    prepare_feature_bodies: Option<
+        &mut Vec<(u32, Box<super::feature_layer::FeatureLayerPrefix10_1>)>,
+    >,
+    prepare_map_bodies: Option<&mut Vec<(u32, Box<super::layer_list::LayerBodyPrefix10_1>)>>,
 ) -> io::Result<Option<BasemapStop10_1>> {
     let offset = reader.position();
     let mut probe = reader.clone();
     match read_header_10_1(&mut probe)? {
         ObjectHeader::Object { class_id, key } if !table.contains(key) => {
-            if allow_feature && class_id == crate::layers::feature_layer::FEATURE_LAYER_CLASS_ID {
+            if class_id == crate::layers::feature_layer::FEATURE_LAYER_CLASS_ID
+                && let Some(bodies) = prepare_feature_bodies
+            {
                 let mut refs = table.clone();
                 let mut header = reader.clone();
                 read_object_entry_10_1(&mut header, &mut refs)?;
@@ -179,7 +189,7 @@ fn slot(
                 ) {
                     *reader = probe;
                     *table = refs;
-                    feature_keys.push(key);
+                    bodies.push((key, Box::new(body)));
                     return Ok(None);
                 }
                 return Ok(Some(BasemapStop10_1::FeatureLayer {
@@ -188,13 +198,27 @@ fn slot(
                     reason: body.stop,
                 }));
             }
-            if allow_feature && class_id == MAP_CLASS_ID {
+            if prepare_map_bodies.is_some() && class_id == MAP_CLASS_ID {
                 let mut refs = table.clone();
                 read_object_entry_10_1(&mut reader.clone(), &mut refs)?;
                 refs.mark_map(key);
                 let parsed = refs
                     .with_nested_graphics(|refs| read_map_suffix_10_1(&mut probe, max_bytes, refs));
-                if matches!(parsed, Ok(body) if body.stop == MapSuffixStop::Complete) {
+                if let Ok(body) = &parsed
+                    && body.stop == MapSuffixStop::Complete
+                {
+                    let bodies = prepare_map_bodies.unwrap();
+                    for entry in &body.layer_list.entries {
+                        if let (
+                            crate::layers::layer_list::LayerEntryObject::Entry(
+                                ObjectEntry10_1::NewObject { key, .. },
+                            ),
+                            Some(parsed),
+                        ) = (&entry.object, &entry.parsed)
+                        {
+                            bodies.push((*key, Box::new(parsed.clone())));
+                        }
+                    }
                     *reader = probe;
                     *table = refs;
                     return Ok(None);
@@ -225,19 +249,21 @@ pub fn read_basemap_prefix_10_1(
         return Err(io::Error::new(ErrorKind::InvalidData, "Basemap 版本不支持"));
     }
     let name = read_string_10_1(&mut r, max_bytes)?;
-    r.read_bytes(if v < 8 { 6 } else { 4 })?;
+    let visibility_raw = r.read_u16_le()?;
+    r.read_bytes(if v < 8 { 4 } else { 2 })?;
     r.read_bytes(18)?;
     if v > 1 {
         r.read_bytes(16)?;
     }
     let mut result_count = None;
     let mut shader_entries = Vec::new();
-    let mut feature_keys = Vec::new();
+    let mut prepare_feature_bodies = Vec::new();
+    let mut prepare_map_bodies = Vec::new();
     let mut sublayers = Vec::new();
     let mut sublayer_bodies = Vec::new();
     let stop = 'parse: {
         if v > 2
-            && let Some(s) = slot(&mut r, &mut t, max_bytes, &mut feature_keys, false)?
+            && let Some(s) = slot(&mut r, &mut t, max_bytes, None, None)?
         {
             break 'parse s;
         }
@@ -309,7 +335,7 @@ pub fn read_basemap_prefix_10_1(
                         if t.registered_class(key).unwrap_or(class_id) == CONVERTER_OPTION
                 ) {
                     read_converter_option(&mut r, max_bytes, &mut t)?;
-                } else if let Some(s) = slot(&mut r, &mut t, max_bytes, &mut feature_keys, false)? {
+                } else if let Some(s) = slot(&mut r, &mut t, max_bytes, None, None)? {
                     break 'parse s;
                 }
                 let items = if rv == 1 {
@@ -337,7 +363,13 @@ pub fn read_basemap_prefix_10_1(
                             "Basemap 准备结果 v1 的 IMap 槽未指向 Map",
                         ));
                     }
-                    if let Some(s) = slot(&mut r, &mut t, max_bytes, &mut feature_keys, true)? {
+                    if let Some(s) = slot(
+                        &mut r,
+                        &mut t,
+                        max_bytes,
+                        Some(&mut prepare_feature_bodies),
+                        Some(&mut prepare_map_bodies),
+                    )? {
                         break 'parse s;
                     }
                 }
@@ -432,9 +464,12 @@ pub fn read_basemap_prefix_10_1(
     Ok(BasemapPrefix10_1 {
         version: v,
         name,
+        visibility_raw,
         results_count: result_count,
         shader_entries,
-        feature_keys,
+        feature_keys: prepare_feature_bodies.iter().map(|(key, _)| *key).collect(),
+        prepare_feature_bodies,
+        prepare_map_bodies,
         sublayers,
         sublayer_bodies,
         stop,

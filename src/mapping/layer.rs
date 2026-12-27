@@ -4,9 +4,12 @@ use super::crs::{MapCoordinates, feature_layer_crs};
 use super::raster::{image_server_layer_node, raster_node};
 use super::source::feature_layer_source;
 use super::variant_bool_to_model;
+use crate::layers::basemap_layer::BasemapPrefix10_1;
 use crate::layers::fdo_graphics_layer::AssociatedLayer10_1;
 use crate::layers::layer_list::LayerBodyPrefix10_1;
 use crate::model::{Layer, LayerGroup, LayerNode};
+use crate::storage::object_refs::ObjectEntry10_1;
+use std::collections::HashMap;
 
 /// 由体前缀构造图层节点（组图层子图层递归共用；仅已确认字段）。
 ///
@@ -76,12 +79,94 @@ fn describe_renderer(renderer: &crate::model::Renderer) -> String {
     }
 }
 
+fn basemap_node(
+    basemap: &BasemapPrefix10_1,
+    entry_index: usize,
+    map_coordinates: &mut MapCoordinates,
+    diagnostics: &mut Vec<String>,
+    shared_nodes: &[(u32, LayerNode)],
+) -> LayerNode {
+    let formal_bodies: HashMap<_, _> = basemap
+        .sublayer_bodies
+        .iter()
+        .map(|(key, body)| (key, body))
+        .collect();
+    let prepared_features: HashMap<_, _> = basemap
+        .prepare_feature_bodies
+        .iter()
+        .map(|(key, body)| (key, body))
+        .collect();
+    let prepared_maps: HashMap<_, _> = basemap
+        .prepare_map_bodies
+        .iter()
+        .map(|(key, body)| (key, body))
+        .collect();
+    let mut children = Vec::new();
+    // 正式集合决定层级与顺序，准备结果只提供回引所需的图层体。
+    for slot in &basemap.sublayers {
+        let key = match slot {
+            ObjectEntry10_1::NewObject { key, .. } | ObjectEntry10_1::BackReference { key, .. } => {
+                key
+            }
+            ObjectEntry10_1::Null => continue,
+        };
+        let child = if let Some(body) = formal_bodies.get(key) {
+            body_prefix_node(
+                body,
+                entry_index,
+                None,
+                map_coordinates,
+                diagnostics,
+                shared_nodes,
+            )
+        } else if let Some(body) = prepared_maps.get(key) {
+            body_prefix_node(
+                body,
+                entry_index,
+                None,
+                map_coordinates,
+                diagnostics,
+                shared_nodes,
+            )
+        } else if let Some(feature) = prepared_features.get(key) {
+            feature_prefix_node(feature, entry_index, None, map_coordinates, diagnostics)
+        } else if let Some((_, node)) = shared_nodes.iter().find(|(seen, _)| seen == key) {
+            // 回引指向共享引用表中更早登记的图层（如同一图层列表的前序条目）：
+            // 复用其节点，与图层列表回引条目的处理一致。
+            diagnostics.push(format!(
+                "条目 {}：底图正式子图层回引（键 {key}）命中共享引用表中已构造的图层\
+                 节点，复用该节点",
+                entry_index + 1,
+            ));
+            Some(node.clone())
+        } else {
+            None
+        };
+        if let Some(child) = child {
+            children.push(child);
+        } else {
+            diagnostics.push(format!(
+                "条目 {}：底图正式子图层键 {key} 无可投影的图层体",
+                entry_index + 1,
+            ));
+        }
+    }
+    LayerNode::Group(LayerGroup {
+        name: basemap.name.clone(),
+        visible: basemap.visibility_raw != 0,
+        children,
+        unknown_fields: Vec::new(),
+        degrade_unwritable_children: true,
+    })
+}
+
 pub(super) fn body_prefix_node(
     prefix: &LayerBodyPrefix10_1,
     entry_index: usize,
     source_offset: Option<u64>,
     map_coordinates: &mut MapCoordinates,
     diagnostics: &mut Vec<String>,
+    shared_nodes: &[(u32, LayerNode)],
 ) -> Option<LayerNode> {
     match prefix {
         LayerBodyPrefix10_1::TemporalFeatureLayer(layer) => feature_prefix_node(
@@ -118,37 +203,65 @@ pub(super) fn body_prefix_node(
                 diagnostics.push(note);
             }
             let mut children = Vec::new();
+            // 组内已构造的子节点按键登记，与外层共享节点一起供回引子条目复用。
+            let mut local_nodes: Vec<(u32, LayerNode)> = Vec::new();
             for child in &group.children {
-                match child {
+                let (key, node) = match child {
                     crate::layers::group_layer::GroupChildEntry10_1::ParsedNewObject {
+                        key,
                         parsed,
                         ..
-                    } => {
-                        if let Some(node) = body_prefix_node(
+                    } => (
+                        Some(key),
+                        body_prefix_node(
                             parsed,
                             entry_index,
                             source_offset,
                             map_coordinates,
                             diagnostics,
-                        ) {
-                            children.push(node);
-                        }
-                    }
+                            shared_nodes,
+                        ),
+                    ),
                     crate::layers::group_layer::GroupChildEntry10_1::SkippedNewObject {
+                        key,
                         parsed: Some(parsed),
                         ..
-                    } => {
-                        if let Some(node) = body_prefix_node(
+                    } => (
+                        Some(key),
+                        body_prefix_node(
                             parsed,
                             entry_index,
                             source_offset,
                             map_coordinates,
                             diagnostics,
-                        ) {
-                            children.push(node);
+                            shared_nodes,
+                        ),
+                    ),
+                    crate::layers::group_layer::GroupChildEntry10_1::BackReference {
+                        key, ..
+                    } => {
+                        // 回引子条目：先查同组先前子层，再查外层共享节点。
+                        let reused = local_nodes
+                            .iter()
+                            .chain(shared_nodes.iter())
+                            .find(|(seen, _)| seen == key)
+                            .map(|(_, node)| node.clone());
+                        if reused.is_some() {
+                            diagnostics.push(format!(
+                                "条目 {}：组图层回引子图层（键 {key}）命中已构造的图层节点，\
+                                 复用该节点",
+                                entry_index + 1,
+                            ));
                         }
+                        (None, reused)
                     }
-                    _ => {}
+                    _ => (None, None),
+                };
+                if let Some(node) = node {
+                    if let Some(key) = key {
+                        local_nodes.push((*key, node.clone()));
+                    }
+                    children.push(node);
                 }
             }
             Some(LayerNode::Group(LayerGroup {
@@ -156,6 +269,7 @@ pub(super) fn body_prefix_node(
                 visible,
                 children,
                 unknown_fields: Vec::new(),
+                degrade_unwritable_children: false,
             }))
         }
         LayerBodyPrefix10_1::RasterLayer(raster) => {
@@ -172,8 +286,14 @@ pub(super) fn body_prefix_node(
             source_offset,
             diagnostics,
         )),
-        LayerBodyPrefix10_1::BasemapLayer(_)
-        | LayerBodyPrefix10_1::NaLayer(_)
+        LayerBodyPrefix10_1::BasemapLayer(basemap) => Some(basemap_node(
+            basemap,
+            entry_index,
+            map_coordinates,
+            diagnostics,
+            shared_nodes,
+        )),
+        LayerBodyPrefix10_1::NaLayer(_)
         | LayerBodyPrefix10_1::WmsMapLayer(_)
         | LayerBodyPrefix10_1::WmsGroupLayer(_)
         | LayerBodyPrefix10_1::WmsLayer(_)

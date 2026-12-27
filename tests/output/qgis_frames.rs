@@ -60,6 +60,7 @@ fn group(name: &str, visible: bool, children: Vec<LayerNode>) -> LayerNode {
         name: name.into(),
         visible,
         children,
+        degrade_unwritable_children: false,
         unknown_fields: vec![],
     })
 }
@@ -420,6 +421,54 @@ fn broken_layer(name: &str) -> Layer {
 }
 
 #[test]
+fn basemap_child_write_failure_keeps_placeholder_and_other_layers() {
+    let model = Map {
+        name: None,
+        frames: vec![frame(
+            "主框",
+            vec![
+                LayerNode::Group(LayerGroup {
+                    name: "Basemap".into(),
+                    visible: true,
+                    children: vec![
+                        LayerNode::Layer(broken_layer("坏底图")),
+                        layer("同组底图", true),
+                    ],
+                    degrade_unwritable_children: true,
+                    unknown_fields: vec![],
+                }),
+                layer("同框普通图层", true),
+            ],
+            Some("EPSG:4326"),
+        )],
+        layout: None,
+        unknown_fields: vec![],
+    };
+    let rendered = render(&model);
+    let document = Document::parse(&rendered.xml).unwrap();
+
+    assert_eq!(
+        maplayer_ids(&document, "mxd2qgz_frame_0"),
+        ["mxd2qgz_frame_0_0_1", "mxd2qgz_frame_0_1",]
+    );
+    let placeholder = document
+        .descendants()
+        .find(|node| {
+            node.has_tag_name("layer-tree-layer")
+                && node.attribute("id") == Some("mxd2qgz_frame_0_0_0")
+        })
+        .unwrap();
+    assert_eq!(placeholder.attribute("source"), Some(""));
+    let degraded: Vec<_> = rendered
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "frame-layer-degraded")
+        .collect();
+    assert_eq!(degraded.len(), 1, "{:?}", rendered.diagnostics);
+    assert!(degraded[0].message.contains("范围必须有限"));
+}
+
+#[test]
 fn unselected_frame_layer_without_source_is_kept_as_placeholder() {
     let mut model = map();
     model.frames[1]
@@ -459,7 +508,7 @@ fn unselected_frame_layer_without_source_is_kept_as_placeholder() {
         .filter(|d| d.code == "frame-layer-degraded")
         .collect();
     assert_eq!(degraded.len(), 1, "{:?}", rendered.diagnostics);
-    assert!(degraded[0].message.contains("未选框图层无法构造数据源"));
+    assert!(degraded[0].message.contains("图层无法写出"));
     assert!(degraded[0].message.contains("范围必须有限"));
     // 失败前写入的 missing-crs 警告已回滚，不残留在诊断里。
     assert!(

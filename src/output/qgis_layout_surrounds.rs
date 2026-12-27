@@ -2,8 +2,8 @@
 //! ScaleText 的 Numeric 样式。
 //!
 //! `QgsLayoutItemScaleBar`（`type="65646"`）的结构与属性名以 QGIS 4.4.1
-//! `writeXml()` 实测为准：`style` 为可读字符串（`Single Box`、`Numeric`、
-//! `Line Ticks Up/Down/Middle` 等），`mapUuid` 绑定地图项，`unitType`、
+//! `writeXml()` 实测为准：`style` 为样式 ID（`Single Box`、`Numeric`、
+//! `Line Ticks Up/Down/Middle`、`stepped` 等），`mapUuid` 绑定地图项，`unitType`、
 //! `unitLabelString`、`numSegments`、`segmentSizeMode`、`numUnitsPerSegment`
 //! 与 `numMapUnitsPerScaleBarUnit` 写单位与分划；线刻度样式另写
 //! `numSegmentsLeft`、`numSubdivisions`、`height`、`subdivisionsHeight` 与
@@ -63,12 +63,58 @@ pub(super) fn write_scalebar(
         map_uuid_by_frame,
         diagnostics,
     );
+    let valid_division = scalebar
+        .division
+        .filter(|division| division.is_finite() && *division > 0.0);
+    let effective_units = match scalebar.units.as_deref() {
+        Some("esriUnknownUnits") => scalebar
+            .resolved_map_units
+            .as_deref()
+            .or(Some("esriUnknownUnits")),
+        other => other,
+    };
+    let unit_type = effective_units.and_then(esri_units_to_qgis);
+    let stepped = if let ScaleBarStyle::LineTicks(ticks) = &scalebar.style
+        && ticks.stepped
+    {
+        let display = stepped_geometry(ticks, scalebar.divisions).and_then(|geometry| {
+            if map_uuid.is_none()
+                || valid_division.is_none()
+                || matches!(unit_type, None | Some("unknown"))
+            {
+                return Err("缺少地图绑定、有效分划长度或可用距离单位");
+            }
+            Ok(geometry)
+        });
+        match display {
+            Ok(geometry) => {
+                diagnostics.push(format!(
+                    "layout-surround-partial: 比例尺 {index} 的 SteppedScaleLine 使用 QGIS 阶梯样式，\
+                     该样式不绘制 IScaleMarks 的独立分划和细分刻度"
+                ));
+                Some(geometry)
+            }
+            Err(reason) => {
+                diagnostics.push(format!(
+                    "layout-surround-partial: 比例尺 {index} 的 SteppedScaleLine 按线刻度近似写出：{reason}，\
+                     有效 BarHeight 与 DivisionMarkHeight 取较大值作为 height"
+                ));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let style = if stepped.is_some() {
+        "stepped"
+    } else {
+        scalebar.style.qgis_style()
+    };
     write!(
         xml,
         "<LayoutItem type=\"65646\" uuid=\"{}\" position=\"{x},{y},mm\" \
-         size=\"{width},{height},mm\" visibility=\"1\" style=\"{}\"",
-        item_uuid(index),
-        scalebar.style.qgis_style()
+         size=\"{width},{height},mm\" visibility=\"1\" style=\"{style}\"",
+        item_uuid(index)
     )
     .unwrap();
     if let Some(map_uuid) = map_uuid {
@@ -81,7 +127,15 @@ pub(super) fn write_scalebar(
     }
     let ticks = match &scalebar.style {
         ScaleBarStyle::LineTicks(ticks) => {
-            write_line_ticks(xml, diagnostics, ticks, scalebar.divisions, index);
+            if let Some((left, right, height)) = stepped {
+                write!(
+                    xml,
+                    " numSegments=\"{right}\" numSegmentsLeft=\"{left}\" height=\"{height}\""
+                )
+                .unwrap();
+            } else {
+                write_line_ticks(xml, diagnostics, ticks, scalebar.divisions, index);
+            }
             Some(ticks)
         }
         ScaleBarStyle::Bar(segments) => {
@@ -108,9 +162,6 @@ pub(super) fn write_scalebar(
             )),
         }
     }
-    let valid_division = scalebar
-        .division
-        .filter(|division| division.is_finite() && *division > 0.0);
     // 10.1 `Map.dll` `0x7944bea0` 用 `ConvertUnits(Division, Units, esriInches)`
     // 计算页面段长，证明 `IScaleBar::Division` 以 `IScaleBar::Units` 保存。
     // `esriUnknownUnits`（0）在绑定地图时（`0x7944ca20`）取 `IMap->vtable[+0x3c]`
@@ -120,15 +171,8 @@ pub(super) fn write_scalebar(
     // PyQGIS 4.4.1 实测 `segmentSizeMode="0"` + `numMapUnitsPerScaleBarUnit="1"`
     // 时 `numUnitsPerSegment` 直接按 `unitType` 解释，因此所有成功映射 `unitType`
     // 且 Division 为有限正数的比例尺均写出固定分划。
-    let effective_units = match scalebar.units.as_deref() {
-        Some("esriUnknownUnits") => scalebar
-            .resolved_map_units
-            .as_deref()
-            .or(Some("esriUnknownUnits")),
-        other => other,
-    };
     let mut division_note = None;
-    match effective_units.and_then(esri_units_to_qgis) {
+    match unit_type {
         Some(unit_type) => {
             write!(xml, " unitType=\"{unit_type}\"").unwrap();
             match valid_division {
@@ -206,6 +250,33 @@ pub(super) fn write_scalebar(
     }
 }
 
+/// Map.dll 10.1 `0x79467e00` 把首段拆为 S 条 L/S 的横段，其余长段
+/// 不细分。QGIS `stepped` 的左段合计恰好占一个长段，零点也在此处。
+fn stepped_geometry(
+    ticks: &ScaleLineTicks,
+    divisions: Option<u32>,
+) -> Result<(u16, u16, String), &'static str> {
+    let divisions = divisions
+        .and_then(|raw| u16::try_from(raw).ok())
+        .filter(|&count| (1..=i16::MAX as u16).contains(&count))
+        .ok_or("Divisions 未读到或超出有效的正 short 范围")?;
+    let left = ticks
+        .stepped_subdivisions
+        .and_then(|count| u16::try_from(count).ok())
+        .ok_or("原始 Subdivisions 未读到或为负")?;
+    let before_zero = u16::from(left > 0);
+    if ticks.divisions_before_zero != Some(before_zero) {
+        return Err("源 DivisionsBeforeZero 与 QGIS 阶梯分段的零点不匹配");
+    }
+    let height = ticks
+        .bar_height
+        .filter(|height| height.is_finite() && *height > 0.0)
+        .map(|height| number(height * (25.4 / 72.0)))
+        .filter(|height| height != "0")
+        .ok_or("BarHeight 未读到或无法写为有限正阶高")?;
+    Ok((left, divisions - before_zero, height))
+}
+
 /// 写出比例尺的段数与细分数（`Bar` 与 `LineTicks` 共用）。
 ///
 /// Divisions 是总段数，零点在 DivisionsBeforeZero × 段长处：10.1 刻度绘制
@@ -263,13 +334,16 @@ fn write_line_ticks(
         ticks.subdivisions,
         index,
     );
-    // 刻度高度与 SteppedScaleLine 的阶梯纵向偏移以磅保存。QGIS 4.4 无
-    // 阶梯样式，用 BarHeight 与 DivisionMarkHeight 的较大值近似线刻度高度；
-    // 细分刻度仍只取自己的高度。1 pt = 25.4 / 72 mm。
+    // 线刻度回退时，主刻度高度仍取有效 BarHeight 与 DivisionMarkHeight
+    // 的较大值，细分刻度使用自身高度。
     let height = ticks
         .division_mark_height
         .into_iter()
-        .chain(ticks.bar_height)
+        .chain(
+            ticks
+                .bar_height
+                .filter(|height| height.is_finite() && *height >= 0.0),
+        )
         .reduce(f64::max);
     if let Some(height) = height {
         write!(xml, " height=\"{}\"", number(height * 25.4 / 72.0)).unwrap();

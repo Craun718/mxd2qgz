@@ -69,6 +69,9 @@ pub struct LayoutNote {
 
 /// 布局投影所需的数据框查询：按序号取显示范围与坐标系。
 pub(crate) trait FrameLookup {
+    fn name(&self, _index: usize) -> Option<&str> {
+        None
+    }
     fn extent(&mut self, index: usize) -> Option<Extent>;
     fn crs(&mut self, index: usize) -> Option<CoordinateSystem>;
 }
@@ -126,11 +129,25 @@ pub(crate) fn project_layout(
     }
     super::layout_groups::note_root_indirect(&layout.indirect_elements, &projected_keys, notes);
     for (key, text) in &layout.text_elements {
-        project_text(Some(*key), text, &mut items, notes);
+        project_text(
+            Some(*key),
+            text,
+            context.frame_count,
+            context.frames,
+            &mut items,
+            notes,
+        );
     }
     for (key, paragraph) in &layout.paragraphs {
         match &paragraph.text_element {
-            Some(text) => project_text(Some(*key), text, &mut items, notes),
+            Some(text) => project_text(
+                Some(*key),
+                text,
+                context.frame_count,
+                context.frames,
+                &mut items,
+                notes,
+            ),
             None => super::layout_groups::note_paragraph_without_text(*key, notes),
         }
     }
@@ -192,10 +209,25 @@ fn project_page(layout: &PageLayoutElements10_1, notes: &mut Vec<LayoutNote>) ->
         });
         return None;
     }
+    let raw_units = page.units as i32;
+    let unit = match PageUnit::from_esri_units(raw_units) {
+        Some(unit) => unit,
+        None => {
+            let name =
+                super::layout_surrounds::esri_units_name(raw_units).unwrap_or("esriUnits 枚举外值");
+            notes.push(LayoutNote {
+                key: None,
+                reason: format!(
+                    "页面单位值 {raw_units}（{name}）不是线性 esriUnits，页面与元素几何按厘米回退换算"
+                ),
+            });
+            PageUnit::Centimeters
+        }
+    };
     Some(PageSize {
         width,
         height,
-        unit: PageUnit::Centimeters,
+        unit,
     })
 }
 
@@ -527,6 +559,8 @@ fn describe_surround_body(body: &MapSurroundElement10_1) -> &'static str {
 pub(super) fn project_text(
     key: Option<u32>,
     text: &TextElementBody10_1,
+    frame_count: usize,
+    frames: &mut impl FrameLookup,
     items: &mut Vec<LayoutItem>,
     notes: &mut Vec<LayoutNote>,
 ) {
@@ -574,9 +608,11 @@ pub(super) fn project_text(
     for reason in style_notes {
         notes.push(LayoutNote { key, reason });
     }
+    let resolved_text =
+        super::dynamic_text::resolve_dynamic_text(&text.text, key, frame_count, frames, notes);
     items.push(LayoutItem::Text(TextItem {
         name,
-        text: text.text.clone(),
+        text: resolved_text,
         x: placement.x,
         y: placement.y,
         width: placement.width,

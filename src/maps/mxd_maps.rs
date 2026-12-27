@@ -626,6 +626,10 @@ struct FramesLookup<'a> {
 }
 
 impl FrameLookup for FramesLookup<'_> {
+    fn name(&self, index: usize) -> Option<&str> {
+        self.frames.get(index).map(|frame| frame.name.as_str())
+    }
+
     fn extent(&mut self, index: usize) -> Option<Extent> {
         self.frames.get(index).and_then(|frame| frame.extent)
     }

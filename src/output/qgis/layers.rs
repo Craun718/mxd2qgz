@@ -47,8 +47,9 @@ impl Builder<'_> {
                         checked(group.visible)
                     )
                     .unwrap();
+                    let child_degrade = degrade || group.degrade_unwritable_children;
                     let (inner, inner_degraded) =
-                        self.nodes(&group.children, &id, depth + 1, degrade)?;
+                        self.nodes(&group.children, &id, depth + 1, child_degrade)?;
                     tree.push_str(&inner);
                     degraded += inner_degraded;
                     tree.push_str("</layer-tree-group>");
@@ -72,7 +73,7 @@ impl Builder<'_> {
                             self.warn_owned(
                                 "frame-layer-degraded",
                                 &layer_location(&id, layer.source_offset),
-                                format!("未选框图层无法构造数据源，仅保留占位条目：{error}"),
+                                format!("图层无法写出，按保留策略仅保留占位条目：{error}"),
                             );
                             let provider = match layer.kind {
                                 crate::model::LayerKind::Vector => "ogr",

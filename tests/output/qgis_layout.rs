@@ -234,7 +234,6 @@ fn map_frame_and_text_write_positions_units_and_extent() {
     assert_eq!(style.attribute("fontStrikeout"), Some("0"));
     assert_eq!(style.attribute("textColor"), Some("255,43,6,255"));
     let codes = diagnostics(&rendered);
-    assert!(codes.contains(&"layout-page-unit-assumed"));
     assert!(codes.contains(&"layout-page-origin-assumed"));
     assert!(
         !codes
@@ -261,7 +260,6 @@ fn frame_reference_diagnostics_cover_missing_index_extent_and_selection() {
             .map(|diagnostic| code_of(diagnostic))
             .collect::<Vec<_>>(),
         vec![
-            "layout-page-unit-assumed",
             "layout-map-frame-index-unavailable",
             "layout-map-frame-extent-unavailable",
             "layout-map-frame-not-selected",
@@ -315,6 +313,7 @@ fn unselected_frame_map_item_binds_frame_layers_by_id_provider_and_source() {
                 name: "组".into(),
                 visible: true,
                 children: vec![points_layer("组内点")],
+                degrade_unwritable_children: false,
                 unknown_fields: vec![],
             }),
         ],
@@ -438,7 +437,6 @@ fn invalid_items_are_skipped_with_diagnostics() {
     assert_eq!(
         codes,
         vec![
-            "layout-page-unit-assumed",
             "layout-item-skipped",
             "layout-item-skipped",
             "layout-item-skipped",
@@ -610,4 +608,57 @@ fn qgis_api_reads_back_layout_items() {
         String::from_utf8_lossy(&result.stderr)
     );
     print!("{}", String::from_utf8_lossy(&result.stdout));
+}
+
+#[test]
+fn inch_page_scales_page_and_element_geometry_to_millimetres() {
+    // 10.1 介质模板 Africa.mxd 的页面：IPage::Units = esriInches，8.5 × 11。
+    let mut layout = layout(vec![
+        LayoutItem::MapFrame(map_frame(Some(0), Some(extent()))),
+        LayoutItem::Text(text("标题", "坐标说明")),
+    ]);
+    layout.page = Some(PageSize {
+        width: 8.5,
+        height: 11.0,
+        unit: PageUnit::Inches,
+    });
+    let [LayoutItem::MapFrame(frame), LayoutItem::Text(label)] = layout.items.as_mut_slice() else {
+        panic!("测试构造两个布局项");
+    };
+    // 地图框距页面左下各 0.5 英寸；1 英寸 = 25.4 毫米。
+    frame.x = 0.5;
+    frame.y = 0.5;
+    frame.width = 7.5;
+    frame.height = 10.0;
+    // 文本锚点距页面顶部 0.5 英寸。
+    label.x = 0.5;
+    label.y = 10.5;
+
+    let rendered = layout_xml_with_diagnostics(Some(&layout), Some(0), &[vec![]]).unwrap();
+    let wrapped = format!("<root>{}</root>", rendered.xml.unwrap());
+    let document = Document::parse(&wrapped).unwrap();
+    let item = |kind: &str| {
+        document
+            .descendants()
+            .find(|node| node.attribute("type") == Some(kind))
+            .unwrap_or_else(|| panic!("缺少布局项 {kind}"))
+    };
+    assert_eq!(item("65638").attribute("size"), Some("215.9,279.4,mm"));
+    let map_item = item("65639");
+    assert_eq!(map_item.attribute("position"), Some("12.7,12.7,mm"));
+    assert_eq!(map_item.attribute("size"), Some("190.5,254,mm"));
+    // y_qgis = 11 − 10.5 − 0 = 0.5 英寸。
+    assert_eq!(item("65641").attribute("position"), Some("12.7,12.7,mm"));
+    // 地图范围是地图单位坐标，不随页面单位缩放。
+    let extent = map_item
+        .descendants()
+        .find(|node| node.has_tag_name("Extent"))
+        .unwrap();
+    assert_eq!(extent.attribute("ymax"), Some("15"));
+    let codes: Vec<_> = rendered.diagnostics.iter().map(|d| code_of(d)).collect();
+    assert!(codes.contains(&"layout-page-origin-assumed"), "{codes:?}");
+    assert!(
+        !codes.iter().any(|code| code.contains("page-unit")),
+        "{codes:?}"
+    );
 }

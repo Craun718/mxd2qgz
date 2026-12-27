@@ -54,6 +54,7 @@ fn africa_from_map_root_reads_prepare_results_and_sublayers() {
     assert_eq!(p.name, "Basemap");
     assert_eq!(p.results_count, Some(6));
     assert_eq!(p.feature_keys, [42, 105, 140, 176, 222, 258]);
+    assert_eq!(p.prepare_feature_bodies.len(), p.feature_keys.len());
     assert_eq!(p.sublayers.len(), 6);
     for (&key, sublayer) in p.feature_keys.iter().zip(&p.sublayers) {
         assert_eq!(
@@ -143,6 +144,30 @@ fn africa_map_root_uses_basemap_refs_in_legend() {
         .unwrap();
     let report =
         mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1(&bytes, Some(&layout_bytes)).unwrap();
+    use mxd2qgz::model::LayerNode;
+    let [LayerNode::Group(group)] = report.map.frames[0].children.as_slice() else {
+        panic!("底图应投影为单个图层组");
+    };
+    assert_eq!(group.name, "Basemap");
+    let names: Vec<_> = group
+        .children
+        .iter()
+        .map(|node| match node {
+            LayerNode::Layer(layer) => layer.name.as_str(),
+            LayerNode::Group(_) => panic!("样本的底图子项均为要素图层"),
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Cities",
+            "Geogrid",
+            "Rivers",
+            "Lakes",
+            "Africa",
+            "Other Continents"
+        ]
+    );
     let layout = report.page_layout.unwrap();
     assert!(layout.stop.is_none(), "{:?}", layout.stop);
     assert_eq!(layout.consumed_elements, 7);
@@ -380,6 +405,8 @@ fn basemap_reads_prepared_map_with_a_layer() {
     let body = read_basemap_prefix_10_1(&mut reader, 4096, &mut refs).unwrap();
     assert_eq!(body.stop, BasemapStop10_1::Complete);
     assert!(refs.contains(73) && refs.contains(74));
+    assert_eq!(body.prepare_map_bodies.len(), 1);
+    assert_eq!(body.prepare_map_bodies[0].0, 74);
     assert_eq!(reader.position(), bytes.len());
 }
 

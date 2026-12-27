@@ -1,7 +1,7 @@
 //! SteppedScaleLine.BarHeight 与三个比例尺刻度符号图片的端到端测试。
 //!
 //! 合成 `/PageLayout` 经真实解析器与投影，再通过 `write_project` 发布，
-//! 核对线刻度高度近似、图片侧车去重、非线符号隔离和 QGIS 4.4 API 读回。
+//! 核对阶梯样式、线刻度回退、图片侧车去重、非线符号隔离和 QGIS 4.4 API 读回。
 
 use crate::qgis_layout_surrounds::{
     ROOT_MAP_KEY, common_prefix, entry, layout_xml_with_diagnostics, map_frame_element, null_slot,
@@ -44,14 +44,15 @@ fn scale_line_body(
     subdivision_mark_symbol: &[u8],
     division_mark_height: f64,
     subdivision_mark_height: f64,
+    segments: [i16; 3],
 ) -> Vec<u8> {
     let mut bytes = 1_u16.to_le_bytes().to_vec(); // 自身版本
     bytes.extend(6_u16.to_le_bytes()); // 基类版本
     bytes.extend(common_prefix("阶梯比例尺", Some(ROOT_MAP_KEY)));
     bytes.extend(500.0_f64.to_le_bytes()); // Division
-    bytes.extend(4_u16.to_le_bytes()); // Divisions
-    bytes.extend(0_u16.to_le_bytes()); // DivisionsBeforeZero
-    bytes.extend(2_u16.to_le_bytes()); // Subdivisions
+    for count in segments {
+        bytes.extend(count.to_le_bytes()); // Divisions、DivisionsBeforeZero、Subdivisions
+    }
     bytes.extend(ESRI_METERS.to_le_bytes()); // Units
     bytes.extend(string("m")); // UnitLabel
     bytes.extend(0_i32.to_le_bytes()); // UnitLabelPosition
@@ -74,7 +75,7 @@ fn scale_line_body(
     bytes.extend(division_mark_height.to_le_bytes());
     bytes.extend(subdivision_mark_height.to_le_bytes());
     bytes.extend(0_i32.to_le_bytes()); // MarkPosition
-    bytes.extend(6_i32.to_le_bytes()); // MarkFrequency
+    bytes.extend(3_i32.to_le_bytes()); // MarkFrequency：只画分划刻度
     bytes
 }
 
@@ -84,7 +85,17 @@ fn scale_line_surround(
     bar_height: Option<f64>,
     symbols: [&[u8]; 3],
 ) -> Vec<u8> {
-    let mut body = scale_line_body(symbols[0], symbols[1], symbols[2], 5.0, 2.0);
+    scale_line_surround_with_segments(key, class_id, bar_height, symbols, [4, 0, 2])
+}
+
+fn scale_line_surround_with_segments(
+    key: u32,
+    class_id: &[u8; 16],
+    bar_height: Option<f64>,
+    symbols: [&[u8]; 3],
+    segments: [i16; 3],
+) -> Vec<u8> {
+    let mut body = scale_line_body(symbols[0], symbols[1], symbols[2], 5.0, 2.0, segments);
     if let Some(height) = bar_height {
         body.extend(height.to_le_bytes());
     }
@@ -165,11 +176,12 @@ fn picture_scale_surround(key: u32) -> Vec<u8> {
     let line = picture_line_slot(key + 10, &RED_PNG, [4.0, 4.0]);
     let division = picture_line_slot(key + 20, &RED_PNG, [4.0, 4.0]);
     let subdivision = picture_line_slot(key + 30, &HALF_PNG, [6.0, 3.0]);
-    scale_line_surround(
+    scale_line_surround_with_segments(
         key,
         &STEPPED_SCALE_LINE_CLASS_ID,
-        Some(8.5),
+        Some(3.5),
         [&line, &division, &subdivision],
+        [4, 1, 3],
     )
 }
 
@@ -263,6 +275,7 @@ fn ticks_with_heights(
 ) -> ScaleLineTicks {
     ScaleLineTicks {
         stepped: bar_height.is_some(),
+        stepped_subdivisions: None,
         position: ScaleTickPosition::Middle,
         divisions_before_zero: Some(0),
         subdivisions: Some(2),
@@ -350,11 +363,12 @@ fn stepped_bar_height_projects_valid_and_invalid_values() {
     assert!(!ticks(bars[0]).stepped);
     assert!(ticks(bars[1]).stepped);
     let diagnostics = report.diagnostics.join("\n");
-    assert!(diagnostics.contains("BarHeight 8.5 磅是相邻阶梯横线的纵向偏移"));
-    assert!(diagnostics.contains("与 DivisionMarkHeight 取较大值作为 height"));
     assert_eq!(diagnostics.matches("不是有限非负数").count(), 3);
 
     let rendered = layout_xml_with_diagnostics(Some(layout), Some(0), &[]).unwrap();
+    let diagnostics = rendered.diagnostics.join("\n");
+    assert!(diagnostics.contains("源 DivisionsBeforeZero 与 QGIS 阶梯分段的零点不匹配"));
+    assert!(diagnostics.contains("与 DivisionMarkHeight 取较大值作为 height"));
     let document = Document::parse(rendered.xml.as_ref().unwrap()).unwrap();
     let heights: Vec<Option<&str>> = document
         .descendants()
@@ -369,6 +383,75 @@ fn stepped_bar_height_projects_valid_and_invalid_values() {
             (None, None) => {}
             _ => panic!("高度属性不符：{actual:?}，期望 {expected:?}"),
         }
+    }
+}
+
+#[test]
+fn stepped_xml_uses_raw_subdivisions_and_matches_the_source_zero() {
+    let null = null_slot();
+    let cases = [
+        ([3, 1, 3], 3.5, "stepped", ("3", "2")),
+        ([3, 0, 0], 3.5, "stepped", ("0", "3")),
+        ([1, 1, 3], 3.5, "stepped", ("3", "0")),
+        ([3, 0, 3], 3.5, "Line Ticks Up", ("0", "3")),
+        ([3, 1, 0], 3.5, "Line Ticks Up", ("1", "2")),
+        ([3, 0, -1], 3.5, "Line Ticks Up", ("0", "3")),
+        ([0, 0, 0], 3.5, "Line Ticks Up", ("0", "0")),
+        ([3, 0, 0], 0.0, "Line Ticks Up", ("0", "3")),
+    ];
+    let surrounds = cases
+        .iter()
+        .enumerate()
+        .map(|(index, &(segments, height, _, _))| {
+            scale_line_surround_with_segments(
+                76_000 + index as u32 * 300,
+                &STEPPED_SCALE_LINE_CLASS_ID,
+                Some(height),
+                [&null, &null, &null],
+                segments,
+            )
+        })
+        .collect();
+    let report =
+        parse_mxd_streams_10_1(&sample_maps(), Some(&page_stream_with_surrounds(surrounds)))
+            .unwrap();
+    let layout = report.map.layout.as_ref().unwrap();
+    let bars = scale_bars(layout);
+    assert_eq!(bars.len(), cases.len());
+    assert_eq!(ticks(bars[0]).subdivisions, Some(0));
+    assert_eq!(ticks(bars[0]).stepped_subdivisions, Some(3));
+    let rendered = layout_xml_with_diagnostics(Some(layout), Some(0), &[]).unwrap();
+    let document = Document::parse(rendered.xml.as_ref().unwrap()).unwrap();
+    let items: Vec<_> = document
+        .descendants()
+        .filter(|node| node.has_tag_name("LayoutItem") && node.attribute("type") == Some("65646"))
+        .collect();
+    assert_eq!(items.len(), cases.len());
+    for (item, (_, height, style, (left, right))) in items.into_iter().zip(cases) {
+        assert_eq!(item.attribute("style"), Some(style));
+        assert_eq!(item.attribute("numSegmentsLeft"), Some(left));
+        assert_eq!(item.attribute("numSegments"), Some(right));
+        if style == "stepped" {
+            assert_mm(item.attribute("height").unwrap(), height);
+            assert_eq!(item.attribute("numSubdivisions"), None);
+            assert_eq!(item.attribute("subdivisionsHeight"), None);
+            assert_eq!(item.attribute("segmentSizeMode"), Some("0"));
+            assert_eq!(item.attribute("numUnitsPerSegment"), Some("500"));
+            assert!(item.attribute("mapUuid").is_some());
+        } else {
+            assert_mm(item.attribute("height").unwrap(), 5.0);
+            assert_mm(item.attribute("subdivisionsHeight").unwrap(), 2.0);
+        }
+    }
+    let diagnostics = rendered.diagnostics.join("\n");
+    for reason in [
+        "该样式不绘制 IScaleMarks 的独立分划和细分刻度",
+        "源 DivisionsBeforeZero 与 QGIS 阶梯分段的零点不匹配",
+        "原始 Subdivisions 未读到或为负",
+        "Divisions 未读到或超出有效的正 short 范围",
+        "BarHeight 未读到或无法写为有限正阶高",
+    ] {
+        assert!(diagnostics.contains(reason), "{diagnostics}");
     }
 }
 
@@ -551,7 +634,7 @@ fn non_line_picture_symbol_is_not_written_or_registered() {
     );
 }
 
-/// QGIS 4.4 API 读回阶梯近似高度与三个 RasterLine 的侧车图片。
+/// QGIS 4.4 API 读回原生阶梯、地图绑定、固定分划与三个 RasterLine 侧车。
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test output stepped_scale_line -- --ignored --nocapture"]
 fn qgis_api_reads_back_step_height_and_picture_line_symbols() {
@@ -597,9 +680,11 @@ layout = project.layoutManager().layouts()[0]
 bars = [item for item in layout.items() if isinstance(item, QgsLayoutItemScaleBar)]
 assert len(bars) == 1, len(bars)
 bar = bars[0]
-assert bar.style() == "Line Ticks Up", bar.style()
-assert abs(bar.height() - 8.5 * 25.4 / 72.0) < 1e-6, bar.height()
-assert abs(bar.subdivisionsHeight() - 2.0 * 25.4 / 72.0) < 1e-6, bar.subdivisionsHeight()
+assert bar.style() == "stepped", bar.style()
+assert abs(bar.height() - 3.5 * 25.4 / 72.0) < 1e-6, bar.height()
+assert bar.numberOfSegmentsLeft() == 3 and bar.numberOfSegments() == 3
+assert bar.linkedMap() is not None
+assert bar.unitsPerSegment() == 500 and bar.units() == Qgis.DistanceUnit.Meters
 
 expected = [
     ("line", bar.lineSymbol(), "picture_0.png"),

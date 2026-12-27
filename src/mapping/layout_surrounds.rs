@@ -412,13 +412,15 @@ pub(super) fn project_scale_line(
     notes: &mut Vec<LayoutNote>,
 ) {
     let mut reasons = Vec::new();
-    let (divisions, before_zero, subdivisions) = match raw_field::<6>(line, "base_shorts") {
+    let stepped = line.kind == ScaleLineKind10_1::SteppedScaleLine;
+    let mut tick_reasons = Vec::new();
+    let (divisions, before_zero, raw_subdivisions) = match raw_field::<6>(line, "base_shorts") {
         Some(bytes) => {
             let divisions = u32::from(u16::from_le_bytes([bytes[0], bytes[1]]));
             let before_zero = project_divisions_before_zero(
                 i16::from_le_bytes([bytes[2], bytes[3]]),
                 divisions,
-                &mut reasons,
+                &mut tick_reasons,
             );
             (
                 Some(divisions),
@@ -442,12 +444,12 @@ pub(super) fn project_scale_line(
         resolve_unknown_map_units(units_raw, map_frame_index, map_crs, &mut reasons);
     let (position, subdivisions, heights, symbols) = match line.scale_mark_properties() {
         Some(marks) => {
-            let position = project_mark_position(marks.mark_position, &mut reasons);
+            let position = project_mark_position(marks.mark_position, &mut tick_reasons);
             let subdivisions = project_subdivisions(
                 marks.mark_frequency,
-                subdivisions,
+                raw_subdivisions,
                 before_zero.unwrap_or_default(),
-                &mut reasons,
+                &mut tick_reasons,
             );
             let heights = [
                 project_mark_height(
@@ -484,7 +486,15 @@ pub(super) fn project_scale_line(
             )
         }
     };
-    let stepped = line.kind == ScaleLineKind10_1::SteppedScaleLine;
+    if stepped {
+        reasons.extend(
+            tick_reasons
+                .into_iter()
+                .map(|reason| format!("线刻度回退时：{reason}")),
+        );
+    } else {
+        reasons.extend(tick_reasons);
+    }
     let bar_height = if stepped {
         project_stepped_bar_height(line.stepped_bar_height(), &mut reasons)
     } else {
@@ -519,6 +529,7 @@ pub(super) fn project_scale_line(
         map_frame_index,
         style: ScaleBarStyle::LineTicks(ScaleLineTicks {
             stepped,
+            stepped_subdivisions: raw_subdivisions.filter(|_| stepped),
             position,
             divisions_before_zero: before_zero,
             subdivisions,
@@ -584,33 +595,19 @@ fn resolve_unknown_map_units(
     }
 }
 
-/// SteppedScaleLine 的 BarHeight（磅）：10.1 绘制 `0x79467e00` 在相邻
-/// 段之间于 0 与该值交替横线基线，因此它是纵向偏移。QGIS 4.4 无阶梯
-/// 样式，写出层以它参与 `height` 近似；非法值不参与并明确说明。
+/// 保留有效 BarHeight（磅）；零高仍可用于原线刻度回退。
 fn project_stepped_bar_height(value: Option<f64>, reasons: &mut Vec<String>) -> Option<f64> {
-    const APPROXIMATION: &str = "QGIS 4.4 没有等价的阶梯刻度样式（Stepped Line 读回回退为\
-                                 Single Box），不还原交替基线";
     match value {
-        Some(height) if height.is_finite() && height >= 0.0 => {
-            reasons.push(format!(
-                "SteppedScaleLine 按线刻度近似写出：{APPROXIMATION}；IScaleBar.BarHeight \
-                 {height} 磅是相邻阶梯横线的纵向偏移，写出时与 DivisionMarkHeight \
-                 取较大值作为 height"
-            ));
-            Some(height)
-        }
+        Some(height) if height.is_finite() && height >= 0.0 => Some(height),
         Some(height) => {
             reasons.push(format!(
-                "SteppedScaleLine 按线刻度近似写出：{APPROXIMATION}；IScaleBar.BarHeight \
-                 源值 {height} 不是有限非负数，未写出且不参与 height 近似"
+                "SteppedScaleLine 的 IScaleBar.BarHeight 源值 {height} 不是有限非负数，\
+                 未写出且不参与 height 近似"
             ));
             None
         }
         None => {
-            reasons.push(format!(
-                "SteppedScaleLine 按线刻度近似写出：{APPROXIMATION}；BarHeight 未读到，\
-                 不参与 height 近似"
-            ));
+            reasons.push("SteppedScaleLine 的 BarHeight 未读到，不参与 height 近似".to_owned());
             None
         }
     }

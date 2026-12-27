@@ -3,6 +3,7 @@
 
 mod crs;
 mod diagnostics;
+mod dynamic_text;
 mod frame;
 mod layer;
 mod layout_graphics;

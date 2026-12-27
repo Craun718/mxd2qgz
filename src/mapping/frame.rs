@@ -4,13 +4,12 @@ use super::crs::MapCoordinates;
 use super::diagnostics::{feature_layer_successor_note, push_slot_diagnostics};
 use super::layer::{body_prefix_node, feature_prefix_node};
 use super::raster::{image_server_layer_node, raster_node};
-use super::variant_bool_to_model;
 use crate::layers::fdo_graphics_layer::{AssociatedLayer10_1, ElementCollectionSlot10_1};
 use crate::layers::layer_list::{LayerBodyPrefix10_1, LayerEntryObject};
 use crate::maps::map_object::{
     MapPrefix10_1, MapSuffix10_1, MapSurroundElement10_1, MapTransformationDirection10_1,
 };
-use crate::model::{CoordinateSystem, DataFrame, Extent, LayerGroup, LayerNode, UnknownField};
+use crate::model::{CoordinateSystem, DataFrame, Extent, LayerNode, UnknownField};
 use crate::storage::object_refs::ObjectEntry10_1;
 
 pub(crate) fn preserve_maps_tail(maps: &[u8], offset: usize, unknown: &mut Vec<UnknownField>) {
@@ -75,6 +74,7 @@ pub(crate) fn frame_from_body(
                         Some(entry.offset as u64),
                         map_coordinates,
                         diagnostics,
+                        &parsed_by_key,
                     )
                 })
             }
@@ -169,71 +169,34 @@ pub(crate) fn frame_from_body(
                     }
                 }
             }
-            Some(LayerBodyPrefix10_1::GroupLayer(prefix)) => {
-                let (visible, note) = match prefix.visibility {
-                    Some(raw) => variant_bool_to_model(raw, "可见性"),
-                    None => (
-                        true,
-                        Some(format!(
-                            "条目 {}：可见性字段未读取（版本 <2 原生默认可见，或停止于\
+            Some(parsed @ LayerBodyPrefix10_1::GroupLayer(prefix)) => {
+                if prefix.visibility.is_none() {
+                    diagnostics.push(format!(
+                        "条目 {}：可见性字段未读取（版本 <2 原生默认可见，或停止于\
                              读取点之前），按可见处理",
-                            entry.index + 1
-                        )),
-                    ),
-                };
-                if let Some(note) = note {
-                    diagnostics.push(note);
+                        entry.index + 1
+                    ));
                 }
-                // 子图层递归（第六轮接入）：经类分派解析出前缀的子图层构造
-                // 节点（回引子图层暂不在此复用——跨层键到节点的映射未建立）。
-                let mut group_children = Vec::new();
-                for child in &prefix.children {
-                    match child {
-                        crate::layers::group_layer::GroupChildEntry10_1::ParsedNewObject {
-                            parsed,
-                            ..
-                        } => {
-                            if let Some(node) = body_prefix_node(
-                                parsed,
-                                entry.index,
-                                Some(entry.offset as u64),
-                                map_coordinates,
-                                diagnostics,
-                            ) {
-                                group_children.push(node);
-                            }
-                        }
-                        crate::layers::group_layer::GroupChildEntry10_1::SkippedNewObject {
-                            parsed: Some(parsed),
-                            ..
-                        } => {
-                            if let Some(node) = body_prefix_node(
-                                parsed,
-                                entry.index,
-                                Some(entry.offset as u64),
-                                map_coordinates,
-                                diagnostics,
-                            ) {
-                                group_children.push(node);
-                            }
-                        }
-                        _ => {}
-                    }
+                // 子图层递归（含回引子条目复用）与嵌套组图层共用 body_prefix_node。
+                let node = body_prefix_node(
+                    parsed,
+                    entry.index,
+                    Some(entry.offset as u64),
+                    map_coordinates,
+                    diagnostics,
+                    &parsed_by_key,
+                );
+                if let Some(LayerNode::Group(group)) = &node {
+                    diagnostics.push(format!(
+                        "条目 {}：组图层子图层声明 {} 个，已读取 {} 条，其中 {} 条进入中间模型；{}",
+                        entry.index + 1,
+                        prefix.child_count,
+                        prefix.children.len(),
+                        group.children.len(),
+                        prefix.stop.describe()
+                    ));
                 }
-                diagnostics.push(format!(
-                    "条目 {}：组图层子图层声明 {} 个，已读取 {} 条，其中 {} 条进入中间模型；{}",
-                    entry.index + 1,
-                    prefix.child_count,
-                    prefix.children.len(),
-                    group_children.len(),
-                    prefix.stop.describe()
-                ));
-                Some(LayerNode::Group(LayerGroup {
-                    name: prefix.name.clone(),
-                    visible,
-                    children: group_children,
-                    unknown_fields: Vec::new(),
-                }))
+                node
             }
             Some(LayerBodyPrefix10_1::CompositeGraphicsLayer(prefix)) => {
                 diagnostics.push(format!(
@@ -244,12 +207,16 @@ pub(crate) fn frame_from_body(
                 ));
                 None
             }
-            Some(prefix @ LayerBodyPrefix10_1::ProcessLayer(_)) => body_prefix_node(
+            Some(
+                prefix @ (LayerBodyPrefix10_1::ProcessLayer(_)
+                | LayerBodyPrefix10_1::BasemapLayer(_)),
+            ) => body_prefix_node(
                 prefix,
                 entry.index,
                 Some(entry.offset as u64),
                 map_coordinates,
                 diagnostics,
+                &parsed_by_key,
             ),
             Some(LayerBodyPrefix10_1::Graphics3d(layer)) => {
                 diagnostics.push(format!(
@@ -286,8 +253,7 @@ pub(crate) fn frame_from_body(
                 diagnostics,
             )),
             Some(
-                LayerBodyPrefix10_1::BasemapLayer(_)
-                | LayerBodyPrefix10_1::NaLayer(_)
+                LayerBodyPrefix10_1::NaLayer(_)
                 | LayerBodyPrefix10_1::WmsMapLayer(_)
                 | LayerBodyPrefix10_1::WmsGroupLayer(_)
                 | LayerBodyPrefix10_1::WmsLayer(_)
@@ -313,6 +279,7 @@ pub(crate) fn frame_from_body(
                 Some(entry.offset as u64),
                 map_coordinates,
                 diagnostics,
+                &parsed_by_key,
             ),
             None => None,
         };
