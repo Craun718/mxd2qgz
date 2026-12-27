@@ -801,6 +801,207 @@ fn point_pattern_writes_grid_offsets_and_embedded_marker() {
     assert!(diagnostic_codes(&output).contains(&"point-pattern-random-unconverted"));
 }
 
+#[test]
+fn multipart_ramp_handles_invalid_weights_and_empty_ramps() {
+    let sub = || {
+        [
+            algorithmic_ramp_slot(210, BLUE, GREEN),
+            algorithmic_ramp_slot(220, RED, YELLOW),
+        ]
+    };
+    // 非正或非有限权重逐项回退 1.0 并记录假设诊断。
+    for bad in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+        let ramp = multi_part_ramp_slot(200, &sub(), Some(&[bad, 1.0]));
+        let (symbol, notes) = project(&gradient_slot(100, Some(ramp), None, 1.0, 0, 0.0, 0));
+        let Some(SymbolLayer::GradientFill(fill)) = symbol.layers.first() else {
+            panic!("权重 {bad} 应回退 1.0 后投影：{symbol:?}");
+        };
+        let pos: Vec<f64> = fill.stops.iter().map(|(p, _)| *p).collect();
+        assert_eq!(pos, vec![0.0, 0.5, 0.5, 1.0], "weight={bad}");
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.starts_with("gradient-ramp-weight-assumed"))
+        );
+    }
+
+    // 权重总和溢出为 Inf 时整层降级为 Unsupported。
+    let ramp = multi_part_ramp_slot(200, &sub(), Some(&[f64::MAX, f64::MAX]));
+    let (symbol, notes) = project(&gradient_slot(100, Some(ramp), None, 1.0, 0, 0.0, 0));
+    assert!(matches!(
+        symbol.layers.first(),
+        Some(SymbolLayer::Unsupported { class_id }) if *class_id == GRADIENT_FILL_SYMBOL_CLASS_ID
+    ));
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("gradient-ramp-unconverted"))
+    );
+
+    // 空子渐变列表整层降级并说明原因。
+    let ramp = multi_part_ramp_slot(200, &[], Some(&[]));
+    let (symbol, notes) = project(&gradient_slot(100, Some(ramp), None, 1.0, 0, 0.0, 0));
+    assert!(matches!(
+        symbol.layers.first(),
+        Some(SymbolLayer::Unsupported { class_id }) if *class_id == GRADIENT_FILL_SYMBOL_CLASS_ID
+    ));
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("gradient-ramp-unconverted") && n.contains("没有子渐变"))
+    );
+}
+
+#[test]
+fn gradient_fill_rejects_non_finite_scalars_and_empty_preset() {
+    for (percentage, angle) in [(1.0, f64::NAN), (f64::INFINITY, 0.0)] {
+        let ramp = algorithmic_ramp_slot(200, BLUE, RED);
+        let (symbol, notes) = project(&gradient_slot(
+            100,
+            Some(ramp),
+            None,
+            percentage,
+            0,
+            angle,
+            0,
+        ));
+        assert!(matches!(
+            symbol.layers.first(),
+            Some(SymbolLayer::Unsupported { class_id }) if *class_id == GRADIENT_FILL_SYMBOL_CLASS_ID
+        ));
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.starts_with("gradient-fill-unconverted"))
+        );
+    }
+
+    let (symbol, notes) = project(&gradient_slot(
+        100,
+        Some(preset_ramp_slot(200, &[])),
+        None,
+        1.0,
+        0,
+        0.0,
+        0,
+    ));
+    assert!(matches!(
+        symbol.layers.first(),
+        Some(SymbolLayer::Unsupported { .. })
+    ));
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("gradient-ramp-unconverted"))
+    );
+}
+
+#[test]
+fn line_and_point_pattern_boundaries_and_dimension_checks() {
+    let line = simple_line_slot(200, GREEN, 0.8);
+    let marker = simple_marker_slot(200, RED, 4.0, 0);
+    let (sym, notes) = project(&line_fill_slot(
+        100,
+        Some(line.clone()),
+        None,
+        0.0,
+        0.0,
+        f64::NAN,
+    ));
+    assert!(
+        matches!(sym.layers.first(), Some(SymbolLayer::Unsupported { class_id }) if *class_id == LINE_FILL_SYMBOL_CLASS_ID)
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("line-pattern-unconverted"))
+    );
+
+    let (sym, notes) = project(&line_fill_slot(
+        100,
+        Some(marker.clone()),
+        None,
+        0.0,
+        0.0,
+        4.0,
+    ));
+    assert!(
+        matches!(sym.layers.first(), Some(SymbolLayer::Unsupported { class_id }) if *class_id == LINE_FILL_SYMBOL_CLASS_ID)
+    );
+    assert!(notes.iter().any(|n| n.contains("非线层")));
+
+    let (bad_line, _) = project(&line_fill_slot(
+        100,
+        Some(line.clone()),
+        Some(simple_marker_slot(300, BLACK, 2.0, 0)),
+        0.0,
+        0.0,
+        -1.0,
+    ));
+    assert_eq!(bad_line.layers.len(), 1, "非线轮廓应被过滤");
+
+    let (sym, notes) = project(&marker_fill_slot(
+        100,
+        Some(marker.clone()),
+        None,
+        0,
+        0.0,
+        0.0,
+        4.0,
+        4.0,
+        f64::INFINITY,
+    ));
+    assert!(
+        matches!(sym.layers.first(), Some(SymbolLayer::Unsupported { class_id }) if *class_id == MARKER_FILL_SYMBOL_CLASS_ID)
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("point-pattern-unconverted"))
+    );
+
+    let (sym, notes) = project(&marker_fill_slot(
+        100,
+        Some(line),
+        None,
+        0,
+        0.0,
+        0.0,
+        4.0,
+        4.0,
+        0.0,
+    ));
+    assert!(
+        matches!(sym.layers.first(), Some(SymbolLayer::Unsupported { class_id }) if *class_id == MARKER_FILL_SYMBOL_CLASS_ID)
+    );
+    assert!(notes.iter().any(|n| n.contains("非点层")));
+
+    let (bad_point, _) = project(&marker_fill_slot(
+        100,
+        Some(marker),
+        None,
+        0,
+        0.0,
+        0.0,
+        0.0,
+        4.0,
+        0.0,
+    ));
+    let (out, _) = output(vec![
+        layer("bad_line", bad_line, vec![]),
+        layer("bad_point", bad_point, vec![]),
+    ]);
+    let codes = diagnostic_codes(&out);
+    assert!(
+        codes.contains(&"line-pattern-distance-invalid"),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&"point-pattern-distance-invalid"),
+        "{codes:?}"
+    );
+}
+
 /// QGIS API 读回：三类符号层的属性、内嵌子符号与渲染像素。
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test output qgis_pattern_fills -- --ignored --nocapture"]

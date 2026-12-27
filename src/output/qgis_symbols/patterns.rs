@@ -49,8 +49,13 @@ fn gradient_type_name(style: Option<i32>) -> (&'static str, bool, bool) {
 }
 
 /// `QgsGradientColorRamp::stops` 的写出形式：`位置;颜色;rgb;ccw`。
+/// 位置先钳制到 `0..=1`，避免 `-0` 或非有限值进入 XML。
 fn stop_xml(position: f64, color: &str) -> String {
-    let mut text = format!("{position:.6}");
+    let clamped = position.clamp(0.0, 1.0);
+    if clamped < 5e-7 {
+        return format!("0;{color};rgb;ccw");
+    }
+    let mut text = format!("{clamped:.6}");
     if text.contains('.') {
         text = text.trim_end_matches('0').trim_end_matches('.').into();
     }
@@ -72,16 +77,6 @@ pub(super) fn gradient_fill_layer_xml(
     if (fill.percentage - 1.0).abs() > 1e-9 {
         diagnostics.push("gradient-percentage-unconverted".into());
     }
-    let first = fill
-        .stops
-        .first()
-        .map(|(_, color)| color)
-        .expect("投影保证至少一个停靠点");
-    let last = fill
-        .stops
-        .last()
-        .map(|(_, color)| color)
-        .expect("投影保证至少一个停靠点");
     let mut properties: Vec<(&str, String)> = vec![
         ("alpha", "1".into()),
         // 角度直通；QGIS 为顺时针（度），ArcMap 的 GradientAngle 方向未由
@@ -95,23 +90,43 @@ pub(super) fn gradient_fill_layer_xml(
         ("rampType", "gradient".into()),
         ("type", kind.into()),
     ];
-    if let Some(color) = color_xml(first, diagnostics) {
-        properties.push(("color", color.clone()));
-        properties.push(("color1", color));
-    }
-    if let Some(color) = color_xml(last, diagnostics) {
-        properties.push(("color2", color));
-    }
-    if fill.stops.len() > 2 {
-        let stops: Vec<String> = fill.stops[1..fill.stops.len() - 1]
-            .iter()
-            .filter_map(|(position, color)| {
-                color_xml(color, diagnostics).map(|color| stop_xml(*position, &color))
-            })
-            .collect();
-        if !stops.is_empty() {
-            properties.push(("stops", stops.join(":")));
+    let mut ordered: Vec<(f64, &crate::model::Color)> = fill
+        .stops
+        .iter()
+        .map(|(position, color)| {
+            let safe = if position.is_finite() {
+                let clamped = position.clamp(0.0, 1.0);
+                // 统一 `-0.0` 为 `+0.0`，避免 `total_cmp` 改变相同位置停靠点的顺序。
+                if clamped == 0.0 { 0.0 } else { clamped }
+            } else {
+                diagnostics.push("invalid-number".into());
+                0.0
+            };
+            (safe, color)
+        })
+        .collect();
+    ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if let (Some((_, first)), Some((_, last))) = (ordered.first(), ordered.last()) {
+        if let Some(color) = color_xml(first, diagnostics) {
+            properties.push(("color", color.clone()));
+            properties.push(("color1", color));
         }
+        if let Some(color) = color_xml(last, diagnostics) {
+            properties.push(("color2", color));
+        }
+        if ordered.len() > 2 {
+            let stops: Vec<String> = ordered[1..ordered.len() - 1]
+                .iter()
+                .filter_map(|(position, color)| {
+                    color_xml(color, diagnostics).map(|color| stop_xml(*position, &color))
+                })
+                .collect();
+            if !stops.is_empty() {
+                properties.push(("stops", stops.join(":")));
+            }
+        }
+    } else {
+        diagnostics.push("gradient-ramp-unconverted".into());
     }
     // 线性渐变首色在包围盒左缘、沿 `angle` 自北顺时针转到右缘；径向渐变
     // 以包围盒中心为圆心、到右边缘中点为半径。ArcMap 的 Rectangular 与
@@ -216,4 +231,55 @@ pub(super) fn sub_symbol_xml(
     }
     out.push_str("</symbol>");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Color, GradientFillSymbol};
+
+    fn rgb(r: u8, g: u8, b: u8) -> Color {
+        Color::Rgb {
+            r,
+            g,
+            b,
+            alpha: 255,
+        }
+    }
+
+    #[test]
+    fn gradient_fill_handles_empty_unsorted_and_non_finite_stops() {
+        let empty = GradientFillSymbol {
+            stops: vec![],
+            angle: 0.0,
+            percentage: 1.0,
+            interval_count: None,
+            style: Some(0),
+        };
+        let mut diagnostics = Vec::new();
+        let xml = gradient_fill_layer_xml(&empty, &mut diagnostics);
+        assert!(diagnostics.contains(&"gradient-ramp-unconverted".to_string()));
+        assert!(!xml.contains("name=\"color1\""));
+
+        let messy = GradientFillSymbol {
+            stops: vec![
+                (1.5, rgb(255, 0, 0)),
+                (f64::NAN, rgb(0, 0, 255)),
+                (-0.0, rgb(0, 255, 0)),
+                (0.5, rgb(255, 255, 0)),
+            ],
+            angle: 0.0,
+            percentage: 1.0,
+            interval_count: None,
+            style: Some(0),
+        };
+        let mut diagnostics = Vec::new();
+        let xml = gradient_fill_layer_xml(&messy, &mut diagnostics);
+        assert!(diagnostics.contains(&"invalid-number".to_string()));
+        assert!(xml.contains("name=\"color1\" type=\"QString\" value=\"0,0,255,255\""));
+        assert!(xml.contains("name=\"color2\" type=\"QString\" value=\"255,0,0,255\""));
+        assert!(xml.contains(
+            "name=\"stops\" type=\"QString\" value=\"0;0,255,0,255;rgb;ccw:0.5;255,255,0,255;rgb;ccw\""
+        ));
+    }
 }
