@@ -16,9 +16,18 @@ use super::{is_field_name_char, is_xml_char};
 /// 递归下降的深度上限；超出后按不可翻译处理，避免深层嵌套耗尽栈。
 const MAX_PARSER_DEPTH: usize = 128;
 
+/// 查询条件原文的字节数上限；超出后拒绝，避免畸形长串触发无界分配。
+const MAX_WHERE_CLAUSE_BYTES: usize = 16 * 1024;
+
 /// 翻译 `WhereClause` 原文；`Err` 为拒绝原因，调用方据此输出
 /// `where-clause-unconverted` 诊断。
 pub(super) fn translate(where_clause: &str) -> Result<String, String> {
+    if where_clause.len() > MAX_WHERE_CLAUSE_BYTES {
+        return Err(format!(
+            "查询条件过长（{} 字节，上限 {MAX_WHERE_CLAUSE_BYTES} 字节）",
+            where_clause.len()
+        ));
+    }
     let tokens = tokenize(where_clause)?;
     let expression = Parser::new(tokens).parse()?;
     render(&expression)
@@ -299,7 +308,7 @@ fn scan_number(chars: &[char], start: usize) -> Result<(String, usize), String> 
             return Err("数字字面量的指数没有数字".to_owned());
         }
     }
-    if matches!(chars.get(position), Some(c) if c.is_ascii_alphanumeric() || *c == '_') {
+    if matches!(chars.get(position), Some(c) if is_field_name_char(*c)) {
         return Err("数字字面量后紧邻标识符字符".to_owned());
     }
     match text.parse::<f64>() {
@@ -587,6 +596,9 @@ impl Parser {
             };
             if pattern.contains('\\') {
                 return Err("LIKE 模式含反斜杠，数据源与 QGIS 的转义语义未确认".to_owned());
+            }
+            if pattern.contains('*') || pattern.contains('?') {
+                return Err("LIKE 模式含 * 或 ?，个人地理数据库通配符与 QGIS 语义不一致".to_owned());
             }
             return Ok(Expr::Like {
                 operand,

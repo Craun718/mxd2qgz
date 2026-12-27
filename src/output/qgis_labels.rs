@@ -77,10 +77,10 @@ fn map_expression(expression: &str) -> Option<String> {
 }
 
 /// XML 1.0 允许的字符：`#x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] |
-/// [#x10000-#x10FFFF]`。Rust `char` 不含代理区，补充平面字符直接落入
-/// `\u{10000}` 之后，无需单独判断。
+/// [#x10000-#x10FFFF]`。
 pub(super) fn is_xml_char(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\r') || matches!(c, '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}')
+    matches!(c, '\t' | '\n' | '\r')
+        || matches!(c, '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
 }
 
 /// 转义属性值：`& < > " '` 与换行、回车、制表符；拒绝 XML 1.0 不允许的字符。

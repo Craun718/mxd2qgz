@@ -81,6 +81,21 @@ fn single_class_where_clause_switches_simple_labeling_to_one_rule() {
         ("[A] NOT IN ('x', 'y')", "\"A\" NOT IN ('x', 'y')"),
         ("[A] = 'O''Neil'", "\"A\" = 'O''Neil'"),
         (r"[A] = 'C:\temp\'", r#""A" = 'C:\\temp\\'"#),
+        ("[名称_1] = '中文𠀀'", "\"名称_1\" = '中文𠀀'"),
+        ("[A] = -1.5e-3", "\"A\" = -1.5e-3"),
+        ("[A] = +1", "\"A\" = +1"),
+        ("[A] = .5", "\"A\" = .5"),
+        (
+            "[A] = 'a & b < c > d \"e\"'",
+            "\"A\" = 'a & b < c > d \"e\"'",
+        ),
+        ("[A] = 'line1\nline2\t!'", "\"A\" = 'line1\nline2\t!'"),
+        ("NOT NOT [A] = 1", "NOT (NOT (\"A\" = 1))"),
+        ("NOT [A] LIKE 'x%'", "NOT (\"A\" LIKE 'x%')"),
+        (
+            "[A] = 1 Or [B] = 2 aNd NoT [C] is not null",
+            "\"A\" = 1 OR \"B\" = 2 AND NOT (\"C\" IS NOT NULL)",
+        ),
     ] {
         let (xml, diagnostics) = ok(&Labeling {
             enabled: true,
@@ -122,7 +137,23 @@ fn unsupported_where_clauses_are_diagnosed_and_omitted() {
         "[TYPE] IN (1, 'x')",
         "[TYPE] LIKE 1",
         "[TYPE] LIKE [OTHER]",
-        r"[TYPE] LIKE 'x\%'",
+        r"[A] LIKE 'x\%'",
+        "[TYPE] LIKE 'A*'",
+        "[TYPE] LIKE 'A?'",
+        "[TYPE] LIKE 'x' ESCAPE '!'",
+        "   ",
+        "\"A\"\"B\" = 1",
+        "\"\"\" = 1",
+        "\"\" = 1",
+        "[A] IN (1, 2,)",
+        "[A] IN (1,,2)",
+        "[A] NOT IS NULL",
+        "([A] = 1) IS NULL",
+        "([A] = 1) = 1",
+        "[A] = 1--2",
+        "[A] = 1+2",
+        "[A] = - 1",
+        "[A] = 1名称",
         "NOT [TYPE]",
         "[TYPE] = 1 AND",
         "[TYPE] = '\u{1}'",
@@ -252,6 +283,38 @@ fn unsupported_where_clause_diagnostic_survives_project_write() {
 }
 
 #[test]
+fn rejects_overlong_and_deeply_nested_where_clauses() {
+    let overlong = format!("[NAME] = '{}'", "a".repeat(17 * 1024));
+    let (xml, diagnostics) = ok(&Labeling {
+        enabled: true,
+        classes: vec![class(&overlong, true, "超长类")],
+    });
+    assert!(xml.starts_with("<labeling type=\"simple\">"), "{xml}");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.starts_with("where-clause-unconverted") && d.contains("过长")),
+        "{diagnostics:?}"
+    );
+
+    let mut nested = String::from("[TYPE] = 1");
+    for _ in 0..100 {
+        nested = format!("({nested})");
+    }
+    let (xml, diagnostics) = ok(&Labeling {
+        enabled: true,
+        classes: vec![class(&nested, true, "深层嵌套类")],
+    });
+    assert!(xml.starts_with("<labeling type=\"simple\">"), "{xml}");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.starts_with("where-clause-unconverted") && d.contains("过深")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test output qgis_label_where -- --ignored --nocapture --test-threads=1"]
 fn qgis_api_reads_filters_and_evaluates_them_on_memory_layer() {
     let _guard = crate::QGIS_API_LOCK.lock().unwrap();
@@ -259,10 +322,20 @@ fn qgis_api_reads_filters_and_evaluates_them_on_memory_layer() {
         ("equality", "[TYPE] = 1"),
         ("and_or", "[A] = 1 OR [B] = 2 AND [C] = 3"),
         ("not", "NOT ([TYPE] = 1)"),
+        ("double_not", "NOT NOT [TYPE] = 1"),
         ("like", "[NAME] LIKE 'A%'"),
+        ("not_like", "[NAME] NOT LIKE 'A%'"),
         ("in", "[TYPE] IN (1, 3)"),
+        ("not_in", "[TYPE] NOT IN (1, 3)"),
         ("is_null", "[NOTE] IS NULL"),
         ("is_not_null", "[NOTE] IS NOT NULL"),
+        ("escape_quote", "[NOTE] = 'O''Neil'"),
+        ("escape_backslash", r"[NOTE] = 'C:\temp\'"),
+        ("xml_special", "[NOTE] = 'a & b < c > d \"e\"'"),
+        ("unicode_field_ext", "[名称_1] = '中文𠀀'"),
+        ("num_sci", "[VAL] = -1.5e-3"),
+        ("num_dot", "[VAL] = .5"),
+        ("num_plus", "[VAL] = +1"),
     ];
     let labeling = Labeling {
         enabled: true,
@@ -301,29 +374,47 @@ assert len(layers) == 1, len(layers)
 labeling = layers[0].labeling()
 assert labeling is not None and labeling.type() == "rule-based", labeling
 rules = labeling.rootRule().children()
-names = ["equality", "and_or", "not", "like", "in", "is_null", "is_not_null"]
+names = [
+    "equality", "and_or", "not", "double_not", "like", "not_like",
+    "in", "not_in", "is_null", "is_not_null",
+    "escape_quote", "escape_backslash", "xml_special", "unicode_field_ext",
+    "num_sci", "num_dot", "num_plus",
+]
 expected_filters = [
     '"TYPE" = 1',
     '"A" = 1 OR "B" = 2 AND "C" = 3',
     'NOT ("TYPE" = 1)',
+    'NOT (NOT ("TYPE" = 1))',
     '"NAME" LIKE \'A%\'',
+    '"NAME" NOT LIKE \'A%\'',
     '"TYPE" IN (1, 3)',
+    '"TYPE" NOT IN (1, 3)',
     '"NOTE" IS NULL',
     '"NOTE" IS NOT NULL',
+    '"NOTE" = \'O\'\'Neil\'',
+    '"NOTE" = \'C:\\\\temp\\\\\'',
+    '"NOTE" = \'a & b < c > d "e"\'',
+    '"名称_1" = \'中文𠀀\'',
+    '"VAL" = -1.5e-3',
+    '"VAL" = .5',
+    '"VAL" = +1',
 ]
 assert [rule.description() for rule in rules] == names, [r.description() for r in rules]
 assert [rule.filterExpression() for rule in rules] == expected_filters, [r.filterExpression() for r in rules]
 
 memory = QgsVectorLayer(
     "Point?field=name:string&field=type:integer&field=a:integer&"
-    "field=b:integer&field=c:integer&field=note:string",
+    "field=b:integer&field=c:integer&field=note:string&"
+    "field=名称_1:string&field=val:double",
     "where_memory", "memory")
 assert memory.isValid()
 provider = memory.dataProvider()
 rows = [
-    ("Alpha", 1, 1, 0, 0, None),
-    ("beta", 2, 0, 2, 3, "x"),
-    ("Another", 3, 0, 0, 0, None),
+    ("Alpha", 1, 1, 0, 0, None, "中文𠀀", -0.0015),
+    ("beta", 2, 0, 2, 3, "O'Neil", "其他", 0.5),
+    ("Another", 3, 0, 0, 0, None, "x", 1.0),
+    ("gamma", 4, 0, 0, 0, "C:\\temp\\", "y", 2.0),
+    ("delta", 5, 0, 0, 0, 'a & b < c > d "e"', "z", 3.0),
 ]
 features = []
 for row in rows:
@@ -334,13 +425,23 @@ for row in rows:
     features.append(feature)
 
 expected_values = [
-    [True, False, False],
-    [True, True, False],
-    [False, True, True],
-    [True, False, True],
-    [True, False, True],
-    [True, False, True],
-    [False, True, False],
+    [True, False, False, False, False],   # equality
+    [True, True, False, False, False],    # and_or
+    [False, True, True, True, True],      # not
+    [True, False, False, False, False],   # double_not
+    [True, False, True, False, False],    # like
+    [False, True, False, True, True],     # not_like
+    [True, False, True, False, False],    # in
+    [False, True, False, True, True],     # not_in
+    [True, False, True, False, False],    # is_null
+    [False, True, False, True, True],     # is_not_null
+    [False, True, False, False, False],   # escape_quote
+    [False, False, False, True, False],   # escape_backslash
+    [False, False, False, False, True],   # xml_special
+    [True, False, False, False, False],   # unicode_field_ext
+    [True, False, False, False, False],   # num_sci
+    [False, True, False, False, False],   # num_dot
+    [False, False, True, False, False],   # num_plus
 ]
 for rule_index, rule in enumerate(rules):
     expression = QgsExpression(rule.filterExpression())
