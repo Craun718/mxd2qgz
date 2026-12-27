@@ -221,6 +221,13 @@ pub(super) fn marker_line_layer_xml(
             "MM",
             EMPTY_DATA_DEFINED.to_string(),
         ),
+        MarkerLineOffset::MapUnits(value) if value.is_finite() => {
+            (value.to_string(), "MapUnit", EMPTY_DATA_DEFINED.to_string())
+        }
+        MarkerLineOffset::MapUnits(_) => {
+            diagnostics.push("marker-line-offset-invalid".into());
+            ("0".to_string(), "MapUnit", EMPTY_DATA_DEFINED.to_string())
+        }
         MarkerLineOffset::Fraction(ratio) if ratio.is_finite() && (0.0..=1.0).contains(&ratio) => {
             let ratio = degrees(ratio, diagnostics);
             let expression = format!("length($geometry) * {ratio}");

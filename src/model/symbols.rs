@@ -354,6 +354,8 @@ pub enum MarkerLinePlacement {
 pub enum MarkerLineOffset {
     /// 磅值；写出层折算为毫米。
     Points(f64),
+    /// 曲线坐标单位的绝对距离；按 QGIS 地图单位写出。
+    MapUnits(f64),
     /// 沿线长度比例；写出层用几何长度表达式动态计算。
     Fraction(f64),
 }
@@ -362,7 +364,7 @@ pub enum MarkerLineOffset {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LineDecorationElement {
     pub marker: Symbol,
-    /// `PositionAsRatio=true` 时为沿线 0..1 比例；否则为沿线绝对距离。
+    /// `PositionAsRatio=true` 时为沿线 0..1 比例；否则为曲线坐标单位的绝对距离。
     pub positions: Vec<f64>,
     pub position_as_ratio: bool,
     pub rotate: bool,

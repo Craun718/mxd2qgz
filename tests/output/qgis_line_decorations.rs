@@ -377,7 +377,7 @@ fn ratio_positions_project_to_one_marker_line_with_combined_placements() {
 }
 
 #[test]
-fn absolute_positions_use_first_vertex_and_individual_offsets() {
+fn absolute_positions_use_first_vertex_and_individual_map_unit_offsets() {
     let marker = simple_marker_slot(21, RED, 4.0, 13.0);
     let element = decoration_element_slot(20, false, true, false, false, marker, &[0.0, 36.0]);
     let decoration = line_decoration_slot(30, &[element]);
@@ -397,9 +397,9 @@ fn absolute_positions_use_first_vertex_and_individual_offsets() {
         panic!("应为制图线加两个绝对位置标记层：{symbol:?}");
     };
     assert_eq!(zero.placements, [MarkerLinePlacement::FirstVertex]);
-    assert_eq!(zero.offset_along_line, MarkerLineOffset::Points(0.0));
+    assert_eq!(zero.offset_along_line, MarkerLineOffset::MapUnits(0.0));
     assert_eq!(distance.placements, [MarkerLinePlacement::FirstVertex]);
-    assert_eq!(distance.offset_along_line, MarkerLineOffset::Points(36.0));
+    assert_eq!(distance.offset_along_line, MarkerLineOffset::MapUnits(36.0));
     assert_eq!(zero.rotate_along_line, Some(false));
     assert_eq!(distance.rotate_along_line, Some(false));
     let [SymbolLayer::Marker(zero_marker)] = zero.marker.layers.as_slice() else {
@@ -410,22 +410,18 @@ fn absolute_positions_use_first_vertex_and_individual_offsets() {
     };
     assert_eq!(zero_marker.angle, 193.0);
     assert_eq!(distance_marker.angle, 13.0);
-    assert!(
-        notes
-            .iter()
-            .any(|note| note.starts_with("line-decoration-distance-unit-assumed:"))
-    );
+    assert!(notes.is_empty(), "{notes:?}");
 
-    let (output, doc) = output(vec![layer("absolute", symbol, notes)]);
+    let (_, doc) = output(vec![layer("absolute", symbol, notes)]);
     let first = properties(&doc, "MarkerLine", 0);
     let second = properties(&doc, "MarkerLine", 1);
     for props in [&first, &second] {
         assert_eq!(value(props, "placements"), "FirstVertex");
         assert_eq!(value(props, "rotate"), "0");
+        assert_eq!(value(props, "offset_along_line_unit"), "MapUnit");
     }
-    assert_mm(value(&first, "offset_along_line"), 0.0);
-    assert_mm(value(&second, "offset_along_line"), 36.0);
-    assert_code(&output, "line-decoration-distance-unit-assumed");
+    assert_eq!(value(&first, "offset_along_line"), "0");
+    assert_eq!(value(&second, "offset_along_line"), "36");
 }
 
 #[test]
@@ -604,7 +600,7 @@ fn invalid_absolute_positions_are_skipped() {
         panic!("应只保留一个有效绝对位置：{symbol:?}");
     };
     assert_eq!(markers.placements, [MarkerLinePlacement::FirstVertex]);
-    assert_eq!(markers.offset_along_line, MarkerLineOffset::Points(36.0));
+    assert_eq!(markers.offset_along_line, MarkerLineOffset::MapUnits(36.0));
     assert_eq!(
         notes
             .iter()
@@ -705,7 +701,7 @@ fn qgis_api_reads_back_and_renders_line_decorations() {
             false,
             false,
             simple_marker_slot(32, RED, 4.0, 0.0),
-            &[0.0, 36.0],
+            &[0.0, 3.0],
         )],
     );
     let (absolute, absolute_notes) = project(&cartographic_line_slot(
@@ -857,11 +853,11 @@ assert len(absolute) == 2
 assert all(int(layer.placements()) == 8 for layer in absolute)
 assert all(layer.rotateSymbols() is False for layer in absolute)
 assert abs(absolute[0].offsetAlongLine()) < 1e-6, absolute[0].offsetAlongLine()
-assert abs(absolute[1].offsetAlongLine() - 12.7) < 1e-6, absolute[1].offsetAlongLine()
-assert absolute[0].offsetAlongLineUnit() == QgsUnitTypes.RenderMillimeters
+assert abs(absolute[1].offsetAlongLine() - 3.0) < 1e-6, absolute[1].offsetAlongLine()
+assert all(layer.offsetAlongLineUnit() == QgsUnitTypes.RenderMapUnits for layer in absolute)
 centers = red_runs(render(by_name["absolute"]))
 assert len(centers) == 2, centers
-assert abs(centers[0] - 40) <= 4 and abs(centers[1] - 88) <= 4, centers
+assert abs(centers[0] - 40) <= 4 and abs(centers[1] - 160) <= 4, centers
 print("absolute:", [layer.offsetAlongLine() for layer in absolute], centers)
 
 flipped_layers = by_name["flipped"].renderer().symbol().symbolLayers()
