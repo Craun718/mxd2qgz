@@ -193,6 +193,10 @@ fn multipart_stops(
     body: &crate::objects::color_ramp::MultiPartColorRampBody10_1,
     notes: &mut Vec<String>,
 ) -> Option<Vec<(f64, Color)>> {
+    if body.ramps.is_empty() {
+        notes.push("gradient-ramp-unconverted: MultiPartColorRamp 没有子渐变，未投影".to_string());
+        return None;
+    }
     let mut weights = Vec::with_capacity(body.ramps.len());
     for index in 0..body.ramps.len() {
         let weight = body
@@ -225,7 +229,7 @@ fn multipart_stops(
         let end = if index + 1 == body.ramps.len() {
             1.0
         } else {
-            start + weights[index] / total
+            (start + weights[index] / total).min(1.0)
         };
         let Some(sub_stops) = gradient_stops(Some(sub), notes) else {
             notes.push(format!(
