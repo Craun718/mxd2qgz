@@ -66,7 +66,9 @@ assert scalebar.unitLabel() == "米", scalebar.unitLabel()
 assert scalebar.numberOfSegments() == 1, scalebar.numberOfSegments()
 assert scalebar.numberOfSegmentsLeft() == 1, scalebar.numberOfSegmentsLeft()
 assert scalebar.numberOfSubdivisions() == 2, scalebar.numberOfSubdivisions()
-assert scalebar.segmentSizeMode() == Qgis.ScaleBarSegmentSizeMode.FitWidth
+assert scalebar.segmentSizeMode() == Qgis.ScaleBarSegmentSizeMode.Fixed, scalebar.segmentSizeMode()
+assert abs(scalebar.unitsPerSegment() - 500.0) < 1e-6, scalebar.unitsPerSegment()
+assert abs(scalebar.mapUnitsPerScaleBarUnit() - 1.0) < 1e-6, scalebar.mapUnitsPerScaleBarUnit()
 assert (scalebar.positionWithUnits().x(), scalebar.positionWithUnits().y()) == (20.0, 190.0)
 
 picture = pictures[0]
@@ -77,7 +79,6 @@ assert picture.northOffset() == 0.0
 assert (picture.positionWithUnits().x(), picture.positionWithUnits().y()) == (270.0, 15.0)
 assert (picture.sizeWithUnits().width(), picture.sizeWithUnits().height()) == (15.0, 25.0)
 
-# 适应宽度模式下 QGIS 在渲染时按地图比例算出整数分划值。
 layout.refresh()
 exporter = QgsLayoutExporter(layout)
 image = exporter.renderPageToImage(0)

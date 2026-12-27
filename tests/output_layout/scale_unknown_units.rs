@@ -194,6 +194,45 @@ fn resolved_unknown_units_write_fixed_division_with_qgis_unit_type() {
 }
 
 #[test]
+fn concrete_units_write_fixed_division_matching_unit_type() {
+    // 10.1 Map.dll 0x7944bea0 证明 IScaleBar::Division 以 IScaleBar::Units 保存，
+    // 非 Map.Units；只要单位成功映射到 QGIS unitType 且分划有限正数，即直接写出。
+    for (esri_unit, expected_unit_type, division) in [
+        ("esriKilometers", "km", 5.0),
+        ("esriMeters", "meters", 500.0),
+        ("esriMiles", "mi", 2.5),
+    ] {
+        let rendered = layout_xml_with_diagnostics(
+            Some(&base_layout(vec![LayoutItem::ScaleBar(scalebar_item(
+                Some(esri_unit),
+                None,
+                Some(division),
+            ))])),
+            Some(0),
+            &[],
+        )
+        .unwrap();
+        let doc = Document::parse(rendered.xml.as_ref().unwrap()).unwrap();
+        let bar = doc
+            .descendants()
+            .find(|n| n.has_tag_name("LayoutItem") && n.attribute("type") == Some("65646"))
+            .unwrap();
+        assert_eq!(bar.attribute("unitType"), Some(expected_unit_type));
+        assert_eq!(bar.attribute("segmentSizeMode"), Some("0"));
+        assert_eq!(
+            bar.attribute("numUnitsPerSegment"),
+            Some(division.to_string().as_str())
+        );
+        assert_eq!(bar.attribute("numMapUnitsPerScaleBarUnit"), Some("1"));
+        assert!(
+            !rendered.diagnostics.iter().any(|d| d.contains("分划")),
+            "unexpected diagnostic for {esri_unit}: {:?}",
+            rendered.diagnostics
+        );
+    }
+}
+
+#[test]
 fn resolved_unsupported_qgis_unit_or_invalid_division_falls_back_conservatively() {
     // esriYards 在 QGIS unitType 中没有对应项，不得把 yard 数值按米写成固定分划。
     let rendered = layout_xml_with_diagnostics(

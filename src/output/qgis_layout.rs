@@ -25,12 +25,11 @@
 //!   `resizeToContents="0"` 保留源框大小，`title` 写图例标题。
 //! - 比例尺 `type="65646"`：`mapUuid` 绑定地图项，`unitType` 由
 //!   `esriUnits` 映射，`numSegments`/`numSegmentsLeft`/`numSubdivisions`
-//!   写分划数。源单位为 `esriUnknownUnits`（按地图单位显示）时
-//!   `IScaleBar::Division` 直接写为固定分划（`segmentSizeMode="0"` +
-//!   `numUnitsPerSegment`，`numMapUnitsPerScaleBarUnit="1"`）；其余单位下
-//!   Division 以**地图单位**保存，换算成比例尺单位需要地图坐标系的单位，
-//!   写出层拿不到，改按适应宽度（`segmentSizeMode="1"`）交由 QGIS 按地图
-//!   比例取整，并附诊断。`style` 按源类别写 `Single Box`、`Line Ticks
+//!   写分划数。10.1 `Map.dll` `0x7944bea0` 证明 `IScaleBar::Division` 以
+//!   `IScaleBar::Units` 保存而非 `Map.Units`；成功映射到 QGIS `unitType`
+//!   且 `Division` 为有限正数时直接写为固定分划（`segmentSizeMode="0"` +
+//!   `numUnitsPerSegment`，`numMapUnitsPerScaleBarUnit="1"`），单位无法
+//!   映射或分划无效时退回适应宽度（`segmentSizeMode="1"`）并附诊断。`style` 按源类别写 `Single Box`、`Line Ticks
 //!   Middle` 或 `Numeric`；写出逻辑在 [`super::qgis_layout_surrounds`]。
 //! - 指北针用 `QgsLayoutItemPicture`（`type="65640"`）加 QGIS 内置指北针
 //!   SVG（`mode="2"`），`northMode="0"` 表示不随地图旋转。

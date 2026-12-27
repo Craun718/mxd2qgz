@@ -10,11 +10,18 @@
 //! `<lineSymbol>`、`<divisionLineSymbol>`、`<subdivisionLineSymbol>` 子元素。
 //!
 //! - **填充比例尺 / 比例尺线**：`unitType` 由 `esriUnits` 映射，`numSegments`
-//!   写 Divisions（线刻度拆成零点右侧段数与左侧段数）。源单位为
-//!   `esriUnknownUnits`（按地图单位显示）时
-//!   `IScaleBar::Division` 直接写为固定分划；其余单位下 Division 以地图单位
-//!   保存，换算需要地图坐标系的单位，写出层拿不到，改按适应宽度交由 QGIS
-//!   取整，并附诊断。
+//!   写 Divisions（线刻度拆成零点右侧段数与左侧段数）。10.1 `Map.dll`
+//!   `0x7944bea0` 显示段长计算为
+//!   `ConvertUnits(obj+0xf0, obj+0x100, 1 /* esriInches */) / map_scale * 72.0`，
+//!   证明 `IScaleBar::Division` 以 `IScaleBar::Units` 保存，而非 `Map.Units`
+//!   （`0x7944f920` `get_Division` 在 v4+ 且 `full+0x180 != 0.0` 时优先返回
+//!   `full+0x180`，读取层 `division()` 已按此规则取值；`0x7944fb40`
+//!   `put_Units` 会同时调 `AsString(new_unit, true)` 刷新 `UnitLabel`，写出层
+//!   保留 MXD 已序列化的 `unit_label`）。PyQGIS 4.4.1 实测在 `segmentSizeMode="0"`、
+//!   `numMapUnitsPerScaleBarUnit="1"` 且 `unitType` 已设置时，QGIS 直接按
+//!   `unitType` 解释 `numUnitsPerSegment`。因此只要成功映射到 QGIS `unitType`
+//!   且 `Division` 为有限正数，即直接写出固定分划；单位无法映射或分划无效时
+//!   退回适应宽度交由 QGIS 取整，并附诊断。
 //! - **Numeric**：只显示地图比例 1:N，QGIS 不使用单位与分划属性；ArcMap
 //!   ScaleText 的 Format、PageUnits、MapUnits、单位标签与 Separator 没有
 //!   对应字段，只写绑定与几何。
@@ -104,12 +111,15 @@ pub(super) fn write_scalebar(
     let valid_division = scalebar
         .division
         .filter(|division| division.is_finite() && *division > 0.0);
-    // `esriUnknownUnits` 表示比例尺按地图单位显示（10.1 Map.dll 0x7944ca20
-    // 在绑定地图时取 IMap->vtable[+0x3c] 回写自身单位字段；静态取证，未由
-    // 10.1 运行取证确认）；此时 Division 可直接作为固定分划写出。若投影层
-    // 已从绑定数据框坐标系解析出具体单位，优先写出该单位对应的 unitType。
-    // 源单位为具体单位时，Division 以地图单位保存，换算需要地图坐标系单位，
-    // 当前改用适应宽度由 QGIS 取整。
+    // 10.1 `Map.dll` `0x7944bea0` 用 `ConvertUnits(Division, Units, esriInches)`
+    // 计算页面段长，证明 `IScaleBar::Division` 以 `IScaleBar::Units` 保存。
+    // `esriUnknownUnits`（0）在绑定地图时（`0x7944ca20`）取 `IMap->vtable[+0x3c]`
+    // 回写自身单位字段（不改 Division）；若投影层已解析出具体单位，优先写出
+    // 对应的 unitType。`0x7944fb40`（`put_Units`）会调 `AsString` 刷新
+    // UnitLabel，此处保留 MXD 已序列化的 `unit_label`。
+    // PyQGIS 4.4.1 实测 `segmentSizeMode="0"` + `numMapUnitsPerScaleBarUnit="1"`
+    // 时 `numUnitsPerSegment` 直接按 `unitType` 解释，因此所有成功映射 `unitType`
+    // 且 Division 为有限正数的比例尺均写出固定分划。
     let effective_units = match scalebar.units.as_deref() {
         Some("esriUnknownUnits") => scalebar
             .resolved_map_units
@@ -117,15 +127,11 @@ pub(super) fn write_scalebar(
             .or(Some("esriUnknownUnits")),
         other => other,
     };
-    let fixed_division = match scalebar.units.as_deref() {
-        Some("esriUnknownUnits") => valid_division,
-        _ => None,
-    };
     let mut division_note = None;
     match effective_units.and_then(esri_units_to_qgis) {
         Some(unit_type) => {
             write!(xml, " unitType=\"{unit_type}\"").unwrap();
-            match fixed_division {
+            match valid_division {
                 Some(division) => write!(
                     xml,
                     " segmentSizeMode=\"0\" numUnitsPerSegment=\"{}\" \
@@ -135,14 +141,7 @@ pub(super) fn write_scalebar(
                 .unwrap(),
                 None => {
                     write!(xml, " segmentSizeMode=\"1\"").unwrap();
-                    division_note = Some(if valid_division.is_some() {
-                        format!(
-                            "源分划长度 {}（地图单位）需按地图坐标系单位换算为单位 {unit_type}",
-                            number(valid_division.unwrap_or_default())
-                        )
-                    } else {
-                        "源分划长度未读到或不是有限正数".to_owned()
-                    });
+                    division_note = Some("源分划长度未读到或不是有限正数".to_owned());
                 }
             }
         }
@@ -162,10 +161,10 @@ pub(super) fn write_scalebar(
                  QGIS 按米显示"
             ));
             write!(xml, " segmentSizeMode=\"1\"").unwrap();
-            division_note = Some(if valid_division.is_some() {
+            division_note = Some(if let Some(division) = valid_division {
                 format!(
-                    "源分划长度 {}（地图单位）需按地图坐标系单位换算",
-                    number(valid_division.unwrap_or_default())
+                    "源分划长度 {}（按源单位保存）因源单位无法映射到 QGIS unitType",
+                    number(division)
                 )
             } else {
                 "源分划长度未读到或不是有限正数".to_owned()

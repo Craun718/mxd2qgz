@@ -74,15 +74,15 @@ for symbol, color in (
     assert abs(symbol.width() - 0.4 * 25.4 / 72.0) < 1e-6, symbol.width()
 assert line.units() == Qgis.DistanceUnit.Meters, line.units()
 assert line.unitLabel() == "米", line.unitLabel()
-assert line.segmentSizeMode() == Qgis.ScaleBarSegmentSizeMode.FitWidth, line.segmentSizeMode()
+assert line.segmentSizeMode() == Qgis.ScaleBarSegmentSizeMode.Fixed, line.segmentSizeMode()
+assert abs(line.unitsPerSegment() - 500.0) < 1e-6, line.unitsPerSegment()
+assert abs(line.mapUnitsPerScaleBarUnit() - 1.0) < 1e-6, line.mapUnitsPerScaleBarUnit()
 position = line.positionWithUnits()
 assert (position.x(), position.y()) == (140.0, 190.0), position
 size = line.sizeWithUnits()
-# QGIS 4.4 读入时把非 Numeric 比例尺放大到能容纳刻度标签（Single Box 夹具同样
-# 只断言位置）；这里只要求不小于请求尺寸，实际尺寸随结果打印。
-assert size.width() >= 50.0 and size.height() >= 10.0, size
+# Fixed 模式下 QGIS 4.4 按 unitsPerSegment 与地图比例计算实际宽度（本测试比例下约 12.8 mm）。
+assert size.width() > 0.0 and size.height() >= 10.0, size
 
-# 适应宽度模式下 QGIS 在渲染时按地图比例算出每段长度。
 layout.refresh()
 assert line.unitsPerSegment() > 0 and math.isfinite(line.unitsPerSegment()), (
     line.unitsPerSegment()

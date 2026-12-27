@@ -1040,14 +1040,12 @@ fn scale_bar_styles_and_title_write_qgis_xml() {
         tags,
         ["lineSymbol", "divisionLineSymbol", "subdivisionLineSymbol"]
     );
-    // 具体单位下 Division 以地图单位保存，写出层无法换算，按适应宽度交由 QGIS 取整。
-    assert_eq!(line.attribute("segmentSizeMode"), Some("1"));
-    assert!(
-        rendered.diagnostics.iter().any(|diagnostic| diagnostic
-            .starts_with("layout-surround-partial: 比例尺 3 的源分划长度 500")),
-        "{:?}",
-        rendered.diagnostics
-    );
+    // 10.1 Map.dll 0x7944bea0 证明 Division 以 Units 保存，写出固定分划。
+    assert_eq!(line.attribute("segmentSizeMode"), Some("0"));
+    assert_eq!(line.attribute("numUnitsPerSegment"), Some("500"));
+    assert_eq!(line.attribute("numMapUnitsPerScaleBarUnit"), Some("1"));
+    let has_div_note = |d: &String| d.contains("比例尺 3") && d.contains("分划");
+    assert!(!rendered.diagnostics.iter().any(has_div_note));
 
     let labels: Vec<_> = document
         .descendants()
@@ -1105,7 +1103,7 @@ fn project_write_includes_title_and_scale_items() {
         .iter()
         .map(|diagnostic| diagnostic.code)
         .collect();
-    assert!(codes.contains(&"layout-surround-partial"), "{codes:?}");
+    assert!(!codes.contains(&"layout-surround-partial"), "{codes:?}");
     assert!(codes.contains(&"layout-text-font-unavailable"), "{codes:?}");
     assert!(
         !codes.contains(&"style-diagnostic"),

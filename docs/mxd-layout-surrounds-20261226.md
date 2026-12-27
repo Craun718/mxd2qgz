@@ -358,8 +358,8 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
 5. 无子类的 Scalebar 仍未进入模型，只保留诊断。
 6. `esriUnknownUnits`（0）在绑定地图与单位换算中的原生行为已由静态
    取证闭合（见[第十节](#十scaletext-格式化maptitle-绘制字体与-esriunknownunits2026-12-26-静态取证补充)），
-   未做 10.1 运行取证；具体单位下 Division 以地图单位保存，写出层
-   无法换算，仍按适应宽度由 QGIS 取整。
+   未做 10.1 运行取证；具体单位下的 `Division` 存储单位已于 2026-12-27
+   由 `Map.dll` `0x7944bea0` 纠正并放开固定分划写出（见第十一节）。
 7. 以上均未在 ArcMap 10.1 与 QGIS 界面人工目视验证，也没有含这些元素
    的真实 MXD 样本。
 
@@ -558,3 +558,49 @@ offscreen。探针脚本 `temp/probe-layout-surrounds/probe.py`
   后续如需支持可依据 `0x79456a70` 的拼装语义另行实现。
 - MapTitle 字体只确认到「宿主 HDC 当前字体、MXD 不持久化」；布局视图
   实际选入的字体未由运行取证确认，QGIS 文本项目前沿用 QGIS 默认字体。
+
+## 十一、`IScaleBar::Division` 单位语义纠正与固定分划放开（2026-12-27）
+
+此前写出层误认为具体单位下 `IScaleBar::Division` 以 `Map.Units` 保存，
+仅对 `esriUnknownUnits` 写出固定分划。直接核对 `Map.dll` 10.1.0.3035
+原生反编译后确认该假设错误：
+
+### 10.1 原生证据（`Map.dll` 10.1.0.3035）
+
+| 函数 | 地址 | 语义 |
+| --- | --- | --- |
+| `get_Division` | `0x7944f920` | 若 `full+0x180`（v4+ 序列化的 `-0xec`）`!= 0.0`，返回 `full+0x180`；否则返回 `full+0xf0`（`-0x17c` / `base_double_a`）。读取层 `scale_bar_division`（`src/maps/map_surround_family.rs`）已按此规则实现 |
+| 段长与细分步长计算 | `0x7944bea0` | `dVar4 = ConvertUnits(*(double *)(obj + 0xf0), *(esriUnits *)(obj + 0x100), 1 /* esriInches */); *(double *)(obj + 0x248) = (dVar4 / map_scale) * 72.0;` —— 证明 **`Division` 以 `IScaleBar::Units` 保存，不是以 `Map.Units` 保存** |
+| 绑定 / 刷新 | `0x7944ca20` | 当 `Units == 0` 且 `IMap != null` 时取 `IMap->vtable[+0x3c]` 回写 `Units`（不改 `Division`） |
+| `put_Units` | `0x7944fb40` | 更新 `Units` 的同时调 `AsString(new_unit, true)` 刷新 `UnitLabel`；写出层保留 MXD 已序列化的 `unit_label` |
+
+### PyQGIS 4.4.1 实测
+
+在 `EPSG:3857`（米制）、比例 `1:1,000,000`（100 mm 宽、100 km 跨度）、
+2 段无左段的布局上，设置 `segmentSizeMode=Fixed` 与
+`numMapUnitsPerScaleBarUnit=1.0`：
+
+| `unitType` | `numUnitsPerSegment` | 实际 `rect().width()` |
+| --- | ---: | ---: |
+| `km` | `5.0` | `22.350 mm` |
+| `km` | `50.0` | `113.649 mm`（增加约 91.3 mm ≈ 2 × 45 km） |
+| `meters` | `5.0` | `20.082 mm` |
+| `meters` | `50.0` | `21.470 mm`（2 × 45 m = 0.09 mm，差值主要来自标签文字） |
+| `mi` | `5.0` | `27.280 mm` |
+| `mi` | `50.0` | `173.420 mm`（增加约 146.1 mm ≈ 2 × 45 mi） |
+
+证实 QGIS 4.4.1 在 `segmentSizeMode="0"`、`numMapUnitsPerScaleBarUnit="1"`
+且 `unitType` 已设置时，直接按 `unitType` 解释 `numUnitsPerSegment`。
+
+### 本次修正
+
+- `src/output/qgis_layout_surrounds.rs`：删除仅限 `esriUnknownUnits` 的
+  `fixed_division` 门槛；只要 `effective_units` 成功映射到 QGIS
+  `unitType` 且 `Division` 为有限正数，即直接写出 `segmentSizeMode="0"`、
+  `numUnitsPerSegment` 与 `numMapUnitsPerScaleBarUnit="1"`。单位无法映射
+  或分划无效时仍退回 `segmentSizeMode="1"` 并附诊断。
+- `src/output/qgis_layout.rs`：同步模块顶部说明。
+- `tests/output/qgis_layout_surrounds.rs`、`tests/output/qgis_layout_scale_title.rs`、
+  `tests/output_layout/scale_unknown_units.rs` 及对应 PyQGIS 校验脚本：
+  更新具体单位固定分划断言并新增 `esriKilometers`/`esriMeters`/`esriMiles`
+  覆盖。

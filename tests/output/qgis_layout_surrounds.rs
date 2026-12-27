@@ -562,8 +562,9 @@ fn surround_items_write_xml_bound_to_map_item() {
     assert_eq!(scalebar.attribute("numSegments"), Some("1"));
     assert_eq!(scalebar.attribute("numSegmentsLeft"), Some("1"));
     assert_eq!(scalebar.attribute("numSubdivisions"), Some("2"));
-    assert_eq!(scalebar.attribute("segmentSizeMode"), Some("1"));
-    assert!(scalebar.attribute("numUnitsPerSegment").is_none());
+    assert_eq!(scalebar.attribute("segmentSizeMode"), Some("0"));
+    assert_eq!(scalebar.attribute("numUnitsPerSegment"), Some("500"));
+    assert_eq!(scalebar.attribute("numMapUnitsPerScaleBarUnit"), Some("1"));
     assert_eq!(scalebar.attribute("position"), Some("20,190,mm"));
     let arrow = items
         .iter()
@@ -582,7 +583,10 @@ fn surround_items_write_xml_bound_to_map_item() {
         .iter()
         .map(|diagnostic| code_of(diagnostic))
         .collect();
-    assert!(codes.contains(&"layout-surround-partial"), "{codes:?}");
+    assert!(
+        !codes.contains(&"layout-surround-partial"),
+        "固定分划完整写出时不应再报部分写出：{codes:?}"
+    );
     assert!(
         !codes.contains(&"layout-item-outside-page"),
         "页面内的元素不应报越界：{codes:?}"
@@ -835,7 +839,10 @@ fn project_write_includes_surround_items() {
         .iter()
         .map(|diagnostic| diagnostic.code)
         .collect();
-    assert!(codes.contains(&"layout-surround-partial"), "{codes:?}");
+    assert!(
+        !codes.contains(&"layout-surround-partial"),
+        "固定分划完整写出时不应再报部分写出：{codes:?}"
+    );
     assert!(
         !codes.contains(&"style-diagnostic"),
         "布局诊断码应全部登记：{codes:?}"
