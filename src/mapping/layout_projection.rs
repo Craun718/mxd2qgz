@@ -270,12 +270,14 @@ impl<F: FrameLookup> Context<'_, F> {
                 }));
             }
             MapSurroundElement10_1::ScalebarSubclass(element) => {
+                let map_crs = index.and_then(|frame_index| self.frames.crs(frame_index));
                 super::layout_surrounds::project_scalebar_subclass(
                     key,
                     &element.body,
                     name,
                     placement,
                     index,
+                    map_crs.as_ref(),
                     items,
                     notes,
                 );
@@ -298,8 +300,16 @@ impl<F: FrameLookup> Context<'_, F> {
                 );
             }
             MapSurroundElement10_1::ScaleLine(line) => {
+                let map_crs = index.and_then(|frame_index| self.frames.crs(frame_index));
                 super::layout_surrounds::project_scale_line(
-                    key, line, name, placement, index, items, notes,
+                    key,
+                    line,
+                    name,
+                    placement,
+                    index,
+                    map_crs.as_ref(),
+                    items,
+                    notes,
                 );
             }
             MapSurroundElement10_1::Scalebar(_) => {

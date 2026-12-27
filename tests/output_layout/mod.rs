@@ -4,5 +4,6 @@
 //! `tests/output/main.rs` 以 `#[path]` 引入。
 
 mod scale_text_relative;
+mod scale_unknown_units;
 mod scalebar_labels;
 mod stepped_scale_line;

@@ -142,6 +142,11 @@ pub struct ScaleBarItem {
     /// `IScaleBar::Units` 的 `esriUnits` 枚举名称（如 `esriMeters`）；
     /// 未读到或枚举值不在 10.1 类型库中时为 `None`。
     pub units: Option<String>,
+    /// 当源 `IScaleBar::Units` 为 `esriUnknownUnits`（0）且绑定了已知单位的
+    /// 地图坐标系时，按 10.1 绑定地图语义（`Map.dll` `0x7944ca20`，取
+    /// `IMap->vtable[+0x3c]` 回写）解析出的地图单位 `esriUnits` 名称；
+    /// 其余情况为 `None`。
+    pub resolved_map_units: Option<String>,
     /// `IScaleBar::UnitLabel` 的单位标签原文；未读到时为 `None`。
     pub unit_label: Option<String>,
     /// `IScaleBar::Division`（每个分划的地图单位数）；未读到时为 `None`。
