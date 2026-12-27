@@ -800,7 +800,7 @@
       - [x] 用两份 Java SDK 的 v12 图层对象体对照有界与普通 Map 图层入口。[样本回归](docs/mxd-10.1-raster-layer-tail.md#去掉-extrasafe-边界的对照)
       - [x] 在普通 RasterLayer v12 缺少边界时报告可选尾槽的候选起点。[样本与回归](docs/mxd-10.1-raster-layer-tail.md#去掉-extrasafe-边界的对照)
       - [x] 对照两份 SDK 实档的变换对象头验证普通 RasterLayer v12 候选偏移。[实档回归](docs/mxd-10.1-raster-layer-tail.md#去掉-extrasafe-边界的对照)
-      - [ ] 补齐普通 RasterLayer v12 在数据集打开结果未知时的对象边界。[原生取证](docs/mxd-10.1-raster-layer-tail.md#v12-尾段的原生读取实验)
+      - [ ] 补齐普通 RasterLayer v12 在数据集打开结果未知时的对象边界（2026-12-27 静态复核 `0x7c73c6f6..0x7c73c759` 证实唯一判据为运行期 `*(full_obj+0x14c) != 0`、无流内标志字节，无界流下本质不可静态闭合）。[原生取证](docs/mxd-10.1-raster-layer-tail.md#普通-rasterlayer-v12-尾槽控制流静态复核2026-12-27)
       - [x] 按原生空打开结果读取首项为空 MosaicDatasetName 的普通 RasterLayer v12。[原生探针](docs/mxd-10.1-raster-layer-tail.md#空-mosaicdatasetname-的-v12-普通槽)
       - [x] 对位 MosaicDatasetName 空工作空间时的第一串文件路径，支持非空第二串。[原生探针](docs/mxd-10.1-raster-layer-tail.md#空-mosaicdatasetname-的-v12-普通槽)
       - [x] 按原生失败分支拒绝 RasterLayer 列表中的空关系名称。[指令与回归](docs/mxd-10.1-raster-layer-tail.md#无界-v12-的已知打开失败组合)
@@ -1661,7 +1661,7 @@
       - [x] 对位 ColorRampSymbol v4 整数在水平和垂直图例边界刻度中的索引计算。[绘制取证](docs/arcmap-10.1-dep-tail.md#栅格渐变的边界刻度索引)
       - [x] 复核 ColorRampSymbol v4 整数的直接写出路径及三个 SDK v5 实档取值。[实档取证](docs/arcmap-10.1-dep-tail.md#边界刻度字段的-sdk-实档取值)
       - [x] 证明 ColorRampSymbol v4 整数由图例组 ClassCount 赋值并提供访问器。[接口取证](docs/arcmap-10.1-dep-tail.md#边界刻度整数的赋值入口)
-      - [ ] 定性 DisplayCore 符号类其余标量字段。
+      - [x] 2026-12-27 静态定性 DisplayCore 三类 `MultiLayer*Symbol` 其余标量字段（`ROP2`、`MapLevel`、按层可见性/颜色锁定/字符串、`MultiLayerMarkerSymbol` 尺寸/角度/偏移/掩膜/`IMarkerBackground`）；见[取证记录](docs/arcmap-10.1-display-symbols-round2.md#multilayer-符号类标量字段定性2026-12-27)。三个按层数组接口精确 COM 名称与运行验证仍缺。
       - [x] 对位柱状图特有的四个标量及统计图公共段的 MaxValue 与 Value。[接口取证](docs/arcmap-10.1-dep-tail.md#柱状图符号的标量属性)
       - [x] 对位饼图的 UseOutline 与 Clockwise 写出顺序。[接口取证](docs/arcmap-10.1-dep-tail.md#饼图符号的顺时针与轮廓开关)
       - [x] 对位堆叠图的 UseOutline、VerticalBar、Fixed 和 Width。[接口取证](docs/arcmap-10.1-dep-tail.md#堆叠图符号的标量属性)
@@ -2189,7 +2189,7 @@
 - [x] 2026-12-26 布局几何图形结果：新增 `MarkerItem`、`PolylineItem`、`PolygonItem` 及 `mapping/layout_graphics`、`output/qgis_layout_graphics`，按 PyQGIS 4.4.1 实测结构写出 `QgsLayoutItemMarker`（`type="65653"`，`referencePoint="4"`）、`QgsLayoutItemPolyline`（`type="65645"`，`version="2"`）、`QgsLayoutItemPolygon`（`type="65644"`）与 `<nodes>`/`<symbol>`；根级 `other_elements` 与组内 `Element` 共用分派且登记已投影键避免回引重复诊断，多路径/多环暂只保留首路径/首环并诊断，新增 6 个诊断码。`tests/output/qgis_layout_graphics.rs` 4 项 + QGIS 4.4 API 读回通过，`cargo fmt --check` 通过；未在 ArcMap 10.1 / QGIS 界面目视验收。
 - [x] 为布局中没有 QGIS 对应的 MultiPatchElement、Text3dElement、InkGraphic 与缺 TextElement 的 ParagraphTextElement 输出诊断（此前静默丢弃）。三类已逐元素说明；段落缺体由读取器以「/PageLayout 根未解析」报告，不会静默进入投影。见[第九节](docs/mxd-layout-surrounds-20261226.md#九没有-qgis-对应项的元素)。
 - [x] 2026-12-26 无对应项元素结果：根级 `PageFrame::Other` 改为保留键与体，`PageLayoutElements10_1::other_elements` 按序保存 Marker、Line、Polygon、MultiPatch、Text3d、InkGraphic 元素体；投影对 MultiPatchElement、Text3DElement、InkGraphic 逐元素输出「未完整投影：…是三维图形容器的元素/文字元素/墨迹元素，QGIS 布局没有对应项」，根级挂元素键、组内挂子元素键，回引已说明元素的槽不再重复说明；QGIS 4.4.1 `QgsLayoutItemRegistry` 实测 18 种布局项类型，没有三维或墨迹项。新增 2 项合成 `/PageLayout` 测试并扩展样本断言；参考工程与 84 份本地 MXD 没有 InkGraphic，未在 ArcMap 10.1 / QGIS 界面目视验收。[研究记录](docs/mxd-layout-surrounds-20261226.md#九没有-qgis-对应项的元素)
-- [x] 按 10.1 静态语义解析 `esriUnknownUnits`（「按地图单位显示」）：绑定数据框且坐标系 WKT 可严格解析顶层 `UNIT` 时记录 `ScaleBarItem.resolved_map_units` 并写出 `unitType` 与固定分划（`segmentSizeMode="0"`），未知/无对应单位（如 `Foot_US`/`esriYards`）保持保守退回并诊断；见 [研究记录](docs/mxd-layout-surrounds-20261226.md)。未做 ArcMap 10.1 运行取证或人工目视验收。
+- [x] 按 10.1 静态语义解析 `esriUnknownUnits`（「按地图单位显示」）并放开全部已知单位固定分划写出：`651483b` 绑定数据框且坐标系 WKT 可严格解析顶层 `UNIT` 时记录 `ScaleBarItem.resolved_map_units`；随后经 `Map.dll` `0x7944bea0` 证实 `IScaleBar::Division` 以 `IScaleBar::Units` 保存（而非 `Map.Units`），`9aec998` 移除仅限 `esriUnknownUnits` 的门槛，所有映射到 QGIS `unitType` 且 `Division` 为有限正数的比例尺均写出 `segmentSizeMode="0" numUnitsPerSegment="..." numMapUnitsPerScaleBarUnit="1"`（PyQGIS 4.4.1 实测确认按 `unitType` 解释）。见 [研究记录](docs/mxd-layout-surrounds-20261226.md)。未做 ArcMap 10.1 运行取证或人工目视验收。
 
 - [x] 多数据框真实图层与布局绑定：`output/qgis::write_frames` 对每个数据框调用 `Builder::nodes`，所有框的图层都生成为真实 `maplayer`（数据源 URI、渲染器、标注与诊断齐全），未选框的树包进 `checked="Qt::Unchecked" expanded="0"` 的组；`frame-not-selected` 文案改为「图层已作为真实图层写出，位于未勾选组，勾选即可显示」。未选框中无法构造数据源的叶图层回滚该图层已写入的输出与诊断、改留占位条目并产生 `frame-layer-degraded`，不让一个坏图层拖垮整个工程；主画布沿用报错规则。布局地图项：选中框 `keepLayerSet="false"` 跟随工程图层树；非选中框 `keepLayerSet="true"`，按 QGIS 4.4 `writeXml()` 实测写 `<LayerSet><Layer name provider source>图层id</Layer></LayerSet>`（读回以 id 定位，id 短于 10 字符时改按 provider+source 匹配，同源图层无法区分；属性缺失时静默丢弃），实测图层树组未勾选时地图项仍渲染，首个 `<Layer>` 在最上层。新增 `qgis::frame_layer_ids` / `qgis_frames::frame_layer_ids` 与 `FrameLayerRef`。单框参考样本输出与改动前逐字节一致。`tests/output/qgis_frames.rs` 重写为 8 项 + 1 项 QGIS API 读回（双框图层均加载、未选框 `isVisible()` 为假、绑定地图项渲染出该框颜色像素）、`qgis_layout.rs` 新增 LayerSet 结构断言；`cargo fmt --check`、全量 `cargo test`（1920 通过）与 `--test output -- --ignored`（10 项）通过。未解决：地图项按工程坐标系解释 `<Extent>`，未选框 CRS 与主画布不同时的范围语义未验证；未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-convert-20261219.md#多数据框真实图层与布局绑定2026-12-21)
 

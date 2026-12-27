@@ -854,3 +854,23 @@ markLen = Interval × mark、gapLen = Interval × gap；mark 与 gap 都为 0 �
 中存在 `call 0x6eb75f30` 后 `divsd 0x6ec18c10`（72.0）的磅→设备换算，
 但与持久化数组的数据流未追完，Interval 与 mark/gap 的单位仍按磅处理。
 以上均为静态分析，未在 ArcMap 10.1 中目视验证。
+
+## MultiLayer 符号类标量字段定性（2026-12-27）
+
+基于 `DisplayCore.dll`（`10.1.0.3035`，SHA-256 `9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`）与 `DisplayLib.dll`（SHA-256 `e16c4c2610f20896005cf7ae56965dd60a61530b27daa3d566682f6ac11982c6`）的 RTTI、虚表槽、导出符号及 `objdump` 核对，`src/objects/display_symbol/multilayer.rs` 中三类多层符号的未定名标量字段均已静态定性（均无内嵌 TypeLib；运行期/实档未验）：
+
+- **`MultiLayerFillSymbol`**（`this_off=0x10c`，`Load 0x6eb65af0` / `Save 0x6eb65e60`）
+- **`MultiLayerLineSymbol`**（`this_off=0x11c`，`Load 0x6eb68280` / `Save 0x6eb68610`）
+- **`MultiLayerMarkerSymbol`**（`this_off=0x164`，`Load 0x6eb6b010` / `Save 0x6eb6b3d0`）
+
+公共基类字段（三类一致）：
+- `obj+0x58`（`int32`）：`ISymbol::ROP2`（`DisplayLib` `0x6ed95300` / `0x6ed952d0`）。
+- `obj+0x60`（`int32`）：`IMapLevel::MapLevel`（`DisplayLib` `0x6ed954b0` / `0x6ed95480`）。
+- `obj+0xbc`（`int32[count]`）：按层可见性 `LayerVisible`（`Draw 0x6eb65a30` 门控；IID `{D7301B50-E92E-11D2-98CE-0080C7E04196}`，精确 COM 名称未取 TypeLib）。
+- `obj+0xd0`（`int32[count]`）：按层颜色锁定 `ColorLock`（`get_Color`/`put_Color` 门控，仅值为 0 时同步；IID `{D7301B51-E92E-11D2-98CE-0080C7E04196}`）。
+- `obj+0xe4`（`String[count]`）：按层字符串属性（`BSTR` 读写，IID `{6322D37E-6B0E-4838-A146-EE463024976E}`，业务名推断）。`Save` 均倒序写出上述数组，`Load` 前插恢复顺序。
+
+`MultiLayerMarkerSymbol` 专属字段：
+- `double_5c` / `double_44` / `double_54` / `double_4c` = `Size` / `Angle` / `XOffset` / `YOffset`（`obj+0x108/+0x120/+0x110/+0x118`）。
+- `int32_34` / `double_24` / `symbol` = `IMask::MaskStyle` / `MaskSize` / `MaskSymbol`（`obj+0x130/+0x140/+0x134`）。
+- `marker_background` = `IMarkerBackground`（`obj+0x158`，IID `{AE41E4F0-DDE7-11D3-8216-0080C79F0371}`；`Load` 门控 `version >= 2`，`Save` 无门控）。

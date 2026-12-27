@@ -3007,3 +3007,14 @@ RasterLayer.dll 10.1.0.3035 的可选末槽以 `0x7c76c914` 中的 IID
 对象查询接口。共用读取器要求键表确认已支持的变换类。
 合成回归覆盖无登记类时回滚以及异类磁盘头的有效回引。
 ArcMap/QGIS 人工验收待进行。
+
+## 普通 RasterLayer v12 尾槽控制流静态复核（2026-12-27）
+
+对 `binaries/RasterLayer.dll.6BF03936_8AC4_4632_8FB2_A6A34A19655A`（x86 Desktop 10.1.0.3035，ImageBase `0x7c710000`）的反编译与 `objdump` 复核（`RasterLayer::Load 0x7c73bd40`、`0x7c73b380`、`0x7c745410`）：
+
+- 在 `0x7c73c6f6..0x7c73c716`，v12 尾槽（`IGeodataXform` 与 `IEnvelope`）**没有任何额外流内标志字节或静态子版本门**；唯一判据是运行期成员指针 `this+0xb0`（即完整对象 `+0x14c` 数据集成员）是否为非空：
+  - `version == 12 && *(full_obj + 0x14c) != 0` → 读两槽；
+  - `version == 12 && *(full_obj + 0x14c) == 0` → 跳 `0x7c73cdbd` 跳过两槽；
+  - `version < 12` → 恒无两槽；`version >= 13` → 恒有两槽。
+- 名称列表加载器 `0x7c73b380` 在非空名称数为 0 时返回 `E_UNEXPECTED`（`0x8000ffff`），`Load` 提前失败；单名称/多名称路径均先调用 `IName::Open` 再尝试写入 `+0x14c`，返回 `S_FALSE` 时 `Load` 仍继续读渲染器与尾段。RasterIO tag 30 二次打开回调 `0x7c745410` 不直接写 `+0x14c`，`Load` 在 `0x7c73c599` 忽略其返回值。
+- **边界结论**：当没有宿主 `ExtraSafe` 边界且数据源 `IName::Open` 结果无法静态判定为必空时，两个空对象头与父对象后续两个空槽在字节上同构，无界普通 `RasterLayer` v12 在 10.1 二进制格式本身**不可仅靠静态字节流消除歧义**。
