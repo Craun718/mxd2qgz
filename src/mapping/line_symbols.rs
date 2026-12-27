@@ -383,15 +383,14 @@ fn project_line_decorations(
 /// 把源装饰位置映射为 QGIS 可表达的 MarkerLine 放置。
 ///
 /// 比例 0、0.5、1 写静态放置，其余 0..1 位置写 `length($geometry) * ratio`
-/// 的数据定义偏移。绝对位置按符号单位（磅）写为
-/// `FirstVertex + offset_along_line`，每个位置一个层。
+/// 的数据定义偏移。绝对位置按输入曲线坐标单位逐项写为
+/// `FirstVertex + offset_along_line`，见 `docs/arcmap-10.1-line-decoration-units.md`。
 fn decoration_marker_layers(
     elements: &[LineDecorationElement],
     offset: f64,
     notes: &mut Vec<String>,
 ) -> Vec<SymbolLayer> {
     let mut layers = Vec::new();
-    let mut distance_assumed = false;
     for element in elements {
         if element.positions.is_empty() {
             notes.push("line-decoration-unconverted: 线装饰元素没有位置，未生成标记层".to_string());
@@ -477,23 +476,16 @@ fn decoration_marker_layers(
                     ));
                     continue;
                 }
-                distance_assumed = true;
                 layers.push(SymbolLayer::MarkerLine(decoration_layer(
                     &element.marker,
                     offset,
-                    MarkerLineOffset::Points(position),
+                    MarkerLineOffset::MapUnits(position),
                     element.rotate,
                     vec![MarkerLinePlacement::FirstVertex],
                     flip_applies(element, position),
                 )));
             }
         }
-    }
-    if distance_assumed {
-        notes.push(
-            "line-decoration-distance-unit-assumed: PositionAsRatio=false 的位置按符号磅值映射为 QGIS 毫米；10.1 绘制路径未单独确认该单位"
-                .to_string(),
-        );
     }
     layers
 }

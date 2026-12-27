@@ -182,7 +182,6 @@ const SUBMODULE_DIAGNOSTIC_CODES: &[&str] = &[
     "line-decoration-unconverted",
     "line-decoration-partial",
     "line-decoration-position-unconverted",
-    "line-decoration-distance-unit-assumed",
     "marker-line-unconverted",
     "marker-line-partial",
     "marker-line-interval-invalid",
