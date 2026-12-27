@@ -324,3 +324,142 @@ this−8 → double → this−0x1c → double → this−0x14（无版本门尾
 - WordTextPath / OverposterTextPath（LabelPlacement.dll）等其余 ITextPath
   实现、MapElements.dll 的网格边框类（IBorder 族）不在本轮范围。
 - 全部结论为静态反编译观察，未经 ArcMap 10.1 运行验证；人工目视验收未做。
+
+## 字段语义复核、枚举取证与 QGIS 4.4 序列化实测（2026-12-26）
+
+本节为 `ITextSymbol::Background` → QGIS `<background>` / `<callout>` 投影补齐
+字段语义与序列化依据。证据边界：ArcMap 侧仍为静态反编译 + 类型库导出，
+未运行 ArcMap 10.1；仓库参考样本 `samples/测试底图.mxd` 中
+BalloonCallout / LineCallout / SimpleLineCallout / MarkerTextBackground
+均 0 实例，读取器只有合成输入验证。
+
+### 取证对象与版本
+
+- `esriDisplay.olb`：10.1 安装介质提取件，版本 10.1.0.3035，SHA-256
+  `5f64ecc7511ca3a8174bab83a57f550d3703a5c96131262771ad1a2e78ad3660`。
+  用 wine 11.23 的 `LoadTypeLibEx` 导出全部接口与枚举，导出文本为代理工作区
+  `temp/esriDisplay-10.1-tldump.txt`（不提交）。导出方式沿用
+  `docs/arcmap-10.1-display-symbols-round2.md` 开头对 esriDisplay.olb dump 的
+  记录。
+- `DisplayCore.dll`：10.1.0.3035，SHA-256
+  `9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`，
+  ImageBase `0x6eb30000`。下文函数地址均为该模块的虚拟地址，类型与控制流
+  以既有反编译成果的 `functions.tsv` 与地址 `.c` 原文为准；伪代码失真处
+  已按 `calls.tsv` 与 getter 实体逐项对位。
+
+### 枚举值（10.1 esriDisplay.olb）
+
+| 枚举 | 类型库项 | GUID | 成员 |
+| --- | --- | --- | --- |
+| `esriBalloonCalloutStyle` | `[225]` | `{84BCE18A-6132-11D1-9A8D-0080C7EC5C96}` | `esriBCSRectangle=0`、`esriBCSRoundedRectangle=1`、`esriBCSOval=2` |
+| `esriLineCalloutStyle` | `[216]` | `{BAEE4ED0-7040-11D2-9815-0080C7E04196}` | `esriLCSBase=0`、`esriLCSMidpoint=1`、`esriLCSThreePoint=2`、`esriLCSFourPoint=3`、`esriLCSUnderline=4`、`esriLCSCustom=5`、`esriLCSCircularCW=6`、`esriLCSCircularCCW=7` |
+
+投影只把 Balloon 的 0/1/2 映射为矩形/圆角矩形/椭圆；LineCallout 的样式值
+保留在模型中，形态语义没有 QGIS 对应，不写出。
+
+### 接口虚表与实现虚表对位
+
+类型库接口 `oVft`（IDispatch 之后，单位字节）与 DisplayCore 实现类虚表
+getter 实体对位如下。读取器字段名 → 属性语义以此为准：
+
+| 类 / 接口 | oVft | 实现类虚表 / RTTI TD | getter 实体 | 字段偏移 | 读取器字段 |
+| --- | --- | --- | --- | --- | --- |
+| `ICallout::AnchorPoint` | 12/16 | — | — | — | 锚点槽 |
+| `ICallout::LeaderTolerance` | 20/24 | — | — | — | 见下 |
+| `IBalloonCallout::Style` | 28/32 | `0x6ec0cd10` | `0x6eb41020` | `this−0x7c` | `style` |
+| `IBalloonCallout::Symbol` | 36/40 | `0x6ec0cd10` | `0x6eb41080` | `this−0x88` | `symbol` |
+| Balloon 的 `ICallout::LeaderTolerance` | 20/24 | `0x6ec0cd10` | `0x6eb415d0` | `this−0x2c` | `rounded_rate` |
+| `ITextMargins::LeftMargin` | 12/16 | `0x6ec0cd90` | `0x6eb407f0` | `this−0x4c` | `margins[0]` |
+| `ITextMargins::RightMargin` | 20/24 | `0x6ec0cd90` | `0x6eb40850` | `this−0x44` | `margins[2]` |
+| `ITextMargins::TopMargin` | 28/32 | `0x6ec0cd90` | `0x6eb408b0` | `this−0x3c` | `margins[1]` |
+| `ITextMargins::BottomMargin` | 36/40 | `0x6ec0cd90` | `0x6eb40910` | `this−0x34` | `margins[3]` |
+| `ILineCallout::Border` | 28/32 | `0x6ec0e2cc` | `0x6eb579c0` | `this−0xbc` | `symbols[0]` |
+| `ILineCallout::Gap` | 36/40 | `0x6ec0e2cc` | `0x6ebc4a80` | `this−0xac` | `double_1` |
+| `ILineCallout::AccentBar` | 44/48 | `0x6ec0e2cc` | `0x6eb57a70` | `this−0xb8` | `symbols[1]` |
+| `ILineCallout::Style` | 52/56 | `0x6ec0e2cc` | `0x6eb3e430` | `this−0xa4` | `style` |
+| `ILineCallout::LeaderLine` | 60/64 | `0x6ec0e2cc` | `0x6eb57b20` | `this−0xb4` | `symbols[2]` |
+| LineCallout 的 `ICallout::LeaderTolerance` | 20/24 | `0x6ec0e2cc` | `0x6eb57ed0` | `this−0x3c` | `margins[4]` |
+| `ISimpleLineCallout::LineGeometry` | 28/32 | TD `0x6ec3d3bc` | `0x6eb81110` | `this−0x20` | 锚几何槽 |
+| `ISimpleLineCallout::LineSymbol` | 36/40 | TD `0x6ec3d3bc` | `0x6eb812f0` | `this−0x1c` | `line_symbol` |
+| `ISimpleLineCallout::AutoSnap` | 44/48 | TD `0x6ec3d3bc` | `0x6eb81460` | `this−0x24` | `short_1` |
+| SimpleLineCallout 的 `ICallout::LeaderTolerance` | 20/24 | TD `0x6ec3d3bc` | `0x6eb81850` | `this−0x2c` | `double_1` |
+| `IMarkerTextBackground::Symbol` | 32/36 | TD `0x6ec3cf84` | `0x6eb63cc0` | `this−0x2c` | `symbol` |
+| `IMarkerTextBackground::ScaleToFit` | 40/44 | TD `0x6ec3cf84` | `0x6eb63d50` | `this−0x1c` | `short_1` |
+
+类型库中 `ITextMargins` 的成员顺序为 Left、Right、Top、Bottom、`PutMargins`、
+`QueryMargins`；`ICallout` 的成员顺序为 AnchorPoint、LeaderTolerance。
+`IBalloonCallout` 只有 Style、Symbol 两对属性，`ILineCallout` 依次为 Border、
+Gap、AccentBar、Style、LeaderLine，`ISimpleLineCallout` 依次为
+LineGeometry、LineSymbol、AutoSnap，`IMarkerTextBackground` 依次为 Symbol、
+ScaleToFit。实现类 RTTI 类型描述符：BalloonCallout `0x6ec3ca68`、
+LineCallout `0x6ec3ce0c`、SimpleLineCallout `0x6ec3d3bc`、
+MarkerTextBackground `0x6ec3cf84`。
+
+### 语义更正
+
+- **`rounded_rate` 不是圆角**。BalloonCallout 的 Load 第 ⑥ 个 double 写入
+  `this−0x2c`，而 `IBalloonCallout` 虚表 `0x6ec0cd10` 中 `ICallout::LeaderTolerance`
+  的 getter 实体 `0x6eb415d0` 正是读取 `this−0x2c`；该字段是引线容差。
+  读取器保留历史字段名，投影不使用它。
+- **Balloon 的边距顺序是 [Left, Top, Right, Bottom]**。Load 的四个 double
+  依次写 `this−0x4c`、`this−0x3c`、`this−0x44`、`this−0x34`，与上表
+  Left/Top/Right/Bottom 的 getter 偏移一一对应；按 [L,R,T,B] 解释会把上下边距
+  与左右边距对调。LineCallout 的五个 double 依次写 `this−0x5c`、
+  `this−0x54`、`this−0x4c`、`this−0x44`、`this−0x3c`，前四个按
+  Left、Right、Top、Bottom 对位，第五个是 LeaderTolerance。
+- 边距单位：ArcObjects 的 `ITextMargins` 属性没有单位字段，按 ArcObjects
+  属性惯例假定以磅计（与字号同单位），投影按磅写出为 QGIS `Point`；
+  **未经 10.1 运行取证确认**。
+- LineCallout 的 Save 在 docVer==0 且样式值为 6/7 时改写为 1（历史样式号
+  映射）；流内值原样保留，6/7 的绘制形态未取证。
+
+### QGIS 4.4 序列化实测
+
+环境 QGIS 4.4.1-Auckland（PyQGIS，解释器 `/usr/bin/python3`）。构造
+`QgsTextBackgroundSettings`（`setType`、`setFillColor`、`setSize`、
+`setSizeUnit`、`setStrokeColor`、`setStrokeWidth`、`setJoinStyle`）与
+`QgsSimpleLineCallout`，挂到 `QgsPalLayerSettings` 后 `writeToLayer`，
+再用 `QgsTextFormat.readXml` / `QgsPalLayerSettings.readXml` 读回。
+实测脚本与输出为代理工作区 `temp/probe_qgis_background.py`、
+`temp/probe-out.txt`（不提交）。
+
+- 枚举实测：`QgsTextBackgroundSettings.ShapeRectangle=0`、
+  `ShapeEllipse=2`、`ShapeMarkerSymbol=5`、`SizeBuffer=0`；
+  `QgsUnitTypes.RenderUnit.Points=4`、`MM=0`。
+- `QgsSimpleLineCallout` 没有 `setColor` / `setWidth`，引线颜色与宽度通过
+  `setLineSymbol` 设置；`QgsPalLayerSettings.setCallout()` 挂接。
+- QGIS 自身写出的 `<labeling type="simple"><settings calloutType="simple">`
+  内依次为 `<text-style>`（其中再含 `<text-buffer/>`、`<background ...>`、
+  `<shadow/>`、`<dd_properties/>`）、`<text-format/>`、`<placement/>`、
+  `<rendering/>`、`<dd_properties/>`，末尾是
+  `<callout type="simple"><Option type="Map">…</Option></callout>`。
+- `<background>` 的实测属性：`shapeType`（0 矩形、2 椭圆、5 标记）、
+  `shapeDraw="1"`、`shapeSizeType="0"`、`shapeSizeUnit="Point"`、
+  `shapeSizeX` / `shapeSizeY`（`SizeBuffer` 时为水平/垂直缓冲）、
+  `shapeFillColor`、`shapeBorderColor`、`shapeBorderWidth`、
+  `shapeBorderWidthUnit`、`shapeJoinStyle`（Qt `PenJoinStyle`：0 `MiterJoin`、
+  64 `BevelJoin`、128 `RoundJoin`）、`shapeOpacity`、`shapeOffsetX/Y`、
+  `shapeRotation`、`shapeRadiiX/Y` 等。
+- `<callout type="simple">` 的 `<Option type="Map">` 至少要有
+  `<Option name="enabled" type="QString" value="1"/>` 与
+  `<Option name="lineSymbol" type="QString" value="转义后的完整 <symbol type=\"line\"> XML"/>`。
+  QGIS 自身还写 `minLength`、`minLengthUnit`、`anchorPoint`、
+  `offsetFromAnchor`、`offsetFromLabel` 等；转换省略时读回
+  `minLength=0 MM`。**`<settings>` 的 `calloutType="simple"` 与
+  `enabled` 缺一即读回为禁用**（两组最小形态实测均 `enabled=False`）。
+- 只写 `<background>` 属性、不带内嵌 `<symbol>` 可行：读回
+  `type=0 draw=True size=(3.5,2.0) sizeUnit=Points`，填充、轮廓、连接样式
+  均按属性生效；标记背景 `shapeType="5"` 必须内嵌
+  `<symbol name="markerSymbol" type="marker">`，否则尺寸为 0 且不显示。
+
+### 未解决问题
+
+- ArcMap 10.1 未运行取证：边距与 `Gap` / `LeaderTolerance` 的物理单位、
+  `esriLineCalloutStyle` 各值的绘制形态、`AutoSnap` / `ScaleToFit` 的行为
+  均未确认；参考样本与介质模板无实例，读取器未获样本字节佐证。
+- QGIS 没有圆角矩形背景，也没有 LineCallout 的 Base/Midpoint/ThreePoint/
+  FourPoint/Underline/Custom/Circular 形态、AccentBar、AnchorPoint、
+  AutoSnap、ScaleToFit 对应；当前映射的近似与诊断见
+  `docs/mxd-convert-20261219.md`「标注文字背景与引线（2026-12-26）」。
+- 合成流与 QGIS API 读回只验证写出契约，未在 ArcMap 10.1 或 QGIS 界面
+  目视验收。

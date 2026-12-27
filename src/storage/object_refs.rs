@@ -24,6 +24,9 @@ use std::sync::Arc;
 pub struct DatasetSource10_1 {
     pub name: Arc<str>,
     pub path: Option<Arc<str>>,
+    /// 已读工作空间名称体中的工作空间工厂 CLSID；回引缓存没有该字段时为
+    /// `None`。
+    pub workspace_factory: Option<[u8; 16]>,
     pub band_name: Option<Arc<str>>,
     pub band_indices: Option<Arc<[i32]>>,
 }
@@ -40,8 +43,10 @@ pub struct RefTable10_1 {
     envelopes: HashMap<u32, EnvelopeSnapshot>,
     map_keys: HashSet<u32>,
     page_element_keys: HashSet<u32>,
-    workspace_paths: HashMap<u32, Arc<str>>,
-    feature_dataset_paths: HashMap<u32, Arc<str>>,
+    /// 已完整读取的 WorkspaceName 的路径与工作空间工厂 CLSID。
+    workspace_paths: HashMap<u32, WorkspaceRecord>,
+    /// 已完整读取的 FeatureDatasetName 的路径与工作空间工厂 CLSID。
+    feature_dataset_paths: HashMap<u32, WorkspaceRecord>,
     dataset_sources: HashMap<([u8; 16], u32), DatasetSource10_1>,
     raster_dataset_names_with_null_workspace: HashSet<u32>,
     raster_names_without_open_result: HashSet<u32>,
@@ -62,6 +67,13 @@ pub struct RefTable10_1 {
 // 试读副本共享同一已解析实例；包络含浮点值，按快照身份比较。
 #[derive(Debug, Clone)]
 struct EnvelopeSnapshot(Arc<crate::objects::envelope::Envelope10_1>);
+
+/// 工作空间路径缓存记录；工厂 CLSID 在源体没有该字段时为 `None`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorkspaceRecord {
+    path: Arc<str>,
+    factory: Option<[u8; 16]>,
+}
 
 impl PartialEq for EnvelopeSnapshot {
     fn eq(&self, other: &Self) -> bool {
@@ -208,22 +220,79 @@ impl RefTable10_1 {
     /// 只缓存完整读取且已登记的 WorkspaceName 路径。
     pub(crate) fn mark_workspace_path(&mut self, key: u32, path: &str) {
         if self.contains(key) {
-            self.workspace_paths.insert(key, Arc::from(path));
+            let entry = self.workspace_paths.entry(key).or_insert(WorkspaceRecord {
+                path: Arc::from(path),
+                factory: None,
+            });
+            entry.path = Arc::from(path);
+        }
+    }
+
+    /// 缓存已完整读取的 WorkspaceName 体中的工作空间工厂 CLSID。
+    pub(crate) fn mark_workspace_factory(&mut self, key: u32, factory: Option<[u8; 16]>) {
+        if self.contains(key)
+            && let Some(factory) = factory
+        {
+            self.workspace_paths
+                .entry(key)
+                .or_insert_with(|| WorkspaceRecord {
+                    path: Arc::from(""),
+                    factory: None,
+                })
+                .factory = Some(factory);
         }
     }
 
     pub(crate) fn workspace_path(&self, key: u32) -> Option<&str> {
-        self.workspace_paths.get(&key).map(AsRef::as_ref)
+        self.workspace_paths
+            .get(&key)
+            .map(|record| record.path.as_ref())
+    }
+
+    pub(crate) fn workspace_factory(&self, key: u32) -> Option<[u8; 16]> {
+        self.workspace_paths
+            .get(&key)
+            .and_then(|record| record.factory)
     }
 
     pub(crate) fn mark_feature_dataset_path(&mut self, key: u32, path: &str) {
         if self.contains(key) {
-            self.feature_dataset_paths.insert(key, Arc::from(path));
+            let entry = self
+                .feature_dataset_paths
+                .entry(key)
+                .or_insert(WorkspaceRecord {
+                    path: Arc::from(path),
+                    factory: None,
+                });
+            entry.path = Arc::from(path);
+        }
+    }
+
+    /// 缓存 FeatureDatasetName 的工作空间工厂 CLSID。
+    pub(crate) fn mark_feature_dataset_factory(&mut self, key: u32, factory: Option<[u8; 16]>) {
+        if self.contains(key)
+            && let Some(factory) = factory
+        {
+            self.feature_dataset_paths
+                .entry(key)
+                .or_insert_with(|| WorkspaceRecord {
+                    path: Arc::from(""),
+                    factory: None,
+                })
+                .factory = Some(factory);
         }
     }
 
     pub(crate) fn feature_dataset_path(&self, key: u32) -> Option<&str> {
-        self.feature_dataset_paths.get(&key).map(AsRef::as_ref)
+        self.feature_dataset_paths
+            .get(&key)
+            .map(|record| record.path.as_ref())
+    }
+
+    pub(crate) fn feature_dataset_factory(&self, key: u32) -> Option<[u8; 16]> {
+        self.feature_dataset_paths
+            .get(&key)
+            .and_then(|record| record.factory)
     }
 
     pub(crate) fn mark_raster_dataset_name_with_null_workspace(&mut self, key: u32) {
@@ -257,6 +326,7 @@ impl RefTable10_1 {
         name: &str,
         path: Option<&str>,
         band_name: Option<&str>,
+        workspace_factory: Option<[u8; 16]>,
     ) {
         if self.contains(key) {
             self.dataset_sources.insert(
@@ -264,6 +334,7 @@ impl RefTable10_1 {
                 DatasetSource10_1 {
                     name: Arc::from(name),
                     path: path.map(Arc::from),
+                    workspace_factory,
                     band_name: band_name.map(Arc::from),
                     band_indices: None,
                 },
@@ -279,14 +350,16 @@ impl RefTable10_1 {
         indices: Option<&[i32]>,
     ) {
         if self.contains(key) {
+            let (name, path, workspace_factory) = parent
+                .map(|source| (source.name, source.path, source.workspace_factory))
+                .map(|(name, path, factory)| (Some(name), path, factory))
+                .unwrap_or((None, None, None));
             self.dataset_sources.insert(
                 (class_id, key),
                 DatasetSource10_1 {
-                    name: parent
-                        .as_ref()
-                        .map(|source| source.name.clone())
-                        .unwrap_or_default(),
-                    path: parent.and_then(|source| source.path),
+                    name: name.unwrap_or_default(),
+                    path,
+                    workspace_factory,
                     band_name: None,
                     band_indices: indices.map(Arc::from),
                 },

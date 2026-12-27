@@ -38,3 +38,11 @@ SDK Java `portland.mxd` 的 `/Version` 局部读取为文本 `10.0`、short `18`
 `0x7870f6f8` 使用有符号上限跳转。TimeData 在 `0x7870d92a` 仅当
 有符号版本大于 1 时读取尾 short。构造连续四段验证负版本原始位模式、
 TimeData 省略尾 short 及后继边界。尚无负版本实档或 ArcMap/QGIS 人工验证。
+
+## 2026-12-27 宿主回归复核
+
+同一 SHA-256 的 SDK 工程从 `/Maps` 根顺序读取，现到达 19 个 v34
+FeatureLayer。旧断言中的 18 项仍按原序出现，另在 `0x3c150` 后、
+`0x4d32a` 前到达 `0x3d1e3`。新增条目通过同组断言，四段均为版本 1，
+两个嵌套对象槽为空，TimeDataDisplay 整数为 4、8，后继段读至
+`TailCompleted`。回归更新了入口序列。ArcMap 10.1 与 QGIS 人工验收未做。

@@ -800,7 +800,7 @@
       - [x] 用两份 Java SDK 的 v12 图层对象体对照有界与普通 Map 图层入口。[样本回归](docs/mxd-10.1-raster-layer-tail.md#去掉-extrasafe-边界的对照)
       - [x] 在普通 RasterLayer v12 缺少边界时报告可选尾槽的候选起点。[样本与回归](docs/mxd-10.1-raster-layer-tail.md#去掉-extrasafe-边界的对照)
       - [x] 对照两份 SDK 实档的变换对象头验证普通 RasterLayer v12 候选偏移。[实档回归](docs/mxd-10.1-raster-layer-tail.md#去掉-extrasafe-边界的对照)
-      - [ ] 补齐普通 RasterLayer v12 在数据集打开结果未知时的对象边界。[原生取证](docs/mxd-10.1-raster-layer-tail.md#v12-尾段的原生读取实验)
+      - [ ] 补齐普通 RasterLayer v12 在数据集打开结果未知时的对象边界（2026-12-27 静态复核 `0x7c73c6f6..0x7c73c759` 证实唯一判据为运行期 `*(full_obj+0x14c) != 0`、无流内标志字节，无界流下本质不可静态闭合）。[原生取证](docs/mxd-10.1-raster-layer-tail.md#普通-rasterlayer-v12-尾槽控制流静态复核2026-12-27)
       - [x] 按原生空打开结果读取首项为空 MosaicDatasetName 的普通 RasterLayer v12。[原生探针](docs/mxd-10.1-raster-layer-tail.md#空-mosaicdatasetname-的-v12-普通槽)
       - [x] 对位 MosaicDatasetName 空工作空间时的第一串文件路径，支持非空第二串。[原生探针](docs/mxd-10.1-raster-layer-tail.md#空-mosaicdatasetname-的-v12-普通槽)
       - [x] 按原生失败分支拒绝 RasterLayer 列表中的空关系名称。[指令与回归](docs/mxd-10.1-raster-layer-tail.md#无界-v12-的已知打开失败组合)
@@ -1037,6 +1037,8 @@
       - [x] 用 10.1 原生类工厂验证 FDOGraphicsSubLayer 的独立激活限制。[原生探针](docs/arcmap-10.1-dep-tail.md#fdographicssublayer-的独立激活边界)
       - [x] 校验两类三维关联槽中只登记了对象键的 ILayer 回引。[原生取证](docs/arcmap-10.1-dep-tail.md#三维关联槽中只有键的回引)
       - [ ] 补齐两类 3D 容器的关联 ILayer 槽中其余未支持的类体；已接入类的共用子槽缺口见各自条目。
+      - [x] 2026-12-27 接入两类三维图形容器关联槽的 GlobeLayer v1–v3（含普通对象体、同键回引与 v3 IEnvelope 槽），见[关联取证](docs/arcmap-10.1-globe-layer-association.md)。
+      - [x] 2026-12-27 接入两类三维图形容器对已登记 GlobeServerSubLayer 的 ILayer 回引，覆盖实际登记类优先与截断回滚。首次出现的对象体仍待接入。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
       - [x] 验证两类 3D 容器关联 ILayer 中的 WMSLayer v5 与截断回滚。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#三维容器关联槽中的-wmslayer-v5)
       - [x] 完整读取 Map 普通图层列表中的 WMSLayer。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmslayer)
       - [x] 完整读取 Map 普通图层列表中的 WMSGroupLayer 及其子项。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmsgrouplayer)
@@ -1660,7 +1662,7 @@
       - [x] 对位 ColorRampSymbol v4 整数在水平和垂直图例边界刻度中的索引计算。[绘制取证](docs/arcmap-10.1-dep-tail.md#栅格渐变的边界刻度索引)
       - [x] 复核 ColorRampSymbol v4 整数的直接写出路径及三个 SDK v5 实档取值。[实档取证](docs/arcmap-10.1-dep-tail.md#边界刻度字段的-sdk-实档取值)
       - [x] 证明 ColorRampSymbol v4 整数由图例组 ClassCount 赋值并提供访问器。[接口取证](docs/arcmap-10.1-dep-tail.md#边界刻度整数的赋值入口)
-      - [ ] 定性 DisplayCore 符号类其余标量字段。
+      - [x] 2026-12-27 静态定性 DisplayCore 三类 `MultiLayer*Symbol` 其余标量字段（`ROP2`、`MapLevel`、按层可见性/颜色锁定/字符串、`MultiLayerMarkerSymbol` 尺寸/角度/偏移/掩膜/`IMarkerBackground`）；见[取证记录](docs/arcmap-10.1-display-symbols-round2.md#multilayer-符号类标量字段定性2026-12-27)。三个按层数组接口精确 COM 名称与运行验证仍缺。
       - [x] 对位柱状图特有的四个标量及统计图公共段的 MaxValue 与 Value。[接口取证](docs/arcmap-10.1-dep-tail.md#柱状图符号的标量属性)
       - [x] 对位饼图的 UseOutline 与 Clockwise 写出顺序。[接口取证](docs/arcmap-10.1-dep-tail.md#饼图符号的顺时针与轮廓开关)
       - [x] 对位堆叠图的 UseOutline、VerticalBar、Fixed 和 Width。[接口取证](docs/arcmap-10.1-dep-tail.md#堆叠图符号的标量属性)
@@ -1760,6 +1762,7 @@
       - [x] 原生验证独立 Scalebar 首个字体槽前的 20 个 DWORD 原样往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-字体槽前-dword-的原生往返)
       - [x] 原生验证独立 Scalebar 字体槽间及尾部的八个 DWORD 和非空字符串往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-字体槽间字段的原生往返)
       - [ ] 定性独立 Scalebar 类的其余标量字段。[比例尺续查](docs/mxd-terra-nextpass-scale.md)
+      - [x] 核对独立 Scalebar 自有标量 +0xd8..+0x1a0 在 10.1 Map.dll 中的消费方：12 个虚表的 103 个入口连同 Load、Save、构造器与 IClone 共用实现共 107 个根函数，再沿直接调用追四层到达 154 个函数，只有构造、Load、Save 与析构触及该区间；虚表中三处 `[reg+0xdc]` 是对其他对象的虚调用；全模块 24 个多偏移候选函数的布局均不符。10.1 没有绘制、属性页或接口访问器消费这些标量，业务名称需更早版本的二进制或运行取证，读取器继续原样保留。[消费方核对](docs/mxd-terra-nextpass-scale.md#独立-scalebar-自有标量的消费方核对)
       - [x] 核对独立 Scalebar 的 IClone 复制、赋值和比较路径。[虚表取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的-iclone-字段访问边界)
       - [x] 核对独立 Scalebar 主表 +0x70 的两个 double 输出来源。[指令取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的双输出槽)
       - [x] 核对独立 Scalebar 聚合与非聚合激活，以及固定尺寸访问器对旧字段定名的证据边界。[取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-类工厂与固定尺寸)
@@ -2035,22 +2038,24 @@
 - [x] 新增 `parse` 命令（`mxd_maps` 模块）接入显式 10.1 读取器：`/Maps` 根前缀（数量、首对象头、尾部原始值）、Map 对象体前缀（版本 ≤51、双名称、嵌套 PCS）与后缀（图层列表、基本图形层、MapSurround、WKSEnvelope、IEnvelope、书签循环）填充中间模型 `Map`/`DataFrame`：数据框名称/第二名称/WKT，图层条目顺序与体前缀（FeatureLayer 名称/可见性/数据源要素类名、GroupLayer 名称/可见性；回引复用同对象节点）→ children，WKSEnvelope → extent；`/Version` 识别候选并入输出。遇到未闭合的 Map 体停止根循环，未解析体与停止点之后的字节全部保留为未知字段并输出诊断，PCS 域字符串/标志/double 不写入模型。仓库参考样本前缀逐项吻合仅为辅助观察；单元测试覆盖合成正常与异常输入（截断、负数量、非 Map/非 PCS 类、限额、空头、条目/槽位停止点），仅验证代码自身契约，未在 ArcMap 10.1 或 QGIS 中人工目视验证。
 - [ ] 扩展 `parse` 至对象体（当前对象体开放项尚未接入）。
 - [x] 对已完整消费的 Map 顺序接续后续数据框，使用同一键表识别回引；10.1 安装介质 MilitaryPortrait/Utilities 分别读完 2/3 个不同的 Map 键和根尾值。尚有未知 Map 对象体分支，见 [根循环复核](docs/mxd-luna-next-map-root-20261118.md)。
-- [ ] 结合 Ghidra 反编译和原生指令证据核对中间模型的图层树（静态核对；人工目视见「人工验收」）。
-- [ ] 结合 Ghidra 反编译和原生指令证据核对中间模型的属性（静态核对；人工目视见「人工验收」）。
+- [x] 结合 Ghidra 反编译和原生指令证据核对中间模型的图层树（静态核对；人工目视见「人工验收」）：Map::Load `0x794035f0` 逐条调用 `0x79410040`，后者深度优先递归子图层后把图层加入 `+0x454` 集合，原生图层序列是流内顺序的深度优先展平；模型以树形 `children` 保留层级且不冒充渲染顺序。可见性 getter `0x6f6dd420` 把 `+0x128` 归一化为 VARIANT_BOOL；名称成员由 Load/Save 对称与样本值推断。[静态核对](docs/arcmap-10.1-model-audit.md)
+- [x] 结合 Ghidra 反编译和原生指令证据核对中间模型的属性（静态核对；人工目视见「人工验收」）：`DataSource.path` ← WorkspaceName 体（GdbCore `0x709b7c90`/`0x709b7d50`）、`connection` ← FeatureClassName 名称、`CoordinateSystem.definition` ← PCS 体 WKT（`0x719d3230`/`0x719d3690`，pe.dll 生成）、`Extent` ← WKSEnvelope `[XMin,YMin,XMax,YMax]`（AfCore `0x68abe9d0..0x68abeac0`、`QueryCoords 0x68abf530`）。`ILayer::get_Name` 访问器地址未定位，名称身份依赖推断。[静态核对](docs/arcmap-10.1-model-audit.md)
 
 ## QGZ 生成
 
-- [ ] 实现 `convert` 命令，读取 MXD 并输出 QGZ。
+- [x] 实现 `convert` 命令，读取 MXD 并输出 QGZ/QGS；默认禁止覆盖，`--overwrite` 才替换。解析失败即失败，不输出部分工程。[实现与验证](docs/mxd-convert-20261219.md)
 - [x] 构造模型的独立 QGS/QGZ 写入器：XML 转义、确定性标识、ZIP、防覆盖、并发发布和失败清理；单框层级、树序、组/叶勾选通过 XML 和 QGIS API 核对。
-- [ ] 将中间模型工程元数据映射为 QGIS 工程根元数据。
-- [ ] 将中间模型图层树容器映射为 QGIS 工程根图层树容器。
-- [ ] 将中间模型图层树映射为 QGIS 图层树。
-- [ ] 将中间模型图层顺序映射为 QGIS 图层顺序。
-- [ ] 将中间模型图层可见性映射为 QGIS 图层可见状态。
+- [x] 将中间模型工程元数据映射为 QGIS 工程根元数据（数据框名称、源坐标系与源范围写入工程属性；工程标题暂无已确认的 MXD 来源，保持为空）。
+- [x] 将中间模型图层树容器映射为 QGIS 工程根图层树容器。
+- [x] 将中间模型图层树映射为 QGIS 图层树（含图层组；解析器未构造节点的图层不进入工程，原因见 `parse` 诊断）。
+- [x] 将中间模型图层顺序映射为 QGIS 图层顺序（按模型顺序自上而下；源绘制顺序未闭合，另见 `source-order` 诊断）。
+- [x] 将中间模型图层可见性映射为 QGIS 图层可见状态（`checked` 属性与 `layer-tree-layer` 可见性）。
 - [x] 构造模型支持 Windows/UNC/POSIX 词法路径重定位，断链保留并诊断；不将异平台路径当成本机路径。
 - [x] 从 FeatureClassName 的直接 WorkspaceName 分支和 FeatureDatasetName 分支提取连接名称与工作空间路径原文。
-- [ ] 从尚未支持的 MXD 数据源类提取连接或路径。
-- [ ] 解析数据源的 WorkspaceName 回引路径。
+- [x] 从尚未支持的 MXD 数据源类提取连接或路径：NetCDF/XY 事件/路径事件要素类、FCN 嵌套的表名族与要素数据集、缓存/NetCDF/镶嵌/函数栅格名称、WCS 覆盖标识、瓦片与 AIS/影像服务名称接入 `DataSource`；WMS/WMTS/WCS 连接 URL、瓦片读取器 URL、ISRasterDatasetName 等语义未对位的字段保持 `None`。[审计与未解决问题](docs/mxd-10.1-unsupported-sources.md)
+- [x] 对位 OGC 连接名与瓦片读取器属性集中的连接 URL 键名，并提取到 `DataSource.connection`。OGCClient.dll `0x7b414fb0` 以 `URL`/`LAYERNAME`/`VERSION`/`USER`/`PASSWORD`/`HIDEUSERPROPERTY`/`CONNECTIONPATH` 读写连接属性集，WMS/WMTS/WCS 连接名的首个 IPropertySet 按 `URL` 构造连接串；MapServerREST 内联体 v≥5 属性集的 `URL` 同样提取，缺键时回退 NameString。[键名与地址证据](docs/mxd-10.1-unsupported-sources.md#ogc-连接名与瓦片读取器的-url-键名)
+- [x] 输出层对未知工作空间工厂、缺少路径、有数据集名无工厂的拒绝错误附加工厂类标识、连接名/路径提取情况与模型 provider（不含路径原文）。[错误文本](docs/mxd-10.1-unsupported-sources.md#输出层诊断)
+- [x] 解析数据源的 WorkspaceName 回引路径。（下列子项均已闭合；WMS/WMTS/WCS 连接 URL 已由「对位 OGC 连接名」条目闭合。）
   - [x] 解析 FeatureClassName 直接槽和内联 FeatureDatasetName 工作空间槽的 WorkspaceName 回引路径。[键表与模型接线](docs/arcmap-10.1-dataset-name.md#featurelayer-工作空间路径回引)
   - [x] 从 FeatureClassName 的整个 FeatureDatasetName 回引恢复工作空间路径。[数据集键缓存](docs/arcmap-10.1-dataset-name.md#featurelayer-工作空间路径回引)
   - [x] 从 FeatureLayer 的 FeatureClassName 回引恢复要素类名和工作空间路径。[数据源键缓存](docs/arcmap-10.1-dataset-name.md#整个要素类名称的回引)
@@ -2067,29 +2072,48 @@
   - [x] 按对象键恢复 RasterBandCollectionName 的 LongArray 回引索引。[数组回引验证](docs/mxd-10.1-raster-layer-tail.md#波段索引数组的回引)
   - [x] 恢复整个 RasterBandCollectionName 回引的来源和索引序列。[集合名称回引](docs/mxd-10.1-raster-layer-tail.md#整个波段集合名称的回引)
   - [x] 定位 RasterDatasetName 第四条字符串的 IRasterDatasetNameImpl 访问器。[私有接口取证](docs/mxd-luna-followup-rasterdatasetname-20261118.md#第四条字符串的私有接口)
-- [ ] 转换 Shapefile 数据源路径（相对、绝对、缺失文件）。
+- [x] 转换 Shapefile 数据源路径（相对、绝对、缺失文件）：按工作空间工厂 CLSID 识别 Shapefile 工作空间，以「目录 + 数据集名 + `.shp`」定位主文件；相对路径按 MXD 目录解析，缺失文件保留断链并诊断。
 - [x] 构造模型支持明确 EPSG:4326/3857、不同地图/图层 CRS 和主画布范围；其他定义保留并诊断，未猜 EPSG。非法或溢出范围拒绝。
-- [ ] 将 MXD 坐标系定义映射为 QGIS CRS（含非 EPSG:4326/3857 定义的识别策略）。
-- [ ] 将 MXD 地图显示范围映射为 QGIS 主画布范围。
+- [x] 将 MXD 坐标系定义映射为 QGIS CRS（含非 EPSG:4326/3857 定义的识别策略）：ESRI WKT 原样写入 `<wkt>`，根节点 `AUTHORITY["EPSG",code]` 映射为 `authid`/`srid`；QGIS 4.2.3 API 实测 `EPSG:4525` 可解析，构造模型 `EPSG:4490` 亦通过。非 WKT 定义仍保留原文并诊断。
+- [x] 将 MXD 地图显示范围映射为 QGIS 主画布范围（`DefaultViewExtent`；仅在所属坐标系被识别时应用）。
 - [x] 构造模型路径已可生成 QGIS 可打开的 QGZ（独立写入器，本机 QGIS 4.2.3 实机加载验证，见「自动验证」节；人工目视仍未验证）。
-- [ ] 从 MXD 解析结果端到端生成 QGZ（依赖 `convert` 接线）。
-- [ ] 映射图层组到 QGIS 图层组。
-- [ ] 映射多数据框到 QGIS。
-- [ ] 映射其他数据源类型（Shapefile 之外）。
+- [x] 从 MXD 解析结果端到端生成 QGZ（`convert` 接线；样本生成 3 个 OGR 矢量层与 2 个 GDAL 栅格层，QGIS API 可打开，图层因源数据不在本机而无效）。
+- [x] 映射图层组到 QGIS 图层组。
+- [x] 映射 BasemapLayer 的组可见性及可解析的正式子图层。准备结果体按正式集合的回引键取用；正式子层与组图层子条目的回引未在局部命中时复用共享引用表中已构造的节点。[原生取证与验证](docs/mxd-basemap-continuation-20261118.md#2026-12-27-正式子图层投影)
+- [x] 映射多数据框到 QGIS：`--frame first|index:N|name:...` 选择主画布；所有数据框的图层都生成为真实 `maplayer`（含数据源 URI、渲染器、标注与诊断），未选框整体放入未勾选图层树组并产生 `frame-not-selected` 诊断，主画布只显示选中框；布局地图项按数据框绑定图层集（选中框跟随图层树，其余框写 `<LayerSet>`），未选框地图项照常渲染。[实现与验证](docs/mxd-convert-20261219.md#多数据框真实图层与布局绑定2026-12-21)
+- [x] 映射其他数据源类型（Shapefile 之外）：FileGDB 以 `|layername=` 指定要素类，RasterWorkspace 以目录 + 文件名定位；SDE、WMS 等其余工作空间工厂仍拒绝并诊断。
 
 ## 样式与布局
 
-- [ ] 解析常用矢量符号（点/线/面）。
-- [ ] 将常用矢量符号映射到 QGIS 符号。
-- [ ] 解析渲染方式（SimpleRenderer 等）。
-- [ ] 将渲染方式映射到 QGIS 渲染器。
-- [ ] 解析栅格渲染方式。
-- [ ] 将栅格渲染方式转换为 QGIS 渲染器。
+- [x] 解析常用矢量符号（点/线/面）：读取器已闭合 SimpleMarker/SimpleLine/SimpleFill、MultiLayer 三族、CharacterMarker、PictureMarker/Line/Fill、ArrowMarker、LineFill/MarkerFill/GradientFill/DotDensityFill 等体，并经 `mapping/style_projection` 投影为中间模型 `Symbol`/`SymbolLayer`；仅简单点/线/面细化为模型字段，其余保留 `Unsupported` 与类标识。[样式枚举与原生证据](docs/mxd-10.1-display-style-enums.md)
+- [x] 将常用矢量符号映射到 QGIS 符号：`output/qgis_symbols` 写出 `SimpleMarker`/`SimpleLine`/`SimpleFill` 的 QGIS 4.4 原生 XML，尺寸按 pt→mm 换算，样式枚举按 10.1 类型库与 DisplayCore `0x6ebbbd80` 映射；颜色仅 IColor.RGB 与 CIELAB（标准 D65 公式）可写出（CMYK 见下条）。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
+- [x] 转换 CMYK 颜色：CmykColor 版本 ≥3 的 4 字节按 C、M、Y、K 字节序取分量（DisplayCore 10.1 Load `0x6eb34850`、QI `0x6eb343c0` 与 ICmykColor 四个 getter 对位），按 DisplayLib `CmykToRgb` `0x6ed7a100` 的原生减色公式换算为 RGB：分量按 0–100 百分比、朴素减色相加、无 ICC 与黑版补偿，灰阶特例不 clamp 并按 u32 回绕；版本 ≤2 以共享 Color 核心收尾，沿用 packed/CIELAB 路径。色带颜色槽经同一投影，含 CMYK 的色带不再降级。合成流覆盖纯色、减色相加与 clamp、灰阶特例与回绕、v3/v4/v≤2 三种投影路径；参考样本无 CmykColor 实例，只有静态证据，未在 ArcMap 10.1 / QGIS 界面目视验收。[字节序与换算取证](docs/arcmap-10.1-display-tails.md#cmykcolor-字节序与-rgb-换算2026-12-26)
+- [x] CmykColor 旧版（版本 ≤2）投影模拟原生往返：共享核心 packed/CIELAB 先换算 RGB，再经 DisplayLib 10.1 `RgbToCmyk` `0x6ed79de0` → `CmykToRgb` `0x6ed7a100` 还原显示值（`rgb_to_cmyk` / `legacy_cmyk_roundtrip`），与直接换算差值 ≤2（灰 R=128 → 127）；`DAT_6edb6558` = 100/255、`cvttsd2si` 四舍五入，第二参数未使用。合成输入覆盖灰阶、纯色、混合色与 v3/v4 旁路；参考样本无 CmykColor 实例，未在 ArcMap 10.1 / QGIS 目视验证。[旧版核心分支](docs/arcmap-10.1-display-tails.md#旧版版本-2核心分支)
+- [x] 解析渲染方式（SimpleRenderer 等）：SimpleRenderer、UniqueValueRenderer、ClassBreaksRenderer 的体已由读取器闭合并投影为 `Renderer::SingleSymbol`/`UniqueValues`/`ClassBreaks`；唯一值按值记录的 `(group_index, class_index, alias)` 定位图例类，不按展平顺序配对。[值绑定取证](docs/mxd-10.1-display-style-enums.md#三uniquevaluerenderer-值绑定)
+- [x] 将渲染方式映射到 QGIS 渲染器：`output/qgis_renderers` 写出 `singleSymbol`、`categorizedSymbol`（多字段用 `concat` 表达式）与 `graduatedSymbol`（`lower` 取上一级上界、首级 `-inf`）；字段名不安全、分级数与符号数不一致时拒绝写出。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
+- [x] 解析栅格渲染方式：读取器已闭合色表、RGB（v1–v9）、拉伸、唯一值、分级、离散颜色、Simple 与 SAI 的体；经 `mapping/raster_style_projection` 投影为中间模型 `RasterDrawing`/`RasterRenderer`，仅搬运已确认字段（色表色值与图例类按序配对、RGB 零基波段、拉伸波段与类型原值）。[栅格渲染器取证](docs/mxd-10.1-raster-renderer.md)
+- [x] 将栅格渲染方式转换为 QGIS 渲染器：`output/qgis_raster` 写出 `paletted`（色表）、`multibandcolor`（RGB，一基波段 `+1`）与 `singlebandgray`（拉伸波段）；其余类与拉伸的 min/max 保留诊断，不猜测。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md#栅格渲染器2026-12-21)
+- [x] 取证 `esriRasterStretchTypesEnum`（10.1 esriCarto.olb，0–9）并闭合拉伸渲染器 tag 3–6 的成员语义：`StretchType`、`StandardDeviationsParam`、`Invert`、`BackgroundValues`；`CustomStretchMin/Max` 与 `UseCustomStretchMinMax` 不在持久化流中，模型 `min`/`max` 恒为 `None`。`singlebandgray` 据此写出 `<contrastEnhancement>` 与 `<minMaxOrigin>`：最值 → `MinMax`、标准差 → `StdDev` + `<stdDevFactor>`、反转 → `gradient="WhiteToBlack"`；百分比截取用 QGIS 默认 2%–98% 并诊断，直方图均衡/规格化与 `NONE`/`DefaultFromSource`/`ESRI`/`Count` 只写 `NoEnhancement` 并诊断 `raster-stretch-unconverted`。QGIS API 读回验证通过。[拉伸类型枚举与 min/max](docs/mxd-10.1-raster-renderer.md#拉伸类型枚举与-minmax)
+- [x] 转换栅格分级/唯一值/离散颜色渲染器：`RasterRenderer::Classify`/`UniqueValue`/`DiscreteColor` 承接图例类（RasterRenderer.dll 10.1：`get_Break(i)`/`get_Symbol(i)` 取 `ILegendGroup[0].Class(i)`，`AddValue` 以 `(heading << 16) | class` 为键），分级与唯一值只持久化波段名，按图层 `BandByName` 定位，失败回退第 1 波段并诊断；写出 QGIS 4.4 实测的 `singlebandpseudocolor`（`colorRampType="DISCRETE"` + `classificationMode="1"`，item 取上界含）与 `paletted`（精确离散值）；离散颜色按梯度路径 `0xAARRGGBB` 解码并始终诊断 `raster-discrete-index-approximate`（`RemappedColors` 路径为 `0xAABBGGRR`，流内无法区分）；读取器在唯一值类别值前窥视 VARTYPE，只接受数值类型。合成流 + Portland SDK 分级体 + QGIS 4.4 API 读回；参考工程与介质 `/Maps` 流中三类均为 0 实例，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-实现记录)
+- [x] 2026-12-26 栅格分级与离散颜色静态取证（`RasterRenderer.dll`/`RasterCoreLib.dll` 10.1.0.3035）：分级渲染器 `PrepareDiapasones`（`0x7bed7430`）将断点转为 `nextafter(b_i, +∞)`、`FindIndex`（`0x7bed7ad0`）返回 `x >= d_i` 的最大索引，静态证明区间为 `(b_{i-1}, b_i]`（左开右闭，上界含），与 QGIS `colorRampType="DISCRETE"` 一致；离散颜色 `0x7c968bf0`/`0x7c968cf0` 按颜色数 `N` 做欧几里得取模回绕（背景色写入槽 `N` 仅用于 NoData/掩码），`Load` `0x7c967c60` 无来源标记区分 `0xFFRRGGBB`/`0xAABBGGRR`；亮度 `obj+0x114`（tag 2）与对比度 `obj+0x118`（tag 3）已读取，全局透明度 `obj+0x11c` 不在渲染器流内。未做 10.1 运行取证或人工目视验收。[取证记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-续查分级区间开闭与离散颜色-draw--显示参数取证)
+- [x] 栅格分级渲染器：已复核 `Init` 6 参重载（`0x7bed6b40`）、NaN 像元与 `x > breaks.last()` 的归属，决定移除 `raster-classify-boundary-approximate`。[实现记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-实现记录)
+- [x] 2026-12-26 栅格分级边界结果：RasterRenderer.dll 10.1（10.1.0.3035）Draw `0x7c98a710` → 准备色表 `0x7c970170` → 主虚表 `+0x30` `0x7c970950` 调 RasterCoreLib `ClassifyPixelRect::Classify`（m2=NULL，背景/NoData 值不传）；`PrepareDiapasones` `0x7bed7430` 把 `b_1..b_{n−2}` 加 1 ULP、`FindIndex` `0x7bed7ad0` 取 `x >= d_i` 最大索引，区间 `(b_k, b_{k+1}]` 上界含，首类到 −DBL_MAX、末类到 +∞，`+inf`/NaN→255 背景；wine 11.23 + zig 直接调用 RasterCoreLib.dll 导出（非 ArcMap 运行）实测 DOUBLE/FLOAT/UCHAR/LONG 与倒序 idx 一致；QGIS 4.4.1 DISCRETE 同为上界含、高于末条目不着色、`setClip`/min/max 无影响。建议移除 `raster-classify-boundary-approximate`，可选追加 DBL_MAX 尾条目；`SortClassesAscending`（读取器 `short_a`）反转未投影。未在 ArcMap 10.1 / QGIS 界面目视验收。[取证记录](docs/mxd-10.1-raster-classify-boundary.md)
+- [x] 栅格唯一值渲染器：投影旧体（v1/v2）的 `RasterUniqueValueColors` 与采样统计；现代体目前只有合成流测试。两字段在 10.1 没有消费方，投影归一到现代体并只记录说明，见[旧体归一](docs/mxd-10.1-raster-renderer.md#旧体归一v1v2)。[实现记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-实现记录)
+- [x] 2026-12-26 栅格唯一值旧体结果：RasterRenderer.dll 10.1 旧 Load `0x7c9a3960` 把 `RasterUniqueValueColors` 读入局部变量后于 `0x7c9a3f47..0x7c9a3f4d` 直接 Release、从不存入渲染器，全部 10.1 模块按 IID 搜索只有该 LoadObject 与 RasterRendererUI.dll 自身 QI 引用，枚举色值没有消费方、字节序无从判定；采样 `(double, int32)` 对在 `0x7c9a3dd0..0x7c9a3e0f` 只按索引回填 `obj+0x20c` 的唯一值集合，不参与图例类分派。投影把旧体与现代体归一到同一 `RasterRenderer::UniqueValue`（旧体波段字段在 `strings[0]`，颜色取图例类符号），两字段只记录 `raster-unique-value-legacy` 说明（静态码已登记）。`tests/layers/raster_renderer/part03.rs` 合成流 6 项、投影与 `to_qgs` 诊断、QGIS 4.4 API 读回（旧体图层 `paletted`）；参考工程与介质 `/Maps` 流无旧体实例，现代体亦只有合成流，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-10.1-raster-renderer.md#旧体归一v1v2)
+- [x] 2026-12-27 栅格分级边界清理与类序反转：按 [分级边界取证](docs/mxd-10.1-raster-classify-boundary.md) 移除 `src/output/qgis_raster.rs` 及 `src/output/qgis/frames.rs` 中的 `raster-classify-boundary-approximate` 诊断；暂不追加 `DBL_MAX` 尾条目以避免 QGIS 图例重复末类；按 `SortClassesAscending`（`short_a != 0xffff`）在 `project_classify` 中反转类序并补单测。`qgis_raster_classify` 14 项及 2 项 `--ignored`（含本地 SDK 样本与 QGIS 4.4.1 读回）通过；未做 ArcMap 10.1 / QGIS 界面目视验收。
+- [x] 2026-12-27 栅格分级末类：以 QGIS 原生的 `inf` 作为末类上界，保留源分级范围和单一末类图例项。PyQGIS 4.4.1 验证内部断点、末断点以上有限值、GeoTIFF 像元着色及图层树图例。[边界验证](docs/qgis-raster-classify-tail.md)
+- [ ] 栅格离散颜色渲染器：补 ArcMap 10.1 Draw 的像元值索引、越界与背景色运行取证（静态语义已由 `docs/mxd-10.1-raster-discrete-draw.md` 闭合，`d3b21b6b` 已收窄 `raster-discrete-index-approximate` 诊断文案）。[实现记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-实现记录)
+- [x] 栅格离散颜色渲染器：已闭合持久化数组字节序；梯度生成路径写 `0xAARRGGBB`，`IRasterColormap::RemappedColors` 路径写 `0xAABBGGRR`，流内无法区分，但 Draw 显示固定按前者解释，当前投影保持不变。[实现记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-实现记录)
+- [x] 2026-12-26 栅格离散颜色字节序结果：RasterRenderer.dll 10.1（10.1.0.3035）Load `0x7c967c60` / Save `0x7c967d70` 原样读写 `obj+0x1c8` 的 N×4，无来源标记与字节交换；梯度生成 `0x7c968500` 写 `0xFFRRGGBB`，`0x7c9676a0` 经 RasterCoreLib!GetRemappedColors（导出 700，`0x7bf073d0`，仅转发）到 RasterDB `get_RemappedColors 0x7c09bb80` 写 `0xAABBGGRR`；Draw 建表 `0x7c968250` 原样 memcpy、8bpp `0x7c961260` 原样 DWORD 拷入 `RGBQUAD`、32bpp `0x7c961300`、`0x7c968bf0` 的 DWORD 原样输出（`0x7c968c3a`，无 bswap）与标签 `0x7c967a70` 的 a/r/g/b 拆分共同证明显示按 `0xAARRGGBB` 解释、与来源无关。当前投影按 `0xAARRGGBB` 解码正确，无需改代码；`raster-discrete-index-approximate` 中「红蓝可能互换」的说明可收窄。回退 `get_Colors` 打包、1 字节路径调色板、Draw 运行取证未做，未在 ArcMap 10.1 / QGIS 界面目视验收。[取证记录](docs/mxd-10.1-raster-classify-boundary.md#离散颜色rasterdiscretecolorrenderer的字节序与-draw)
+- [x] 栅格离散颜色渲染器：映射透明度、亮度、对比度显示参数（亮度/对比度已映射；透明度不在渲染器流内，只说明不映射）。[实现记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-实现记录)
+- [x] 2026-12-27 栅格图层透明度与显示参数覆盖：依据 `esriCarto.tlb` `ILayerEffects` / `IRasterDisplayProps` 10.1 复核（[审计记录](docs/mxd-10.1-raster-discrete-audit.md)），纠正初版 2 槽虚表错位（`tag 37` 为 `SupportsInteractive`），确认 `tail.long_f4` 为 `Transparency`、`tag 35`（`shorts_35_to_37[0]`）为 `Contrast`、`tag 36`（`shorts_35_to_37[1]`）为 `Brightness`，且三者覆盖渲染器共用体值；已通过 `project_raster_drawing_with_tail` 接入 `DiscreteColor` → QGIS `opacity` 与 `<brightnesscontrast>` 并补单测。`discrete_effects` 单测与 QGIS 4.4.1 API 读回通过；未做 ArcMap 10.1 运行取证或界面目视验收。
+- [x] 2026-12-26 栅格离散颜色显示参数结果：模型 `RasterDisplayEffects { transparency, brightness, contrast }` 挂在 `DiscreteColor`；投影只取旧共用体 v1 的 `Legacy[1]`/`Legacy[2]`（RasterRenderer.dll 10.1 共用体 Load `0x7c98c3b0` 的 v1 分支 `0x7c98c357`/`0x7c98c36e`；上文「亮度 tag 2 / 对比度 tag 3」实为 RasterIO 写入 `+0xd0`/`+0xd4` 的色表类字段，已在文档纠正），0 归一为 `None`，RasterIO 体不映射并记 `raster-discrete-effects-partial`，|值|>100 记 `raster-discrete-effects-out-of-range`；透明度 `obj+0x11c` 由图层侧绘制期注入，恒不映射并说明。写出 `opacity=(100−T)/100` 与紧随渲染器的 `<brightnesscontrast>`：按原生 `FUN_7c98f660` 的 `out=clamp(trunc(128+(c−127.5+2.55L)·k))` 与 QGIS 4.4.1 实测公式令斜率/截距相等（`C=round(100(√k−1))`、`B=round(0.5+2.55Lk)`，钳 ±100/±255；XML 越界值读回不钳制）。`tests/layers/raster_renderer/part03.rs` 5 项、`tests/output_raster/discrete_effects.rs` 4 项 + QGIS 4.4.1 API 读回（opacity/亮度/对比度读回一致，三组逐像元最大差 1）通过，`cargo fmt --check` 与全量 `cargo test` 在隔离树通过；|L|≤50、K∈[−50,50] 最大差 ≤2，K≥75/100 与 |L·k| 大时只是近似。新测试放 `tests/output_raster/`（`tests/output` 已满 25 项）。无 10.1 运行取证，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-10.1-raster-renderer.md#显示参数2026-12-26)
 - [x] 解析标注表达式原文，沿 FeatureLayer → ALPC → LELP 输出，并用参考工程验证命令行入口。[字段证据及验证](docs/mxd-terra-nextpass-expression.md#parse-命令读取标注表达式)
-- [ ] 转换标注表达式。
+- [x] 转换标注表达式：仅把形如 `[字段]` 的单字段表达式映射为 QGIS 表达式 `"字段"`，其余表达式保留原文并诊断 `labeling-partial`，不猜测 VBScript/JScript 语义；多标注类写出 rule-based 规则，隐藏类 `active="0"`。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
 - [x] 解析标注类 TextSymbol 中的 StdFont，输出字体名称原始字节、字符集、字重、字号和样式位。[解析与参考工程验证](docs/mxd-terra-nextpass-expression.md#标注字体)
-- [ ] 转换标注字体。
-- [ ] 解析标注位置/放置属性。
+- [x] 转换标注字体：StdFont 的字体名（UTF-8 可解码时）、字号（CY/10000 → pt）、字重与斜体/下划线/删除线位映射到 QGIS `text-style`；GBK 等非 UTF-8 字体名保留诊断 `font-name-unavailable`。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
+- [x] 按调用方确认的保存端 ANSI 代码页解码标注与布局 TextSymbol 的 StdFont 字体名。CLI 支持 936、1252、65001，字体字符集不参与代码页选择。[静态取证与实现](docs/arcmap-10.1-stdfont-name-code-page.md)
+- [x] 解析标注位置/放置属性。（下列子项均已闭合；Maplex 词典槽之外的放置对象体边界见各子项说明。）
   - [x] 从 FeatureLayer 标注类输出 LELP 的 Offset、Priority 及标准引擎的线位置记录和点线优先级。[取证与参考工程](docs/mxd-terra-nextpass-expression.md#标准标注引擎的放置属性)
   - [x] 对位 LineLabelPosition 的位置开关、Offset 和曲线标注开关并输出具名值。[访问器取证](docs/mxd-terra-nextpass-expression.md#line-label-position-字段对位)
   - [x] 定位 Maplex 标注类的持久化入口、版本门和流内对象槽。[原生取证](docs/mxd-terra-nextpass-expression.md#maplex-标注类的持久化入口)
@@ -2107,18 +2131,105 @@
   - [x] 对位 Maplex 旋转的五个持久化属性及 RotationType 枚举。[访问器与枚举](docs/mxd-terra-nextpass-expression.md#maplex-旋转字段与角度类型)
   - [x] 接入 Maplex 放置属性 v8–v13 的旧词典槽和共享引用键。[词典槽取证](docs/mxd-terra-nextpass-expression.md#maplex-放置属性的旧词典槽)
   - [x] 从 `parse` 输出 Maplex 放置对象及已读子属性的诊断。[命令行与介质核对](docs/mxd-terra-nextpass-expression.md#maplex-放置属性诊断)
-- [ ] 转换标注位置/放置属性。
+- [x] 转换标注位置/放置属性：`LabelClass` 新增 `offset`/`units`/`which_features`/`priority`/`min_scale`/`max_scale`/`line_position`，写出 QGIS `<placement>` 与 `<rendering>`。Above/Below/OnTop → `placementFlags` 直接对应；ProduceCurvedLabels/Horizontal → `placement` 模式近似并诊断；Priority 钳到 0–10；比例范围按制图惯例映射并输出 `labeling-scale-approximate`；Offset 仅在单位可确认时写出；Left/Right/InLine/AtStart/AtEnd/Parallel/Perpendicular 无对应，只诊断。QGIS 4.4 API 读回验证；10.1 原生比较逻辑与 Units 绑定未取证。[实现记录](docs/mxd-convert-20261219.md#样式标注与多数据框2026-12-19-续)
+- [x] 转换标注文字颜色与光晕：从 LELP 的 TextSymbol 第一个 IColor 槽取文字颜色写入 QGIS `text-style` 的 `textColor`；从 `IMask::MaskStyle`/`MaskSize` 与掩膜填充符号取光晕（buffer）颜色与大小写入 QGIS buffer 属性；掩膜样式不可映射时保留诊断。MaskStyle 以 10.1 esriDisplay.olb 的 `esriMaskStyle` 为准（仅 0 `esriMSNone`、1 `esriMSHalo`）；光晕经 QGIS 4.4 API 读回验证，ArcMap 10.1 光晕绘制路径与 QGIS 目视未验证。
+- [x] 转换标注文字背景与引线：`ITextSymbol::Background` 的 BalloonCallout / LineCallout / SimpleLineCallout / MarkerTextBackground 投影为 `LabelBackground` / `LabelCallout`；Balloon 按 10.1 `esriBalloonCalloutStyle`（0 矩形、1 圆角矩形、2 椭圆）写出 QGIS `<background>`，LineCallout 的 Border 写背景、LeaderLine 与 SimpleLineCallout 的 LineSymbol 写 `<callout type="simple">`，MarkerTextBackground 写标记背景；圆角矩形与四边边距折算为近似并诊断，LineCallout 样式/Gap/AccentBar/Anchor/AutoSnap/ScaleToFit 无 QGIS 对应，只诊断。合成流 + QGIS 4.4 API 读回通过；参考样本四类 callout 为 0 实例，未在 ArcMap 10.1 / QGIS 界面目视验证。[实现记录](docs/mxd-convert-20261219.md#标注文字背景与引线2026-12-26)
+- [x] 转换标注类 WHERE 查询条件：`src/output/qgis_labels/where_clause.rs` 只翻译可确定等价的标识符、字符串/数字、比较、AND/OR/NOT、括号、IS NULL、LIKE、IN 子集，函数/CAST/日期/算术/子查询等一律拒绝并保留 `where-clause-unconverted`；单个可见类有可翻译条件时 simple labeling 切为单规则 rule-based，隐藏/多类结构保持，多规则仍提示可能重复标注。合成流 + PyQGIS 4.4.1 API/内存图层读回通过；WHERE 方言来自数据源而非 MXD 原生解析，字段类型、排序规则、LIKE 通配符与转义语义未在 ArcMap 10.1/QGIS 界面目视验证。[实现记录](docs/mxd-convert-20261219.md#标注类-where-查询条件2026-12-26)
+- [x] 细化多层与字体标记符号：`MultiLayerMarker/Line/FillSymbol` 的成员层按源顺序递归投影为 QGIS 多层符号（未支持成员保留为 `Unsupported` 不跳过）；`CharacterMarkerSymbol` 映射为 QGIS `FontMarker`（字体、字符、字号、颜色、角度、偏移），字重/下划线/删除线无 QGIS 对应时诊断，字体名不可解码时不写该层（QGIS 默认族为 Dingbats）。合成流 + QGIS 4.4 API 读回；参考样本不含这两类符号。[实现记录](docs/mxd-convert-20261219.md#多层与字体标记符号2026-12-21)
+- [x] 转换渐变填充符号：`SymbolLayer::GradientFill` 承接 `IColorRamp` 展开的停靠点（Algorithmic 两色、Preset 等距、MultiPart 按子渐变权重拼接）、`GradientAngle` 与 `esriGradientFillStyle`（10.1 类型库：0 Linear、1 Rectangular、2 Circular、3 Buffered），写出 QGIS 4.4 实测的 `GradientFill`（`type`/`color_type`/`color1`/`color2`/`stops`/`angle`/`reference_point1/2`）；Linear 直接对应，Circular 与 Rectangular/Buffered 按径向近似并诊断 `gradient-type-partial`；RandomColorRamp、未闭合色带类与未换算颜色保留 `Unsupported` 并诊断；`GradientPercentage`/`IntervalCount` 无 QGIS 对应，只保留。合成流 + QGIS 4.4 API 读回渲染；角度方向未由 10.1 原生取证确认，参考样本无实例。[实现记录](docs/mxd-convert-20261219.md#渐变线与点状填充符号2026-12-22)
+- [x] 转换线填充符号：`SymbolLayer::LinePatternFill` 承接填充线符号（递归投影的 `Symbol`）、Angle、Offset、Separation，写出 QGIS `LinePatternFill`（`angle`/`distance`/`offset`，线宽与颜色来自内嵌 `<symbol type="line">` 子符号；实测层属性 `line_width`/`color` 对渲染无效）；填充线槽为空或无同维度层时整层 `Unsupported`；轮廓线层紧随其后。合成流 + QGIS 4.4 API 读回渲染（45° 沿「/」方向）；QGIS `angle` 实测自水平逆时针，ArcMap 方向未由原生取证确认，按同向直通。[实现记录](docs/mxd-convert-20261219.md#渐变线与点状填充符号2026-12-22)
+- [x] 转换点状填充符号：`SymbolLayer::PointPatternFill` 承接填充点符号（递归投影的 `Symbol`）、XOffset/YOffset、XSeparation/YSeparation、`esriMarkerFillStyle` 与 GridAngle，写出 QGIS `PointPatternFill`（`distance_x/y`/`offset_x/y`/`angle`，点符号内嵌为 `<symbol type="marker">`）；`esriMFSRandom` 没有对应的随机放置，按网格写出并诊断 `point-pattern-random-unconverted`；填充点槽为空或无同维度层时整层 `Unsupported`；轮廓线层紧随其后。合成流 + QGIS 4.4 API 读回渲染；GridAngle 方向与间距语义未由原生取证确认，参考样本无实例。[实现记录](docs/mxd-convert-20261219.md#渐变线与点状填充符号2026-12-22)
+- [x] 转换制图线符号：`CartographicLineSymbolBody10_1` 的 Cap、Join、Width、Offset 与颜色映射为 QGIS `SimpleLine` 的 `capstyle`/`joinstyle`/`line_width`/`offset`；枚举以 10.1 esriDisplay.olb 为准（`esriLineCapStyle` 0/1/2 = Butt/Round/Square，`esriLineJoinStyle` 0/1/2 = Mitre/Round/Bevel），越界值保留 `None` 并诊断；体在模板槽处停止时已对位字段照常投影；`MiterLimit`、`Flip`、`LineStartOffset` 无 QGIS 对应，只诊断，`DecorationOnTop` 与 LineDecoration 由线装饰条目映射。合成流 + QGIS 4.4 API 读回；参考样本无实例。[实现记录](docs/mxd-convert-20261219.md#制图线标记线箭头标记与点密度填充符号2026-12-22)
+- [x] 转换制图线刻线模板：`ITemplate` 的 Interval 与图案元素写出为 QGIS `SimpleLine` 的 `customdash`。10.1 逐段推进 `0x6eb874e0` 确认实段/空段 = `Interval × mark` / `Interval × gap`，设备空间重算 `0x6eb877b0` 乘 DPI/72，Interval 以磅计，图案元素按序全部循环；每个元素写出 `customdash="…"`、`customdash_unit="Point"`、`use_custom_dash="1"`；Interval 非正/非有限、无元素、mark/gap 非正、模板槽回引或停止时保留实线并诊断 `cartographic-line-template-unconverted`。合成流 + QGIS 4.4 API/像素读回通过；未在 ArcMap 10.1 / QGIS 界面目视验证。[原生成对位](docs/arcmap-10.1-display-symbols-round2.md#刻线模板的绘制路径interval-的单位与元素循环2026-12-26)、[实现记录](docs/mxd-convert-20261219.md#刻线模板2026-12-26)
+- [x] 转换线装饰：`ILineDecoration` / `SimpleLineDecorationElement` 的沿线标记映射为 QGIS `MarkerLine`。比例 0/0.5/1 → `FirstVertex`/`CentralPoint`/`LastVertex`，其余 0..1 比例用数据定义 `length($geometry) * ratio` 与 `MapUnit`，绝对位置逐个用 `FirstVertex + offset_along_line`；`Rotate` 控制沿线旋转，10.1 `FlipFirst` 仅匹配数值位置 0，与 `FlipAll` 按两次半周翻转抵消。制图线、标记线共用，`DecorationOnTop` 控制层序，无法表达的越界/非有限位置输出诊断。合成流 + QGIS 4.4 API/像素读回通过；未在 ArcMap 10.1 或 QGIS 界面目视验证。[原生成对位](docs/arcmap-10.1-display-symbols-round2.md#简单线装饰元素的绘制与翻转2026-12-26)、[实现记录](docs/mxd-convert-20261219.md#线装饰2026-12-26)
+- [x] 2026-12-27 静态取证并修正线装饰绝对位置单位：按输入曲线坐标单位写出为 QGIS `MapUnit`（`MarkerLineOffset::MapUnits`），移除 `line-decoration-distance-unit-assumed` 诊断；见[单位取证](docs/arcmap-10.1-line-decoration-units.md)。
+- [ ] 在 ArcMap 10.1 与 QGIS 中核对多段线、曲线要素上线装饰比例表达式及绝对偏移的逐段语义。[QGIS 4.4.1 离屏验证](docs/mxd-line-decoration-qgis-20261227.md)
+- [x] 转换标记线符号：`MarkerLineSymbol` 的标记槽递归投影为子符号、模板 `Interval` 映射为 QGIS `MarkerLine` 的 `interval`、Offset 映射为 `offset`；模板槽为空、回引或未闭合时无法得到间隔，整层保留 `Unsupported` 并诊断 `marker-line-unconverted`；标记按 QGIS 默认沿线旋转（源流没有对位的旋转字段，诊断 `marker-line-rotation-unconfirmed`）。合成流 + QGIS 4.4 API 读回（沿线 9 个标记）；参考样本无实例。[实现记录](docs/mxd-convert-20261219.md#制图线标记线箭头标记与点密度填充符号2026-12-22)
+- [x] 转换哈希线符号：`HashLineSymbol` 的刻线（短垂直线）映射为 QGIS `MarkerLine` 或 `LinePatternFill`；需先由 10.1 原生取证确认 HashSymbol 槽的线符号与模板的几何关系（刻线角度、长度、间距），当前整层保留 `Unsupported` 并诊断 `hash-line-unconverted`。已按 10.1 DisplayCore 的 Draw `0x6eb54ba0`/`0x6eb55110` 与 ITemplate QueryNextLine `0x6eb874e0` 取证：刻线以模板实段中点为中心、总长 `Width`、方向 = 切线角 + `Angle`（默认 90 即垂直），间距 (mark+gap)×Interval、首刻线 mark×Interval/2，正 `Offset` 在线的左侧；写出为 QGIS `MarkerLine` + `SimpleMarker line` 子标记（角度 (90−Angle) mod 180，QGIS 偏移取负）。模板槽为空/回引/未闭合、HashSymbol 不可投影时保留 `Unsupported`，不等距模板按平均间距近似并诊断，Flip/MiterLimit/LineStartOffset 只诊断。合成流 + QGIS 4.4 API 读回通过；未在 ArcMap 10.1 / QGIS 界面目视验证。[原生成对位](docs/arcmap-10.1-display-symbols-round2.md#哈希线的刻线几何2026-12-26)、[实现记录](docs/mxd-convert-20261219.md#哈希线2026-12-26)
+- [x] 转换箭头标记符号：`ArrowMarkerSymbol` 映射为 QGIS `SimpleMarker` 的 `arrow` 形状；QGIS 4.4 像素实测该形状朝上，写出角度为源角度 + 90°（ArcObjects 箭头 0° 向右），`size` 按源 `Length` 写出（QGIS 箭头 `size` 为长度、头部宽度固定为其一半），`Width` 比例与 `Style`（10.1 只有 `esriAMSPlain = 0`）只诊断；`Size` 按 getter `0x6eb3e230` 取 `max(Length, Width)`。合成流 + QGIS 4.4 API 读回（箭头朝右）；参考样本无实例。[实现记录](docs/mxd-convert-20261219.md#制图线标记线箭头标记与点密度填充符号2026-12-22)
+- [x] 转换点密度填充符号：`DotDensityFillSymbol` 的标记数组、DotCount、DotSize、DotSpacing、FixedPlacement、UseMasking、ExcludeMask 与 BackgroundColor 进入模型，按 `DotSpacing` 写出 QGIS `PointPatternFill` 的固定网格近似并诊断 `dot-density-approximate`；按渲染器字段值随机布点、多标记、掩膜与背景色无 QGIS 对应，诊断 `dot-density-partial`；轮廓线层紧随其后。合成流 + QGIS 4.4 API 读回；参考样本无实例。[实现记录](docs/mxd-convert-20261219.md#制图线标记线箭头标记与点密度填充符号2026-12-22)
+- [x] 转换图片标记符号：`PictureMarkerSymbol` 的内嵌位图（v9 全局内存块 / StdPicture 槽、历史路径的内嵌块与 StdPicture 槽）按魔数识别为 PNG/JPEG/BMP 后写出为侧车图片并映射为 QGIS `RasterMarker`（`imageFile` 为相对工程目录的路径，QGS/QGZ 均按工程所在目录解析）；EMF/WMF 与路径引用保留 `Unsupported` 并诊断，不复制外部文件。合成流 + QGIS 4.4 API 读回渲染；参考样本不含图片符号。[实现记录](docs/mxd-convert-20261219.md#图片标记符号2026-12-21)
+- [x] 转换图片线符号：`SymbolLayer::PictureLine(PictureLineSymbol)` 承接内嵌 `PictureFillSymbol` 的图像与图块几何，外层 Width/Offset 映射为 QGIS 4.4 实测的 `RasterLine`（`line_width`/`offset`，图像拉伸到线宽并沿线重复），侧车图片与图片标记共用 `ImageRegistry`；Rotate 与内嵌填充的缩放/间距/角度/偏移无 QGIS 对应，只诊断 `picture-line-fill-partial`；空槽、非有限 Width、路径引用、EMF/WMF 保留 `Unsupported`。[实现记录](docs/mxd-convert-20261219.md#图片填充与图片线符号2026-12-21)
+- [x] 转换图片面符号：`SymbolLayer::PictureFill(PictureFillSymbol)` 承接内嵌位图（v8 位图块 / StdPicture 槽 / v7 附加位图块），按魔数识别为 PNG/JPEG/BMP 后写出为侧车图片并映射为 QGIS 4.4 实测的 `RasterFill`（图块 `width`/`height` = 图片尺寸 × XScale/YScale、`angle`、`offset`，`width_unit=MM`）；图片尺寸取 Save 写入流的两个 double，缺失时按文件头像素与 96 dpi 推算；轮廓符号槽投影为紧随的线层。图块间距（XSeparation/YSeparation）、颜色槽、前景背景交换与透明度/亮度/对比度无 QGIS 对应，只诊断。[实现记录](docs/mxd-convert-20261219.md#图片填充与图片线符号2026-12-21)
 - [x] 解析 FeatureLayer 总开关与 LELP 标注类开关的原始值。[原生取证及样本](docs/mxd-terra-nextpass-expression.md#图层与标注类的显示开关)
-- [ ] 转换标注可见性。
-- [ ] 转换布局中的地图框。
-- [ ] 转换布局中的图例。
-- [ ] 转换布局中的比例尺。
-- [ ] 转换布局中的指北针。
-- [ ] 转换布局中的文本。
-- [ ] 对无法转换的属性输出对象位置和具体原因。
-- [ ] 对只能近似转换的属性输出对象位置和具体原因。
+- [x] 转换标注可见性：图层 `DisplayAnnotation` 关闭 → 不写 `<labeling>`（诊断 `labeling-disabled`）；标注类关闭 → rule `active="0"`（诊断 `label-class-hidden`）；四种组合经 `to_qgs` 与 QGIS API 读回覆盖。[实现记录](docs/mxd-convert-20261219.md#样式标注与多数据框2026-12-19-续)
+- [x] 转换布局中的地图框。
+- [x] 转换布局中的图例。
+- [x] 转换布局中的比例尺。
+- [x] 转换布局中的指北针。
+- [x] 转换布局中的文本。
+- [x] 转换布局中的图片元素：`PictureElement10_1` 的内嵌 StdPicture 位图按魔数识别为 PNG/JPEG/BMP 后写出为侧车图片（与符号图片共用 `ImageRegistry` 与 `{主干}_images/`）并映射为 QGIS `QgsLayoutItemPicture`（`type="65640"`，`file` 相对工程目录、`resizeMode="0"` 等比缩放），位置/大小取 BaseFrameElement 或旧 RectShapeElement 的几何包围盒；路径引用、EMF/WMF 与无图数据时保留诊断且不回显路径。合成流 + QGIS 4.4 API 读回渲染。**未闭合**：图片元素体中没有已对位的旋转字段（`envelope_bits`/`source_strings` 语义未定名），旋转未接入；GIF/TIFF/JP2 未嗅探；边框/背景与透明度/亮度/对比度未映射。[实现记录](docs/mxd-convert-20261219.md#布局图片与矩形元素2026-12-22)
+- [x] 转换布局中的矩形元素：`RectangleElement10_1` 的 `shape` 几何映射为 QGIS `QgsLayoutItemShape`（`type="65643"`，`shapeType="1"`），填充符号经 `project_symbol` 与既有符号写出链作为 `<LayoutItem>` 直接子元素 `<symbol type="fill">` 写出；只含填充层时保留，含点/线层或不可投影时降级为透明无填充并诊断。参考样本第 7 个元素（此前记为占位）即白色矩形，已写出。圆/椭圆另立条目。[实现记录](docs/mxd-convert-20261219.md#布局图片与矩形元素2026-12-22)
+- [x] 转换布局中的圆/椭圆元素：`circles_and_ellipses`（根级与组内）与矩形共用同一投影链，几何取 `shape` 包围盒、填充经 `project_symbol`，模型条目由矩形推广为 `LayoutItem::Shape(ShapeItem { kind: ShapeKind::Ellipse, .. })`；`CircleElement` 与 `EllipseElement` 都按 QGIS `QgsLayoutItemShape` 的 Ellipse 写出（QGIS 4.4 实测 `shapeType="0"`；矩形为 `1`），QGIS 没有独立的圆形状，包围盒为正方形的圆元素即为圆，包围盒非正方形的圆元素按椭圆写出；填充缺口诊断按类别分为 `layout-ellipse-fill-partial`/`layout-ellipse-fill-unavailable`（矩形沿用原码）。参考样本与介质模板无圆/椭圆实例，合成流 + QGIS API 读回覆盖。目视核对见「人工验收」。[实现记录](docs/mxd-convert-20261219.md#布局圆椭圆元素2026-12-22)
+- [x] 对无法转换的属性输出对象位置和具体原因：`Layer` 记录图层条目在 `/Maps` 流内的偏移，输出层的未转换诊断（`default-style`、`raster-renderer-unconverted`、`labeling-partial`、`where-clause-unconverted`、`unsupported-color`、`unknown-style`、`raster-renderer-unconverted`、数据源未映射类名等）以 `图层id@0x偏移` 定位并说明具体原因；渲染器体内的停止点另带 `drawing-incomplete` 的流内偏移。组图层与未构造节点的图层类型（Basemap、NA、WMS 等）只有 `parse` 诊断里的条目偏移，不在写出层诊断中。[实现记录](docs/mxd-convert-20261219.md)
+- [x] 对只能近似转换的属性输出对象位置和具体原因：近似项均输出诊断并带同一位置——`labeling-placement-approximate`（Curved/Horizontal 放置模式）、`labeling-scale-approximate`（比例范围方向）、`layout-page-unit-assumed`/`layout-page-origin-assumed`（页面单位与原点）、`layout-item-outside-page`、`layout-surround-partial`、`foreign-path`；每一项的消息说明近似的内容与未取证部分。
+
+- [x] 2026-12-26 线装饰结果：模型保存装饰元素原始位置、旋转与两个翻转位；投影生成 QGIS `MarkerLine` 层，写出层支持合并放置掩码、沿线绝对偏移、比例数据定义 `offsetAlongLine` 与层序；新增 8 项输出测试和 1 项 QGIS 4.4 API 读回测试，覆盖 `0/0.25/0.5/1` 比例、绝对偏移、旋转、翻转与两类线宿主。`cargo fmt --check`、全量 `cargo test` 与 `--test output -- --ignored` 通过；参考样本与介质模板无实例，人工目视未验证。[实现记录](docs/mxd-convert-20261219.md#线装饰2026-12-26)
+
+### 样式与布局：本轮成果（2026-12-21）
+
+- [x] 布局元素投影：`/PageLayout` 解析结果新增普通 `TextElement`/`PmfTitleTextElement` 元素体（此前落入 `PageFrame::Other` 被丢弃），`PageLayoutElements10_1::text_elements` 保存键与体；`mapping/layout_projection` 把地图框（含组内地图框）与文本（根级与组内）投影为 `model::Layout`/`LayoutItem`。地图框按 `IMap` 槽回引用 `/Maps` 根 Map 键 → 数据框序号，范围与坐标系取该数据框，内嵌 Map 取内嵌范围/坐标系且无序号；位置与大小取几何槽的轴对齐包围盒（样本为 5 点闭合多边形）。文本取 `TextElement` 的文本、名称、StdFont 字体与 TextSymbol 第一个 IColor；点几何按锚点（宽高 0）处理。
+- [x] 布局写出：`output/qgis_layout` 生成 `<Layouts>` 段（QGIS 4.4 实测结构），页面项 `type="65638"`、地图项 `type="65639"`（位置/大小、`<Extent>`、`keepLayerSet` 与 `<LayerSet/>`）、文本项 `type="65641"`（`labelText` 与 `<text-style>` 字体/颜色）。源页面单位按厘米换算为 QGIS 毫米，源坐标按左下原点换算为 QGIS 左上原点；两项均为样本与 ArcObjects 约定支持的推断，写出时输出 `layout-page-unit-assumed`/`layout-page-origin-assumed` 诊断。地图框指向主画布时跟随工程图层树，否则写空图层集并诊断。
+- [x] 布局测试：`tests/output/qgis_layout.rs` 8 项（XML 结构、位置/单位换算、回引序号、缺字段诊断、非法项跳过、XML 非法字符、参考样本冒烟）+ 1 项 QGIS API 读回（`QgsProject.read()` 后核对布局名、页面 297×210 mm、地图项位置/大小/范围与实际渲染像素、文本内容/字体/颜色）。参考样本 `/PageLayout` 7 个元素投影出 1 个地图框（回引数据框 0）与 5 个文本元素。`cargo fmt --check`、全量 `cargo test` 通过；ArcMap 10.1 与 QGIS 界面目视验收仍未完成。
+- [x] 布局装饰项：`LayoutItem` 新增 `Legend`/`ScaleBar`/`NorthArrow`，`mapping/layout_projection` 按 `MapSurroundFrame` 的 IMapSurround 体分派（Legend、四个填充比例尺子类、MarkerNorthArrow），关联数据框依次取装饰物 IMap 回引、内嵌 MapFrame 的 IMap 槽与 IMapFrame 回引所指地图框的 IMap 槽；`output/qgis_layout` 写出 QGIS 4.4 实测的 `type="65642"`（图例，`map_uuid` + `syncMode="AllProjectLayers"`）、`type="65646"`（比例尺，`unitType` 由 10.1 `esriUnits` 映射；源单位为地图单位时写固定分划，否则适应宽度）、`type="65640"`（指北针，内置指北针 SVG 图片项），地图项写出确定性 `uuid` 供绑定，缺绑定/单位/分划输出 `layout-surround-partial`；新增 `layout-item-outside-page` 越界诊断。参考样本没有装饰框，投影用合成流经真实解析器覆盖；QGIS API 读回核对绑定、标题、单位、分划与三者渲染像素。未在 ArcMap 10.1 / QGIS 界面目视验收（组内装饰框与 MapTitle/ScaleText/ScaleLine 见下条）。[实现记录](docs/mxd-convert-20261219.md#布局装饰项2026-12-21)
+- [x] 布局装饰项补齐：MapTitle 投影为文本（共同前缀名称字段即标题文本，Map.dll 10.1 构造函数 `0x79442410`、Load `0x794426f0` 与 QueryBounds `0x794425c0` 对位），ScaleText 仅 `esriScaleTextAbsolute` 映射为 QGIS `Numeric` 比例尺，ScaleLine/SteppedScaleLine 映射为 `Line Ticks Middle`（Divisions/Units/UnitLabel 取 IScaleBar 同构基类段），组内 `GroupChild10_1::SurroundFrame` 走根级同一分派；模型新增 `ScaleBarStyle`，写出层补 `style` 属性，Numeric 自闭合不写单位与分划，Units 不在 10.1 `esriUnits` 枚举内时诊断。合成流 + QGIS 4.4 API 读回；参考样本无此类元素，未在 ArcMap 10.1 / QGIS 界面目视验收。[研究记录](docs/mxd-layout-surrounds-20261226.md)
+- [x] 映射 ScaleText Relative/Custom 样式为 QGIS 动态表达式文本项（`type="65641"`）。[设计方案](docs/mxd-layout-scalebar-labels-design.md)
+- [x] 2026-12-27 ScaleText Relative/Custom 结果：基于 `Map.dll` `0x79456a70` 静态取证，新增 `DynamicScaleText` 挂在 `TextItem`；`<LayoutItem type="65641">` 写出 `[% concat('1 <page><sep>', format_number(map_get(item_variables('<map_id>'), 'map_scale') * <factor>, <decimals>), ' <map>') %]`，`<LayoutItem type="65639">` 新增稳定唯一的 `id="map-{frame_index}"`（QGIS 4.4.1 `item_variables` 仅按 `id` 查找）；线型单位精确换算，`esriDecimalDegrees`/`esriUnknownUnits`/无绑定地图仅诊断。新增 `tests/output_layout/scale_text_relative.rs` 与 PyQGIS 4.4.1 动态求值读回（`1 cm = 0.50 km`）通过；未做 ArcMap 10.1 / QGIS 界面目视验收。
+- [x] 映射 ScaleLine/SteppedScaleLine 的 DivisionsBeforeZero、Subdivisions、刻度符号与 IScaleMarks 标量到 QGIS 比例尺，并区分 SteppedScaleLine。[研究记录](docs/mxd-layout-surrounds-20261226.md)
+- [x] 2026-12-26 ScaleLine 刻度结果：`ScaleBarStyle::LineTicks(ScaleLineTicks)` 承接 `DivisionsBeforeZero`（负值按 `put_DivisionsBeforeZero` Map.dll `0x7944fa80` 钳 0，写出 `numSegmentsLeft`/`numSegments`）、`Subdivisions`（按 `MarkFrequency` 与刻度布局 `0x79454730` 裁决 → `numSubdivisions`）、`MarkPosition`（单刻度绘制 `0x79454540`：0/3→Up、1/4→Down、2→Middle）、两个刻度高度（pt→mm 的 `height`/`subdivisionsHeight`）与三个 `ILineSymbol` 槽（按 QGIS 4.4 实测顺序写出 `<lineSymbol>`/`<divisionLineSymbol>`/`<subdivisionLineSymbol>`），`SteppedScaleLine` 保留 `stepped` 标记并说明 QGIS 4.4 无阶梯样式。合成 `/PageLayout` 经真实读取器 17 种组合 + 写出边界：`tests/output/qgis_layout_scale_title.rs` 6 项 + QGIS 4.4.1 API 读回（段数、细分、高度、符号颜色与线宽）通过，`cargo fmt --check` 通过；未在 ArcMap 10.1 / QGIS 界面目视验收。[研究记录](docs/mxd-layout-surrounds-20261226.md#三scaleline--steppedscaleline--线刻度比例尺) · [实现记录](docs/mxd-convert-20261219.md#scalelinesteppedscaleline-刻度细节2026-12-26)
+- [x] 映射 IScaleBar 的 UnitLabelPosition、LabelPosition、LabelGap 与 NumericFormat 到 QGIS 比例尺标签（`UnitLabelGap`、`LabelFrequency` 在 QGIS 4.4.1 无对应，仅诊断）。[设计方案](docs/mxd-layout-scalebar-labels-design.md)
+- [x] 2026-12-27 比例尺标签与 `<numericFormat>` 结果：对照 10.1 `Map.dll`/`carto.tlb`/`sys.tlb` 核实 `esriScaleBarPos`（0..13）、`LabelPosition` 实为 `esriVertPosEnum`（0..4，而非 `esriScaleBarPos`）、`LabelGap` 单位为磅（`pt`，默认 `3.0`）、`RoundingOption` 为 `esriRoundingOptionEnum`（0/1）；新增 `ScaleBarLabels` 与 `<numericFormat id="basic">` 非自闭合 XML，覆盖 `Bar` 与 `LineTicks`。新增 `tests/output_layout/scalebar_labels.rs` 与 PyQGIS 4.4.1 读回通过；未做 ArcMap 10.1 / QGIS 界面目视验收。
+- [x] 将 SteppedScaleLine 阶梯轮廓接入 QGIS 4.4.1 的 `stepped` 比例尺样式：`ScaleLineTicks` 保留原始有符号 `Subdivisions`，有效 `Divisions`、`BarHeight` 与零点组合写出 `style="stepped"`、`numSegmentsLeft`/`numSegments`、`height` 与固定分划；零点不匹配、零高或字段缺失时回退线刻度并说明。QGIS 4.4.1 API 读回与离屏像素验证通过；未做 ArcMap 10.1 / QGIS 界面目视验收。[读回与渲染验证](docs/mxd-stepped-scale-qgis-20261227.md)
+- [x] 2026-12-27 SteppedScaleLine 独立分划与细分刻度：按源 MarkFrequency 与实时阶梯折线生成刻度，支持已验证的单层线符号与地图联动。PyQGIS 4.4.1 离屏检查布局重开及缩放后的分划位置。[取证与验证](docs/mxd-stepped-scale-qgis-20261227.md)
+- [ ] 接入 SteppedScaleLine 独立分划与细分刻度的多层线符号。[QGIS 渲染限制](docs/mxd-stepped-scale-qgis-20261227.md)
+- [x] 确认 10.1 页面 y 方向向上（`Map.dll` `0x7944f1ae`/`0x7944f3fd` 中 `LabelPosition` Above/Top 用 `fadd`、Bottom/Below 用 `fsub`），佐证 `IScaleMarks.MarkPosition` 0/3→Up、1/4→Down 映射（未做 10.1 运行取证）。[设计方案](docs/mxd-layout-scalebar-labels-design.md#三101-静态核实结果2026-12-26-已闭合)
+- [x] 含图片线层的比例尺刻度符号：`9c1bd679` 已接入工程共享 `ImageRegistry`，三个刻度 `ILineSymbol` 槽的图片线层随 `{输出文件主干}_images/` 侧车写出为 `RasterLine`；非线符号在登记前跳过并诊断。[研究记录](docs/mxd-layout-surrounds-20261226.md#七未解决问题)
+- [x] 填充比例尺子类（Single/Double/Alternating 等）的 DivisionsBeforeZero/Subdivisions 按同一裁决接入 `Bar` 样式。
+- [x] 2026-12-27 填充比例尺分段与细分结果：`ScaleBarStyle::Bar(ScaleBarSegments)` 与 `LineTicks` 共用 `project_divisions_before_zero`/`project_subdivisions` 与写出层 `write_segments`，统一输出 `numSegments`/`numSegmentsLeft`/`numSubdivisions`；PyQGIS 4.4.1 读回与 32 项布局单测通过；未做 ArcMap 10.1 / QGIS 界面目视验收。
+- [x] 2026-12-26 布局装饰原生取证（`Map.dll`/`AfCore.dll` 10.1.0.3035）：`ScaleText` Relative/Custom 走同一函数 `0x79456a70` 且从不读取 `Format (+0xf4)`，输出 `1 {PageUnitLabel}{Separator}{numStr} {MapUnitLabel}`（默认 Separator `" = "`）；`MapTitle::Draw` `0x79442600` 无 TextSymbol，直接用宿主 `IDisplay::hDC` 当前字体调用 `USER32!DrawTextW`；`esriUnknownUnits`（0）在绑定地图时（`0x7944ca20`/`0x79456830`）取 `IMap->vtable[+0x3c]` 回写，在 `ConvertUnits` `0x68abbf60` 中恒等返回原值。仅静态机器码取证，未做 10.1 运行验证。
+- [ ] 取证 ArcMap 布局视图为 MapTitle 选入 hDC 的实际字体，并决定 QGIS 文本项的字体映射。[绘制 HDC 与采样点](docs/mxd-maptitle-font-20261227.md)
+- [x] 按源页面单位换算布局页面与元素几何，修正 Africa.mxd 等模板的尺寸：10.1 PageLayout.dll Load/Save 与 `IPage::put_Units` 确认 units 字段及宽高换算；11 个线性 `esriUnits` 写入 QGIS 毫米，非线性值回退厘米并说明。Africa.mxd 的 8.5 × 11 英寸页面读回为 `215.9,279.4,mm`，`cargo test --test maps/output` 与 Africa ignored 测试通过；未做 ArcMap 10.1 / QGIS 界面目视验收。[取证与验证](docs/mxd-page-units-20261227.md)
+- [x] 转换布局文本中的 ArcMap 动态文本标记：`DynamicText.dll` 10.1.0.3035（SHA-256 `a1c4a981…`）确认属性去空格忽略大小写规范化（`0x6f1a12e0`）、5 个 `spatialReference` 别名与 23 项 `srProperty` 表；新增 `src/mapping/dynamic_text.rs` 转换 `type="dataFrame"` 的 `name` 与 WKT 空间参考属性（含 DMS/DDM 与进位），剥离 `<BOL>` 标记并诊断；未支持/未命中数据框保留原标签。63 份 10.1 介质 MXD 中 60 份全部清除 `<dyn>/<BOL>`（另 3 份为 Esri 模板拼写或悬空引用）；未做 ArcMap 10.1 / QGIS 界面目视验收。[取证与验证](docs/mxd-dynamic-text-20261227.md)
+- [x] 2026-12-27 动态文本边界：修复尖括号后多字节字符导致的崩溃，保留未闭合标记后继续处理，基本 XML 实体只解一层。[回归验证](docs/mxd-dynamic-text-20261227.md#2026-12-27-文本边界回归)
+- [x] 2026-12-27 动态文本数据框回退：按 10.1 焦点地图查找路径，对显式名称未命中的单数据框工程使用该唯一数据框并记录诊断。介质模板覆盖单框可求值与多框仍保留悬空引用。[原生取证与模板验证](docs/mxd-dynamic-text-20261227.md)
+- [x] 2026-12-27 布局图例间距与色块尺寸映射：复核 `Map.dll` 10.1.0.3035 `LegendFormat` 构造函数（`0x793dfe47..0x793dfede`）确认全部间距/色块初值单位为磅（pt：`TitleGap=8`、其余间距 `5`、`DefaultPatchWidth=24`、`DefaultPatchHeight=12`、`ShowTitle=0xFFFF`）；新增 `LegendSpacing`、`src/mapping/layout_legend.rs` 与 `src/output/qgis_layout_legend.rs`，写出 `symbolWidth`/`symbolHeight`/`columnSpace`、五个精简 `<style>` margin 及 `ShowTitle` 控制。`tests/output_layout/legend_spacing.rs` 3 项单测与 PyQGIS 4.4.1 API 读回通过；未做 ArcMap 10.1 / QGIS 界面目视验收。[取证与验证](docs/mxd-legend-spacing-20261227.md)
+- [x] 2026-12-27 MapTitle 字体来源续查：`MapTitle::Draw` `0x79442600` 在 `get_hDC` 与 `DrawTextW` 之间不选字体、不设颜色；`DisplayLib!Display::StartDrawing` `0x6ed7d980` 只存 HDC 并初始化变换与调色板；`PageLayout.dll` 不导入 `DrawTextW`/`ExtTextOut`，`SelectObject` 调用点没有字体；`ArcMap.exe` 的 `AfCore!GetI18DefaultFont` 只有 `0x481f98` 一处调用，未发现与布局视图关联。字体由宿主 HDC 决定且 MXD 不持久化，布局视图实际选入的字体仍待 10.1 运行取证，QGIS 文本项沿用默认字体。[研究记录](docs/mxd-layout-surrounds-20261226.md#2-maptitle-字体来源)
+- [x] 把组元素的几何槽与变换接入布局投影，并遍历 `GroupChild10_1::Indirect` 子元素。[研究记录](docs/mxd-layout-surrounds-20261226.md)
+- [x] 2026-12-26 组元素结果：10.1 `GroupElement::Draw`（GraphicElements.dll `0x75035560`）对子元素用同一 display 逐个调 `IElement::Draw`、不施加组变换，版本 ≥3 的 IGeometry 槽是由子元素几何合并出的缓存（`FUN_75037090`），故不引入组变换、子元素按自身几何投影；组遍历迁入 `mapping/layout_groups`，回引子元素与根级回引槽只在目标不是本布局已投影的元素时说明（SystemCore 对已登记键直接返回同一实例）。新增 `tests/maps/page_layout_groups.rs` 3 项，全量测试通过；参考样本无组元素，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-convert-20261219.md#组元素回引与几何槽2026-12-26)
+- [x] 把布局中已解析的 MarkerElement、LineElement、PolygonElement 体投影为带符号的布局项（根级 `other_elements` 与组内 `Element` 已保留元素体，等待映射）。[研究记录](docs/mxd-layout-surrounds-20261226.md#八组元素的几何槽与回引子元素)
+- [x] 2026-12-26 布局几何图形结果：新增 `MarkerItem`、`PolylineItem`、`PolygonItem` 及 `mapping/layout_graphics`、`output/qgis_layout_graphics`，按 PyQGIS 4.4.1 实测结构写出 `QgsLayoutItemMarker`（`type="65653"`，`referencePoint="4"`）、`QgsLayoutItemPolyline`（`type="65645"`，`version="2"`）、`QgsLayoutItemPolygon`（`type="65644"`）与 `<nodes>`/`<symbol>`；根级 `other_elements` 与组内 `Element` 共用分派且登记已投影键避免回引重复诊断，多路径/多环暂只保留首路径/首环并诊断，新增 6 个诊断码。`tests/output/qgis_layout_graphics.rs` 4 项 + QGIS 4.4 API 读回通过，`cargo fmt --check` 通过；未在 ArcMap 10.1 / QGIS 界面目视验收。
+- [x] 为布局中没有 QGIS 对应的 MultiPatchElement、Text3dElement、InkGraphic 与缺 TextElement 的 ParagraphTextElement 输出诊断（此前静默丢弃）。三类已逐元素说明；段落缺体由读取器以「/PageLayout 根未解析」报告，不会静默进入投影。见[第九节](docs/mxd-layout-surrounds-20261226.md#九没有-qgis-对应项的元素)。
+- [x] 2026-12-26 无对应项元素结果：根级 `PageFrame::Other` 改为保留键与体，`PageLayoutElements10_1::other_elements` 按序保存 Marker、Line、Polygon、MultiPatch、Text3d、InkGraphic 元素体；投影对 MultiPatchElement、Text3DElement、InkGraphic 逐元素输出「未完整投影：…是三维图形容器的元素/文字元素/墨迹元素，QGIS 布局没有对应项」，根级挂元素键、组内挂子元素键，回引已说明元素的槽不再重复说明；QGIS 4.4.1 `QgsLayoutItemRegistry` 实测 18 种布局项类型，没有三维或墨迹项。新增 2 项合成 `/PageLayout` 测试并扩展样本断言；参考工程与 84 份本地 MXD 没有 InkGraphic，未在 ArcMap 10.1 / QGIS 界面目视验收。[研究记录](docs/mxd-layout-surrounds-20261226.md#九没有-qgis-对应项的元素)
+- [x] 按 10.1 静态语义解析 `esriUnknownUnits`（「按地图单位显示」）并放开全部已知单位固定分划写出：`651483b` 绑定数据框且坐标系 WKT 可严格解析顶层 `UNIT` 时记录 `ScaleBarItem.resolved_map_units`；随后经 `Map.dll` `0x7944bea0` 证实 `IScaleBar::Division` 以 `IScaleBar::Units` 保存（而非 `Map.Units`），`9aec998` 移除仅限 `esriUnknownUnits` 的门槛，所有映射到 QGIS `unitType` 且 `Division` 为有限正数的比例尺均写出 `segmentSizeMode="0" numUnitsPerSegment="..." numMapUnitsPerScaleBarUnit="1"`（PyQGIS 4.4.1 实测确认按 `unitType` 解释）。见 [研究记录](docs/mxd-layout-surrounds-20261226.md)。未做 ArcMap 10.1 运行取证或人工目视验收。
+
+- [x] 多数据框真实图层与布局绑定：`output/qgis::write_frames` 对每个数据框调用 `Builder::nodes`，所有框的图层都生成为真实 `maplayer`（数据源 URI、渲染器、标注与诊断齐全），未选框的树包进 `checked="Qt::Unchecked" expanded="0"` 的组；`frame-not-selected` 文案改为「图层已作为真实图层写出，位于未勾选组，勾选即可显示」。未选框中无法构造数据源的叶图层回滚该图层已写入的输出与诊断、改留占位条目并产生 `frame-layer-degraded`，不让一个坏图层拖垮整个工程；主画布沿用报错规则。布局地图项：选中框 `keepLayerSet="false"` 跟随工程图层树；非选中框 `keepLayerSet="true"`，按 QGIS 4.4 `writeXml()` 实测写 `<LayerSet><Layer name provider source>图层id</Layer></LayerSet>`（读回以 id 定位，id 短于 10 字符时改按 provider+source 匹配，同源图层无法区分；属性缺失时静默丢弃），实测图层树组未勾选时地图项仍渲染，首个 `<Layer>` 在最上层。新增 `qgis::frame_layer_ids` / `qgis_frames::frame_layer_ids` 与 `FrameLayerRef`。单框参考样本输出与改动前逐字节一致。`tests/output/qgis_frames.rs` 重写为 8 项 + 1 项 QGIS API 读回（双框图层均加载、未选框 `isVisible()` 为假、绑定地图项渲染出该框颜色像素）、`qgis_layout.rs` 新增 LayerSet 结构断言；`cargo fmt --check`、全量 `cargo test`（1920 通过）与 `--test output -- --ignored`（10 项）通过。未解决：地图项按工程坐标系解释 `<Extent>`，未选框 CRS 与主画布不同时的范围语义未验证；未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-convert-20261219.md#多数据框真实图层与布局绑定2026-12-21)
+
+- [x] 2026-12-27 非主数据框的布局地图 CRS：为地图项写出其独立 CRS，按源数据框坐标值写出范围。PyQGIS 4.4.1 读回 EPSG:4326 工程、EPSG:3857 布局地图及其米制范围，并离屏验证两框各自图层。[静态证据与读回](docs/qgis-layout-map-crs-20261227.md)
+
+- [x] 图片标记符号：`SymbolLayer::Picture(PictureSymbol)` 承接内嵌位图字节（PNG/JPEG/BMP）；`mapping/symbol_layers::project_picture_marker` 从 v9 类型 2/3 与历史路径的 blob / StdPicture 槽取字节并按魔数识别，EMF/WMF、未识别字节与路径引用保留 `Unsupported`（诊断不含路径原文）；`output/qgis_symbols` 写出 QGIS 4.4 实测的 `RasterMarker`（`imageFile`、`size`、`angle`、`offset`），`ImageRegistry` 按字节去重并确定编号；`WriteOptions.image_prefix` 与 `QgsOutput.images` 承接侧车图片，`write_project` 写到 `{主干}_images/`（临时文件 + 重命名），写图片或发布失败都清理本次写入的文件与本次新建的目录。`tests/output/qgis_pictures.rs` 10 项 + QGIS API 读回（QGS/QGZ 均渲染出红色像素）；`cargo fmt --check`、全量 `cargo test`（1941 通过）与 `--test output -- --ignored`（11 项）通过。颜色/透明度/XScale 等效果未映射，图片线/面符号另列条目，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-convert-20261219.md#图片标记符号2026-12-21)
+
+- [x] 图片填充与图片线符号：`SymbolLayer::PictureFill(PictureFillSymbol)` / `PictureLine(PictureLineSymbol)` 承接 `PictureFillSymbol` 体（v8 位图块、StdPicture 槽、v7 附加位图块）与 `PictureLineSymbol` 外层标量；图片尺寸取 Save 写入流的两个 double，缺失时按文件头像素与 96 dpi 推算；七个几何 double 按 getter 对位（Angle、XScale、YScale、XOffset、YOffset、XSeparation、YSeparation），轮廓槽投影为紧随的线层。写出层映射为 QGIS 4.4 实测的 `RasterFill`（图块 = 图片尺寸 × 缩放，`width_unit=MM`，`angle`/`offset` 直通）与 `RasterLine`（`line_width`/`offset`），侧车图片共用 `ImageRegistry`；`PointPatternFill` 嵌 `RasterMarker` 因只有一个 `size` 且 `fixedAspectRatio` 不改变像素宽高比而弃用。图块间距、颜色槽、前景背景交换、透明度/亮度/对比度、图片线的 Rotate 与内嵌填充几何无 QGIS 对应，只诊断。顺带修正 `split_diagnostic`：符号写出层只给码的诊断不再归入 `style-diagnostic`。`tests/output/qgis_picture_fills.rs` 11 项 + QGIS API 读回（面与线均渲染出红色像素）；`cargo fmt --check`、全量 `cargo test`（1952 通过）与 `--test output -- --ignored`（12 项）通过；参考样本不含这两类符号。字段单位与间距的绘制语义未由 10.1 运行取证确认，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-convert-20261219.md#图片填充与图片线符号2026-12-21)
 
 ## 自动验证
+
+- [x] 合入 `main` 前按提交规模上限拆分数据集名称、属性集、比例尺、图层和 GP 读取模块及其测试，并按用途归组对象源文件。保留已有模块入口和测试覆盖。
+
+- [x] 2026-12-27 本轮集成验证：含默认忽略项的 Rust 测试 2,239 项通过。63 份 10.1 介质模板及仓库参考工程均通过 CLI 转换和 PyQGIS 4.4.1 读回，共 64 个布局。模板余一处多数据框悬空动态文本引用。参考工程读回五层，当前环境的数据源均未连通。ArcMap 10.1 和 QGIS 界面目视验收未执行。
+
+- [x] 2026-12-27 图片侧车发布：图片文件名冲突时改用独立子目录。回归覆盖同名 QGS 与 QGZ 分别引用自己的图片，以及工程发布失败时保留旧图片并清理本次写入。
+
+- [x] 2026-12-27 布局与栅格并行续查：更新布局线元素的宿主引用表探针，补齐 Portland 第 19 个 FeatureLayer 时间段回归。全量测试含默认忽略用例，2,230 项通过；63 份 10.1 介质工程及参考工程均通过 CLI 转换和 PyQGIS 4.4.1 读回。ArcMap 10.1 和 QGIS 界面人工验收未执行。
+
+- [x] 2026-12-27 夜间并行推进轮（`dev` 合并与加固）：完成 `feat/label-where-clause`（`2c7aba4`）、`goal/line-decoration-units` + `goal/scene-layers` octopus 合并、`d3b21b6b`（收窄 `raster-discrete-index-approximate` 诊断文案）、`3c1b7ff`（修复 `is_xml_char` 漏掉补充平面字符 `\u{10000}..=\u{10ffff}`、拒绝 Access `LIKE` 通配符 `*`/`?`、增加 `MAX_WHERE_CLAUSE_BYTES` 上限并补 17 条 PyQGIS 规则验证）、`651483b`（按绑定数据框 WKT 顶层 `UNIT` 解析 `esriUnknownUnits` 比例尺并写出固定分划）及 `229b05a6`（修复 `gradient_fill_layer_xml` 空 `stops` panic 并规范化 `-0.0`/越界/未排序停靠点）。另做 `MarkerNorthArrow` 旧版弃读 `int32` 与 `UnknownCoordinateSystem` 第二串只读静态复核（两项均需早于 10.1 的写侧二进制或旧版实档才能闭合）。均未在 ArcMap 10.1 / QGIS GUI 中人工目视验收。
+
+- [x] 介质样本 `convert` 鲁棒性：10.1 Desktop 介质 63 份 MXD 全部转换成功、无 panic；模板的图层树均为空（无数据源），布局段投影出 63 个布局、50 个地图项与 77 个文本项，`layout-page-unit-assumed`/`layout-page-origin-assumed` 各一条。仅为代码契约检查，不证明布局位置与 ArcMap 一致；未在 ArcMap/QGIS 界面验证。
+- [x] 介质样本 QGIS 批量读回：63 份转出的 QGZ 全部被 QGIS 4.4 `QgsProject.read()` 成功加载（0 失败），共 63 个布局；图层数为 0 是模板无数据源的预期结果。仅为读回契约检查，不是目视验收。
+- [x] 参考样本布局导出检查：用 QGIS 4.4 `QgsLayoutExporter` 以 72 dpi 导出布局 PNG，页面边界、标题「工作底图」、红色说明文本、坐标系说明与 `1:5000` 均可见；地图框因源数据不在本机而空白（预期）；一个源坐标越界的文本项被裁切（已有 `layout-item-outside-page` 诊断）；长行文本按源换行显示但横向超出页面，源文本本身超宽。仅为渲染冒烟，不是与 ArcMap 的逐项目视比对。
+- [x] 本机 QGIS 验证手段盘点：`/usr/bin/python3` 的 PyQGIS 4.4.0 API 可用（工程读回、离屏渲染、`QgsLayoutExporter` 导出）；`/usr/bin/qgis_process` 能列出的 `native:*` 算法（含 `printlayouttoimage`）全部返回 `Command ... not known!`，属本机打包问题，后续验收统一走 PyQGIS，不再尝试 `qgis_process`。
+
+- [x] 样式/标注/多框输出轮：新增 `tests/output`（qgis 18 项 + 3 项 QGIS API 忽略项、qgis_symbols 13+1、qgis_renderers、qgis_labels 13+1、qgis_frames 9+1）与 `style_projection` 14 项、样本投影冒烟 2 项；QGIS 4.4 API 读回验证单一符号（颜色/尺寸/线宽/样式/角度）、唯一值与分级渲染器、simple/rule-based 标注与字体、多框未勾选组。测试目录按主题重组为 10 个集成测试二进制（原 101 个）。仅验证代码契约与 QGIS 读取链，ArcMap 10.1 源工程与 QGIS 目视仍未验证。
+
+- [x] 新增 `convert` 命令接线与写出层扩展测试（`tests/qgis.rs` 17 项 + 1 项 QGIS API 忽略项、`tests/cli.rs` 8 项 + 1 项 QGIS API 忽略项）：工作空间工厂 → URI 映射、未知工厂拒绝、ESRI WKT 根 EPSG 授权、默认防覆盖与 `--overwrite`、参数错误 usage；CLI 端到端在 QGIS API 中读取转出 QGZ 并核对 `EPSG:4490`。全仓 1768 项通过、50 项默认忽略（多为需要本地安装介质样本的项；新增两项 QGIS API 集成项显式运行通过）；本机 QGIS 4.4.0 API 加载参考样本转出工程成功（CRS `EPSG:4525`，范围一致，5 层因源数据不在本机无效）。仅验证代码契约与 QGIS 读取链，ArcMap 10.1 源工程与 QGIS 目视仍未验证。
 
 - [x] 独立输出层新增 14 项自动测试；总计 43 项通过，1 项 QGIS API 测试默认忽略，显式运行后通过。本机 QGIS 4.2.3 加载构造 QGS/QGZ：2 层有效、1 层断链保留；人工视觉仍未验证。
 

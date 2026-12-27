@@ -11,7 +11,7 @@ use crate::maps::rectangle_element::{
     read_rect_shape_element_10_1,
 };
 use crate::objects::element_body::{
-    ElementBody10_1, ParagraphTextElement10_1, read_element_body_of_class_10_1,
+    ElementBody10_1, ParagraphTextElement10_1, TextElementBody10_1, read_element_body_of_class_10_1,
 };
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
@@ -290,7 +290,14 @@ pub struct PageLayoutElements10_1 {
     pub circles_and_ellipses: Vec<([u8; 16], RectShapeElement10_1)>,
     pub frame_elements: Vec<(u32, super::map_frame::BaseFrameElement10_1)>,
     pub paragraphs: Vec<(u32, ParagraphTextElement10_1)>,
+    /// 普通 TextElement 与 PmfTitleTextElement 的元素键与已解析体；与
+    /// `paragraphs` 分列，后者的段落体自带装饰块。
+    pub text_elements: Vec<(u32, TextElementBody10_1)>,
     pub pictures: Vec<(u32, super::picture_element::PictureElement10_1)>,
+    /// 已解析但尚无投影路径的根级元素体（Marker、Line、Polygon、
+    /// MultiPatch、Text3d、InkGraphic）的元素键与体。没有 QGIS 对应项的
+    /// 三类由投影层逐个说明，其余等待映射，不在读取层丢弃。
+    pub other_elements: Vec<(u32, ElementBody10_1)>,
     pub groups: Vec<super::group_element::GroupElement10_1>,
     pub consumed_elements: u32,
     /// 元素列表末端；元素未读完时为首个未解析元素的位置。
@@ -436,7 +443,9 @@ fn read_page_layout_body(
         circles_and_ellipses: Vec::new(),
         frame_elements: Vec::new(),
         paragraphs: Vec::new(),
+        text_elements: Vec::new(),
         pictures: Vec::new(),
+        other_elements: Vec::new(),
         groups: Vec::new(),
         consumed_elements: 0,
         end_offset: reader.position(),
@@ -487,9 +496,10 @@ fn read_page_layout_body(
                     }
                     PageFrame::Base(key, body) => result.frame_elements.push((key, *body)),
                     PageFrame::Paragraph(key, body) => result.paragraphs.push((key, *body)),
+                    PageFrame::Text(key, body) => result.text_elements.push((key, *body)),
                     PageFrame::Picture(key, body) => result.pictures.push((key, *body)),
                     PageFrame::Group(body) => result.groups.push(*body),
-                    PageFrame::Other => {}
+                    PageFrame::Other(key, body) => result.other_elements.push((key, *body)),
                 }
                 result.consumed_elements += 1;
                 result.end_offset = reader.position();
@@ -526,9 +536,11 @@ enum PageFrame {
     CircleOrEllipse([u8; 16], Box<RectShapeElement10_1>),
     Base(u32, Box<super::map_frame::BaseFrameElement10_1>),
     Paragraph(u32, Box<ParagraphTextElement10_1>),
+    Text(u32, Box<TextElementBody10_1>),
     Picture(u32, Box<super::picture_element::PictureElement10_1>),
     Group(Box<super::group_element::GroupElement10_1>),
-    Other,
+    /// 其余已解析的元素体：保留键与体，交给投影层说明或等待映射。
+    Other(u32, Box<ElementBody10_1>),
 }
 
 fn read_element_or_map_frame(
@@ -692,8 +704,15 @@ fn read_page_frame(
             match body {
                 ElementBody10_1::FrameElement(body) => PageFrame::Base(key, body),
                 ElementBody10_1::ParagraphTextElement(body) => PageFrame::Paragraph(key, body),
+                // 普通文本与 PMF 标题共用 TextElement 体；两者在布局中都
+                // 表现为文本元素，保留同一分派。
+                ElementBody10_1::TextElement(body) | ElementBody10_1::PmfTitleTextElement(body) => {
+                    PageFrame::Text(key, body)
+                }
                 ElementBody10_1::PictureElement(body) => PageFrame::Picture(key, body),
-                _ => PageFrame::Other,
+                // Marker、Line、Polygon 与三维、墨迹元素尚无投影路径，保留
+                // 键与体交给投影层，不在读取层丢弃。
+                body => PageFrame::Other(key, Box::new(body)),
             }
         }
     };

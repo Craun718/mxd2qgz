@@ -69,4 +69,21 @@ assert unknown.write(str(output / "unknown-resaved.qgz"))
 assert load(output / "unknown-resaved.qgz").readEntry("mxd2qgz", "sourceCrs")[0] == "unknown"
 empty = load(output / "empty.qgz")
 assert not empty.crs().isValid() and not empty.mapLayers()
-print(json.dumps({"qgis_version": Qgis.QGIS_VERSION, "qgis_dev_version": Qgis.QGIS_DEV_VERSION, "checks": reports, "unknown_crs_is_invalid": True, "visual_check": "未验证"}, ensure_ascii=False))
+
+styled = load(output / "styled.qgs")
+styled_layer = styled.mapLayers()["mxd2qgz_frame_0_0_0"]
+renderer = styled_layer.renderer()
+assert renderer.type() == "singleSymbol", renderer.type()
+marker = renderer.symbol().symbolLayer(0)
+assert marker.color().name() == "#0080ff", marker.color().name()
+assert abs(marker.size() - 6.0 * 25.4 / 72.0) < 1e-5, marker.size()
+labeling = styled_layer.labeling()
+assert labeling is not None and labeling.type() == "simple", labeling
+settings = labeling.settings()
+assert settings.isExpression, settings.fieldName
+assert settings.fieldName == '"id"', settings.fieldName
+assert settings.format().font().family() == "DejaVu Sans"
+assert abs(settings.format().size() - 10.0) < 1e-9
+plain = styled.mapLayers()["mxd2qgz_frame_0_0_1_0"]
+assert plain.labeling() is None
+print(json.dumps({"qgis_version": Qgis.QGIS_VERSION, "qgis_dev_version": Qgis.QGIS_DEV_VERSION, "checks": reports, "unknown_crs_is_invalid": True, "styled_renderer": renderer.type(), "styled_labeling": labeling.type(), "styled_font": settings.format().font().family(), "visual_check": "未验证"}, ensure_ascii=False))

@@ -57,6 +57,10 @@ pub struct RasterUniqueClass10_1 {
     /// 原生 Load 用于索引类别的键。
     pub key: u32,
     pub values: Vec<PropertyValueObjectStream10_1>,
+    /// 与 `values` 等长的 VARTYPE 原值（`Variant::Read` 的 u16）。
+    /// 标量读取器把 VT_I4/VT_R4 与 VT_R8/VT_DATE 合并为 Raw4/Raw8，不保留
+    /// 类型；唯一值要按数值写出，因此在读取每个值之前先窥视类型。
+    pub value_types: Vec<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -171,9 +175,14 @@ pub(super) fn read_raster_unique_value(
     for _ in 0..check_length(r, class_count, max, 8)? {
         let raw_key = r.read_u32_le()?;
         let value_count = long(r)?.max(0) as usize;
-        let values = (0..check_length(r, value_count, max, 16)?)
-            .map(|_| read_padded_variant_object_stream_10_1(r, max, table))
-            .collect::<io::Result<_>>()?;
+        let mut values = Vec::with_capacity(value_count.min(1024));
+        let mut value_types = Vec::with_capacity(values.capacity());
+        for _ in 0..check_length(r, value_count, max, 16)? {
+            // 标量 Variant 的类型在值之前；对象值（VT_DISPATCH/VT_UNKNOWN）的类型
+            // 同样保留，投影层据此跳过非数值。
+            value_types.push(r.clone().read_u16_le()?);
+            values.push(read_padded_variant_object_stream_10_1(r, max, table)?);
+        }
         let key = if version == 1 {
             raw_key.rotate_left(16)
         } else {
@@ -183,6 +192,7 @@ pub(super) fn read_raster_unique_value(
             raw_key,
             key,
             values,
+            value_types,
         });
     }
     let second_short = r.read_u16_le()?;

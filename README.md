@@ -4,7 +4,7 @@
 
 本项目采用**零样本逆向工程**路线：不以已有 MXD 对照样本为前提，而是以目标版本原生实现（静态反编译、汇编指令与类型库）作为格式解析规则的主要依据，可控样本仅作辅助核对。遇到尚未闭合的对象或异常分支时返回明确错误，或按流内偏移原样保留未知字节并输出诊断。
 
-当前处于 **MXD 格式解析与中间模型完善阶段**，`parse` 解析链与 `output::qgis` 写出层尚未通过端到端 `convert` 命令连接，转换结果也尚未在 ArcMap 与 QGIS 中完成人工目视验收。
+`convert` 命令已把 `parse` 解析链与 `output::qgis` 写出层接成端到端转换：可从 MXD 生成含图层树、可见性、Shapefile/FileGDB/栅格数据源、ESRI WKT 坐标系、主画布范围与布局（地图框、文本、图例、比例尺、指北针、内嵌位图图片、矩形、圆/椭圆及标记/线/面图形元素）的 QGIS 工程。常用矢量符号（简单点/线/面、字体标记、内嵌 PNG/JPEG/BMP 图片标记、图片填充与图片线、渐变填充、线填充、点状填充、制图线及模板、线装饰、哈希线、标记线、箭头标记、点密度网格近似）、单一符号/唯一值/分级渲染器、栅格色表/RGB/灰度拉伸、栅格分级/唯一值/离散颜色渲染器及其透明度/亮度/对比度、标注表达式/字体/文字颜色/光晕/背景与引线/放置及标注查询条件、多数据框已接入映射；图片符号与布局图片的内嵌图像写到 `{输出文件主干}_images/`，工程内以相对路径引用。布局按 `IPage::Units` 换算英寸、厘米等页面单位，比例尺已映射分段、细分、刻度符号（含图片线层侧车）、单位标签、标签位置、数字格式与 SteppedScaleLine 的 `stepped` 样式及独立分划和细分刻度，ScaleText Relative/Custom 写出动态表达式文本。更复杂的符号（随机色带渐变、按字段值的点密度等）、图片填充的图块间距与颜色/透明效果、部分标注放置细节以及阶梯比例尺的部分刻度符号组合尚未映射；标注类 WHERE 条件只支持保守子集翻译，未支持的方言保留诊断。转换结果也尚未在 ArcMap 与 QGIS 中完成人工目视验收。
 
 ## 适配目标
 
@@ -30,8 +30,9 @@
 
 ### 3. 中间模型与 QGIS 工程写出（`model` / `output::qgis`）
 
-- `model::Map` 以格式无关结构保存数据框、图层树（组/叶层级、顺序、可见性）、数据源路径/连接、组合栅格波段来源、坐标系定义与显示范围，并在各层级保留 `UnknownField`。
-- `output::qgis::to_qgs` 与 `output::qgis::write_project` 可从调用方构造的 `model::Map` 生成 `.qgs` XML 或 `.qgz` 压缩工程（基准版本 `4.2.3-Belém do Pará`），支持单数据框、图层组、Shapefile 词法路径重定位（兼容 Windows 盘符、UNC 与 POSIX 路径）、显式 `EPSG:4326` / `EPSG:3857` 坐标系、主画布范围、同目录临时文件原子发布与默认防覆盖，对断链数据源或未解释字段返回结构化诊断。
+- `model::Map` 以格式无关结构保存数据框、图层树（组/叶层级、顺序、可见性、图层类别）、数据源路径/连接/工作空间工厂、组合栅格波段来源、坐标系定义与显示范围，并在各层级保留 `UnknownField`；`Drawing`/`RasterDrawing` 保存矢量渲染器、符号与栅格渲染器，`Labeling` 保存标注类（表达式、查询条件、字体、放置属性），`Layout` 保存页面尺寸、线性页面单位与布局中的地图框、文本、图例、比例尺、指北针、图片与矩形项。
+- `output::qgis::to_qgs` 与 `output::qgis::write_project` 可从 `model::Map` 生成 `.qgs` XML 或 `.qgz` 压缩工程（基准版本 `4.2.3-Belém do Pará`），支持多数据框（所有框都生成真实图层，未选框在未勾选组）、图层组（含 BasemapLayer 的正式子图层）、按工作空间工厂 CLSID 构造 Shapefile / FileGDB / 栅格数据源 URI、Windows 盘符/UNC/POSIX 词法路径重定位、`EPSG:4326` / `EPSG:3857` 简写与 ESRI WKT 坐标系（根节点 EPSG 授权映射为 `authid`）、主画布范围、同目录临时文件原子发布与默认防覆盖，对断链数据源、未知工厂或未解释字段返回结构化诊断。
+- `output::qgis_symbols` / `qgis_renderers` / `qgis_raster` / `qgis_labels` / `qgis_frames` / `qgis_layout` 以 QGIS 4.4 原生 XML 写出简单点/线/面符号、单一符号/唯一值/分级渲染器、栅格色表/RGB/灰度拉伸（最值、标准差、百分比截取与反转）、栅格分级/唯一值/离散颜色渲染器（含透明度与亮度/对比度）、标注（simple/rule-based，含查询条件、背景与引线、放置与比例范围）、多数据框与布局（地图项按数据框绑定图层集、图片项与形状项、图例、比例尺与指北针、ScaleText 动态文本）；未映射部分保留诊断，不猜测颜色、SQL、放置或拉伸语义。
 
 ## 命令行用法
 
@@ -59,14 +60,27 @@ cargo run -- hex 'map.mxd' /Maps 0x860 96
 
 # 比较两个 MXD 同名数据流在相同偏移处的字节差异（输出半开区间）
 cargo run -- compare 'before.mxd' 'after.mxd' /Maps
+
+# 把 MXD 转换为 QGIS 工程（默认禁止覆盖；--overwrite 才替换）
+cargo run -- convert 'map.mxd' 'map.qgz'
+cargo run -- convert 'map.mxd' 'map.qgz' --overwrite
+# 多数据框时选择主画布（默认第一个；其余框的图层在未勾选组中，勾选即可显示）
+cargo run -- convert 'map.mxd' 'map.qgz' --frame index:0
+cargo run -- convert 'map.mxd' 'map.qgz' --frame 'name:概览'
+# 已确认源文件由使用 Windows ANSI 代码页 936 的系统保存
+cargo run -- convert 'map.mxd' 'map.qgz' --std-font-code-page 936
 ```
 
 ### 命令说明与注意事项
+
+- 工程文件与其图片侧车目录应一并移动。连续导出同一主干名时，若图片文件名发生冲突，新工程引用 `{输出文件主干}_images/export-*/` 下的图片。旧图片保留给可能仍引用它们的工程。
+- 已知保存端的 Windows ANSI 代码页时，可用 `--std-font-code-page <936|1252|65001>` 解码标注和布局文本的 StdFont 字体名。省略时按 UTF-8 校验，解码失败时输出诊断。
 
 - **`parse`**：默认单字段及有界对象解析限额为 `1 MiB`，可通过 `--max-field-bytes <bytes>` 显式调整。完整消费当前 `Map` 体后才继续下一数据框；`/Version`、`/PageLayout` 或 `/Metadata` 缺失时输出诊断而不中断 `/Maps` 解析。输出结果未经 ArcMap 10.1 或 QGIS 人工验证。
 - **`version`**：优先按 ArcMap 10.1 头部规则匹配已知文本与 `short` 集合，不满足时回退尝试完整的 10.8 头部；仅当文本与 `short` 精确配对时输出 `esriArcGISVersion` 候选保存索引。
 - **`strings`**：仅按偶/奇两种字节对齐扫描连续 UTF-16LE 字符（保留合法代理对），不解析对象边界，可能存在误报或截断，不能据此直接推断图层数量、完整路径或坐标系。
 - **`compare`**：按相同流内偏移逐字节对比并输出差异半开区间；流内插入或删除字节会导致后续数据整体错位，差异区间不代表对象边界。
+- **`convert`**：复用 `parse` 的 `/Maps`、`/PageLayout`、`/Version` 读取路径，解析失败即失败且不输出部分工程。相对数据路径以 MXD 所在目录为基准解析；Shapefile 与 FileGDB 工作空间按数据集名构造 QGIS 数据源 URI，其余工作空间工厂（SDE、NetCDF 等）返回明确错误，错误中给出工厂类标识以及是否已从 MXD 提取到连接名或路径，不回显路径原文；NetCDF 要素类、XY/路径事件源、缓存/NetCDF/镶嵌栅格、WCS 覆盖、瓦片与影像服务名称的连接或路径已进入中间模型，但尚不能转换为 QGIS 数据源。多数据框用 `--frame first|index:N|name:...` 选择主画布，所有框的图层都生成为真实图层，其余框整体位于未勾选组并产生 `frame-not-selected` 诊断；布局地图项按数据框绑定图层集。已映射的符号、渲染器与标注写出为 QGIS 原生 XML；未映射部分保留诊断，不猜测颜色、SQL 或放置语义。
 - **`extract` / `hex`**：`extract` 在目标文件已存在时报错退出；`hex` 在切片超出流长度或数值溢出时返回明确错误。
 
 ## Python 接口
@@ -97,8 +111,11 @@ Python 扩展仅提供 OLE 数据流枚举与原始字节读取，不解析图�
 ```sh
 cargo fmt --check
 cargo test
+# 需要本机 QGIS Python API 的集成项默认忽略；显式运行：
+cargo test --test output -- --ignored --nocapture
 ```
 
+- **测试组织**：`tests/` 按主题分组为 `cli`、`display`、`layers`、`maps`、`output`、`research/{luna,rounds,terra}`、`stream` 八个集成测试二进制，定向运行用 `cargo test --test <组名> [测试名片段]`。
 - **验证边界**：单元测试与合成容器测试仅验证读取器和写出器的代码契约；转换功能与视觉一致性须在 ArcMap 10.1 与 QGIS 中人工打开并逐项核对图层、数据、坐标系、范围、样式与布局。
 - **数据安全与脱敏**：MXD 通常引用外部空间数据（Shapefile、FileGDB、SDE 等），仅有 MXD 时数据源未必可访问；原始工程、提取的数据流及诊断输出可能包含敏感路径或连接信息，提交或分享前请检查并脱敏。
 
@@ -115,4 +132,8 @@ cargo test
   - [10.1 FeatureLayer 尾段与符号清单](docs/arcmap-10.1-featurelayer-tail.md)
   - [10.1 RasterLayer 尾段与名称族](docs/mxd-10.1-raster-layer-tail.md)
   - [10.1 PageLayout 尾段与打印设置](docs/mxd-page-layout-tail-20261118.md)
+  - [10.1 样式枚举与 UniqueValueRenderer 值绑定](docs/mxd-10.1-display-style-enums.md)
+  - [10.1 中间模型静态核对](docs/arcmap-10.1-model-audit.md)
+  - [10.1 尚未支持的数据源类提取审计](docs/mxd-10.1-unsupported-sources.md)
   - [10.8 `/Version` 写入边界](docs/mxd-10.8-version-write-boundary.md)
+  - [MXD → QGIS 工程端到端接线](docs/mxd-convert-20261219.md)

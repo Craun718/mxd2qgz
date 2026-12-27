@@ -11,8 +11,7 @@ use crate::layers::annotate_props::{
 use crate::layers::dep_tail::{TimeDataFamily10_1, read_time_data_family_10_1};
 use crate::layers::feature_layer::FeatureClassNamePrefix10_1;
 use crate::layers::feature_layer_tail::{
-    FIELD_INFO_CLASS_ID, FieldInfoBody10_1, FieldInfoStop10_1, UID_CLASS_ID, UidBody10_1,
-    read_field_info_body_10_1, read_uid_body_10_1,
+    FIELD_INFO_CLASS_ID, FieldInfoBody10_1, FieldInfoStop10_1, read_field_info_body_10_1,
 };
 pub use crate::layers::layer_extensions::LayerExtensionEntry10_1 as StandaloneTableExtension10_1;
 use crate::layers::layer_extensions::read_layer_extension_entry_10_1;
@@ -21,6 +20,7 @@ use crate::objects::dataset_name_more::{
     QueryTableNameBody10_1, read_relationship_name_slot_10_1, read_tabular_name_slot_10_1,
 };
 use crate::objects::display_color::{ColorBody10_1, ColorSlot10_1, read_color_slot_10_1};
+use crate::objects::uid::{UID_CLASS_ID, UidBody10_1, read_uid_body_10_1};
 use crate::objects::workspace_name::{
     WORKSPACE_NAME_CLASS_ID, WorkspaceNameEntry10_1, read_workspace_name_body_10_1,
 };

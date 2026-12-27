@@ -36,7 +36,7 @@ Field 的顺序：
    已按 esriGeoDatabase 类型库复核。Field 的 Save 版本表 `0x70aa1644`
    为 `[-1,2]`。
 
-[读取器](../src/objects/fields.rs)接入 Fields、Field 及以上三个定义槽的空值与
+[读取器](../src/objects/data/fields.rs)接入 Fields、Field 及以上三个定义槽的空值与
 回引。未知新类导致整个 Variant 槽回退，不提交集合及其字段的键。
 新对象体见[值域](#idomain范围值域与编码值域)和[定义对象](#几何定义与栅格定义)。
 
@@ -157,7 +157,7 @@ RasterCatalog.dll 10.1.0.3035 x86（ImageBase `0x7be30000`，SHA-256
   其余交给 `0x7c10a550`；检查这条静态路径未见 IPersistStream 或
   IVariantStream，不能把它们解释成有空二进制体的 RasterDef 替代类。
 
-[定义对象读取器](../src/objects/field_defs.rs)接入 Field 两个非空槽。
+[定义对象读取器](../src/objects/data/field_defs.rs)接入 Field 两个非空槽。
 /Maps 参考档和已提取的 199 个介质流无上述两个 CLSID 命中。
 合成测试验证计数、RasterDef v1/v2 尾段区别、空间参考回引，以及异常计数或
 截断时外层 Fields 回退且不提交定义对象的新键。未做 ArcMap/QGIS 人工验收。

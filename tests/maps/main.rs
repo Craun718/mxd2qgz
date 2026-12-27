@@ -1,0 +1,13 @@
+//! 按主题分组的集成测试。
+mod basemap_projection;
+mod dynamic_text;
+mod map_frame;
+mod map_late_tail;
+mod map_legacy_version_dispatch;
+mod map_object;
+mod map_persist_collections_20261118;
+mod map_surround;
+mod maps_stream;
+mod page_layout_groups;
+mod page_layout_surround_frame;
+mod page_layout_tail;

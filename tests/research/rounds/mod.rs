@@ -1,0 +1,11 @@
+//! 按主题分组的集成测试。
+mod round2_legend_media;
+mod round2_symbol_ole_media;
+mod round3_basemap;
+mod round3_labels_sample;
+mod round3_line_page_layout;
+mod round4_layers;
+mod round4_map_spatial;
+mod round4_names_format;
+mod round4_page;
+mod round4_version_object;

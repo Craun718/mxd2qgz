@@ -1,0 +1,977 @@
+//! 测试分片（由超限测试文件机械拆分而来，内容未改）。
+
+use super::common::*;
+
+#[test]
+fn constants_match_esri_clsid_and_memory_order() {
+    assert_eq!(
+        TEXT_ELEMENT_CLASS_ID,
+        [
+            0xd3, 0x34, 0x40, 0x20, 0xea, 0xf6, 0xd0, 0x11, 0x83, 0xad, 0x08, 0x00, 0x09, 0xb9,
+            0x96, 0xcc
+        ]
+    );
+    assert_eq!(
+        MARKER_ELEMENT_CLASS_ID,
+        [
+            0x12, 0xd7, 0x0f, 0x53, 0x0c, 0xef, 0xd0, 0x11, 0x83, 0xa0, 0x08, 0x00, 0x09, 0xb9,
+            0x96, 0xcc
+        ]
+    );
+    assert_eq!(
+        LINE_ELEMENT_CLASS_ID,
+        [
+            0xe1, 0xfb, 0xb7, 0x8a, 0x71, 0xd8, 0xd0, 0x11, 0x83, 0x89, 0x08, 0x00, 0x09, 0xb9,
+            0x96, 0xcc
+        ]
+    );
+    assert_eq!(
+        TEXT_SYMBOL_CLASS_ID,
+        [
+            0x74, 0x3e, 0x5a, 0xb6, 0x93, 0x29, 0xd1, 0x11, 0x9a, 0x43, 0x00, 0x80, 0xc7, 0xec,
+            0x5c, 0x96
+        ]
+    );
+    assert_eq!(
+        RGB_COLOR_CLASS_ID,
+        [
+            0x96, 0xc4, 0xe9, 0x7e, 0x23, 0xd1, 0xd0, 0x11, 0x83, 0x83, 0x08, 0x00, 0x09, 0xb9,
+            0x96, 0xcc
+        ]
+    );
+}
+
+#[test]
+fn text_element_sample_shaped_body_stops_at_unclosed_symbol2() {
+    let body = sample_shaped_te_body();
+    let mut reader = Reader::new(&body);
+    let parsed = read_element_body_of_class_10_1(
+        &TEXT_ELEMENT_CLASS_ID,
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+    )
+    .unwrap();
+    let mxd2qgz::objects::element_body::ElementBody10_1::TextElement(te) = parsed else {
+        panic!("应为 TextElement 体");
+    };
+    assert_eq!(te.version, 8);
+    let props = te.properties.as_ref().unwrap();
+    assert_eq!(props.version, 6);
+    assert_eq!(props.name, "");
+    assert_eq!(props.type_description, "文本");
+    assert_eq!(
+        props.custom_property,
+        CustomProperty10_1::Variant(PropertyValue10_1::Empty)
+    );
+    assert_eq!(props.extra_short, Some(0xffff));
+    assert_eq!(props.reference_scale, Some(5393.0));
+    assert_eq!(props.tail_int32, Some(6));
+    assert_eq!(
+        props.anchor_point(),
+        Some(mxd2qgz::objects::element_body::ElementAnchorPoint10_1::BottomLeft)
+    );
+    let mut unknown = props.clone();
+    unknown.tail_int32 = Some(9);
+    assert_eq!(unknown.anchor_point(), None);
+    assert_eq!(unknown.tail_int32, Some(9));
+    assert_eq!(te.text, "T35");
+    assert_eq!(te.raw_bool_int32, 1);
+    let symbol = te.symbol.as_ref().expect("TextSymbol 体应已消费");
+    assert_eq!(symbol.version, 4);
+    let ColorSlot10_1::Color {
+        body: ColorBody10_1::Rgb(color_body),
+        ..
+    } = &symbol.color1
+    else {
+        panic!("颜色槽 #1 应为 RgbColor");
+    };
+    assert_eq!(color_body.key, 1615);
+    let ColorSlot10_1::Color {
+        body: ColorBody10_1::Rgb(color_body),
+        ..
+    } = &symbol.color2
+    else {
+        panic!("颜色槽 #2 应为 RgbColor");
+    };
+    assert_eq!(color_body.key, 1616);
+    assert_eq!(symbol.ints_1, [-1, 3, 1]);
+    assert_eq!(symbol.doubles_2, [0.0, 100.0, 100.0]);
+    assert_eq!(symbol.double_4, 90.0);
+    assert_eq!(symbol.raw_path_clsid, TEXT_SYMBOL_CLASS_ID);
+    assert_eq!(symbol.text_path, NestedEntry10_1::Null);
+    assert_eq!(symbol.symbol1, NestedEntry10_1::Null);
+    assert_eq!(symbol.name_string, "T35");
+    assert_eq!(symbol.double_5, 8.0);
+    assert_eq!(symbol.int_4, 1);
+    assert_eq!(symbol.double_6, 1.5);
+    // 停止点 = ISymbol #2 新对象：游标恰在其对象头起点，键未登记。
+    let stop = symbol.stop.as_ref().expect("应停止于 ISymbol #2");
+    assert!(stop.describe().contains("ISymbol"));
+    assert_eq!(symbol.map_level(), None);
+    assert_eq!(symbol.mask_style(), None);
+    assert_eq!(symbol.mask_size(), None);
+    assert_eq!(symbol.mask_symbol(), None);
+    let consumed = body.len() - symbol.remaining_bytes;
+    assert_eq!(
+        consumed,
+        body.len() - 20,
+        "停止点恰在末尾 20 字节对象头起点"
+    );
+    assert_eq!(reader.position(), consumed);
+}
+
+#[test]
+fn text_element_registry_covers_consumed_keys_only() {
+    let body = sample_shaped_te_body();
+    let mut table = RefTable10_1::new();
+    let mut reader = Reader::new(&body);
+    read_element_body_of_class_10_1(&TEXT_ELEMENT_CLASS_ID, &mut reader, 1024, &mut table).unwrap();
+    // 已消费键：TextSymbol 1614 + RgbColor 1615/1616；停止点键 1593 不登记。
+    assert!(table.contains(1614));
+    assert!(table.contains(1615));
+    assert!(table.contains(1616));
+    assert!(!table.contains(1593));
+}
+
+#[test]
+fn text_element_versions_follow_native_gate() {
+    // 版本 0..=9 接受（==9 按 8+尾加块，无独立字段差异直至版本门）；10 与负
+    // 值位模式拒绝。
+    for version in [0_u16, 1, 7, 8, 9] {
+        let mut bytes = version.to_le_bytes().to_vec();
+        bytes.extend(ep_prefix(version.min(6)));
+        bytes.extend(encoded("x"));
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(null_entry()); // ITextSymbol 空标记
+        bytes.extend(null_entry()); // IGeometry 空标记
+        if version > 2 {
+            bytes.extend(0_i32.to_le_bytes());
+        }
+        if version > 3 {
+            bytes.extend(0_i32.to_le_bytes());
+        }
+        if version == 7 {
+            // 三槽空标记 + double + int32 + double。
+            bytes.extend(null_entry());
+            bytes.extend(null_entry());
+            bytes.extend(null_entry());
+            bytes.extend(0_f64.to_le_bytes());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend(0_f64.to_le_bytes());
+        }
+        if version == 9 {
+            bytes.extend(null_entry());
+            bytes.extend(0_i32.to_le_bytes());
+            bytes.extend([0_u8; 32]);
+        }
+        let mut reader = Reader::new(&bytes);
+        let parsed = read_element_body_of_class_10_1(
+            &TEXT_ELEMENT_CLASS_ID,
+            &mut reader,
+            1024,
+            &mut RefTable10_1::new(),
+        )
+        .unwrap_or_else(|error| panic!("版本 {version} 应接受: {error}"));
+        let mxd2qgz::objects::element_body::ElementBody10_1::TextElement(te) = parsed else {
+            panic!("应为 TextElement");
+        };
+        assert!(te.stop.is_none(), "版本 {version} 应完整消费");
+        assert_eq!(reader.position(), bytes.len());
+    }
+    for version in [10_u16, 0x8000, 0xffff] {
+        let bytes = version.to_le_bytes().to_vec();
+        let mut reader = Reader::new(&bytes);
+        let error = read_element_body_of_class_10_1(
+            &TEXT_ELEMENT_CLASS_ID,
+            &mut reader,
+            1024,
+            &mut RefTable10_1::new(),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "version={version:#x}");
+        assert_eq!(reader.position(), 0);
+    }
+}
+
+#[test]
+fn element_properties_prefix_version_gates() {
+    // 版本 <2：双 String + 遗留 int32 + LoadObject 槽（空标记）；无 >2/>4/>5
+    // 字段。TE 版本恒 8（EP 之前的字段序见 text_element_versions 测试）。
+    let mut bytes = 8_u16.to_le_bytes().to_vec();
+    bytes.extend(1_u16.to_le_bytes()); // EP 版本 1
+    bytes.extend(encoded("a"));
+    bytes.extend(encoded("b"));
+    bytes.extend((-7_i32).to_le_bytes());
+    bytes.extend(null_entry());
+    bytes.extend(encoded("t"));
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(null_entry());
+    bytes.extend(null_entry());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let body = read_text_element_body_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    let props = body.properties.as_ref().unwrap();
+    assert_eq!(props.legacy_int32, Some(-7));
+    assert_eq!(
+        props.custom_property,
+        CustomProperty10_1::ObjectSlot(NestedEntry10_1::Null)
+    );
+    assert_eq!(props.extra_short, None);
+    assert_eq!(body.remaining_bytes, 0);
+
+    // 版本 4：Variant 路径 + int16（无 >4/>5）。
+    let mut bytes = 8_u16.to_le_bytes().to_vec();
+    bytes.extend(4_u16.to_le_bytes()); // EP 版本 4
+    bytes.extend(encoded(""));
+    bytes.extend(encoded(""));
+    bytes.extend(value_bytes(3, &9_i32.to_le_bytes()));
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(encoded("t"));
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(null_entry());
+    bytes.extend(null_entry());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let body = read_text_element_body_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    let props = body.properties.as_ref().unwrap();
+    assert_eq!(
+        props.custom_property,
+        CustomProperty10_1::Variant(PropertyValue10_1::Raw4(9_i32.to_le_bytes()))
+    );
+    assert_eq!(props.extra_short, Some(2));
+    assert_eq!(props.reference_scale, None);
+
+    // EP 版本 7 拒绝（原生有符号 >6）；负值一并拒绝。
+    for version in [7_u16, 0x8000] {
+        let mut bytes = 8_u16.to_le_bytes().to_vec();
+        bytes.extend(version.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        let error = read_text_element_body_10_1(&mut reader, 1024, &mut RefTable10_1::new());
+        assert!(error.is_err(), "version={version}");
+    }
+}
+
+#[test]
+fn element_properties_custom_property_slot_stop() {
+    // 版本 3：槽位 CustomProperty 为新对象 → 停止，游标回退到该槽起点，键不
+    // 登记；之后字段（int16）结构性未消费。
+    let mut bytes = 8_u16.to_le_bytes().to_vec();
+    bytes.extend(3_u16.to_le_bytes()); // EP 版本 3（槽位路径）
+    bytes.extend(encoded(""));
+    bytes.extend(encoded(""));
+    bytes.extend(entry(&TEXT_SYMBOL_CLASS_ID, 99)); // CustomProperty 新对象
+    bytes.extend(0xaaaa_u16.to_le_bytes()); // 未消费
+    let mut table = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let body = read_text_element_body_10_1(&mut reader, 1024, &mut table).unwrap();
+    assert!(body.properties.is_none());
+    let stop = body.stop.as_ref().expect("应停止于 CustomProperty 槽");
+    assert!(matches!(
+        stop,
+        mxd2qgz::objects::element_body::ElementBodyStop10_1::PropertiesCustomProperty {
+            key: 99,
+            ..
+        }
+    ));
+    // 游标在槽对象头起点（TE 版本 + EP 版本 + 双 String）：2 + 2 + 6 + 6 = 16。
+    assert_eq!(reader.position(), 16);
+    assert!(!table.contains(99));
+}
+
+#[test]
+fn text_symbol_color_slot_unknown_class_stops() {
+    // 颜色槽 #1 为非 RgbColor 新对象：停止于该槽起点，键不登记。
+    let mut bytes = 4_u16.to_le_bytes().to_vec();
+    bytes.extend(entry(&[0xa5; 16], 77));
+    let mut table = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let body = read_text_symbol_body_10_1(&mut reader, 1024, &mut table).unwrap();
+    let stop = body.stop.as_ref().expect("应停止于颜色槽");
+    assert!(stop.describe().contains("IColor"));
+    assert_eq!(reader.position(), 2);
+    assert!(!table.contains(77));
+}
+
+#[test]
+fn marker_and_line_element_bodies_consume_fully() {
+    // MarkerElement 版本 3：EP + 符号/几何空标记 + int32 + 32 字节。
+    let mut bytes = 3_u16.to_le_bytes().to_vec();
+    bytes.extend(ep_prefix(6));
+    bytes.extend(null_entry());
+    bytes.extend(null_entry());
+    bytes.extend(5_i32.to_le_bytes());
+    bytes.extend([0xa5_u8; 32]);
+    let mut reader = Reader::new(&bytes);
+    let parsed = read_element_body_of_class_10_1(
+        &MARKER_ELEMENT_CLASS_ID,
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+    )
+    .unwrap();
+    let mxd2qgz::objects::element_body::ElementBody10_1::MarkerElement(me) = parsed else {
+        panic!("应为 MarkerElement");
+    };
+    assert!(me.stop.is_none());
+    assert_eq!(me.tail_int32, Some(5));
+    assert_eq!(me.raw_envelope, Some([0xa5; 32]));
+    assert_eq!(reader.position(), bytes.len());
+
+    // LineElement 版本 3：EP + 符号/几何空标记 + int32 + int16。
+    let mut bytes = 3_u16.to_le_bytes().to_vec();
+    bytes.extend(ep_prefix(6));
+    bytes.extend(null_entry());
+    bytes.extend(null_entry());
+    bytes.extend(6_i32.to_le_bytes());
+    bytes.extend(7_u16.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let parsed = read_element_body_of_class_10_1(
+        &LINE_ELEMENT_CLASS_ID,
+        &mut reader,
+        1024,
+        &mut RefTable10_1::new(),
+    )
+    .unwrap();
+    let mxd2qgz::objects::element_body::ElementBody10_1::LineElement(le) = parsed else {
+        panic!("应为 LineElement");
+    };
+    assert!(le.stop.is_none());
+    assert_eq!(le.tail_int32, Some(6));
+    assert_eq!(le.tail_short, Some(7));
+    assert_eq!(reader.position(), bytes.len());
+
+    // 版本 2：无 32 字节/int16 尾段。
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.extend(ep_prefix(6));
+    bytes.extend(null_entry());
+    bytes.extend(null_entry());
+    bytes.extend(5_i32.to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let parsed = read_line_element_body_10_1(&mut reader, 1024, &mut RefTable10_1::new()).unwrap();
+    assert!(parsed.stop.is_none());
+    assert_eq!(parsed.tail_short, None);
+    assert_eq!(reader.position(), bytes.len());
+}
+
+#[test]
+fn polygon_element_reads_versioned_tail_and_rejects_a_line_symbol() {
+    use mxd2qgz::objects::display_symbol::SIMPLE_LINE_SYMBOL_CLASS_ID;
+    use mxd2qgz::objects::element_body::{ElementBody10_1, POLYGON_ELEMENT_CLASS_ID};
+
+    for version in 0_u16..=3 {
+        let mut bytes = version.to_le_bytes().to_vec();
+        bytes.extend(ep_prefix(6));
+        let symbol_offset = bytes.len();
+        bytes.extend(null_entry());
+        bytes.extend(null_entry());
+        if version >= 2 {
+            bytes.extend(12_i32.to_le_bytes());
+        }
+        if version == 3 {
+            bytes.extend(17_u16.to_le_bytes());
+        }
+        let end = bytes.len();
+        bytes.push(0xa5);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let ElementBody10_1::PolygonElement(body) = read_element_body_of_class_10_1(
+            &POLYGON_ELEMENT_CLASS_ID,
+            &mut reader,
+            1024,
+            &mut refs,
+        )
+        .unwrap() else {
+            panic!("预期 PolygonElement");
+        };
+        assert!(body.stop.is_none());
+        assert_eq!(body.tail_int32, (version >= 2).then_some(12));
+        assert_eq!(body.tail_short, (version == 3).then_some(17));
+        assert_eq!(reader.position(), end);
+        assert_eq!(reader.read_bytes(1).unwrap(), [0xa5]);
+
+        let mut reader = Reader::new(&bytes[..end - 1]);
+        assert!(
+            read_element_body_of_class_10_1(
+                &POLYGON_ELEMENT_CLASS_ID,
+                &mut reader,
+                1024,
+                &mut refs
+            )
+            .is_err()
+        );
+        assert_eq!(reader.position(), 0);
+
+        bytes.truncate(symbol_offset);
+        bytes.extend(entry(&SIMPLE_LINE_SYMBOL_CLASS_ID, 91));
+        let mut reader = Reader::new(&bytes);
+        let body = read_element_body_of_class_10_1(
+            &POLYGON_ELEMENT_CLASS_ID,
+            &mut reader,
+            1024,
+            &mut refs,
+        )
+        .unwrap();
+        assert!(body.stop().unwrap().describe().contains("IFillSymbol"));
+        assert_eq!(reader.position(), symbol_offset);
+        assert!(!refs.contains(91));
+    }
+}
+
+#[test]
+fn marker_line_version_gate_rejects() {
+    for class in [MARKER_ELEMENT_CLASS_ID, LINE_ELEMENT_CLASS_ID] {
+        for version in [4_u16, 0xfffe] {
+            let bytes = version.to_le_bytes().to_vec();
+            let mut reader = Reader::new(&bytes);
+            let error = read_element_body_of_class_10_1(
+                &class,
+                &mut reader,
+                1024,
+                &mut RefTable10_1::new(),
+            )
+            .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidData, "version={version:#x}");
+            assert_eq!(reader.position(), 0);
+        }
+    }
+}
+
+#[test]
+fn dispatcher_rejects_unknown_element_class() {
+    let bytes = vec![0xa5_u8; 32];
+    let mut reader = Reader::new(&bytes);
+    let error =
+        read_element_body_of_class_10_1(&[0xaa; 16], &mut reader, 1024, &mut RefTable10_1::new())
+            .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    assert_eq!(reader.position(), 0);
+    assert_eq!(reader.remaining(), bytes.len());
+}
+
+#[test]
+fn truncation_leaves_cursor_and_registry_unchanged() {
+    // TextElement 样本形态全前缀截断：失败、游标不推进、重读一致、登记表不
+    // 变（含已部分消费路径）。
+    let body = sample_shaped_te_body();
+    let baseline = {
+        let mut table = RefTable10_1::new();
+        let mut reader = Reader::new(&body);
+        read_element_body_of_class_10_1(&TEXT_ELEMENT_CLASS_ID, &mut reader, 1024, &mut table)
+            .unwrap();
+        table.len()
+    };
+    assert_eq!(baseline, 3);
+    for end in 0..body.len() {
+        let mut table = RefTable10_1::new();
+        table.register(1);
+        let mut reader = Reader::new(&body[..end]);
+        let first =
+            read_element_body_of_class_10_1(&TEXT_ELEMENT_CLASS_ID, &mut reader, 1024, &mut table);
+        assert!(first.is_err(), "end={end}");
+        assert_eq!(reader.position(), 0, "end={end}");
+        let second =
+            read_element_body_of_class_10_1(&TEXT_ELEMENT_CLASS_ID, &mut reader, 1024, &mut table);
+        assert_eq!(
+            first.unwrap_err().kind(),
+            second.unwrap_err().kind(),
+            "end={end}"
+        );
+        // 失败路径只保留预登记键。
+        assert_eq!(table.len(), 1, "end={end}");
+        assert!(table.contains(1), "end={end}");
+    }
+}
+
+#[test]
+fn marker_line_truncation_is_transactional() {
+    let mut body = 3_u16.to_le_bytes().to_vec();
+    body.extend(ep_prefix(6));
+    body.extend(null_entry());
+    body.extend(null_entry());
+    body.extend(5_i32.to_le_bytes());
+    body.extend(7_u16.to_le_bytes());
+    for end in 0..body.len() {
+        let mut reader = Reader::new(&body[..end]);
+        let first = read_line_element_body_10_1(&mut reader, 1024, &mut RefTable10_1::new());
+        assert!(first.is_err(), "end={end}");
+        assert_eq!(reader.position(), 0, "end={end}");
+        let second = read_line_element_body_10_1(&mut reader, 1024, &mut RefTable10_1::new());
+        assert_eq!(first.unwrap_err().kind(), second.unwrap_err().kind());
+    }
+}
+
+#[test]
+fn text_symbol_tail_version_fields() {
+    // 版本 4：v>1 short + v≥3 GUID + v≥4 short 全读；版本 3：无 v≥4 short；
+    // 版本 2 仅有首个 short，早期版本和负版本均无尾部。
+    for (version, tail_len) in [
+        (4_i16, 20),
+        (3, 18),
+        (2, 2),
+        (1, 0),
+        (0, 0),
+        (-1, 0),
+        (i16::MIN, 0),
+    ] {
+        let mut bytes = version.to_le_bytes().to_vec();
+        bytes.extend(null_entry()); // IColor #1 空标记
+        bytes.extend((-1_i32).to_le_bytes());
+        bytes.extend(3_i32.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.push(0);
+        bytes.push(0);
+        for value in [0.0_f64, 1.5, -2.5] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(13_i32.to_le_bytes());
+        bytes.extend((-17_i32).to_le_bytes());
+        bytes.extend(null_entry()); // IColor #2 空标记
+        bytes.extend(0_f64.to_le_bytes());
+        bytes.extend(0_f64.to_le_bytes());
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(0_i32.to_le_bytes());
+        for value in [0.0_f64; 3] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.push(1);
+        bytes.extend(0_f64.to_le_bytes());
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(0_f64.to_le_bytes());
+        bytes.push(1);
+        bytes.extend([0_u8; 16]); // ITextPath 原样类标识
+        bytes.extend(null_entry()); // ITextBackground 空标记
+        bytes.extend(null_entry()); // ISymbol #1 空标记
+        bytes.extend(encoded("x"));
+        bytes.extend(0_f64.to_le_bytes());
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(0_f64.to_le_bytes());
+        bytes.extend(null_entry()); // ISymbol #2 空标记
+        bytes.extend(null_entry()); // IFontDisp 空标记
+        bytes.extend(vec![0xa5_u8; tail_len]);
+        let end = bytes.len();
+        bytes.push(0x53);
+        let mut reader = Reader::new(&bytes);
+        let body = read_text_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new())
+            .unwrap_or_else(|error| panic!("版本 {version} 应接受: {error}"));
+        assert_eq!(body.offsets_in_points(), Some([1.5, -2.5]));
+        assert_eq!(body.map_level(), Some(-17));
+        assert_eq!(body.version, version as u16);
+        assert_eq!(body.tail_short_1, (version >= 2).then_some(0xa5a5));
+        assert_eq!(body.tail_path_clsid, (version >= 3).then_some([0xa5; 16]));
+        assert!(body.stop.is_none(), "版本 {version} 应完整消费");
+        assert_eq!(reader.position(), end, "版本 {version}");
+        assert_eq!(reader.read_bytes(1).unwrap(), [0x53]);
+        assert_eq!(
+            body.cjk_characters_rotation_raw(),
+            (version == 4).then_some(0xa5a5)
+        );
+    }
+    // 版本 5 拒绝。
+    let bytes = 5_u16.to_le_bytes().to_vec();
+    let mut reader = Reader::new(&bytes);
+    assert!(read_text_symbol_body_10_1(&mut reader, 1024, &mut RefTable10_1::new()).is_err());
+    assert_eq!(reader.position(), 0);
+}
+
+#[test]
+fn back_reference_slots_are_classified_without_bodies() {
+    // 回引槽位：20 字节无体，读取器继续消费后续字段。
+    let mut bytes = 8_u16.to_le_bytes().to_vec();
+    bytes.extend(ep_prefix(6));
+    bytes.extend(encoded("x"));
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(entry(&TEXT_SYMBOL_CLASS_ID, 10)); // 符号槽回引
+    bytes.extend(null_entry()); // IGeometry 空标记
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    let mut table = RefTable10_1::new();
+    table.register(10);
+    let mut reader = Reader::new(&bytes);
+    let parsed =
+        read_element_body_of_class_10_1(&TEXT_ELEMENT_CLASS_ID, &mut reader, 1024, &mut table)
+            .unwrap();
+    let mxd2qgz::objects::element_body::ElementBody10_1::TextElement(te) = parsed else {
+        panic!("应为 TextElement");
+    };
+    assert!(te.symbol.is_none(), "回引槽无 TextSymbol 体");
+    assert!(te.stop.is_none());
+    assert_eq!(te.geometry, GeometrySlot10_1::Null);
+    assert_eq!(reader.position(), bytes.len());
+    assert_eq!(table.len(), 1);
+}
+
+#[test]
+fn text_element_geometry_slot_parses_polyline_body_inline() {
+    // 接线轮：IGeometry 槽 Polyline 新对象经几何类分派整体解析（样本 16 实
+    // 例原全部停在该槽；证据：docs/arcmap-10.1-geometry.md「接线建议」）。
+    // 体取版本 1 最小形态（4 字节类型 0 空几何记录、无空间参考段）。
+    let mut bytes = 8_u16.to_le_bytes().to_vec();
+    bytes.extend(ep_prefix(6));
+    bytes.extend(encoded("x"));
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(entry(&TEXT_SYMBOL_CLASS_ID, 10)); // 符号槽回引
+    bytes.extend(entry(&POLYLINE_CLASS_ID, 11)); // IGeometry Polyline 新对象
+    bytes.extend(1_u16.to_le_bytes()); // Polyline 版本 1
+    bytes.extend(4_u32.to_le_bytes()); // 记录声明长度 4
+    bytes.extend(0_u32.to_le_bytes()); // 记录：类型 0 空几何
+    bytes.extend(0_i32.to_le_bytes()); // 版本 >2 尾 int32
+    bytes.extend(0_i32.to_le_bytes()); // 版本 >3 尾 int32
+    let mut table = RefTable10_1::new();
+    table.register(10);
+    let mut reader = Reader::new(&bytes);
+    let parsed = read_text_element_body_10_1(&mut reader, 1024, &mut table).unwrap();
+    assert!(parsed.stop.is_none());
+    assert_eq!(parsed.remaining_bytes, 0);
+    assert_eq!(reader.position(), bytes.len());
+    match parsed.geometry {
+        GeometrySlot10_1::Polyline(body) => {
+            assert_eq!(body.version, 1);
+            assert_eq!(body.record.kind, 0);
+            assert!(body.record.points.is_empty());
+            assert!(body.spatial_reference.is_none());
+        }
+        other => panic!("IGeometry 槽应为 Polyline 体：{other:?}"),
+    }
+    assert_eq!(table.len(), 2, "符号回引 10 + Polyline 新键 11 登记");
+}
+
+#[test]
+fn text_element_geometry_slot_dispatches_four_geometry_classes() {
+    // 整合接线轮：IGeometry 槽自 Polyline 专用扩为四类类型化分派（证据：
+    // docs/arcmap-10.1-geometry.md「第二轮落位」接线建议 1）。Polyline 见上
+    // 一用例；此处逐类构造独立元素体（TextElement 仅有一个 IGeometry 槽）：
+    // Polygon 同 Polyline 最小形态、Point 取类型字 1（XY）、Multipoint 取
+    // 低字节 0 空点集。三类样本 0 实例，合成输入固定契约。
+    for (class_id, key, body, label) in [
+        (
+            &POLYGON_CLASS_ID,
+            11_u32,
+            {
+                let mut b = 1_u16.to_le_bytes().to_vec(); // 版本 1
+                b.extend(4_u32.to_le_bytes()); // 记录声明长度 4
+                b.extend(0_u32.to_le_bytes()); // 类型 0 空几何
+                b
+            },
+            "Polygon",
+        ),
+        (
+            &POINT_CLASS_ID,
+            12,
+            {
+                let mut b = 1_u16.to_le_bytes().to_vec(); // 版本 1
+                b.extend(20_u32.to_le_bytes()); // 记录声明长度 20
+                b.extend(1_u32.to_le_bytes()); // 类型字 1（XY）
+                b.extend(1.5_f64.to_le_bytes()); // X
+                b.extend((-2.5_f64).to_le_bytes()); // Y
+                b
+            },
+            "Point",
+        ),
+        (
+            &MULTIPOINT_CLASS_ID,
+            13,
+            {
+                let mut b = 1_u16.to_le_bytes().to_vec(); // 版本 1
+                b.extend(4_u32.to_le_bytes()); // 记录声明长度 4
+                b.extend(0_u32.to_le_bytes()); // 低字节 0 空点集
+                b
+            },
+            "Multipoint",
+        ),
+    ] {
+        let mut bytes = 8_u16.to_le_bytes().to_vec();
+        bytes.extend(ep_prefix(6));
+        bytes.extend(encoded("x"));
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(entry(&TEXT_SYMBOL_CLASS_ID, 10)); // 符号槽回引
+        bytes.extend(entry(class_id, key)); // IGeometry 新对象
+        bytes.extend(body);
+        bytes.extend(0_i32.to_le_bytes()); // 版本 >2 尾 int32
+        bytes.extend(0_i32.to_le_bytes()); // 版本 >3 尾 int32
+        let mut table = RefTable10_1::new();
+        table.register(10);
+        let mut reader = Reader::new(&bytes);
+        let parsed = read_text_element_body_10_1(&mut reader, 1024, &mut table).unwrap();
+        assert!(parsed.stop.is_none(), "{label}");
+        assert_eq!(parsed.remaining_bytes, 0, "{label}");
+        match (&parsed.geometry, label) {
+            (GeometrySlot10_1::Polygon(body), "Polygon") => {
+                assert_eq!(body.version, 1);
+                assert!(body.record.points.is_empty());
+                assert!(body.spatial_reference.is_none());
+            }
+            (GeometrySlot10_1::Point(body), "Point") => {
+                assert_eq!(body.version, 1);
+                assert_eq!((body.record.x, body.record.y), (Some(1.5), Some(-2.5)));
+            }
+            (GeometrySlot10_1::Multipoint(body), "Multipoint") => {
+                assert_eq!(body.version, 1);
+                assert!(matches!(
+                    body.record,
+                    mxd2qgz::objects::geometry::MultipointRecord10_1::Empty { kind: 0 }
+                ));
+            }
+            other => panic!("{label} 槽分类不符：{other:?}"),
+        }
+        assert_eq!(table.len(), 2, "{label}: 回引 10 + 新键登记");
+    }
+}
+
+#[test]
+fn text_element_geometry_slot_unknown_class_still_stops() {
+    // 整合接线轮：闭合四类之外的几何类（合成未知标识）维持既有停止语义
+    // ——游标回退到槽对象头起点、键不登记、版本门尾段不可达。
+    let unknown = [0x44_u8; 16];
+    let mut bytes = 8_u16.to_le_bytes().to_vec();
+    bytes.extend(ep_prefix(6));
+    bytes.extend(encoded("x"));
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(entry(&TEXT_SYMBOL_CLASS_ID, 10)); // 符号槽回引
+    let slot_offset = bytes.len();
+    bytes.extend(entry(&unknown, 11)); // IGeometry 未知几何类新对象
+    bytes.extend([0_u8; 8]); // 未知体占位
+    let mut table = RefTable10_1::new();
+    table.register(10);
+    let mut reader = Reader::new(&bytes);
+    let parsed = read_text_element_body_10_1(&mut reader, 1024, &mut table).unwrap();
+    match parsed.stop {
+        Some(mxd2qgz::objects::element_body::ElementBodyStop10_1::NestedObjectNotClosed {
+            class_id,
+            key,
+            ..
+        }) => {
+            assert_eq!(class_id, unknown);
+            assert_eq!(key, 11);
+        }
+        other => panic!("应停在未知几何类槽位：{other:?}"),
+    }
+    assert!(!table.contains(11), "停止回退不保留该键");
+    assert_eq!(reader.position(), slot_offset, "游标回退到槽对象头起点");
+}
+
+#[test]
+fn marker_element_point_slot_parses_point_body_inline() {
+    // 整合接线轮：MarkerElement 的 IPoint 槽接 Point 分派（证据：
+    // docs/arcmap-10.1-geometry.md「第二轮落位」接线建议 2；样本 0 实例）。
+    // Point 取类型字 1（XY），槽后版本门尾段可达 = 槽位整体消费。
+    let mut bytes = 2_u16.to_le_bytes().to_vec(); // 版本 2（>1：尾 int32；>2：32 字节块）
+    bytes.extend(ep_prefix(6));
+    bytes.extend(entry(
+        &mxd2qgz::objects::display_symbol::SIMPLE_MARKER_SYMBOL_CLASS_ID,
+        20,
+    )); // IMarkerSymbol 槽回引
+    bytes.extend(entry(&POINT_CLASS_ID, 21)); // IPoint Point 新对象
+    bytes.extend(1_u16.to_le_bytes()); // Point 版本 1
+    bytes.extend(20_u32.to_le_bytes()); // 记录声明长度 20
+    bytes.extend(1_u32.to_le_bytes()); // 类型字 1（XY）
+    bytes.extend(3.0_f64.to_le_bytes()); // X
+    bytes.extend(4.0_f64.to_le_bytes()); // Y
+    bytes.extend(7_i32.to_le_bytes()); // 版本 >1 尾 int32
+    let mut table = RefTable10_1::new();
+    table.register(20);
+    let mut reader = Reader::new(&bytes);
+    let parsed = read_marker_element_body_10_1(&mut reader, 1024, &mut table).unwrap();
+    assert!(parsed.stop.is_none());
+    assert_eq!(parsed.remaining_bytes, 0);
+    match parsed.geometry {
+        PointSlot10_1::Point(body) => {
+            assert_eq!(body.version, 1);
+            assert_eq!((body.record.x, body.record.y), (Some(3.0), Some(4.0)));
+            assert!(body.spatial_reference.is_none());
+        }
+        other => panic!("IPoint 槽应为 Point 体：{other:?}"),
+    }
+    assert_eq!(parsed.tail_int32, Some(7), "槽位整体消费后续段可达");
+    assert_eq!(table.len(), 2, "符号回引 20 + Point 新键 21");
+}
+
+#[test]
+fn marker_element_point_slot_unknown_class_stops() {
+    // IPoint 槽未知实现类：停止回退到槽起点、键不保留。
+    let unknown = [0x55_u8; 16];
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend(ep_prefix(6));
+    let slot_offset = bytes.len();
+    bytes.extend(entry(&unknown, 21)); // IPoint 未知类新对象
+    bytes.extend([0_u8; 8]); // 占位
+    let mut reader = Reader::new(&bytes);
+    let mut table = RefTable10_1::new();
+    let parsed = read_marker_element_body_10_1(&mut reader, 1024, &mut table).unwrap();
+    match parsed.stop {
+        Some(mxd2qgz::objects::element_body::ElementBodyStop10_1::NestedObjectNotClosed {
+            class_id,
+            key,
+            ..
+        }) => {
+            assert_eq!(class_id, unknown);
+            assert_eq!(key, 21);
+        }
+        other => panic!("应停在未知 IPoint 实现类槽位：{other:?}"),
+    }
+    assert!(!table.contains(21));
+    assert_eq!(reader.position(), slot_offset);
+}
+
+#[test]
+fn line_element_geometry_slot_parses_polyline_body_inline() {
+    // 整合接线轮：LineElement 的 IGeometry 槽与 TextElement 同经四类类型化
+    // 分派（样本 0 实例；Polyline 最小形态）。
+    let mut bytes = 1_u16.to_le_bytes().to_vec(); // 版本 1（无版本门尾段）
+    bytes.extend(ep_prefix(6));
+    bytes.extend(entry(
+        &mxd2qgz::objects::display_symbol::SIMPLE_LINE_SYMBOL_CLASS_ID,
+        30,
+    )); // ILineSymbol 槽回引
+    bytes.extend(entry(&POLYLINE_CLASS_ID, 31)); // IGeometry Polyline 新对象
+    bytes.extend(1_u16.to_le_bytes()); // Polyline 版本 1
+    bytes.extend(4_u32.to_le_bytes()); // 记录声明长度 4
+    bytes.extend(0_u32.to_le_bytes()); // 类型 0 空几何
+    let mut table = RefTable10_1::new();
+    table.register(30);
+    let mut reader = Reader::new(&bytes);
+    let parsed = read_line_element_body_10_1(&mut reader, 1024, &mut table).unwrap();
+    assert!(parsed.stop.is_none());
+    assert_eq!(parsed.remaining_bytes, 0);
+    match parsed.geometry {
+        GeometrySlot10_1::Polyline(body) => {
+            assert_eq!(body.version, 1);
+            assert!(body.record.points.is_empty());
+        }
+        other => panic!("IGeometry 槽应为 Polyline 体：{other:?}"),
+    }
+    assert_eq!(table.len(), 2, "符号回引 30 + Polyline 新键 31");
+}
+
+#[test]
+fn string_limit_rejects_without_advancing() {
+    // 文本 String 声明超限额：在分配前拒绝。
+    let mut bytes = 8_u16.to_le_bytes().to_vec();
+    bytes.extend(ep_prefix(6));
+    bytes.extend((u32::MAX - 1).to_le_bytes());
+    let mut reader = Reader::new(&bytes);
+    let error = read_text_element_body_10_1(&mut reader, 16, &mut RefTable10_1::new()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(reader.position(), 0);
+}
+
+#[test]
+fn io_errors_propagate_on_empty_input() {
+    let mut reader = Reader::new(&[]);
+    for class in [
+        TEXT_ELEMENT_CLASS_ID,
+        MARKER_ELEMENT_CLASS_ID,
+        LINE_ELEMENT_CLASS_ID,
+    ] {
+        let error =
+            read_element_body_of_class_10_1(&class, &mut reader, 1024, &mut RefTable10_1::new())
+                .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 接线轮：TextSymbol 的 ISymbol #2 槽接入对象层符号槽位分派的增量测试
+// （`docs/arcmap-10.1-display-tails.md` 建议接入点；样本真实类 {7914E603} =
+// SimpleFillSymbol 体已闭合）。正常路径 + 未知类停止 + 嵌套停止透传。
+// ---------------------------------------------------------------------------
+
+#[test]
+fn text_element_parses_sample_shaped_symbol2_simple_fill_symbol() {
+    // 样本键 1613 形态 + ISymbol #2 = SimpleFillSymbol 新对象（样本真实类
+    // {7914E603}）：符号 #2 体整体解析（嵌套 RgbColor 键登记），TextSymbol
+    // 推进到 IFontDisp 空标记与版本门尾段，TextElement 推进到几何槽与尾段
+    // ——此前「停止于符号 #2 头起点」的分段由本测试的完整消费证明已推进。
+    let body = sample_shaped_te_body_with_fill_symbol();
+    let mut table = RefTable10_1::new();
+    let mut reader = Reader::new(&body);
+    let parsed =
+        read_element_body_of_class_10_1(&TEXT_ELEMENT_CLASS_ID, &mut reader, 1024, &mut table)
+            .unwrap();
+    let mxd2qgz::objects::element_body::ElementBody10_1::TextElement(te) = parsed else {
+        panic!("应为 TextElement 体");
+    };
+    assert_eq!(te.stop, None, "全部字段应完整消费");
+    assert_eq!(reader.position(), body.len());
+    let symbol = te.symbol.as_ref().expect("TextSymbol 体应已消费");
+    assert!(symbol.stop.is_none(), "TextSymbol 体应完整消费");
+    assert_eq!(symbol.break_character(), Some(-1));
+    assert_eq!(symbol.clip_raw(), Some(0));
+    assert_eq!(symbol.rop2(), Some(13));
+    assert_eq!(symbol.cjk_characters_rotation_raw(), Some(0xf264));
+    assert_eq!(symbol.mask_style(), Some(1));
+    assert_eq!(symbol.mask_size(), Some(1.5));
+    assert_eq!(symbol.mask_symbol(), Some(&symbol.symbol2));
+    // 符号 #2 为 SimpleFillSymbol 体（轮廓空标记 + 填充色 + 标量段）。
+    let SymbolSlotFull10_1::SimpleFillSymbol(fill) = &symbol.symbol2 else {
+        panic!("符号 #2 应为 SimpleFillSymbol：{:?}", symbol.symbol2);
+    };
+    assert_eq!(fill.key, 1593);
+    assert!(fill.stop.is_none());
+    assert!(
+        matches!(
+            fill.color,
+            Some(ColorSlot10_1::Color {
+                body: ColorBody10_1::Rgb(_),
+                ..
+            })
+        ),
+        "填充色应为 RgbColor 体"
+    );
+    // 字段 15/16（接线前未达）：IFontDisp 空标记 + 版本门尾段。
+    assert_eq!(symbol.font, FontSlot10_1::Null);
+    assert_eq!(symbol.tail_short_1, Some(0x8601));
+    assert_eq!(symbol.tail_path_clsid, Some(TEXT_SYMBOL_CLASS_ID));
+    assert_eq!(symbol.tail_short_2, Some(0xf264));
+    // 已消费键：TextSymbol 1614 + RgbColor ×3（1615/1616/1600）+
+    // SimpleFillSymbol 1593。
+    for key in [1614_u32, 1615, 1616, 1600, 1593] {
+        assert!(table.contains(key), "键 {key} 应登记");
+    }
+    assert_eq!(table.len(), 5);
+}
+
+#[test]
+fn text_symbol_symbol2_nested_stop_propagates() {
+    // 嵌套停止：符号 #2 为 SimpleFillSymbol 且其轮廓槽为未知类 → 符号体在
+    // 内层槽位停止 → TextSymbol 以 SymbolSlotNested 透传，后续字段不可达。
+    let unknown = [0x67_u8; 16];
+    let mut bytes = sample_shaped_te_body_with_symbol2_header();
+    bytes.extend(entry(&SIMPLE_FILL_SYMBOL_CLASS_ID, 1593));
+    bytes.extend(1_u16.to_le_bytes()); // SFS 版本
+    bytes.extend(entry(&unknown, 1601)); // 轮廓槽：未知类
+    bytes.extend(encoded("不可达"));
+    let mut table = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let parsed =
+        read_element_body_of_class_10_1(&TEXT_ELEMENT_CLASS_ID, &mut reader, 1024, &mut table)
+            .unwrap();
+    let mxd2qgz::objects::element_body::ElementBody10_1::TextElement(te) = parsed else {
+        panic!("应为 TextElement 体");
+    };
+    let symbol = te.symbol.as_ref().unwrap();
+    match &symbol.stop {
+        Some(mxd2qgz::objects::element_body::ElementBodyStop10_1::SymbolSlotNested {
+            slot,
+            reason: _,
+        }) => {
+            assert_eq!(*slot, "ISymbol 符号槽 #2");
+            // 分派把嵌套体内停止归约为 NestedIncomplete（携带 SFS 自身的类
+            // 标识与键）；未知轮廓条目的键见 SFS 体自身的 stop 字段。
+            let SymbolSlotFull10_1::SimpleFillSymbol(fill) = &symbol.symbol2 else {
+                panic!("符号 #2 应为 SimpleFillSymbol");
+            };
+            assert!(fill.stop.is_some(), "SFS 体应带内部停止");
+        }
+        other => panic!("应为 SymbolSlotNested 透传，得到 {other:?}"),
+    }
+    // 游标停在内层轮廓槽起点：SFS 头 20 + 版本 2。
+    assert_eq!(
+        reader.position(),
+        bytes.len() - 20 - encoded("不可达").len()
+    );
+    assert!(table.contains(1593), "SFS 键已登记（对象头已消费）");
+    assert!(!table.contains(1601), "嵌套未知键不保留");
+}

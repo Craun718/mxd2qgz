@@ -1,9 +1,6 @@
 //! MapElements.dll 10.1 的网格、标签及网格边框持久化布局。
 
 use crate::layers::feature_layer::FeatureClassNamePrefix10_1;
-use crate::layers::feature_layer_tail::{
-    NumberFormatSlot10_1, read_number_format_body_for_class_10_1,
-};
 use crate::maps::map_frame::unsupported;
 use crate::objects::dataset_name_more::{
     DatasetNameMoreBody10_1, DatasetNameMoreSlot10_1, read_overlay_name_slot_10_1,
@@ -16,6 +13,7 @@ use crate::objects::envelope::{SpatialReferenceEntry10_1, read_spatial_reference
 use crate::objects::number_format::{
     LATLON_FORMAT_CLASS_ID, LatLonFormatBody10_1, read_latlon_format_body_10_1,
 };
+use crate::objects::number_format::{NumberFormatSlot10_1, read_number_format_body_for_class_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::storage::object_stream::{ObjectHeader, read_header_10_1};
 use crate::stream::{native_string::read_string_10_1, reader::Reader};
@@ -585,7 +583,7 @@ fn read_numeric_label(
         r,
         refs,
         "INumberFormat",
-        crate::layers::feature_layer_tail::supports_number_format_class,
+        crate::objects::number_format::supports_number_format_class,
     )?;
     let format = match format_entry {
         ObjectEntry10_1::Null => NumberFormatSlot10_1::Null,
