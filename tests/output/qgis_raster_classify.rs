@@ -662,6 +662,7 @@ fn classify_xml_is_singleband_pseudocolor_with_upper_bounds() {
         .unwrap();
     assert_eq!(shader.attribute("colorRampType"), Some("DISCRETE"));
     assert_eq!(shader.attribute("classificationMode"), Some("1"));
+    assert_eq!(shader.attribute("maximumValue"), Some("20"));
     let items: Vec<_> = shader
         .children()
         .filter(|node| node.has_tag_name("item"))
@@ -670,7 +671,7 @@ fn classify_xml_is_singleband_pseudocolor_with_upper_bounds() {
     assert_eq!(items[0].attribute("value"), Some("10"));
     assert_eq!(items[0].attribute("color"), Some("#ff0000"));
     assert_eq!(items[0].attribute("label"), Some("低"));
-    assert_eq!(items[1].attribute("value"), Some("20"));
+    assert_eq!(items[1].attribute("value"), Some("inf"));
     assert_eq!(items[1].attribute("color"), Some("#0000ff"));
     assert_eq!(items[1].attribute("label"), Some("高"));
 }
@@ -915,8 +916,14 @@ fn qgis_api_reads_back_classify_and_unique_value_renderers() {
     let project_path = temp.path().join("raster_classify.qgs");
     std::fs::write(&project_path, &output.xml).unwrap();
     let script = r##"
+import math
+import struct
 import sys
-from qgis.core import QgsApplication, QgsProject, QgsColorRampShader
+from pathlib import Path
+from osgeo import gdal
+from qgis.PyQt.QtCore import Qt
+from qgis.core import QgsApplication, QgsColorRampShader, QgsLayerTreeModel, QgsProject, QgsRasterLayer
+
 app = QgsApplication([], False)
 app.initQgis()
 project = QgsProject()
@@ -940,24 +947,64 @@ for name in ("分级", "唯一值", "旧体唯一值"):
             raise SystemExit("classify ramp type")
         items = [(i.value, i.color.name(), i.label) for i in shader.colorRampItemList()]
         print("classify items:", items)
-        if items != [(10.0, "#ff0000", "低"), (20.0, "#0000ff", "高")]:
+        if items != [(10.0, "#ff0000", "低"), (math.inf, "#0000ff", "高")]:
             raise SystemExit("classify items")
+        if renderer.classificationMax() != 20.0 or shader.maximumValue() != 20.0:
+            raise SystemExit("classify maximum")
+        legend = [(label, color.name()) for label, color in shader.legendSymbologyItems()]
+        if legend != [("低", "#ff0000"), ("高", "#0000ff")]:
+            raise SystemExit("classify legend: " + str(legend))
         cases = [
             (-1.0, (True, 255, 0, 0, 255)),
             (0.0, (True, 255, 0, 0, 255)),
             (10.0, (True, 255, 0, 0, 255)),
-            (10.0001, (True, 0, 0, 255, 255)),
+            (math.nextafter(10.0, math.inf), (True, 0, 0, 255, 255)),
             (20.0, (True, 0, 0, 255, 255)),
-            (25.0, None),
+            (math.nextafter(20.0, math.inf), (True, 0, 0, 255, 255)),
+            (25.0, (True, 0, 0, 255, 255)),
+            (sys.float_info.max, (True, 0, 0, 255, 255)),
+            (math.inf, None),
+            (-math.inf, None),
+            (math.nan, None),
         ]
         for value, expected in cases:
             got = shader.shade(value)
             print("shade", value, got)
             if expected is None:
                 if got[0]:
-                    raise SystemExit("value above last break should be transparent")
+                    raise SystemExit("non-finite value should be transparent: " + str(value))
             elif got != expected:
                 raise SystemExit("shade %r: %r != %r" % (value, got, expected))
+        # 用有效数据源检查读回的渲染器及图层树里的实际图例。
+        raster_path = str(Path(sys.argv[1]).with_name("classify.tif"))
+        values = [10.0, 20.0, 25.0, 1e3, -9999.0]
+        width = len(values)
+        gdal.UseExceptions()
+        dataset = gdal.GetDriverByName("GTiff").Create(raster_path, width, 1, 2, gdal.GDT_Float64)
+        dataset.SetGeoTransform((0, 1, 0, 1, 0, -1))
+        dataset.GetRasterBand(1).WriteRaster(0, 0, width, 1, struct.pack("=5d", 1, 2, 3, 4, 5))
+        band = dataset.GetRasterBand(2)
+        band.SetNoDataValue(-9999.0)
+        band.WriteRaster(0, 0, width, 1, struct.pack(f"={width}d", *values))
+        band = dataset = None
+        raster = QgsRasterLayer(raster_path, "分级像元")
+        if not raster.isValid():
+            raise SystemExit("classify test raster is invalid")
+        raster.setRenderer(renderer.clone())
+        block = raster.renderer().block(1, raster.extent(), width, 1)
+        colors = [block.color(0, col) for col in range(width)]
+        if colors != [0xffff0000, 0xff0000ff, 0xff0000ff, 0xff0000ff, 0]:
+            raise SystemExit("classify pixels: " + str(colors))
+        with_raster = QgsProject()
+        with_raster.addMapLayer(raster)
+        root = with_raster.layerTreeRoot()
+        model = QgsLayerTreeModel(root)
+        nodes = model.layerLegendNodes(root.findLayer(raster.id()))
+        labels = [node.data(Qt.ItemDataRole.DisplayRole) for node in nodes]
+        if labels != [raster.dataProvider().displayBandName(2), "低", "高"]:
+            raise SystemExit("classify layer tree legend: " + str(labels))
+        del nodes, model
+        with_raster.clear()
     else:
         if renderer.type() != "paletted":
             raise SystemExit("unique renderer type: " + renderer.type())

@@ -33,41 +33,8 @@ impl Builder<'_> {
             return Ok(("<spatialrefsys/>".to_string(), false));
         };
         self.unknown(&crs.unknown_fields, location);
-        let definition = crs.definition.trim();
-        let supported = if definition.eq_ignore_ascii_case("EPSG:4326") {
-            Some(include_str!("../../../tests/fixtures/qgis/epsg4326.xml"))
-        } else if definition.eq_ignore_ascii_case("EPSG:3857") {
-            Some(include_str!("../../../tests/fixtures/qgis/epsg3857.xml"))
-        } else {
-            None
-        };
-        // 即使定义未被采用，也验证其能否安全保留为 XML 文本。
-        let escaped = xml(&crs.definition)?;
-        if let Some(srs) = supported {
-            return Ok((srs.to_string(), true));
-        }
-        // ESRI WKT（`PROJCS[` / `GEOGCS[` 开头）：QGIS 的 CRS 数据库可以直接解析
-        // 该 WKT。把原文写入 <wkt>，srid/authid 用候选值（没有候选时留空），
-        // 让 QGIS 自行匹配坐标系。
-        if definition.starts_with("PROJCS[") || definition.starts_with("GEOGCS[") {
-            let code = fallback_authid
-                .and_then(|id| id.strip_prefix("EPSG:"))
-                .and_then(|id| id.parse::<u32>().ok())
-                .or_else(|| wkt_root_epsg(definition));
-            let (authid, srid) = match code {
-                Some(code) => (format!("EPSG:{code}"), code),
-                None => (String::new(), 0),
-            };
-            return Ok((
-                format!(
-                    "<spatialrefsys nativeFormat=\"Wkt\"><wkt>{escaped}</wkt>\
-                     <proj4/><srsid>{}</srsid><srid>{}</srid><authid>{authid}</authid>\
-                     <description/><projectionacronym/><ellipsoidacronym/>\
-                     <geographicflag>false</geographicflag></spatialrefsys>",
-                    srid, srid,
-                ),
-                true,
-            ));
+        if let Some(srs) = spatial_ref_sys_xml(&crs.definition, fallback_authid)? {
+            return Ok((srs, true));
         }
         self.warn(
             "unsupported-crs",
@@ -108,4 +75,46 @@ impl Builder<'_> {
         }
         Ok(Some(e))
     }
+}
+
+/// 工程、图层和布局地图项共用的空间参考 XML；无法写出的定义返回 `None`。
+/// `fallback_authid` 仅使用调用方明确给出的候选。
+pub(in crate::output) fn spatial_ref_sys_xml(
+    raw_definition: &str,
+    fallback_authid: Option<&str>,
+) -> io::Result<Option<String>> {
+    let definition = raw_definition.trim();
+    let supported = if definition.eq_ignore_ascii_case("EPSG:4326") {
+        Some(include_str!("../../../tests/fixtures/qgis/epsg4326.xml"))
+    } else if definition.eq_ignore_ascii_case("EPSG:3857") {
+        Some(include_str!("../../../tests/fixtures/qgis/epsg3857.xml"))
+    } else {
+        None
+    };
+    // 即使定义未被采用，也验证其能否安全保留为 XML 文本。
+    let escaped = xml(raw_definition)?;
+    if let Some(srs) = supported {
+        return Ok(Some(srs.to_string()));
+    }
+    // ESRI WKT（`PROJCS[` / `GEOGCS[` 开头）：QGIS 的 CRS 数据库可以直接解析
+    // 该 WKT。把原文写入 <wkt>，srid/authid 用候选值（没有候选时留空），
+    // 让 QGIS 自行匹配坐标系。
+    if definition.starts_with("PROJCS[") || definition.starts_with("GEOGCS[") {
+        let code = fallback_authid
+            .and_then(|id| id.strip_prefix("EPSG:"))
+            .and_then(|id| id.parse::<u32>().ok())
+            .or_else(|| wkt_root_epsg(definition));
+        let (authid, srid) = match code {
+            Some(code) => (format!("EPSG:{code}"), code),
+            None => (String::new(), 0),
+        };
+        return Ok(Some(format!(
+            "<spatialrefsys nativeFormat=\"Wkt\"><wkt>{escaped}</wkt>\
+                 <proj4/><srsid>{}</srsid><srid>{}</srid><authid>{authid}</authid>\
+                 <description/><projectionacronym/><ellipsoidacronym/>\
+                 <geographicflag>false</geographicflag></spatialrefsys>",
+            srid, srid,
+        )));
+    }
+    Ok(None)
 }

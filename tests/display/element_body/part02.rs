@@ -136,70 +136,111 @@ fn shape_symbol_nested_unknown_stops_without_registering_inner_key() {
 #[test]
 #[ignore = "requires extracted ArcMap 10.1 and 10.8 media streams under temp"]
 fn media_shape_candidates_reach_geometry_and_tail() {
-    use mxd2qgz::objects::display_symbol::SymbolSlotFull10_1;
-    let cases = [
+    use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1;
+    use mxd2qgz::objects::element_body::ElementBody10_1;
+    use mxd2qgz::objects::envelope::SpatialReferenceEntry10_1;
+    use mxd2qgz::objects::spatial_reference_slots::UNKNOWN_COORDINATE_SYSTEM_CLASS_ID;
+    use mxd2qgz::storage::object_refs::{ObjectEntry10_1, read_object_entry_10_1};
+
+    for (path, offset, end) in [
         (
             "temp/arcmap101-media-streams/Africa.mxd.Maps",
             0xb53b,
             0xb6c3,
-            true,
-        ),
-        (
-            "temp/arcmap101-media-streams/Utilities.mxd.PageLayout",
-            0x20cf,
-            0x21ec,
-            false,
         ),
         (
             "temp/arcmap108-media-streams/asia.mxd.2319C344_B117_4BE0_8B98_93D6E4E94502.Maps",
             0xae25,
             0xafad,
-            true,
         ),
-        (
-            "temp/arcmap108-media-streams/centralusa.mxd.756AEF33_7F48_48CE_804C_228E110C42CC.PageLayout",
-            0xa0c,
-            0xb29,
-            false,
-        ),
-    ];
-    for (path, offset, end, marker) in cases {
+    ] {
         let bytes =
             std::fs::read(path).unwrap_or_else(|error| panic!("无法读取介质流 {path}: {error}"));
-        let class = if marker {
-            MARKER_ELEMENT_CLASS_ID
-        } else {
-            LINE_ELEMENT_CLASS_ID
-        };
-        assert_eq!(&bytes[offset..offset + 16], &class);
-        let key = u32::from_le_bytes(bytes[offset + 16..offset + 20].try_into().unwrap());
-        let mut table = RefTable10_1::new();
-        // 局部探针只是假定此前键已经登记，不代表整流引用关系已经确认。
-        for previous in 0..=key {
-            table.register(previous);
-        }
+        // 点候选可从实际对象头独立读取，无需预登记此前的键。
         let mut reader = Reader::new(&bytes);
-        reader.read_bytes(offset + 20).unwrap();
-        if marker {
-            let body = read_marker_element_body_10_1(&mut reader, 1_000_000, &mut table).unwrap();
-            assert!(matches!(
-                body.symbol,
-                SymbolSlotFull10_1::CharacterMarkerSymbol(_)
-            ));
-            assert!(matches!(body.geometry, PointSlot10_1::Point(_)));
-            assert!(body.stop.is_none());
-            assert!(body.raw_envelope.is_some());
-        } else {
-            let body = read_line_element_body_10_1(&mut reader, 1_000_000, &mut table).unwrap();
-            assert!(matches!(
-                body.symbol,
-                SymbolSlotFull10_1::SimpleLineSymbol(_)
-            ));
-            assert!(matches!(body.geometry, GeometrySlot10_1::Polyline(_)));
-            assert!(body.stop.is_none());
-            assert_eq!(body.tail_short, Some(0));
-        }
+        reader.read_bytes(offset).unwrap();
+        let mut table = RefTable10_1::new();
+        assert!(matches!(
+            read_object_entry_10_1(&mut reader, &mut table).unwrap(),
+            ObjectEntry10_1::NewObject {
+                class_id: MARKER_ELEMENT_CLASS_ID,
+                ..
+            }
+        ));
+        let body = read_marker_element_body_10_1(&mut reader, 1_000_000, &mut table)
+            .unwrap_or_else(|error| panic!("{path}: {error}"));
+        assert!(matches!(
+            body.symbol,
+            SymbolSlotFull10_1::CharacterMarkerSymbol(_)
+        ));
+        assert!(matches!(body.geometry, PointSlot10_1::Point(_)));
+        assert!(body.stop.is_none());
+        assert!(body.raw_envelope.is_some());
         assert_eq!(reader.position(), end, "{path}");
+    }
+
+    // CentralUSA 虽从 10.8 介质提取，但与 10.1 介质中的同名工程相同。
+    for (stem, offset, end, line_key, spatial_key) in [
+        (
+            "temp/arcmap101-media-streams/Utilities.mxd",
+            0x20cf,
+            0x21ec,
+            254,
+            167,
+        ),
+        (
+            "temp/arcmap108-media-streams/centralusa.mxd.756AEF33_7F48_48CE_804C_228E110C42CC",
+            0xa0c,
+            0xb29,
+            744,
+            743,
+        ),
+    ] {
+        let read_stream = |name| {
+            let path = format!("{stem}.{name}");
+            std::fs::read(&path).unwrap_or_else(|error| panic!("无法读取介质流 {path}: {error}"))
+        };
+        let maps = read_stream("Maps");
+        let page = read_stream("PageLayout");
+        let mut wrapper = Reader::new(&page);
+        wrapper.read_bytes(offset - 8).unwrap();
+        assert_eq!(wrapper.read_u32_le().unwrap() as usize, end - offset);
+        assert_eq!(wrapper.read_u32_le().unwrap(), 0);
+        assert_eq!(
+            wrapper.read_bytes(20).unwrap(),
+            entry(&LINE_ELEMENT_CLASS_ID, line_key)
+        );
+
+        // 宿主读取器沿用 /Maps 的引用表，并在进入候选前按顺序读取页面元素。
+        let report = parse_mxd_streams_10_1(&maps, Some(&page))
+            .unwrap_or_else(|error| panic!("{stem}: {error}"));
+        let layout = report
+            .page_layout
+            .unwrap_or_else(|| panic!("{stem}: 页面布局未解析：{:?}", report.diagnostics));
+        let Some((_, ElementBody10_1::LineElement(body))) = layout
+            .other_elements
+            .iter()
+            .find(|(key, _)| *key == line_key)
+        else {
+            panic!("{stem}: 未读到线元素键 {line_key}：{:?}", layout.stop);
+        };
+        assert!(matches!(
+            body.symbol,
+            SymbolSlotFull10_1::SimpleLineSymbol(_)
+        ));
+        let GeometrySlot10_1::Polyline(polyline) = &body.geometry else {
+            panic!("{stem}: 线元素应包含折线几何");
+        };
+        assert_eq!(
+            polyline.spatial_reference,
+            Some(SpatialReferenceEntry10_1::BackReference {
+                class_id: UNKNOWN_COORDINATE_SYSTEM_CLASS_ID,
+                key: spatial_key,
+            }),
+            "{stem}"
+        );
+        assert!(body.stop.is_none());
+        assert_eq!(body.tail_short, Some(0));
     }
 }
 

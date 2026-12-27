@@ -25,6 +25,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
 use archive::archive;
+pub(super) use crs::spatial_ref_sys_xml;
 pub use frames::frame_layer_ids;
 use frames::{split_diagnostic, write_frames};
 pub use sources::{
@@ -198,8 +199,7 @@ pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::
                 b.warn_owned(
                     "frame-crs-differs",
                     &format!("frame_{index}"),
-                    "该框的坐标系与主画布不同；未写出其坐标系，图层按数据源自身坐标系加载"
-                        .to_owned(),
+                    "工程主画布沿用所选数据框的坐标系；该框图层按自身数据源的坐标系解释".to_owned(),
                 );
             }
         }

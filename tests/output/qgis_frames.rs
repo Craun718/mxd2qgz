@@ -595,8 +595,8 @@ fn marker(r: u8, g: u8, b: u8) -> Drawing {
     }
 }
 
-fn map_item(frame_index: usize, x: f64) -> LayoutItem {
-    LayoutItem::MapFrame(MapFrameItem {
+fn map_item(frame_index: usize, x: f64) -> MapFrameItem {
+    MapFrameItem {
         name: format!("地图框 {frame_index}"),
         map_frame_index: Some(frame_index),
         x,
@@ -605,15 +605,16 @@ fn map_item(frame_index: usize, x: f64) -> LayoutItem {
         height: 7.5,
         extent: Some(extent()),
         crs: Some(crs()),
-    })
+    }
 }
 
 /// QGIS API 实测：两个数据框的图层都作为真实图层读回；未选框位于未勾选组，
-/// 主画布不显示，但绑定它的布局地图项仍渲染其图层。需要 `/usr/bin/python3`
+/// 主画布不显示，但绑定它的布局地图项以数据框自己的 CRS 和范围渲染图层。
+/// 需要 `/usr/bin/python3`
 /// 的 QGIS 4.x；运行
-/// `cargo test --test qgis_frames qgis_api -- --ignored --nocapture`。
+/// `cargo test --test output qgis_api_layout_item_renders_unselected_frame_layers -- --ignored --nocapture`。
 #[test]
-#[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test qgis_frames qgis_api -- --ignored --nocapture"]
+#[ignore = "需要 /usr/bin/python3 的 QGIS API"]
 fn qgis_api_layout_item_renders_unselected_frame_layers() {
     let _guard = super::QGIS_API_LOCK.lock().unwrap();
     let mut model = map();
@@ -624,6 +625,23 @@ fn qgis_api_layout_item_renders_unselected_frame_layers() {
             layer.drawing = Some(marker(color.0, color.1, color.2));
         }
     }
+    // ArcMap 的 ESRI WKT1，未附 EPSG 编号。图层仍使用 Shapefile 的度制 CRS。
+    let overview_crs = CoordinateSystem {
+        definition: r#"PROJCS["WGS_1984_Web_Mercator_Auxiliary_Sphere",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Mercator_Auxiliary_Sphere"],PARAMETER["False_Easting",0.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",0.0],PARAMETER["Standard_Parallel_1",0.0],PARAMETER["Auxiliary_Sphere_Type",0.0],UNIT["Meter",1.0]]"#.into(),
+        projected: None,
+        unknown_fields: vec![],
+    };
+    let overview_extent = Extent {
+        xmin: 100_000.0,
+        ymin: 200_000.0,
+        xmax: 500_000.0,
+        ymax: 500_000.0,
+    };
+    model.frames[1].crs = Some(overview_crs.clone());
+    model.frames[1].extent = Some(overview_extent);
+    let mut overview_item = map_item(1, 16.0);
+    overview_item.crs = Some(overview_crs);
+    overview_item.extent = Some(overview_extent);
     model.layout = Some(Layout {
         name: Some("双框布局".into()),
         page: Some(PageSize {
@@ -631,7 +649,10 @@ fn qgis_api_layout_item_renders_unselected_frame_layers() {
             height: 21.0,
             unit: PageUnit::Centimeters,
         }),
-        items: vec![map_item(0, 2.0), map_item(1, 16.0)],
+        items: vec![
+            LayoutItem::MapFrame(map_item(0, 2.0)),
+            LayoutItem::MapFrame(overview_item),
+        ],
     });
     let temp = tempfile::tempdir().unwrap();
     qgis::write_project(&model, &temp.path().join("frames.qgs"), &options()).unwrap();
@@ -666,6 +687,14 @@ main, bound = items
 assert not main.keepLayerSet()
 assert bound.keepLayerSet()
 assert [layer.id() for layer in bound.layers()] == ["mxd2qgz_frame_1_0"], bound.layers()
+assert project.crs().authid() == main.crs().authid() == "EPSG:4326"
+assert not main.presetCrs().isValid()
+assert bound.crs().authid() == bound.presetCrs().authid() == "EPSG:3857"
+assert bound.layers()[0].crs().authid() == "EPSG:4326"
+extent = bound.extent()
+assert (extent.xMinimum(), extent.yMinimum(), extent.xMaximum(), extent.yMaximum()) == (
+    100000.0, 200000.0, 500000.0, 500000.0,
+), extent.toString()
 
 exporter = QgsLayoutExporter(layout)
 image = exporter.renderPageToImage(0)

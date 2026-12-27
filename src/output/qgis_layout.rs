@@ -16,6 +16,8 @@
 //!   此时改按 `provider` + `source` 匹配，同源图层无法区分。`name` 不参与
 //!   匹配，但保持与工程图层一致。即使图层位于未勾选的图层树组，地图项
 //!   仍按图层集渲染。
+//!   非主数据框的地图项用 `<crs><spatialrefsys>…</spatialrefsys></crs>`
+//!   保留数据框 CRS，并按该 CRS 写出原范围；主画布地图项继承工程 CRS。
 //! - 文本项 `type="65641"`，`labelText` 为文本，字体与颜色写在
 //!   `<text-style>`（`fontFamily`、`fontSize`、`fontSizeUnit="Point"`、
 //!   `fontWeight`、`fontItalic`、`fontUnderline`、`fontStrikeout`、
@@ -63,6 +65,7 @@ use crate::model::{
     Color, Layout, LayoutItem, MapFrameItem, NorthArrowItem, PageUnit, PictureImage, PictureItem,
     ShapeItem, TextItem,
 };
+use crate::output::qgis::spatial_ref_sys_xml;
 use crate::output::qgis_frames::FrameLayerRef;
 use crate::output::qgis_symbols::{ImageRegistry, symbol_xml_with_images};
 use std::collections::HashMap;
@@ -371,6 +374,7 @@ fn write_map_frame(
         return Ok(());
     }
     let selected = frame.map_frame_index.is_some() && frame.map_frame_index == selected_frame;
+    let unselected = frame.map_frame_index.is_some() && !selected;
     let bound_layers = match frame.map_frame_index {
         Some(frame_index) if !selected => frame_layers.get(frame_index),
         _ => None,
@@ -383,6 +387,12 @@ fn write_map_frame(
         if selected { "false" } else { "true" }
     )
     .unwrap();
+    // 保留地图项和图层集；源 CRS 文本无法写入 XML 时按不可用处理。
+    let preset_crs = frame
+        .crs
+        .as_ref()
+        .filter(|_| unselected)
+        .and_then(|crs| spatial_ref_sys_xml(&crs.definition, None).ok().flatten());
     match frame.extent {
         Some(extent) if extent.xmin < extent.xmax && extent.ymin < extent.ymax => {
             write!(
@@ -394,17 +404,19 @@ fn write_map_frame(
                 number(extent.ymin)
             )
             .unwrap();
-            if frame.crs.is_none() {
+            if frame.crs.is_none() || (unselected && preset_crs.is_none()) {
                 diagnostics.push(format!(
-                    "layout-map-frame-crs-unavailable: 地图框 {index} 没有坐标系，范围写出后由 \
-                     QGIS 按工程坐标系解释"
+                    "layout-map-frame-crs-unavailable: 地图框 {index} 缺少可写出的坐标系，\
+                     QGIS 按工程坐标系解释范围"
                 ));
             }
         }
         _ => diagnostics.push(format!(
-            "layout-map-frame-extent-unavailable: 地图框 {index} 没有可用范围，由 QGIS \
-             使用工程默认视图"
+            "layout-map-frame-extent-unavailable: 地图框 {index} 没有可用范围，未写出范围"
         )),
+    }
+    if let Some(srs) = preset_crs {
+        write!(xml, "<crs>{srs}</crs>").unwrap();
     }
     let bound_layers: Vec<&FrameLayerRef> = bound_layers.into_iter().flatten().collect();
     // 空图层集保持自闭合写法，单框工程输出不因本次改动变化。

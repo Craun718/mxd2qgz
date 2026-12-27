@@ -69,9 +69,15 @@ pub(super) fn resolve_dynamic_text(
 /// 匹配 `<BOL>` 或 `</BOL>`（ASCII 不区分大小写），返回字节长度。
 fn match_bol_tag(s: &str) -> Option<usize> {
     let bytes = s.as_bytes();
-    if bytes.len() >= 5 && s[..5].eq_ignore_ascii_case("<bol>") {
+    if bytes
+        .get(..5)
+        .is_some_and(|tag| tag.eq_ignore_ascii_case(b"<bol>"))
+    {
         Some(5)
-    } else if bytes.len() >= 6 && s[..6].eq_ignore_ascii_case("</bol>") {
+    } else if bytes
+        .get(..6)
+        .is_some_and(|tag| tag.eq_ignore_ascii_case(b"</bol>"))
+    {
         Some(6)
     } else {
         None
@@ -80,9 +86,8 @@ fn match_bol_tag(s: &str) -> Option<usize> {
 
 fn is_dyn_open(s: &str) -> bool {
     let bytes = s.as_bytes();
-    bytes.len() >= 5
-        && s[..4].eq_ignore_ascii_case("<dyn")
-        && matches!(bytes[4], b' ' | b'\t' | b'\r' | b'\n')
+    matches!(bytes.get(4), Some(b' ' | b'\t' | b'\r' | b'\n'))
+        && bytes[..4].eq_ignore_ascii_case(b"<dyn")
 }
 
 /// 查找自闭合标签 `/>` 的结束字节偏移（不含引用的属性内部 `/>`）。
@@ -96,6 +101,7 @@ fn find_self_closing_end(s: &str) -> Option<usize> {
             Some(q) if b == q => quote = None,
             Some(_) => {}
             None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'<' => return None,
             None if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'>' => {
                 return Some(i + 2);
             }
@@ -109,9 +115,9 @@ fn find_self_closing_end(s: &str) -> Option<usize> {
 /// 去掉所有 ASCII 空格并转小写，匹配 `DynamicText.dll` `0x6f1a12e0` + `CompareNoCase`。
 fn normalize_key(value: &str) -> String {
     value
-        .bytes()
-        .filter(|&b| b != b' ')
-        .map(|b| (b.to_ascii_lowercase()) as char)
+        .chars()
+        .filter(|&ch| ch != ' ')
+        .map(|ch| ch.to_ascii_lowercase())
         .collect()
 }
 
@@ -155,11 +161,11 @@ fn unescape_xml_basic(value: &str) -> String {
         return value.to_owned();
     }
     value
-        .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -573,6 +579,19 @@ Unit: <dyn type="dataFrame" name="Africa & Madagascar" property="sr" srProperty=
         assert_eq!(out, input);
         assert_eq!(notes.len(), 3);
         assert!(notes.iter().all(|n| n.key == Some(9)));
+    }
+
+    #[test]
+    fn preserves_non_tag_unicode_and_resolves_following_dynamic_text() {
+        let mut frames = MockFrames(vec![("甲 &lt; 乙".to_owned(), None)]);
+        let mut notes = Vec::new();
+        let input = r#"<中文> </地名> <é图> <dyn type="dataFrame" <dyn type="dataFrame" name="甲 &amp;lt; 乙" property="name"/>"#;
+        let out = resolve_dynamic_text(input, None, 1, &mut frames, &mut notes);
+        assert_eq!(
+            out,
+            r#"<中文> </地名> <é图> <dyn type="dataFrame" 甲 &lt; 乙"#
+        );
+        assert!(notes.is_empty());
     }
 
     #[test]

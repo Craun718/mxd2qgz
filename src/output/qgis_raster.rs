@@ -11,12 +11,9 @@
 //!   条目读回后的 alpha 与写出值相同，因此选它。
 //! - 分级 → `type="singlebandpseudocolor"`，`<colorrampshader>` 的
 //!   `colorRampType="DISCRETE"`、`classificationMode="1"`；每个 `<item>` 的
-//!   `value` 是该类的上界（含），取 ArcMap 的下一个断点。10.1 原生取证与
-//!   QGIS 4.4.1 实测确认：二者对所有有限值 `x ≤ breaks.last()` 逐点一致
-//!   （低于首界归第一类，断点上归上一类）；因此不再发
-//!   `raster-classify-boundary-approximate`。末界以上 `(breaks.last(), +∞)`
-//!   原生归末类而 QGIS 留透明（未追加 `DBL_MAX` 尾条目以避免图例出现重复
-//!   末类条目），`±∞`/NaN 差异见 `docs/mxd-10.1-raster-classify-boundary.md`。
+//!   `value` 是该类的上界（含）。内部边界取 ArcMap 的下一个断点，末类用
+//!   QGIS 原生的 `inf` 上界覆盖剩余有限值，每个图例类仍对应一个条目。
+//!   取证及非有限值差异见 `docs/qgis-raster-classify-tail.md`。
 //! - 唯一值 → `type="paletted"`，每个像元值一条 `<paletteEntry>`；一个类含
 //!   多个值时图例显示为多条。重复值只保留首个类别并诊断。
 //! - 离散颜色 → `type="paletted"`，`band="1"`，每个持久化颜色按数组序号写成
@@ -314,22 +311,21 @@ pub fn raster_renderer_xml_with_diagnostics(
             for (index, entry) in entries.iter().enumerate() {
                 let (hex, alpha) = color_hex(&entry.color).map_err(|e| vec![e])?;
                 let label = xml(&entry.label).map_err(|e| vec![e])?;
-                // QGIS 的 DISCRETE 把条目值当作该类上界（含）；ArcMap 第 i 个
-                // 区间以 breaks[i+1] 结束。
+                // ArcMap 10.1 只在内部断点换类；QGIS 离散色带以 inf 表示末类开放上界。
+                let upper_bound = if index + 1 == entries.len() {
+                    "inf".to_string()
+                } else {
+                    number_text(breaks[index + 1])
+                };
                 write!(
                     items,
-                    "<item alpha=\"{alpha}\" color=\"{hex}\" label=\"{label}\" value=\"{}\"/>",
-                    number_text(breaks[index + 1])
+                    "<item alpha=\"{alpha}\" color=\"{hex}\" label=\"{label}\" value=\"{upper_bound}\"/>"
                 )
                 .unwrap();
             }
+            // 分级范围保留 ArcMap 保存的首末断点，着色使用上面的条目上界。
             let first = number_text(breaks[0]);
             let last = number_text(breaks[breaks.len() - 1]);
-            // 10.1 原生（RasterCoreLib PrepareDiapasones / FindIndex + Wine 运行取证）
-            // 与 QGIS 4.4.1 DISCRETE 实测均为上界含：对所有有限 x ≤ last 逐点一致，
-            // 故不再发出 raster-classify-boundary-approximate。
-            // 暂不追加 DBL_MAX 尾条目（避免 QGIS 图例多出重复末类条目，待 UI 目视核对）；
-            // x > last 与 ±∞ / NaN 在 QGIS 留透明，见 docs/mxd-10.1-raster-classify-boundary.md。
             let diagnostics = Vec::new();
             let mut out = String::new();
             write!(

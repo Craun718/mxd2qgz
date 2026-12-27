@@ -40,3 +40,11 @@
 - `tests/maps/dynamic_text.rs`：`Africa.mxd` 标题替换为 `"Africa & Madagascar"`，坐标系说明替换为 `"Coordinate System: World_Robinson"` 与 `"Central Meridian: 30°0'0\"E"`，不含 `<dyn` 或 `<BOL>`。
 - 批量转换 `temp/arcmap101-media-mxd/` 全部 63 份 MXD：60 份完全清除 `<dyn` / `<BOL>`；剩余 3 份为 Esri 模板自身拼写或悬空引用（`WorldRobinson.mxd` 误写 `name="Woeld"`，`SouthwesternUSA.mxd` 与 `USA.mxd` 引用不存在的 `"Central United States"`），按设计保留原文并诊断。
 - 未在 ArcMap 10.1 或 QGIS 界面中进行人工目视验收。
+
+## 2026-12-27 文本边界回归
+
+标签匹配先比较 ASCII 字节，避免把 `<中文>` 一类的普通文本切在 UTF-8 字符中间。
+未闭合的动态文本标记在遇到下一个标签起点时保留原文，继续解析后续标签。
+五种基本 XML 实体只解一层，数据框名可含字面上的 `&lt;`。
+单元测试覆盖这三种情况。63 份 10.1 介质工程和参考工程均通过 CLI 转换，
+生成的 QGZ 内部 QGS XML 均可解析；三个介质工程仍保留上节已记录的标签。

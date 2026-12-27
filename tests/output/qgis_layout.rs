@@ -294,14 +294,67 @@ fn frame_reference_diagnostics_cover_missing_index_extent_and_selection() {
 }
 
 #[test]
+fn unselected_map_reports_unsupported_crs_and_skips_degenerate_extent() {
+    let mut unsupported = map_frame(Some(1), Some(extent()));
+    unsupported.crs.as_mut().unwrap().definition = "not a CRS".into();
+    let invalid_extent = map_frame(
+        Some(2),
+        Some(Extent {
+            xmax: 0.0,
+            ..extent()
+        }),
+    );
+    let rendered = layout_xml_with_diagnostics(
+        Some(&layout(vec![
+            LayoutItem::MapFrame(unsupported),
+            LayoutItem::MapFrame(invalid_extent),
+        ])),
+        Some(0),
+        &[],
+    )
+    .unwrap();
+    let xml = rendered.xml.unwrap();
+    let document = Document::parse(&xml).unwrap();
+    let map = |id| {
+        document
+            .descendants()
+            .find(|n| n.attribute("id") == Some(id))
+            .unwrap()
+    };
+    assert!(!map("map-1").children().any(|n| n.has_tag_name("crs")));
+    assert!(map("map-1").children().any(|n| n.has_tag_name("Extent")));
+    assert!(map("map-2").children().any(|n| n.has_tag_name("crs")));
+    assert!(!map("map-2").children().any(|n| n.has_tag_name("Extent")));
+    assert!(
+        rendered
+            .diagnostics
+            .iter()
+            .any(|d| { d.starts_with("layout-map-frame-crs-unavailable: 地图框 0") })
+    );
+    assert!(
+        rendered
+            .diagnostics
+            .iter()
+            .any(|d| { d.starts_with("layout-map-frame-extent-unavailable: 地图框 1") })
+    );
+}
+
+#[test]
 fn unselected_frame_map_item_binds_frame_layers_by_id_provider_and_source() {
+    let mut overview = map_frame(
+        Some(1),
+        Some(Extent {
+            xmin: 100_000.000_000_1,
+            ymin: 200_000.0,
+            xmax: 500_000.0,
+            ymax: 500_000.0,
+        }),
+    );
+    overview.x = 16.0;
+    overview.crs.as_mut().unwrap().definition = " epsg:3857 ".into();
     let mut map = map_with_layout(Some(layout(vec![
         LayoutItem::MapFrame(map_frame(Some(0), Some(extent()))),
-        LayoutItem::MapFrame({
-            let mut item = map_frame(Some(1), Some(extent()));
-            item.x = 16.0;
-            item
-        }),
+        LayoutItem::MapFrame(overview.clone()),
     ])));
     map.frames[0].children = vec![points_layer("主点")];
     map.frames.push(DataFrame {
@@ -317,8 +370,8 @@ fn unselected_frame_map_item_binds_frame_layers_by_id_provider_and_source() {
                 unknown_fields: vec![],
             }),
         ],
-        crs: Some(crs()),
-        extent: Some(extent()),
+        crs: overview.crs,
+        extent: overview.extent,
         unknown_fields: vec![],
     });
     let rendered = to_qgs(
@@ -341,9 +394,29 @@ fn unselected_frame_map_item_binds_frame_layers_by_id_provider_and_source() {
     // 选中框跟随工程图层树，不写图层集。
     assert_eq!(map_items[0].attribute("keepLayerSet"), Some("false"));
     assert!(!map_items[0].descendants().any(|n| n.has_tag_name("Layer")));
+    assert!(!map_items[0].children().any(|n| n.has_tag_name("crs")));
 
     // 未选框按「图层 id + provider + source」绑定该框全部真实图层。
     assert_eq!(map_items[1].attribute("keepLayerSet"), Some("true"));
+    let preset = map_items[1]
+        .children()
+        .find(|n| n.has_tag_name("crs"))
+        .unwrap();
+    let srs = preset
+        .children()
+        .find(|n| n.has_tag_name("spatialrefsys"))
+        .unwrap();
+    let authid = srs.children().find(|n| n.has_tag_name("authid")).unwrap();
+    assert_eq!(authid.text(), Some("EPSG:3857"));
+    let bounds = map_items[1]
+        .children()
+        .find(|n| n.has_tag_name("Extent"))
+        .unwrap();
+    assert_eq!(bounds.attribute("xmin"), Some("100000"));
+    assert_eq!(bounds.attribute("ymin"), Some("200000"));
+    assert_eq!(bounds.attribute("xmax"), Some("500000"));
+    assert_eq!(bounds.attribute("ymax"), Some("500000"));
+    assert!(bounds.range().start < preset.range().start);
     let bound: Vec<_> = map_items[1]
         .descendants()
         .filter(|n| n.has_tag_name("Layer"))
