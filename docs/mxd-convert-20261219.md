@@ -112,7 +112,9 @@ WKT 解析出有效坐标系：
   值复用目标值图例类并写成独立分类；不按展平顺序配对（见
   [样式枚举与值绑定](mxd-10.1-display-style-enums.md)）。
 - 标注：图层开关（`short_168`）、类开关、表达式原文、`WhereClause`、类名
-  与 StdFont 字体字段。`WhereClause` 不映射为 QGIS 过滤器（SQL 方言未取证）。
+  与 StdFont 字体字段。`WhereClause` 当时未映射为 QGIS 过滤器；可确定等价
+  的子集已由文末「标注类 WHERE 查询条件（2026-12-26）」闭合，其余方言仍
+  保留诊断。
 
 ### 写出层
 
@@ -148,8 +150,9 @@ QGIS 4.4.0-Auckland 的 API 实测 XML 为准：
    Picture*、ArrowMarker、LineFill/MarkerFill/GradientFill/DotDensityFill、
    MarkerLine/CartographicLine/HashLine 仍未细化，写出时按未支持处理并
    保留诊断。
-3. 标注的颜色、缓冲区、放置属性与 `WhereClause` 未映射；多标注类规则会
-   各自对全部要素求值，可能重复标注。
+3. 标注的颜色、缓冲区、放置属性与 `WhereClause` 当时未映射（已由后续
+   样式标注、文字背景与 WHERE 条件各节逐步闭合）；多标注类规则会各自对
+   要素求值，可能重复标注。
 4. 未选框图层只保留层级，不构造数据源 URI（已由[多数据框真实图层与布局绑定](#多数据框真实图层与布局绑定2026-12-21)闭合）。
 5. 未在 ArcMap 10.1 / QGIS 界面中目视检查。
 
@@ -1800,3 +1803,69 @@ SteppedScaleLine」。原生证据、QGIS 实测与裁决表见
 3. MarkPosition 的页面 y 方向只依据 ArcObjects 约定，未由 10.1 运行取证。
 4. 含图片线层的刻度符号没有图片侧车，不写出。
 5. 填充比例尺子类的 DivisionsBeforeZero/Subdivisions 尚未按同一裁决接入。
+
+## 标注类 WHERE 查询条件（2026-12-26）
+
+本节闭合「`LabelClass.where_clause` 非空时只输出诊断、不写过滤器」的
+缺口。`where_clause` 来自 `IAnnotateLayerProperties::WhereClause` 原文；
+它是 Shapefile/FileGDB 等数据源的 SQL 方言，MXD 只保存字符串，没有
+10.1 原生 SQL 解析规则。本节只翻译能确定等价的子集，不把原文直接交给
+QGIS。
+
+### 翻译子集
+
+- 标识符：`[name]`、`"name"`、裸词 `name` → `"name"`。只接受 ASCII
+  字母、数字、下划线与 CJK 统一表意文字；空名、其他字符、QGIS 关键字
+  冲突（含引号括起的形式）一律拒绝。
+- 字符串：`'x'`，`''` 转义为单引号；写出时按 QGIS 规则转义单引号与
+  反斜杠。数字字面量保留原文，拒绝非有限值、`1.`、`1e` 等不完整写法。
+- 布尔与比较：`= <> != > < >= <=`、`AND`、`OR`、`NOT`、括号、
+  `IS [NOT] NULL`、`LIKE`/`NOT LIKE`、`IN`/`NOT IN`。比较和 `IN`
+  列表中字符串与数字字面量混用时拒绝；`NOT` 写成带括号形式。
+- 拒绝：函数、`UPPER`、`CAST`、日期/时间字面量、算术、子查询、
+  `BETWEEN`、`ESCAPE`、`LIKE` 模式含反斜杠、空 `IN` 列表、`NULL`
+  误用、未闭合字符串、多余记号、XML 1.0 非法字符，以及解析深度超过
+  128 的表达式。失败时沿用 `where-clause-unconverted` 诊断，不写过滤器，
+  未新增诊断码。
+
+### QGIS 写出
+
+- PyQGIS 4.4.1-Auckland 实测：`QgsRuleBasedLabeling` 持久化属性是
+  `<rule filter="...">`；写成 `filterExpression` 时读回为空。写出层
+  使用 `filter` 并按 XML 属性转义。
+- 单个可见标注类有可翻译条件时，从 simple labeling 切换为一条
+  rule-based 规则；隐藏类仍写 `active="0"`，多类 rule-based 结构不变。
+- 多个可见规则仍保留「可能重复标注」诊断；过滤器语法不能证明规则
+  互斥，条件重叠时 QGIS 仍会对同一要素分别求值。
+
+### 测试与结果
+
+- `src/output/qgis_labels/where_clause.rs` 8 项单测覆盖标识符、字符串与
+  数字、比较/逻辑/空值/LIKE/IN、大小写关键字、拒绝样例、XML 非法字符
+  与解析深度上限。
+- `tests/output/qgis_label_where.rs` 6 项普通测试覆盖 simple → 单规则
+  rule-based、全部比较运算符、AND/OR/NOT、LIKE/IN/IS NULL、字符串转义、
+  多类与隐藏类、拒绝样例、重复标注诊断和 `to_qgs` 后诊断保留；另有
+  1 项 `#[ignore]` QGIS API 读回。
+- QGIS 4.4.1-Auckland 读回与内存图层求值通过，覆盖等值、AND/OR、
+  NOT、LIKE、IN、IS NULL/IS NOT NULL 的正反例。
+- `cargo fmt --check` 通过；全量 `CARGO_BUILD_JOBS=4 cargo test` 为
+  2,033 passed、0 failed、67 ignored（lib 719、bin 7、cli 7、display 266、
+  layers 237、maps 180、output 237、research 306、stream 74）；QGIS API
+  读回 `qgis_label_where` 为 1 passed、0 failed。
+
+### 证据边界与未解决问题
+
+1. WHERE 方言来自数据源 SQL 参考，不是 MXD 原生解析规则；ArcMap 10.1
+   对同一表达式的实际求值未做运行取证。
+2. 字段类型未知。字段与字符串/数字字面量比较、`IN` 列表类型是否与
+   字段一致未做 schema 校验；QGIS 可能按自身规则比较或求值失败。
+3. 排序规则、大小写与 `LIKE` 的 `%`/`_` 通配符语义未在 ArcMap 与
+   QGIS 之间做运行对比；QGIS 内存图层的 `LIKE` 区分大小写。反斜杠在
+   两侧的转义语义未确认，因此含反斜杠的 `LIKE` 模式直接拒绝。
+4. 函数、`CAST`、日期/时间字面量、算术、子查询、`BETWEEN`、`ESCAPE`
+   与空间谓词未翻译。
+5. 多个可见规则可能重叠；仅凭语法无法判断条件是否互斥，未做标注
+   去重或规则合并。
+6. 仅完成合成模型、XML 单测与 PyQGIS API/内存图层验证，未在 ArcMap
+10.1 或 QGIS 界面目视验证。

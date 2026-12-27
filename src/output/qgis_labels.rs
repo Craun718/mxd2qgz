@@ -7,9 +7,10 @@
 //! `temp/probe_qgis_background.py`，不提交）：
 //!
 //! * 单标注类：`<labeling type="simple"><settings>`；
-//! * 多标注类或含隐藏类：`<labeling type="rule-based"><rules><rule>`，规则
-//!   属性为 `description`、`active`（隐藏类为 `0`），`key` 可省略，规则内嵌
-//!   同一套 `<settings>`；
+//! * 多标注类、含隐藏类或任一标注类的查询条件可翻译：
+//!   `<labeling type="rule-based"><rules><rule>`，规则属性为 `filter`
+//!   （QGIS 4.4 实测属性名；`filterExpression` 不被持久化）、`description`、
+//!   `active`（隐藏类为 `0`），`key` 可省略，规则内嵌同一套 `<settings>`；
 //! * 字体属性写在 `<text-style>` 上：`fontFamily`、`fontSize`、
 //!   `fontSizeUnit="Point"`、`fontWeight`、`fontItalic`、`fontUnderline`、
 //!   `fontStrikeout`。`fontWeight` 是 Qt 的 1–1000 数值，与 LOGFONT
@@ -31,6 +32,7 @@
 //!   `scaleVisibility`/`scaleMin`/`scaleMax`、`mergeLines`。
 
 mod background;
+mod where_clause;
 
 use crate::model::{Color, LabelClass, LabelFont, LabelWhichFeatures, Labeling};
 use background::{background_element, callout_element};
@@ -51,7 +53,7 @@ const PLACEMENT_HORIZONTAL: u8 = 4;
 /// QGIS 表达式解析器对双引号内几乎任意字符都不报错（含空格、引号、换行），
 /// 因此不能以“能否解析”作为依据；这里保守地只接受 ASCII 字母、数字、
 /// 下划线与 CJK 统一表意文字，其余一律视为不可映射。
-fn is_field_name_char(c: char) -> bool {
+pub(super) fn is_field_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || matches!(c, '\u{4e00}'..='\u{9fff}')
 }
 
@@ -77,7 +79,7 @@ fn map_expression(expression: &str) -> Option<String> {
 /// XML 1.0 允许的字符：`#x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] |
 /// [#x10000-#x10FFFF]`。Rust `char` 不含代理区，补充平面字符直接落入
 /// `\u{10000}` 之后，无需单独判断。
-fn is_xml_char(c: char) -> bool {
+pub(super) fn is_xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r') || matches!(c, '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}')
 }
 
@@ -508,8 +510,8 @@ fn rendering_element(class: &LabelClass) -> String {
     )
 }
 
-/// 单个标注类的 `<rule>` 元素；`filter` 不写，因为模型没有标注类查询条件。
-fn class_rule(class: &LabelClass, settings: &str) -> Result<String, String> {
+/// 单个标注类的 `<rule>` 元素；`filter` 是已翻译的 QGIS 表达式。
+fn class_rule(class: &LabelClass, filter: Option<&str>, settings: &str) -> Result<String, String> {
     let mut attributes = String::from(if class.visible {
         " active=\"1\""
     } else {
@@ -517,6 +519,9 @@ fn class_rule(class: &LabelClass, settings: &str) -> Result<String, String> {
     });
     if !class.name.is_empty() {
         attributes.push_str(&attribute("description", &class.name)?);
+    }
+    if let Some(filter) = filter {
+        attributes.push_str(&attribute("filter", filter)?);
     }
     Ok(format!("<rule{attributes}>{settings}</rule>"))
 }
@@ -548,18 +553,39 @@ pub fn labeling_xml(labeling: &Labeling) -> Result<(Option<String>, Vec<String>)
         .iter()
         .filter(|class| class.visible)
         .count();
-    let rule_based = labeling.classes.len() > 1 || visible < labeling.classes.len();
+
+    let filters = labeling
+        .classes
+        .iter()
+        .map(|class| {
+            if class.where_clause.is_empty() {
+                return None;
+            }
+            match where_clause::translate(&class.where_clause) {
+                Ok(filter) => Some(filter),
+                Err(reason) => {
+                    diagnostics.push(format!(
+                        "where-clause-unconverted: 标注类 {:?} 的查询条件 {:?} 未映射\
+                         （{reason}）；未写规则过滤器",
+                        class.name, class.where_clause
+                    ));
+                    None
+                }
+            }
+        })
+        .collect::<Vec<_>>();
+    let any_filter = filters.iter().any(Option::is_some);
+    let rule_based = labeling.classes.len() > 1 || visible < labeling.classes.len() || any_filter;
     if rule_based && visible > 1 {
-        diagnostics.push(
-            "labeling-partial: 标注类查询条件未映射为 QGIS 规则过滤器，多个可见标注\
-             类的规则会各自对全部要素求值，可能重复标注"
-                .to_owned(),
-        );
+        diagnostics.push(format!(
+            "labeling-partial: {visible} 个可见标注类的规则会各自对要素求值；\
+             多个规则可能重叠并重复标注，仅凭查询条件语法无法判断是否互斥"
+        ));
     }
 
     let mut rules = String::new();
     let mut simple_settings = None;
-    for class in &labeling.classes {
+    for (class, filter) in labeling.classes.iter().zip(&filters) {
         let field_name = match map_expression(&class.expression) {
             Some(expression) => Some(expression),
             None => {
@@ -577,13 +603,6 @@ pub fn labeling_xml(labeling: &Labeling) -> Result<(Option<String>, Vec<String>)
                 class.name
             ));
         }
-        if !class.where_clause.is_empty() {
-            diagnostics.push(format!(
-                "where-clause-unconverted: 标注类 {:?} 的查询条件 {:?} 未映射；\
-                 ArcMap SQL 方言与 QGIS 表达式的对应关系未取证",
-                class.name, class.where_clause
-            ));
-        }
         let settings = match class_settings(class, field_name.as_deref(), &mut diagnostics) {
             Ok(settings) => settings,
             Err(message) => {
@@ -592,7 +611,7 @@ pub fn labeling_xml(labeling: &Labeling) -> Result<(Option<String>, Vec<String>)
             }
         };
         if rule_based {
-            match class_rule(class, &settings) {
+            match class_rule(class, filter.as_deref(), &settings) {
                 Ok(rule) => rules.push_str(&rule),
                 Err(message) => {
                     diagnostics.push(message);
@@ -605,9 +624,9 @@ pub fn labeling_xml(labeling: &Labeling) -> Result<(Option<String>, Vec<String>)
     }
 
     diagnostics.push(
-        "labeling-partial: 已映射标注表达式、字体、文字颜色、光晕、文字背景与引线，\
-         以及放置属性（线放置标志、偏移、优先级、比例范围）；点放置优先级与 \
-         BOLP 前缀字段未映射"
+        "labeling-partial: 已映射标注表达式、可确定等价的查询条件、字体、文字颜色、\
+         光晕、文字背景与引线，以及放置属性（线放置标志、偏移、优先级、比例\
+         范围）；点放置优先级与 BOLP 前缀字段未映射"
             .to_owned(),
     );
 
