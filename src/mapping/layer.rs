@@ -8,6 +8,7 @@ use crate::layers::basemap_layer::BasemapPrefix10_1;
 use crate::layers::fdo_graphics_layer::AssociatedLayer10_1;
 use crate::layers::layer_list::LayerBodyPrefix10_1;
 use crate::model::{Layer, LayerGroup, LayerNode};
+use crate::objects::ole_font::StdFontCodePage;
 use crate::storage::object_refs::ObjectEntry10_1;
 use std::collections::HashMap;
 
@@ -20,6 +21,7 @@ pub(super) fn feature_prefix_node(
     entry_index: usize,
     source_offset: Option<u64>,
     map_coordinates: &mut MapCoordinates,
+    code_page: Option<StdFontCodePage>,
     diagnostics: &mut Vec<String>,
 ) -> Option<LayerNode> {
     let (visible, note) = variant_bool_to_model(fl.visibility_raw, "可见性");
@@ -29,7 +31,11 @@ pub(super) fn feature_prefix_node(
     let source = feature_layer_source(fl, entry_index, diagnostics);
     let crs = feature_layer_crs(fl, map_coordinates, entry_index, diagnostics);
     let (drawing, labeling, style_notes) =
-        crate::mapping::style_projection::project_layer_style(&fl.renderer, fl.successor.as_ref());
+        super::style_projection::project_layer_style_with_code_page(
+            &fl.renderer,
+            fl.successor.as_ref(),
+            code_page,
+        );
     for note in style_notes {
         diagnostics.push(format!("条目 {}：样式投影：{note}", entry_index + 1));
     }
@@ -83,6 +89,7 @@ fn basemap_node(
     basemap: &BasemapPrefix10_1,
     entry_index: usize,
     map_coordinates: &mut MapCoordinates,
+    code_page: Option<StdFontCodePage>,
     diagnostics: &mut Vec<String>,
     shared_nodes: &[(u32, LayerNode)],
 ) -> LayerNode {
@@ -116,6 +123,7 @@ fn basemap_node(
                 entry_index,
                 None,
                 map_coordinates,
+                code_page,
                 diagnostics,
                 shared_nodes,
             )
@@ -125,11 +133,19 @@ fn basemap_node(
                 entry_index,
                 None,
                 map_coordinates,
+                code_page,
                 diagnostics,
                 shared_nodes,
             )
         } else if let Some(feature) = prepared_features.get(key) {
-            feature_prefix_node(feature, entry_index, None, map_coordinates, diagnostics)
+            feature_prefix_node(
+                feature,
+                entry_index,
+                None,
+                map_coordinates,
+                code_page,
+                diagnostics,
+            )
         } else if let Some((_, node)) = shared_nodes.iter().find(|(seen, _)| seen == key) {
             // 回引指向共享引用表中更早登记的图层（如同一图层列表的前序条目）：
             // 复用其节点，与图层列表回引条目的处理一致。
@@ -165,6 +181,7 @@ pub(super) fn body_prefix_node(
     entry_index: usize,
     source_offset: Option<u64>,
     map_coordinates: &mut MapCoordinates,
+    code_page: Option<StdFontCodePage>,
     diagnostics: &mut Vec<String>,
     shared_nodes: &[(u32, LayerNode)],
 ) -> Option<LayerNode> {
@@ -174,17 +191,24 @@ pub(super) fn body_prefix_node(
             entry_index,
             source_offset,
             map_coordinates,
+            code_page,
             diagnostics,
         ),
-        LayerBodyPrefix10_1::FeatureLayer(fl) => {
-            feature_prefix_node(fl, entry_index, source_offset, map_coordinates, diagnostics)
-        }
+        LayerBodyPrefix10_1::FeatureLayer(fl) => feature_prefix_node(
+            fl,
+            entry_index,
+            source_offset,
+            map_coordinates,
+            code_page,
+            diagnostics,
+        ),
         LayerBodyPrefix10_1::FdoGraphicsLayer(fdo) => match &fdo.associated_layer {
             AssociatedLayer10_1::FeatureLayer(associated) => feature_prefix_node(
                 associated,
                 entry_index,
                 source_offset,
                 map_coordinates,
+                code_page,
                 diagnostics,
             ),
             _ => None,
@@ -218,6 +242,7 @@ pub(super) fn body_prefix_node(
                             entry_index,
                             source_offset,
                             map_coordinates,
+                            code_page,
                             diagnostics,
                             shared_nodes,
                         ),
@@ -233,6 +258,7 @@ pub(super) fn body_prefix_node(
                             entry_index,
                             source_offset,
                             map_coordinates,
+                            code_page,
                             diagnostics,
                             shared_nodes,
                         ),
@@ -290,6 +316,7 @@ pub(super) fn body_prefix_node(
             basemap,
             entry_index,
             map_coordinates,
+            code_page,
             diagnostics,
             shared_nodes,
         )),

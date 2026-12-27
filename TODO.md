@@ -1038,6 +1038,7 @@
       - [x] 校验两类三维关联槽中只登记了对象键的 ILayer 回引。[原生取证](docs/arcmap-10.1-dep-tail.md#三维关联槽中只有键的回引)
       - [ ] 补齐两类 3D 容器的关联 ILayer 槽中其余未支持的类体；已接入类的共用子槽缺口见各自条目。
       - [x] 2026-12-27 接入两类三维图形容器关联槽的 GlobeLayer v1–v3（含普通对象体、同键回引与 v3 IEnvelope 槽），见[关联取证](docs/arcmap-10.1-globe-layer-association.md)。
+      - [x] 2026-12-27 接入两类三维图形容器对已登记 GlobeServerSubLayer 的 ILayer 回引，覆盖实际登记类优先与截断回滚。首次出现的对象体仍待接入。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
       - [x] 验证两类 3D 容器关联 ILayer 中的 WMSLayer v5 与截断回滚。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#三维容器关联槽中的-wmslayer-v5)
       - [x] 完整读取 Map 普通图层列表中的 WMSLayer。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmslayer)
       - [x] 完整读取 Map 普通图层列表中的 WMSGroupLayer 及其子项。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmsgrouplayer)
@@ -2111,7 +2112,7 @@
 - [x] 转换标注表达式：仅把形如 `[字段]` 的单字段表达式映射为 QGIS 表达式 `"字段"`，其余表达式保留原文并诊断 `labeling-partial`，不猜测 VBScript/JScript 语义；多标注类写出 rule-based 规则，隐藏类 `active="0"`。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
 - [x] 解析标注类 TextSymbol 中的 StdFont，输出字体名称原始字节、字符集、字重、字号和样式位。[解析与参考工程验证](docs/mxd-terra-nextpass-expression.md#标注字体)
 - [x] 转换标注字体：StdFont 的字体名（UTF-8 可解码时）、字号（CY/10000 → pt）、字重与斜体/下划线/删除线位映射到 QGIS `text-style`；GBK 等非 UTF-8 字体名保留诊断 `font-name-unavailable`。QGIS API 读回验证通过。[实现与验证](docs/mxd-convert-20261219.md)
-- [ ] 按可信的保存端 ANSI 代码页解码 StdFont 非 UTF-8 字体名。10.1 TextSymbol 通过 OLE 持久化，介质版 `oleaut32` 使用 `CP_ACP`，字体字符集不能确定保存端代码页。[静态取证](docs/arcmap-10.1-stdfont-name-code-page.md)
+- [x] 按调用方确认的保存端 ANSI 代码页解码标注与布局 TextSymbol 的 StdFont 字体名。CLI 支持 936、1252、65001，字体字符集不参与代码页选择。[静态取证与实现](docs/arcmap-10.1-stdfont-name-code-page.md)
 - [x] 解析标注位置/放置属性。（下列子项均已闭合；Maplex 词典槽之外的放置对象体边界见各子项说明。）
   - [x] 从 FeatureLayer 标注类输出 LELP 的 Offset、Priority 及标准引擎的线位置记录和点线优先级。[取证与参考工程](docs/mxd-terra-nextpass-expression.md#标准标注引擎的放置属性)
   - [x] 对位 LineLabelPosition 的位置开关、Offset 和曲线标注开关并输出具名值。[访问器取证](docs/mxd-terra-nextpass-expression.md#line-label-position-字段对位)
@@ -2179,7 +2180,8 @@
 - [x] 映射 IScaleBar 的 UnitLabelPosition、LabelPosition、LabelGap 与 NumericFormat 到 QGIS 比例尺标签（`UnitLabelGap`、`LabelFrequency` 在 QGIS 4.4.1 无对应，仅诊断）。[设计方案](docs/mxd-layout-scalebar-labels-design.md)
 - [x] 2026-12-27 比例尺标签与 `<numericFormat>` 结果：对照 10.1 `Map.dll`/`carto.tlb`/`sys.tlb` 核实 `esriScaleBarPos`（0..13）、`LabelPosition` 实为 `esriVertPosEnum`（0..4，而非 `esriScaleBarPos`）、`LabelGap` 单位为磅（`pt`，默认 `3.0`）、`RoundingOption` 为 `esriRoundingOptionEnum`（0/1）；新增 `ScaleBarLabels` 与 `<numericFormat id="basic">` 非自闭合 XML，覆盖 `Bar` 与 `LineTicks`。新增 `tests/output_layout/scalebar_labels.rs` 与 PyQGIS 4.4.1 读回通过；未做 ArcMap 10.1 / QGIS 界面目视验收。
 - [x] 将 SteppedScaleLine 阶梯轮廓接入 QGIS 4.4.1 的 `stepped` 比例尺样式：`ScaleLineTicks` 保留原始有符号 `Subdivisions`，有效 `Divisions`、`BarHeight` 与零点组合写出 `style="stepped"`、`numSegmentsLeft`/`numSegments`、`height` 与固定分划；零点不匹配、零高或字段缺失时回退线刻度并说明。QGIS 4.4.1 API 读回与离屏像素验证通过；未做 ArcMap 10.1 / QGIS 界面目视验收。[读回与渲染验证](docs/mxd-stepped-scale-qgis-20261227.md)
-- [ ] 保留 SteppedScaleLine 阶梯轮廓上的独立分划与细分刻度。[QGIS 渲染限制](docs/mxd-stepped-scale-qgis-20261227.md)
+- [x] 2026-12-27 SteppedScaleLine 独立分划与细分刻度：按源 MarkFrequency 与实时阶梯折线生成刻度，支持已验证的单层线符号与地图联动。PyQGIS 4.4.1 离屏检查布局重开及缩放后的分划位置。[取证与验证](docs/mxd-stepped-scale-qgis-20261227.md)
+- [ ] 接入 SteppedScaleLine 独立分划与细分刻度的多层线符号。[QGIS 渲染限制](docs/mxd-stepped-scale-qgis-20261227.md)
 - [x] 确认 10.1 页面 y 方向向上（`Map.dll` `0x7944f1ae`/`0x7944f3fd` 中 `LabelPosition` Above/Top 用 `fadd`、Bottom/Below 用 `fsub`），佐证 `IScaleMarks.MarkPosition` 0/3→Up、1/4→Down 映射（未做 10.1 运行取证）。[设计方案](docs/mxd-layout-scalebar-labels-design.md#三101-静态核实结果2026-12-26-已闭合)
 - [x] 含图片线层的比例尺刻度符号：`9c1bd679` 已接入工程共享 `ImageRegistry`，三个刻度 `ILineSymbol` 槽的图片线层随 `{输出文件主干}_images/` 侧车写出为 `RasterLine`；非线符号在登记前跳过并诊断。[研究记录](docs/mxd-layout-surrounds-20261226.md#七未解决问题)
 - [x] 填充比例尺子类（Single/Double/Alternating 等）的 DivisionsBeforeZero/Subdivisions 按同一裁决接入 `Bar` 样式。
@@ -2189,6 +2191,7 @@
 - [x] 按源页面单位换算布局页面与元素几何，修正 Africa.mxd 等模板的尺寸：10.1 PageLayout.dll Load/Save 与 `IPage::put_Units` 确认 units 字段及宽高换算；11 个线性 `esriUnits` 写入 QGIS 毫米，非线性值回退厘米并说明。Africa.mxd 的 8.5 × 11 英寸页面读回为 `215.9,279.4,mm`，`cargo test --test maps/output` 与 Africa ignored 测试通过；未做 ArcMap 10.1 / QGIS 界面目视验收。[取证与验证](docs/mxd-page-units-20261227.md)
 - [x] 转换布局文本中的 ArcMap 动态文本标记：`DynamicText.dll` 10.1.0.3035（SHA-256 `a1c4a981…`）确认属性去空格忽略大小写规范化（`0x6f1a12e0`）、5 个 `spatialReference` 别名与 23 项 `srProperty` 表；新增 `src/mapping/dynamic_text.rs` 转换 `type="dataFrame"` 的 `name` 与 WKT 空间参考属性（含 DMS/DDM 与进位），剥离 `<BOL>` 标记并诊断；未支持/未命中数据框保留原标签。63 份 10.1 介质 MXD 中 60 份全部清除 `<dyn>/<BOL>`（另 3 份为 Esri 模板拼写或悬空引用）；未做 ArcMap 10.1 / QGIS 界面目视验收。[取证与验证](docs/mxd-dynamic-text-20261227.md)
 - [x] 2026-12-27 动态文本边界：修复尖括号后多字节字符导致的崩溃，保留未闭合标记后继续处理，基本 XML 实体只解一层。[回归验证](docs/mxd-dynamic-text-20261227.md#2026-12-27-文本边界回归)
+- [x] 2026-12-27 动态文本数据框回退：按 10.1 焦点地图查找路径，对显式名称未命中的单数据框工程使用该唯一数据框并记录诊断。介质模板覆盖单框可求值与多框仍保留悬空引用。[原生取证与模板验证](docs/mxd-dynamic-text-20261227.md)
 - [x] 2026-12-27 布局图例间距与色块尺寸映射：复核 `Map.dll` 10.1.0.3035 `LegendFormat` 构造函数（`0x793dfe47..0x793dfede`）确认全部间距/色块初值单位为磅（pt：`TitleGap=8`、其余间距 `5`、`DefaultPatchWidth=24`、`DefaultPatchHeight=12`、`ShowTitle=0xFFFF`）；新增 `LegendSpacing`、`src/mapping/layout_legend.rs` 与 `src/output/qgis_layout_legend.rs`，写出 `symbolWidth`/`symbolHeight`/`columnSpace`、五个精简 `<style>` margin 及 `ShowTitle` 控制。`tests/output_layout/legend_spacing.rs` 3 项单测与 PyQGIS 4.4.1 API 读回通过；未做 ArcMap 10.1 / QGIS 界面目视验收。[取证与验证](docs/mxd-legend-spacing-20261227.md)
 - [x] 2026-12-27 MapTitle 字体来源续查：`MapTitle::Draw` `0x79442600` 在 `get_hDC` 与 `DrawTextW` 之间不选字体、不设颜色；`DisplayLib!Display::StartDrawing` `0x6ed7d980` 只存 HDC 并初始化变换与调色板；`PageLayout.dll` 不导入 `DrawTextW`/`ExtTextOut`，`SelectObject` 调用点没有字体；`ArcMap.exe` 的 `AfCore!GetI18DefaultFont` 只有 `0x481f98` 一处调用，未发现与布局视图关联。字体由宿主 HDC 决定且 MXD 不持久化，布局视图实际选入的字体仍待 10.1 运行取证，QGIS 文本项沿用默认字体。[研究记录](docs/mxd-layout-surrounds-20261226.md#2-maptitle-字体来源)
 - [x] 把组元素的几何槽与变换接入布局投影，并遍历 `GroupChild10_1::Indirect` 子元素。[研究记录](docs/mxd-layout-surrounds-20261226.md)
@@ -2208,6 +2211,10 @@
 - [x] 图片填充与图片线符号：`SymbolLayer::PictureFill(PictureFillSymbol)` / `PictureLine(PictureLineSymbol)` 承接 `PictureFillSymbol` 体（v8 位图块、StdPicture 槽、v7 附加位图块）与 `PictureLineSymbol` 外层标量；图片尺寸取 Save 写入流的两个 double，缺失时按文件头像素与 96 dpi 推算；七个几何 double 按 getter 对位（Angle、XScale、YScale、XOffset、YOffset、XSeparation、YSeparation），轮廓槽投影为紧随的线层。写出层映射为 QGIS 4.4 实测的 `RasterFill`（图块 = 图片尺寸 × 缩放，`width_unit=MM`，`angle`/`offset` 直通）与 `RasterLine`（`line_width`/`offset`），侧车图片共用 `ImageRegistry`；`PointPatternFill` 嵌 `RasterMarker` 因只有一个 `size` 且 `fixedAspectRatio` 不改变像素宽高比而弃用。图块间距、颜色槽、前景背景交换、透明度/亮度/对比度、图片线的 Rotate 与内嵌填充几何无 QGIS 对应，只诊断。顺带修正 `split_diagnostic`：符号写出层只给码的诊断不再归入 `style-diagnostic`。`tests/output/qgis_picture_fills.rs` 11 项 + QGIS API 读回（面与线均渲染出红色像素）；`cargo fmt --check`、全量 `cargo test`（1952 通过）与 `--test output -- --ignored`（12 项）通过；参考样本不含这两类符号。字段单位与间距的绘制语义未由 10.1 运行取证确认，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-convert-20261219.md#图片填充与图片线符号2026-12-21)
 
 ## 自动验证
+
+- [x] 2026-12-27 本轮集成验证：含默认忽略项的 Rust 测试 2,239 项通过。63 份 10.1 介质模板及仓库参考工程均通过 CLI 转换和 PyQGIS 4.4.1 读回，共 64 个布局。模板余一处多数据框悬空动态文本引用。参考工程读回五层，当前环境的数据源均未连通。ArcMap 10.1 和 QGIS 界面目视验收未执行。
+
+- [x] 2026-12-27 图片侧车发布：图片文件名冲突时改用独立子目录。回归覆盖同名 QGS 与 QGZ 分别引用自己的图片，以及工程发布失败时保留旧图片并清理本次写入。
 
 - [x] 2026-12-27 布局与栅格并行续查：更新布局线元素的宿主引用表探针，补齐 Portland 第 19 个 FeatureLayer 时间段回归。全量测试含默认忽略用例，2,230 项通过；63 份 10.1 介质工程及参考工程均通过 CLI 转换和 PyQGIS 4.4.1 读回。ArcMap 10.1 和 QGIS 界面人工验收未执行。
 

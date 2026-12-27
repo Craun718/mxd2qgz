@@ -1,4 +1,5 @@
 use mxd2qgz::maps::mxd_maps;
+use mxd2qgz::objects::ole_font::StdFontCodePage;
 use mxd2qgz::output::qgis::{self, WriteOptions};
 use mxd2qgz::storage::document_metadata::detect_document_metadata_10_1;
 use mxd2qgz::version::mxd_version;
@@ -155,9 +156,10 @@ fn run() -> io::Result<()> {
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("convert")) {
         let destination = args.next();
-        let convert_usage = "usage: mxd2qgz convert <file.mxd> <output.qgs|qgz> [--overwrite] [--frame <first|index:N|name:...>]";
+        let convert_usage = "usage: mxd2qgz convert <file.mxd> <output.qgs|qgz> [--overwrite] [--frame <first|index:N|name:...>] [--std-font-code-page <936|1252|65001>]";
         let mut overwrite = false;
         let mut frame_selection = None;
+        let mut code_page = None;
         while let Some(option) = args.next() {
             match option.to_str() {
                 Some("--overwrite") if !overwrite => overwrite = true,
@@ -182,6 +184,17 @@ fn run() -> io::Result<()> {
                         )?,
                     );
                 }
+                Some("--std-font-code-page") if code_page.is_none() => {
+                    code_page = Some(
+                        args.next()
+                            .and_then(|value| value.to_str()?.parse().ok())
+                            .and_then(StdFontCodePage::from_number)
+                            .ok_or_else(|| io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                "--std-font-code-page 须指定已确认的保存端代码页（936、1252 或 65001）",
+                            ))?,
+                    );
+                }
                 _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, convert_usage)),
             }
         }
@@ -203,10 +216,11 @@ fn run() -> io::Result<()> {
                     Err(error) => (None, Some(error)),
                 };
             let (version, _version_lines) = read_version_candidate(&mut document, &path);
-            let mut report = mxd_maps::parse_mxd_streams_10_1_with_version(
+            let mut report = mxd_maps::parse_mxd_streams_10_1_with_std_font_code_page(
                 &maps,
                 page_layout.as_deref(),
                 version.as_ref(),
+                code_page,
             )?;
             if let Some(error) = page_layout_error {
                 report

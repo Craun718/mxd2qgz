@@ -51,6 +51,10 @@ pub const GLOBE_GRAPHICS_LAYER_CLASS_ID: [u8; 16] = [
 pub const GLOBE_LAYER_CLASS_ID: [u8; 16] = [
     0xdd, 0x11, 0x2e, 0xeb, 0x9d, 0x26, 0x07, 0x4e, 0xb6, 0x1a, 0x31, 0xc7, 0x66, 0x7f, 0x01, 0x67,
 ];
+// GlobeServerLayer.dll 的 GlobeServerSubLayer::QueryInterface (0x73020e40) 提供 ILayer。
+const GLOBE_SERVER_SUB_LAYER_CLASS_ID: [u8; 16] = [
+    0x22, 0x2c, 0x3f, 0x7d, 0x65, 0x27, 0x65, 0x43, 0xad, 0x68, 0x41, 0xb7, 0xb1, 0xe6, 0x0e, 0x2c,
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Graphics3dObject10_1<T> {
@@ -332,8 +336,10 @@ pub fn read_graphics_3d_layer_10_1(
         }
         // 有登记类时以实际实例为准；只有键的旧上下文至少要能识别头部类。
         let candidate = refs.registered_class(*key).unwrap_or(*class_id);
-        if candidate != GLOBE_LAYER_CLASS_ID
-            && known_layer_masking_support_10_1(&candidate) == LayerMaskingSupport10_1::Unresolved
+        if !matches!(
+            candidate,
+            GLOBE_LAYER_CLASS_ID | GLOBE_SERVER_SUB_LAYER_CLASS_ID
+        ) && known_layer_masking_support_10_1(&candidate) == LayerMaskingSupport10_1::Unresolved
         {
             return Err(unsupported(&candidate, "三维图形容器的 ILayer 回引"));
         }

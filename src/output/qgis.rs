@@ -128,12 +128,21 @@ impl Builder<'_> {
 /// 图片标记符号的侧车图片按 `options.image_prefix` 命名并在
 /// [`QgsOutput::images`] 中返回；目录名只允许单个路径段。
 pub fn to_qgs(map: &Map, options: &WriteOptions, output_directory: &str) -> io::Result<QgsOutput> {
-    // 即使空工程也检查目录语义，避免延迟到首个图层才报错。
-    source_path::resolve("probe.shp", &options.source_directory, output_directory)?;
     let image_prefix = match options.image_prefix.as_deref() {
         Some(prefix) => image_directory_name(prefix)?,
         None => String::new(),
     };
+    render_qgs(map, options, output_directory, image_prefix)
+}
+
+fn render_qgs(
+    map: &Map,
+    options: &WriteOptions,
+    output_directory: &str,
+    image_prefix: String,
+) -> io::Result<QgsOutput> {
+    // 即使空工程也检查目录语义，避免延迟到首个图层才报错。
+    source_path::resolve("probe.shp", &options.source_directory, output_directory)?;
     let selected = if map.frames.is_empty() {
         None
     } else {
@@ -293,29 +302,52 @@ pub fn write_project(
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| invalid("输出文件名不是 UTF-8"))?;
-    let mut options = options.clone();
-    options.image_prefix = Some(format!("{stem}_images"));
-    let rendered = to_qgs(map, &options, directory)?;
-    let mut temporary = tempfile::Builder::new()
-        .prefix(".mxd2qgz-")
-        .tempfile_in(parent)?;
-    if extension == "qgz" {
-        archive(&mut temporary, &rendered.xml)?;
-    } else {
-        temporary.write_all(rendered.xml.as_bytes())?;
-    }
-    temporary.as_file_mut().sync_all()?;
-    // 先落图片再发布工程：图片失败时工程仍是原样；工程发布失败时把本次
-    // 写入的图片清掉。
-    let sidecar = images::write_sidecar_images(parent, &rendered.images)?;
-    let result = if options.overwrite {
-        temporary.persist(&destination)
-    } else {
-        temporary.persist_noclobber(&destination)
+    let image_prefix = image_directory_name(&format!("{stem}_images"))?;
+    let mut rendered = render_qgs(map, options, directory, image_prefix.clone())?;
+    let mut image_generation = None;
+    let sidecar = match images::write_sidecar_images(parent, &rendered.images) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            // 旧图片可能仍被同名工程引用，将本次图片写到独立子目录。
+            let generation = tempfile::Builder::new()
+                .prefix("export-")
+                .tempdir_in(parent.join(&image_prefix))?;
+            let generation_name = generation
+                .path()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| invalid("侧车图片子目录名不是 UTF-8"))?;
+            let prefix = format!("{image_prefix}/{generation_name}");
+            rendered = render_qgs(map, options, directory, prefix)?;
+            let sidecar = images::write_sidecar_images(parent, &rendered.images)?;
+            image_generation = Some(generation);
+            sidecar
+        }
+        result => result?,
     };
+    let result = (|| -> io::Result<()> {
+        let mut temporary = tempfile::Builder::new()
+            .prefix(".mxd2qgz-")
+            .tempfile_in(parent)?;
+        if extension == "qgz" {
+            archive(&mut temporary, &rendered.xml)?;
+        } else {
+            temporary.write_all(rendered.xml.as_bytes())?;
+        }
+        temporary.as_file_mut().sync_all()?;
+        if options.overwrite {
+            temporary.persist(&destination)
+        } else {
+            temporary.persist_noclobber(&destination)
+        }
+        .map_err(|error| error.error)?;
+        Ok(())
+    })();
     if let Err(error) = result {
         sidecar.cleanup();
-        return Err(error.error);
+        return Err(error);
+    }
+    if let Some(generation) = image_generation {
+        let _ = generation.keep();
     }
     Ok(rendered.diagnostics)
 }

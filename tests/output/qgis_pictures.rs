@@ -427,6 +427,62 @@ fn write_project_failure_cleans_images_and_leaves_no_project() {
     assert!(qgis::write_project(&map, &directory, &overwrite).is_err());
     assert!(!temp.path().join("target_images").exists());
     assert_eq!(entries(&temp), vec!["blocked_images", "target.qgs"]);
+
+    // 已有侧车同名时，发布失败仍须保留旧内容并清理本轮子目录。
+    let existing = temp.path().join("target_images");
+    fs::create_dir(&existing).unwrap();
+    let previous = existing.join("picture_0.png");
+    fs::write(&previous, b"previous image").unwrap();
+    assert!(qgis::write_project(&map, &directory, &overwrite).is_err());
+    assert_eq!(fs::read(&previous).unwrap(), b"previous image");
+    assert_eq!(fs::read_dir(&existing).unwrap().count(), 1);
+}
+
+#[test]
+fn same_stem_qgs_and_qgz_keep_separate_images_when_bytes_differ() {
+    let temp = tempfile::tempdir().unwrap();
+    let qgs = temp.path().join("pic.qgs");
+    let qgz = temp.path().join("pic.qgz");
+    let mut other = PNG.to_vec();
+    other.push(42);
+    qgis::write_project(
+        &picture_map(&PNG, PictureFormat::Png, 12.0),
+        &qgs,
+        &options(),
+    )
+    .unwrap();
+    qgis::write_project(
+        &picture_map(&other, PictureFormat::Png, 12.0),
+        &qgz,
+        &options(),
+    )
+    .unwrap();
+
+    let mut archive = zip::ZipArchive::new(fs::File::open(&qgz).unwrap()).unwrap();
+    let mut xml = String::new();
+    archive
+        .by_name("project.qgs")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let relative = doc
+        .descendants()
+        .find(|node| node.has_tag_name("Option") && node.attribute("name") == Some("imageFile"))
+        .and_then(|node| node.attribute("value"))
+        .unwrap();
+
+    assert!(relative.starts_with("pic_images/export-"), "{relative}");
+    assert_eq!(fs::read(temp.path().join(relative)).unwrap(), other);
+    assert!(
+        fs::read_to_string(&qgs)
+            .unwrap()
+            .contains("value=\"pic_images/picture_0.png\"")
+    );
+    assert_eq!(
+        fs::read(temp.path().join("pic_images/picture_0.png")).unwrap(),
+        PNG,
+    );
 }
 
 #[test]

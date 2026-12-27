@@ -10,6 +10,7 @@ use crate::maps::map_object::{
     MapPrefix10_1, MapSuffix10_1, MapSurroundElement10_1, MapTransformationDirection10_1,
 };
 use crate::model::{CoordinateSystem, DataFrame, Extent, LayerNode, UnknownField};
+use crate::objects::ole_font::StdFontCodePage;
 use crate::storage::object_refs::ObjectEntry10_1;
 
 pub(crate) fn preserve_maps_tail(maps: &[u8], offset: usize, unknown: &mut Vec<UnknownField>) {
@@ -32,6 +33,7 @@ pub(crate) fn frame_from_body(
     suffix: &MapSuffix10_1,
     index: i32,
     count: i32,
+    code_page: Option<StdFontCodePage>,
     diagnostics: &mut Vec<String>,
 ) -> (DataFrame, Option<usize>) {
     // —— 图层列表诊断、体前缀模型填充与未知体保留 ——
@@ -63,6 +65,7 @@ pub(crate) fn frame_from_body(
                     entry.index,
                     Some(entry.offset as u64),
                     map_coordinates,
+                    code_page,
                     diagnostics,
                 )
             }
@@ -73,6 +76,7 @@ pub(crate) fn frame_from_body(
                         entry.index,
                         Some(entry.offset as u64),
                         map_coordinates,
+                        code_page,
                         diagnostics,
                         &parsed_by_key,
                     )
@@ -148,6 +152,7 @@ pub(crate) fn frame_from_body(
                             entry.index,
                             Some(entry.offset as u64),
                             map_coordinates,
+                            code_page,
                             diagnostics,
                         )
                     }
@@ -183,6 +188,7 @@ pub(crate) fn frame_from_body(
                     entry.index,
                     Some(entry.offset as u64),
                     map_coordinates,
+                    code_page,
                     diagnostics,
                     &parsed_by_key,
                 );
@@ -215,6 +221,7 @@ pub(crate) fn frame_from_body(
                 entry.index,
                 Some(entry.offset as u64),
                 map_coordinates,
+                code_page,
                 diagnostics,
                 &parsed_by_key,
             ),
@@ -278,6 +285,7 @@ pub(crate) fn frame_from_body(
                 entry.index,
                 Some(entry.offset as u64),
                 map_coordinates,
+                code_page,
                 diagnostics,
                 &parsed_by_key,
             ),

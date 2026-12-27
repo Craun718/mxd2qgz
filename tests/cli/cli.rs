@@ -388,3 +388,57 @@ fn convert_qgis_api_reads_crs_from_esri_wkt() {
     );
     assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "EPSG:4490");
 }
+
+#[test]
+fn convert_rejects_unverified_std_font_code_page_arguments() {
+    let fixture = Fixture::new();
+    let base = ["convert", "missing.mxd", "out.qgs", "--std-font-code-page"];
+    for extra in [vec![], vec!["0"], vec!["GBK"], vec!["932"], vec!["54936"]] {
+        let args: Vec<_> = base.into_iter().chain(extra).collect();
+        let error = failure(fixture.run(&args));
+        assert!(error.contains("--std-font-code-page"), "{error}");
+    }
+    let duplicate: Vec<_> = base
+        .into_iter()
+        .chain(["936", "--std-font-code-page", "1252"])
+        .collect();
+    assert!(failure(fixture.run(&duplicate)).contains("usage:"));
+    assert!(!fixture.path("out.qgs").exists());
+}
+
+#[test]
+fn convert_applies_saved_std_font_code_page_to_label_and_layout() {
+    let fixture = Fixture::new();
+    let sample = concat!(env!("CARGO_MANIFEST_DIR"), "/samples/测试底图.mxd");
+    for (code_page, song, deng) in [
+        (None, None, None),
+        (Some("936"), Some("宋体"), Some("等线")),
+        (Some("1252"), Some("ËÎÌå"), Some("µÈÏß")),
+    ] {
+        let mut args = vec!["convert", sample, "font.qgs", "--overwrite"];
+        if let Some(code_page) = code_page {
+            args.extend(["--std-font-code-page", code_page]);
+        }
+        let notes = success(fixture.run(&args));
+        assert_eq!(
+            notes.contains("[font-name-unavailable]"),
+            code_page.is_none()
+        );
+        assert_eq!(
+            notes.contains("[layout-text-font-name-unavailable]"),
+            code_page.is_none()
+        );
+        let xml = std::fs::read_to_string(fixture.path("font.qgs")).unwrap();
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let families = |ancestor| {
+            document
+                .descendants()
+                .filter(|node| node.has_tag_name("text-style"))
+                .filter(|node| node.ancestors().any(|node| node.has_tag_name(ancestor)))
+                .map(|node| node.attribute("fontFamily"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(families("labeling"), [song]);
+        assert_eq!(families("Layouts"), [song, song, song, deng, song]);
+    }
+}

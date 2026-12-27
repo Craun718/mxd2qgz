@@ -27,7 +27,9 @@
 //!   对应字段，只写绑定与几何。
 
 use super::qgis_layout::{escape, item_uuid, linked_map_uuid, number, surround_position};
-use crate::model::{BasicNumberFormat, ScaleBarItem, ScaleBarStyle, ScaleLineTicks};
+use crate::model::{
+    BasicNumberFormat, ScaleBarItem, ScaleBarStyle, ScaleLineTicks, ScaleTickPosition, SymbolLayer,
+};
 use crate::output::qgis_symbols::{
     ImageRegistry, SymbolDimension, symbol_dimension, symbol_xml_with_images,
 };
@@ -87,13 +89,7 @@ pub(super) fn write_scalebar(
             Ok(geometry)
         });
         match display {
-            Ok(geometry) => {
-                diagnostics.push(format!(
-                    "layout-surround-partial: 比例尺 {index} 的 SteppedScaleLine 使用 QGIS 阶梯样式，\
-                     该样式不绘制 IScaleMarks 的独立分划和细分刻度"
-                ));
-                Some(geometry)
-            }
+            Ok(geometry) => Some(geometry),
             Err(reason) => {
                 diagnostics.push(format!(
                     "layout-surround-partial: 比例尺 {index} 的 SteppedScaleLine 按线刻度近似写出：{reason}，\
@@ -127,7 +123,12 @@ pub(super) fn write_scalebar(
     }
     let ticks = match &scalebar.style {
         ScaleBarStyle::LineTicks(ticks) => {
-            if let Some((left, right, height)) = stepped {
+            if let Some(SteppedGeometry {
+                left,
+                right,
+                height,
+            }) = &stepped
+            {
                 write!(
                     xml,
                     " numSegments=\"{right}\" numSegmentsLeft=\"{left}\" height=\"{height}\""
@@ -236,7 +237,7 @@ pub(super) fn write_scalebar(
             write_numeric_format(xml, numeric);
         }
         if let Some(ticks) = ticks {
-            write_line_symbols(xml, diagnostics, ticks, index, images);
+            write_line_symbols(xml, diagnostics, ticks, stepped.as_ref(), index, images);
         }
         xml.push_str("</LayoutItem>");
     } else {
@@ -250,12 +251,18 @@ pub(super) fn write_scalebar(
     }
 }
 
+struct SteppedGeometry {
+    left: u16,
+    right: u16,
+    height: String,
+}
+
 /// Map.dll 10.1 `0x79467e00` 把首段拆为 S 条 L/S 的横段，其余长段
 /// 不细分。QGIS `stepped` 的左段合计恰好占一个长段，零点也在此处。
 fn stepped_geometry(
     ticks: &ScaleLineTicks,
     divisions: Option<u32>,
-) -> Result<(u16, u16, String), &'static str> {
+) -> Result<SteppedGeometry, &'static str> {
     let divisions = divisions
         .and_then(|raw| u16::try_from(raw).ok())
         .filter(|&count| (1..=i16::MAX as u16).contains(&count))
@@ -274,7 +281,11 @@ fn stepped_geometry(
         .map(|height| number(height * (25.4 / 72.0)))
         .filter(|height| height != "0")
         .ok_or("BarHeight 未读到或无法写为有限正阶高")?;
-    Ok((left, divisions - before_zero, height))
+    Ok(SteppedGeometry {
+        left,
+        right: divisions - before_zero,
+        height,
+    })
 }
 
 /// 写出比例尺的段数与细分数（`Bar` 与 `LineTicks` 共用）。
@@ -388,60 +399,210 @@ fn write_line_symbols(
     xml: &mut String,
     diagnostics: &mut Vec<String>,
     ticks: &ScaleLineTicks,
+    stepped: Option<&SteppedGeometry>,
     index: usize,
     images: &mut ImageRegistry,
 ) {
-    for (tag, label, symbol) in [
-        ("lineSymbol", "横线", &ticks.line_symbol),
+    let tags = ["lineSymbol", "divisionLineSymbol", "subdivisionLineSymbol"];
+    let symbols = [
+        ("横线", &ticks.line_symbol),
+        ("分划刻度", &ticks.division_mark_symbol),
+        ("细分刻度", &ticks.subdivision_mark_symbol),
+    ];
+    let mut rendered = symbols.map(|(label, symbol)| {
+        let symbol = symbol.as_ref()?;
+        let reason = match symbol_dimension(symbol) {
+            Some(SymbolDimension::Line) => {
+                if let Ok(result) = symbol_xml_with_images(symbol, "", images) {
+                    for diagnostic in result.diagnostics {
+                        diagnostics.push(format!(
+                            "{diagnostic}: 比例尺 {index} 的{label}符号未完整写出"
+                        ));
+                    }
+                    return Some(result.xml);
+                }
+                "没有可写出的符号层"
+            }
+            Some(_) => "不是线符号",
+            None => "没有可写出的符号层",
+        };
+        diagnostics.push(format!(
+            "layout-surround-partial: 比例尺 {index} 的{label}符号{reason}，未写出"
+        ));
+        None
+    });
+    if let Some(geometry) = stepped {
+        let mut notes = Vec::new();
+        match stepped_marks(ticks, geometry) {
+            Ok([major, minor]) if !major.0.is_empty() || !minor.0.is_empty() => {
+                if let Some(main) = rendered[0].as_mut()
+                    && let Some(layer_start) = main.find("<layer ")
+                {
+                    let layers =
+                        stepped_tick_layers(ticks, geometry, [major, minor], images, &mut notes);
+                    main.insert_str(layer_start, &layers);
+                } else {
+                    notes.push("缺少可承载独立刻度图层的显式阶梯线符号".into());
+                }
+            }
+            Ok(_) => {}
+            Err(reason) => notes.push(reason.into()),
+        }
+        if !notes.is_empty() {
+            diagnostics.push(format!(
+                "layout-surround-partial: 比例尺 {index} 的 SteppedScaleLine 部分独立刻度未写出：{}",
+                notes.join("；")
+            ));
+        }
+    }
+    for (tag, symbol) in tags.into_iter().zip(rendered) {
+        if let Some(symbol) = symbol {
+            write!(xml, "<{tag}>{symbol}</{tag}>").unwrap();
+        }
+    }
+}
+
+/// 返回两类刻度的段长倍数。每个倍数用整数分子和同组分母表示。
+fn stepped_marks(
+    ticks: &ScaleLineTicks,
+    geometry: &SteppedGeometry,
+) -> Result<[(Vec<u32>, u32); 2], &'static str> {
+    const MAX_MARKS: u32 = 4096;
+    let left = u32::from(geometry.left);
+    let before_zero = u32::from(left > 0);
+    let divisions = u32::from(geometry.right) + before_zero;
+    let frequency = ticks
+        .stepped_mark_frequency
+        .filter(|frequency| (0..=6).contains(frequency))
+        .ok_or("源 MarkFrequency 或 MarkPosition 缺失或超出已验证范围")?;
+    let [major_count, subdivided] = match frequency {
+        0 => [0, 0],
+        1 | 2 => [2 + u32::from(before_zero > 0 && divisions > 1), 0],
+        5 => [divisions + 1, 1],
+        6 => [divisions + 1, divisions],
+        _ => [divisions + 1, 0],
+    };
+    let minor_count = if frequency == 4 {
+        1
+    } else {
+        subdivided * left.saturating_sub(1)
+    };
+    if major_count + minor_count > MAX_MARKS {
+        return Err("独立分划和细分刻度总数超过 4096 条");
+    }
+    let major = match frequency {
+        0 => Vec::new(),
+        1 | 2 if major_count == 3 => vec![0, before_zero, divisions],
+        1 | 2 => vec![0, divisions],
+        _ => (0..=divisions).collect(),
+    };
+    let (minor, denominator) = match frequency {
+        4 => (vec![1], 2),
+        5 | 6 if minor_count > 0 => (
+            (0..subdivided)
+                .flat_map(|i| (1..left).map(move |j| i * left + j))
+                .collect(),
+            left,
+        ),
+        _ => (Vec::new(), 1),
+    };
+    Ok([(major, 1), (minor, denominator)])
+}
+
+fn stepped_tick_layers(
+    ticks: &ScaleLineTicks,
+    geometry: &SteppedGeometry,
+    marks: [(Vec<u32>, u32); 2],
+    images: &mut ImageRegistry,
+    notes: &mut Vec<String>,
+) -> String {
+    let divisions = geometry.right + u16::from(geometry.left > 0);
+    let channels = [
         (
-            "divisionLineSymbol",
-            "分划刻度",
+            "分划",
+            ticks.division_mark_height,
             &ticks.division_mark_symbol,
         ),
         (
-            "subdivisionLineSymbol",
-            "细分刻度",
+            "细分",
+            ticks.subdivision_mark_height,
             &ticks.subdivision_mark_symbol,
         ),
-    ] {
-        let Some(symbol) = symbol else {
+    ];
+    let mut layers = String::new();
+    let mut layer_index = 0;
+    for ((offsets, denominator), (label, height, source)) in marks.into_iter().zip(channels) {
+        if offsets.is_empty() || height == Some(0.0) {
             continue;
-        };
-        // 非线符号或没有可写层的符号都在登记图片前跳过，避免侧车
-        // 出现布局中没有引用的图片。
-        match symbol_dimension(symbol) {
-            Some(SymbolDimension::Line) => {}
-            Some(_) => {
-                diagnostics.push(format!(
-                    "layout-surround-partial: 比例尺 {index} 的{label}符号不是线符号，未写出"
-                ));
-                continue;
-            }
-            None => {
-                diagnostics.push(format!(
-                    "layout-surround-partial: 比例尺 {index} 的{label}符号没有可写出的\
-                     符号层，未写出"
-                ));
-                continue;
-            }
         }
-        match symbol_xml_with_images(symbol, "", images) {
-            Ok(rendered) => {
-                write!(xml, "<{tag}>{}</{tag}>", rendered.xml).unwrap();
-                for diagnostic in rendered.diagnostics {
-                    // 符号层只给出码（如 `unknown-style`）；补上布局项位置，
-                    // 由 qgis 的 split_diagnostic 按码归类。
-                    diagnostics.push(format!(
-                        "{diagnostic}: 比例尺 {index} 的{label}符号未完整写出"
-                    ));
-                }
-            }
-            Err(_) => diagnostics.push(format!(
-                "layout-surround-partial: 比例尺 {index} 的{label}符号没有可写出的\
-                 符号层，未写出"
-            )),
+        // 子符号必须用实际生成层索引编号。复用项目图片登记，重复引用沿用同一文件。
+        let child = source
+            .as_ref()
+            .filter(|symbol| match symbol.layers.as_slice() {
+                [SymbolLayer::Line(line)] => matches!(line.style, 0 | 1),
+                [SymbolLayer::PictureLine(_)] => true,
+                _ => false,
+            })
+            .and_then(|symbol| {
+                symbol_xml_with_images(symbol, &format!("@@{layer_index}"), images).ok()
+            });
+        let height = height
+            .map(|pt| pt * (25.4 / 72.0))
+            .filter(|mm| mm.is_finite() && (0.000001..=1000.0).contains(mm));
+        if let (Some(child), Some(height)) = (child, height) {
+            let offset_list = offsets
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            write_stepped_tick_layer(
+                &mut layers,
+                &child.xml,
+                ticks.position,
+                height,
+                divisions,
+                &offset_list,
+                denominator,
+            );
+            layer_index += 1;
+        } else {
+            notes.push(format!("{label}刻度缺少可用高度或已验证的单层线符号"));
         }
     }
+    layers
+}
+
+fn write_stepped_tick_layer(
+    out: &mut String,
+    child: &str,
+    position: ScaleTickPosition,
+    height: f64,
+    divisions: u16,
+    offsets: &str,
+    denominator: u32,
+) {
+    let (a, b) = match position {
+        ScaleTickPosition::Up => (0.0, -height),
+        ScaleTickPosition::Down => (height, 0.0),
+        ScaleTickPosition::Middle => (height / 2.0, -height / 2.0),
+    };
+    // QGIS 传给主线符号的是整条阶梯折线，首点为底层基准点。表达式只含
+    // 固定语法、经验证的数值及逗号，在 XML 双引号属性内无需额外转义。
+    write!(
+        out,
+        "<layer class=\"GeometryGenerator\" enabled=\"1\" pass=\"0\">\
+         <Option type=\"Map\"><Option name=\"SymbolType\" type=\"QString\" value=\"Line\"/>\
+         <Option name=\"units\" type=\"QString\" value=\"MM\"/>\
+         <Option name=\"geometryModifier\" type=\"QString\" value=\"\
+         with_variable('x0',x(start_point($geometry)),\
+         with_variable('y0',y(start_point($geometry)),\
+         with_variable('step',(x(end_point($geometry))-@x0)/{divisions}/{denominator},\
+         collect_geometries(array_foreach(array({offsets}),\
+         with_variable('xx',@x0+@element*@step,\
+         make_line(make_point(@xx,@y0+{a}),make_point(@xx,@y0+{b}))))))))\"/>\
+         </Option>{child}</layer>"
+    )
+    .unwrap();
 }
 
 /// `esriUnits` 名称 → QGIS `unitType` 编码。

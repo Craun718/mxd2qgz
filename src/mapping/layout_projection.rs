@@ -39,7 +39,7 @@
 //! 的 Y 轴方向未由 10.1 原生取证确认（ArcObjects 页面坐标为左下原点、Y
 //! 向上），写出层按该约定换算并在诊断中说明。
 
-use super::style_projection::{font_from_std, project_color, project_symbol};
+use super::style_projection::{font_from_std_with_code_page, project_color, project_symbol};
 use crate::maps::map_frame::{FrameGeometrySlot10_1, MapFrame10_1};
 use crate::maps::map_object::MapSurroundElement10_1;
 use crate::maps::map_surround::MapSurroundCommonPrefix10_1;
@@ -56,6 +56,7 @@ use crate::model::{
 use crate::objects::element_body::{FontSlot10_1, GeometrySlot10_1, TextElementBody10_1};
 use crate::objects::envelope::Envelope10_1;
 use crate::objects::geometry::{GeometryBody10_1, PointBody10_1, ShapeRecord10_1};
+use crate::objects::ole_font::StdFontCodePage;
 use crate::storage::object_refs::ObjectEntry10_1;
 use std::collections::HashMap;
 
@@ -94,6 +95,7 @@ pub(crate) fn project_layout(
     frame_count: usize,
     frames: &mut impl FrameLookup,
     map_coordinates: &mut super::crs::MapCoordinates,
+    code_page: Option<StdFontCodePage>,
     notes: &mut Vec<LayoutNote>,
 ) -> Layout {
     let mut context = Context {
@@ -101,6 +103,7 @@ pub(crate) fn project_layout(
         frame_count,
         frames,
         map_coordinates,
+        code_page,
     };
     let mut items = Vec::new();
     // MapFrame 对象键 → 其 IMap 槽回引的 Map 键，供装饰框的 IMapFrame 回引
@@ -134,6 +137,7 @@ pub(crate) fn project_layout(
             text,
             context.frame_count,
             context.frames,
+            context.code_page,
             &mut items,
             notes,
         );
@@ -145,6 +149,7 @@ pub(crate) fn project_layout(
                 text,
                 context.frame_count,
                 context.frames,
+                context.code_page,
                 &mut items,
                 notes,
             ),
@@ -235,6 +240,7 @@ pub(super) struct Context<'a, F: FrameLookup> {
     pub(super) map_index_by_key: &'a HashMap<u32, usize>,
     pub(super) frame_count: usize,
     pub(super) frames: &'a mut F,
+    pub(super) code_page: Option<StdFontCodePage>,
     pub(super) map_coordinates: &'a mut super::crs::MapCoordinates,
 }
 
@@ -555,6 +561,7 @@ pub(super) fn project_text(
     text: &TextElementBody10_1,
     frame_count: usize,
     frames: &mut impl FrameLookup,
+    code_page: Option<StdFontCodePage>,
     items: &mut Vec<LayoutItem>,
     notes: &mut Vec<LayoutNote>,
 ) {
@@ -572,7 +579,7 @@ pub(super) fn project_text(
     let (font, color) = match text.symbol.as_ref() {
         Some(symbol) => (
             match &symbol.font {
-                FontSlot10_1::StdFont(font) => Some(font_from_std(font)),
+                FontSlot10_1::StdFont(font) => Some(font_from_std_with_code_page(font, code_page)),
                 FontSlot10_1::Null => {
                     style_notes.push("TextSymbol 字体槽为空，字体未投影".to_owned());
                     None
@@ -597,7 +604,7 @@ pub(super) fn project_text(
         .map(|properties| properties.name.clone())
         .unwrap_or_default();
     if font.as_ref().is_some_and(|font| font.name.is_none()) {
-        style_notes.push("字体名不是合法 UTF-8（样本为 GBK 字节），fontFamily 未写出".to_owned());
+        style_notes.push("字体名无法按所选编码解码，fontFamily 未写出".to_owned());
     }
     for reason in style_notes {
         notes.push(LayoutNote { key, reason });

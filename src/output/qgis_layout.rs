@@ -779,8 +779,7 @@ fn write_text(
                     write!(xml, " fontFamily=\"{}\"", escape(name)?).unwrap();
                 }
                 _ => diagnostics.push(format!(
-                    "layout-text-font-name-unavailable: 文本项 {index} 的字体名不是合法 \
-                     UTF-8（样本为 GBK 字节），未写 fontFamily"
+                    "layout-text-font-name-unavailable: 文本项 {index} 的字体名无法解码，未写 fontFamily"
                 )),
             }
             write!(

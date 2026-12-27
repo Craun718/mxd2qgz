@@ -48,3 +48,35 @@
 五种基本 XML 实体只解一层，数据框名可含字面上的 `&lt;`。
 单元测试覆盖这三种情况。63 份 10.1 介质工程和参考工程均通过 CLI 转换，
 生成的 QGZ 内部 QGS XML 均可解析；三个介质工程仍保留上节已记录的标签。
+
+## 数据框名称未命中时回退到唯一数据框
+
+复核 10.1 安装介质提取的 `DynamicText.dll` 版本资源和 SHA-256，与本篇开头及
+`arcmap10.1/binaries/manifest.json` 一致。使用既有反编译 `DynamicText/6f1a5a10.c`、
+`6f1a52e0.c`、`6f1a86a0.c`，并用原始 PE 指令复核间接调用。
+
+- `0x6f1a5a10` 从动态文本标签读取 `name`，调用 `0x6f1a86a0` 取得数据框，再根据
+  `property` 分派。布局中的名称查找 `0x6f1a52e0` 使用 `String::CompareNoCase`。
+- `0x6f1a86a0` 在查找及缓存检查后，如果仍未得到数据框，
+  `0x6f1a8842–0x6f1a8888` 会经 `0x6f1a9de0` 查询接口，再调用该接口的
+  `+0x24` 槽。`0x6f1a9df0` 引用的 IID 常量 `0x6f1b1bac` 为
+  `dd94d76b-836d-11d0-87ec-080009ec732a`，对应同介质 `esriCarto.olb` 10.1
+  类型库的 `IActiveView`，`+0x24` 为 `FocusMap` getter。
+
+从介质的 63 份 MXD 和 3 份 MXT 所提取的 `/PageLayout` 中，按字节两种对齐扫描
+UTF-16LE 自闭合标记，得到 80 处候选，均为 `dataFrame` 的 `name` 或
+`spatialReference`。以下三份实际模板的 `/Maps` 和 `/PageLayout` 由解析器交叉检查。
+
+| 模板 | 标记中的数据框名 | `/Maps` 数据框 | 转换结果 |
+| --- | --- | --- | --- |
+| `WorldRobinson.mxd` | `Woeld` | `World` | 坐标系 `World_Robinson`，中央经线为零度 |
+| `SouthwesternUSA.mxd` | `Central United States` | `Southwestern United States` | 投影 `Albers`，中央经线为西经 96°，其余三个纬度字段亦可求值 |
+| `USA.mxd` | `Central United States` | `Conterminous United States`、`Hawaii`、`Alaska` | 保留无法定位数据框的标签，正常求值有匹配名称的标签 |
+
+本轮仅实现显式名称未精确命中且只有一个已解析数据框时的回退，并记录布局诊断。
+布局投影接口未提供 ArcMap 的活动数据框或重命名缓存，也未复刻 Windows 的
+`CompareNoCase`。多数据框时无法仅从数据框顺序确定 `FocusMap`。
+
+定向测试通过 6 项单元测试和 2 项介质模板测试。使用 CLI 分别转换表中三份工程为
+QGZ，提取内部 QGS 并检查标签文本，结果与表中所列一致。未运行 ArcMap 10.1
+验证动态渲染，也未在 QGIS 中目视检查转换结果。

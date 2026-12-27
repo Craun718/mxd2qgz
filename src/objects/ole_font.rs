@@ -275,3 +275,100 @@ pub fn read_std_picture_body_10_1(
         image_data,
     })
 }
+
+/// 调用方已确认的保存端 Windows ANSI 代码页。
+/// 原始字体字符集及当前系统区域设置均不参与选择。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StdFontCodePage {
+    Cp936,
+    Cp1252,
+    Utf8,
+}
+
+impl StdFontCodePage {
+    /// 识别转换支持的 Windows 代码页编号。
+    pub fn from_number(number: u32) -> Option<Self> {
+        match number {
+            936 => Some(Self::Cp936),
+            1252 => Some(Self::Cp1252),
+            65001 => Some(Self::Utf8),
+            _ => None,
+        }
+    }
+
+    /// 严格解码。未定义或截断的序列使整个名字不可用。
+    pub(crate) fn decode(self, bytes: &[u8]) -> Option<String> {
+        // Microsoft 发布的映射 2.01。小端 u16，零表示表中未定义。
+        // 来源、表布局和生成方法见 docs/arcmap-10.1-stdfont-name-code-page.md。
+        const CP936: &[u8; (0xfeff - 0x8140 + 1) * 2] =
+            include_bytes!("../../third_party/ole-font-code-pages/cp936.bin");
+        const CP1252: &[u8; 0x20 * 2] =
+            include_bytes!("../../third_party/ole-font-code-pages/cp1252.bin");
+
+        if self == Self::Utf8 {
+            return std::str::from_utf8(bytes).ok().map(str::to_owned);
+        }
+
+        let mut rest = bytes;
+        let mut name = String::new();
+        while let Some((&first, tail)) = rest.split_first() {
+            rest = tail;
+            let ch = match (self, first) {
+                (Self::Utf8, _) => unreachable!("UTF-8 在循环前处理"),
+                (_, 0x00..=0x7f) | (Self::Cp1252, 0xa0..=0xff) => char::from(first),
+                (Self::Cp1252, _) => table_char(CP1252, usize::from(first) - 0x80)?,
+                (Self::Cp936, 0x80) => '€',
+                (Self::Cp936, 0x81..=0xfe) => {
+                    let (&second, tail) = rest.split_first()?;
+                    rest = tail;
+                    let pair = usize::from(u16::from_be_bytes([first, second]));
+                    table_char(CP936, pair.checked_sub(0x8140)?)?
+                }
+                (Self::Cp936, _) => return None,
+            };
+            name.push(ch);
+        }
+        Some(name)
+    }
+}
+
+fn table_char(table: &[u8], index: usize) -> Option<char> {
+    let offset = index * 2;
+    let raw = u16::from_le_bytes(table.get(offset..offset + 2)?.try_into().ok()?);
+    if raw == 0 {
+        return None;
+    }
+    char::from_u32(u32::from(raw))
+}
+
+#[cfg(test)]
+mod code_page_tests {
+    use super::StdFontCodePage::{Cp936, Cp1252, Utf8};
+
+    #[test]
+    fn decodes_using_only_the_selected_code_page() {
+        let bytes = [0xcb, 0xce, 0xcc, 0xe5];
+        assert_eq!(Cp936.decode(&bytes).as_deref(), Some("宋体"));
+        assert_eq!(Cp1252.decode(&bytes).as_deref(), Some("ËÎÌå"));
+        assert_eq!(Utf8.decode(&bytes), None);
+        assert_eq!(Cp936.decode(b"A\x80").as_deref(), Some("A€"));
+
+        let ambiguous = "é".as_bytes();
+        assert_eq!(Utf8.decode(ambiguous).as_deref(), Some("é"));
+        assert_eq!(Cp1252.decode(ambiguous).as_deref(), Some("Ã©"));
+    }
+
+    #[test]
+    fn rejects_undefined_and_truncated_sequences() {
+        for bytes in [
+            &[0x81][..],
+            &[0x81, 0x7f],
+            &[0xa1, 0x40],
+            &[0x81, 0x30, 0x81, 0x30],
+            &[0xff],
+        ] {
+            assert_eq!(Cp936.decode(bytes), None);
+        }
+        assert_eq!(Cp1252.decode(&[0x81]), None);
+    }
+}

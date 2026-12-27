@@ -75,7 +75,7 @@ use crate::objects::display_symbol::{
     SymbolSlotFull10_1,
 };
 use crate::objects::element_body::{FontSlot10_1, TextSymbolBody10_1};
-use crate::objects::ole_font::StdFontBody10_1;
+use crate::objects::ole_font::{StdFontBody10_1, StdFontCodePage};
 use crate::objects::picture_fill_symbol::PICTURE_FILL_SYMBOL_CLASS_ID;
 use crate::storage::class_id_hex;
 
@@ -475,6 +475,14 @@ pub fn project_layer_style(
     renderer: &Option<RendererSlot10_1>,
     successor: Option<&FeatureLayerSuccessor10_1>,
 ) -> (Option<Drawing>, Option<Labeling>, Vec<String>) {
+    project_layer_style_with_code_page(renderer, successor, None)
+}
+
+pub(super) fn project_layer_style_with_code_page(
+    renderer: &Option<RendererSlot10_1>,
+    successor: Option<&FeatureLayerSuccessor10_1>,
+    code_page: Option<StdFontCodePage>,
+) -> (Option<Drawing>, Option<Labeling>, Vec<String>) {
     let mut notes = Vec::new();
     let drawing = renderer
         .as_ref()
@@ -488,7 +496,7 @@ pub fn project_layer_style(
             }
             return (drawing, None, notes);
         };
-        let classes = project_label_classes(collection, &mut notes);
+        let classes = project_label_classes(collection, &mut notes, code_page);
         labeling = Some(Labeling { enabled, classes });
     }
     (drawing, labeling, notes)
@@ -497,13 +505,14 @@ pub fn project_layer_style(
 fn project_label_classes(
     collection: &AnnotatePropsBody10_1,
     notes: &mut Vec<String>,
+    code_page: Option<StdFontCodePage>,
 ) -> Vec<LabelClass> {
     let mut classes = Vec::new();
     for entry in &collection.entries {
         match &entry.slot {
             AlpcEntrySlot10_1::LabelEngineProps(body)
             | AlpcEntrySlot10_1::MaplexLabelEngineProps(body) => {
-                if let Some(class) = project_label_class(body, notes) {
+                if let Some(class) = project_label_class_with_code_page(body, notes, code_page) {
                     classes.push(class);
                 }
             }
@@ -518,6 +527,14 @@ fn project_label_classes(
 
 /// 单个 LELP 体到模型标注类；放置属性只搬运读取器已确认的字段。
 pub fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Option<LabelClass> {
+    project_label_class_with_code_page(body, notes, None)
+}
+
+fn project_label_class_with_code_page(
+    body: &LelpBody10_1,
+    notes: &mut Vec<String>,
+    code_page: Option<StdFontCodePage>,
+) -> Option<LabelClass> {
     let mut font = None;
     let mut color = None;
     let mut halo = None;
@@ -534,7 +551,7 @@ pub fn project_label_class(body: &LelpBody10_1, notes: &mut Vec<String>) -> Opti
             ));
         }
         LelpTextSymbolSlot10_1::TextSymbol(text) => {
-            font = project_font(text, notes);
+            font = project_font(text, notes, code_page);
             color = project_label_color(text, notes);
             halo = project_label_halo(text, &body.name, notes);
             let (projected_background, projected_callout) =
@@ -772,20 +789,34 @@ fn project_line_label_position(body: &LineLabelPositionBody10_1) -> LineLabelPos
     }
 }
 
-fn project_font(text: &TextSymbolBody10_1, notes: &mut Vec<String>) -> Option<LabelFont> {
+fn project_font(
+    text: &TextSymbolBody10_1,
+    notes: &mut Vec<String>,
+    code_page: Option<StdFontCodePage>,
+) -> Option<LabelFont> {
     let FontSlot10_1::StdFont(font) = &text.font else {
         notes.push("标注 TextSymbol 的字体槽不是 StdFont 新对象，字体未投影".to_string());
         return None;
     };
-    Some(font_from_std(font))
+    Some(font_from_std_with_code_page(font, code_page))
 }
 
 /// StdFont 体到模型字体。名字是写侧系统 ANSI 代码页字节，仅当它是合法
 /// UTF-8（含纯 ASCII）时才解码；GBK 等编码不猜测，保留为 `None`。
 pub fn font_from_std(font: &StdFontBody10_1) -> LabelFont {
-    let name = std::str::from_utf8(&font.name_bytes)
-        .ok()
-        .map(str::to_owned);
+    font_from_std_with_code_page(font, None)
+}
+
+pub(super) fn font_from_std_with_code_page(
+    font: &StdFontBody10_1,
+    code_page: Option<StdFontCodePage>,
+) -> LabelFont {
+    let name = match code_page {
+        Some(code_page) => code_page.decode(&font.name_bytes),
+        None => std::str::from_utf8(&font.name_bytes)
+            .ok()
+            .map(str::to_owned),
+    };
     LabelFont {
         name,
         charset: font.charset.map(|c| c as u8).unwrap_or(0),

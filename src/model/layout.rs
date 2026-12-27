@@ -529,6 +529,8 @@ pub struct ScaleLineTicks {
     pub stepped: bool,
     /// SteppedScaleLine 生成首段阶梯时使用的原始有符号 Subdivisions。
     pub stepped_subdivisions: Option<i16>,
+    /// 源 IScaleMarks.MarkFrequency，供阶梯独立刻度使用；未知刻度方向时不投影。
+    pub stepped_mark_frequency: Option<i32>,
     /// 刻度方向；由 IScaleMarks.MarkPosition 按绘制几何映射。
     pub position: ScaleTickPosition,
     /// `IScaleBar::DivisionsBeforeZero`；源值为负时按原生 putter 钳为 0。

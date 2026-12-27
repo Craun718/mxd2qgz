@@ -18,8 +18,7 @@ pub(super) struct SidecarImages {
 }
 
 impl SidecarImages {
-    /// 清理本次写入的文件，再逆序删除本次新建且已空的目录。已存在的目录
-    /// 不动：覆盖已有工程时其中可能有未被本次覆盖的其他文件。
+    /// 清理本次新建的文件，再逆序删除本次新建且已空的目录。
     pub(super) fn cleanup(&self) {
         for file in &self.files {
             let _ = fs::remove_file(file);
@@ -80,7 +79,9 @@ fn write_sidecar_image(
         .tempfile_in(&directory)?;
     temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;
-    temporary.persist(&target).map_err(|error| error.error)?;
+    temporary
+        .persist_noclobber(&target)
+        .map_err(|error| error.error)?;
     written.files.push(target);
     Ok(())
 }

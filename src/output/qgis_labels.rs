@@ -206,7 +206,7 @@ fn font_attributes(
     match font.name.as_deref() {
         Some(name) if !name.is_empty() => out.push_str(&attribute("fontFamily", name)?),
         _ => diagnostics.push(format!(
-            "font-name-unavailable: 标注类 {class_name:?} 的字体名不是合法 UTF-8 或为空，未写 fontFamily"
+            "font-name-unavailable: 标注类 {class_name:?} 的字体名无法解码或为空，未写 fontFamily"
         )),
     }
     if font.size_pt.is_finite() {

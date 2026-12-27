@@ -442,7 +442,14 @@ pub(super) fn project_scale_line(
     }
     let resolved_map_units =
         resolve_unknown_map_units(units_raw, map_frame_index, map_crs, &mut reasons);
-    let (position, subdivisions, heights, symbols) = match line.scale_mark_properties() {
+    let marks = line.scale_mark_properties();
+    let stepped_mark_frequency = marks
+        .as_ref()
+        .filter(|marks| {
+            stepped && (marks.mark_frequency == 0 || (0..=4).contains(&marks.mark_position))
+        })
+        .map(|marks| marks.mark_frequency);
+    let (position, subdivisions, heights, symbols) = match marks {
         Some(marks) => {
             let position = project_mark_position(marks.mark_position, &mut tick_reasons);
             let subdivisions = project_subdivisions(
@@ -530,6 +537,7 @@ pub(super) fn project_scale_line(
         style: ScaleBarStyle::LineTicks(ScaleLineTicks {
             stepped,
             stepped_subdivisions: raw_subdivisions.filter(|_| stepped),
+            stepped_mark_frequency,
             position,
             divisions_before_zero: before_zero,
             subdivisions,

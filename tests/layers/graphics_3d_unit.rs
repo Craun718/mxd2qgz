@@ -254,6 +254,75 @@ fn graphics_3d_associated_references_check_registered_class() {
 }
 
 #[test]
+fn graphics_3d_resolves_globe_server_sub_layer_only_as_a_reference() {
+    for (class, short_bytes, tail_bytes) in [
+        (GRAPHICS_LAYER_3D_CLASS_ID, 8, 0),
+        (GLOBE_GRAPHICS_LAYER_CLASS_ID, 4, 8),
+    ] {
+        for (registered, header_class, expected) in [
+            (Some(GLOBE_SERVER_SUB_LAYER_CLASS_ID), MAP_CLASS_ID, true),
+            (None, GLOBE_SERVER_SUB_LAYER_CLASS_ID, true),
+            (Some(MAP_CLASS_ID), GLOBE_SERVER_SUB_LAYER_CLASS_ID, false),
+        ] {
+            let mut bytes = 1_u16.to_le_bytes().to_vec();
+            bytes.extend([2, 0, 0, 0, 0, 0]);
+            bytes.resize(bytes.len() + short_bytes, 0);
+            bytes.extend(header_class);
+            bytes.extend(41_u32.to_le_bytes());
+            bytes.resize(bytes.len() + 16 + 4 + tail_bytes, 0);
+            let end = bytes.len();
+            bytes.push(0xa5);
+
+            let mut refs = RefTable10_1::new();
+            if let Some(registered) = registered {
+                refs.register_new_class(41, registered);
+            } else {
+                refs.register(41);
+            }
+            let before = refs.clone();
+            let mut reader = Reader::new(&bytes);
+            let result = read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs);
+            if expected {
+                let parsed = result.unwrap();
+                assert_eq!(
+                    parsed.associated_layer,
+                    ObjectEntry10_1::BackReference {
+                        class_id: GLOBE_SERVER_SUB_LAYER_CLASS_ID,
+                        key: 41,
+                    }
+                );
+                assert!(parsed.associated_layer_body.is_none());
+                assert_eq!(reader.position(), end);
+                assert_eq!(reader.read_bytes(1).unwrap(), &[0xa5]);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(reader.position(), 0);
+            }
+            assert_eq!(refs, before);
+
+            let mut reader = Reader::new(&bytes[..end - 1]);
+            assert!(read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).is_err());
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, before);
+        }
+
+        // 新键后面需要独立对象体，不能按回引消费。
+        let mut bytes = 1_u16.to_le_bytes().to_vec();
+        bytes.extend([2, 0, 0, 0, 0, 0]);
+        bytes.resize(bytes.len() + short_bytes, 0);
+        bytes.extend(GLOBE_SERVER_SUB_LAYER_CLASS_ID);
+        bytes.extend(41_u32.to_le_bytes());
+        bytes.resize(bytes.len() + 16 + 4 + tail_bytes, 0);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let error = read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert_eq!(reader.position(), 0);
+        assert!(refs.is_empty());
+    }
+}
+
+#[test]
 fn graphics_3d_rejects_map_key_with_layer_header() {
     for (class, short_bytes, tail_bytes) in [
         (GRAPHICS_LAYER_3D_CLASS_ID, 8, 0),

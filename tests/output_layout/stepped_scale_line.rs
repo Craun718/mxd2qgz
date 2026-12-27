@@ -11,7 +11,8 @@ use mxd2qgz::maps::map_surround_family::{SCALE_LINE_CLASS_ID, STEPPED_SCALE_LINE
 use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1;
 use mxd2qgz::maps::page_layout_prefix::PAGE_LAYOUT_CLASS_ID;
 use mxd2qgz::model::*;
-use mxd2qgz::objects::display_symbol::PICTURE_LINE_SYMBOL_CLASS_ID;
+use mxd2qgz::objects::display_color::RGB_COLOR_CLASS_ID;
+use mxd2qgz::objects::display_symbol::{PICTURE_LINE_SYMBOL_CLASS_ID, SIMPLE_LINE_SYMBOL_CLASS_ID};
 use mxd2qgz::objects::picture_fill_symbol::PICTURE_FILL_SYMBOL_CLASS_ID;
 use mxd2qgz::output::qgis::{self, WriteOptions};
 use roxmltree::{Document, Node};
@@ -176,13 +177,18 @@ fn picture_scale_surround(key: u32) -> Vec<u8> {
     let line = picture_line_slot(key + 10, &RED_PNG, [4.0, 4.0]);
     let division = picture_line_slot(key + 20, &RED_PNG, [4.0, 4.0]);
     let subdivision = picture_line_slot(key + 30, &HALF_PNG, [6.0, 3.0]);
-    scale_line_surround_with_segments(
-        key,
-        &STEPPED_SCALE_LINE_CLASS_ID,
-        Some(3.5),
-        [&line, &division, &subdivision],
-        [4, 1, 3],
-    )
+    stepped_surround(key, [&line, &division, &subdivision], [4, 1, 3], 6)
+}
+
+fn stepped_surround(key: u32, symbols: [&[u8]; 3], segments: [i16; 3], frequency: i32) -> Vec<u8> {
+    let mut body = scale_line_body(symbols[0], symbols[1], symbols[2], 17.0, 7.0, segments);
+    let last = body.len() - 8;
+    body[last..last + 4].copy_from_slice(&1_i32.to_le_bytes()); // 向下刻度
+    body[last + 4..].copy_from_slice(&frequency.to_le_bytes());
+    body.extend(3.5_f64.to_le_bytes());
+    let mut surround = entry(&STEPPED_SCALE_LINE_CLASS_ID, key + 1);
+    surround.extend(body);
+    surround_element(key, &surround, &null_slot(), [2.0, 1.0, 10.0, 2.0])
 }
 
 fn parse_picture_scale_surround(surround: Vec<u8>) -> ScaleBarItem {
@@ -276,6 +282,7 @@ fn ticks_with_heights(
     ScaleLineTicks {
         stepped: bar_height.is_some(),
         stepped_subdivisions: None,
+        stepped_mark_frequency: None,
         position: ScaleTickPosition::Middle,
         divisions_before_zero: Some(0),
         subdivisions: Some(2),
@@ -445,7 +452,7 @@ fn stepped_xml_uses_raw_subdivisions_and_matches_the_source_zero() {
     }
     let diagnostics = rendered.diagnostics.join("\n");
     for reason in [
-        "该样式不绘制 IScaleMarks 的独立分划和细分刻度",
+        "缺少可承载独立刻度图层的显式阶梯线符号",
         "源 DivisionsBeforeZero 与 QGIS 阶梯分段的零点不匹配",
         "原始 Subdivisions 未读到或为负",
         "Divisions 未读到或超出有效的正 short 范围",
@@ -493,7 +500,14 @@ fn image_file<'a>(item: Node<'a, 'a>, tag: &str) -> &'a str {
         .children()
         .find(|node| node.has_tag_name(tag))
         .unwrap_or_else(|| panic!("比例尺缺少 {tag}"));
-    symbol
+    let main_layer = symbol
+        .children()
+        .find(|node| node.has_tag_name("symbol"))
+        .unwrap()
+        .children()
+        .find(|node| node.attribute("class") == Some("RasterLine"))
+        .unwrap();
+    main_layer
         .descendants()
         .find(|node| node.has_tag_name("Option") && node.attribute("name") == Some("imageFile"))
         .expect("RasterLine 缺少 imageFile")
@@ -502,10 +516,11 @@ fn image_file<'a>(item: Node<'a, 'a>, tag: &str) -> &'a str {
 }
 
 fn write_picture_project(root: &Path) -> (Document<'_>, Vec<qgis::Diagnostic>) {
-    let bar = parse_picture_scale_surround(picture_scale_surround(73_000));
+    let mut bar = parse_picture_scale_surround(picture_scale_surround(73_000));
+    bar.y = 6.0;
     let destination = root.join("stepped.qgs");
     let diagnostics = qgis::write_project(
-        &map_with_scale_bars(vec![bar]),
+        &projected_tick_map(vec![bar]),
         &destination,
         &WriteOptions::new(root.to_str().unwrap()),
     )
@@ -546,6 +561,30 @@ fn picture_line_symbols_share_project_images_sidecar() {
     assert_eq!(
         std::fs::read(temp.path().join("stepped_images/picture_1.png")).unwrap(),
         HALF_PNG
+    );
+    let nested: Vec<_> = item
+        .descendants()
+        .filter(|node| node.attribute("class") == Some("GeometryGenerator"))
+        .map(|layer| {
+            let symbol = layer
+                .children()
+                .find(|node| node.has_tag_name("symbol"))
+                .unwrap();
+            let file = symbol
+                .descendants()
+                .find(|node| node.attribute("name") == Some("imageFile"))
+                .unwrap()
+                .attribute("value")
+                .unwrap();
+            (symbol.attribute("name").unwrap(), file)
+        })
+        .collect();
+    assert_eq!(
+        nested,
+        [
+            ("@@0", "stepped_images/picture_0.png"),
+            ("@@1", "stepped_images/picture_1.png"),
+        ]
     );
     let mut files: Vec<String> = std::fs::read_dir(temp.path().join("stepped_images"))
         .unwrap()
@@ -634,6 +673,127 @@ fn non_line_picture_symbol_is_not_written_or_registered() {
     );
 }
 
+fn simple_line_slot(key: u32, packed: u32, width: f64, style: i32) -> Vec<u8> {
+    let mut bytes = entry(&SIMPLE_LINE_SYMBOL_CLASS_ID, key);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(entry(&RGB_COLOR_CLASS_ID, key + 1));
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(packed.to_le_bytes());
+    bytes.extend([0, 0]);
+    bytes.extend(width.to_le_bytes());
+    bytes.extend(style.to_le_bytes());
+    bytes.extend([0; 8]);
+    bytes
+}
+
+fn solid_tick_bar(key: u32, has_major: bool, frequency: i32, segments: [i16; 3]) -> ScaleBarItem {
+    let main = simple_line_slot(key + 10, 0x0000ff, 1.2, 0);
+    let major = if has_major {
+        simple_line_slot(key + 20, 0x00aa00, 2.0, 1)
+    } else {
+        null_slot()
+    };
+    let minor = simple_line_slot(key + 30, 0xff0000, 1.6, 0);
+    let bar = parse_picture_scale_surround(stepped_surround(
+        key,
+        [&main, &major, &minor],
+        segments,
+        frequency,
+    ));
+    assert_eq!(ticks(&bar).stepped_mark_frequency, Some(frequency));
+    bar
+}
+
+fn projected_tick_map(bars: Vec<ScaleBarItem>) -> Map {
+    let mut map = map_with_scale_bars(bars);
+    let crs = CoordinateSystem {
+        definition: "EPSG:3857".into(),
+        ..crs()
+    };
+    let extent = Extent {
+        xmax: 5000.0,
+        ymax: 3750.0,
+        ..extent()
+    };
+    map.frames[0].crs = Some(crs.clone());
+    map.frames[0].extent = Some(extent);
+    let LayoutItem::MapFrame(frame) = &mut map.layout.as_mut().unwrap().items[0] else {
+        unreachable!()
+    };
+    frame.crs = Some(crs);
+    frame.extent = Some(extent);
+    map
+}
+
+fn write_solid_tick_project(root: &Path) {
+    let mut full = solid_tick_bar(81_000, true, 6, [3, 1, 3]);
+    full.y = 6.0;
+    let mut minor_only = solid_tick_bar(82_000, false, 5, [3, 1, 3]);
+    minor_only.y = 3.0;
+    let map = projected_tick_map(vec![full, minor_only]);
+    let destination = root.join("line-ticks.qgs");
+    let diagnostics = qgis::write_project(
+        &map,
+        &destination,
+        &WriteOptions::new(root.to_str().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|d| d.message.contains("分划刻度缺少可用高度"))
+            .count(),
+        1
+    );
+    let xml = std::fs::read_to_string(destination).unwrap();
+    let document = Document::parse(&xml).unwrap();
+    let layers: Vec<Vec<&str>> = document
+        .descendants()
+        .filter(|node| node.attribute("style") == Some("stepped"))
+        .map(|bar| {
+            bar.descendants()
+                .filter(|node| node.attribute("class") == Some("GeometryGenerator"))
+                .map(|layer| {
+                    layer
+                        .children()
+                        .find(|node| node.has_tag_name("symbol"))
+                        .unwrap()
+                        .attribute("name")
+                        .unwrap()
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(layers, [vec!["@@0", "@@1"], vec!["@@0"]]);
+}
+
+#[test]
+fn stepped_mark_limits_keep_native_geometry_and_report_unsupported_inputs() {
+    let cases = [
+        (83_000, 0, [3, 1, 3], None, 0),
+        (84_000, 6, [4095, 0, 0], None, 1),
+        (85_000, 6, [4096, 0, 0], Some("总数超过 4096 条"), 0),
+        (86_000, 6, [32767, 1, 32767], Some("总数超过 4096 条"), 0),
+        (87_000, 7, [3, 1, 3], Some("缺失或超出已验证范围"), 0),
+    ];
+    for (key, frequency, segments, diagnostic, count) in cases {
+        let bar = solid_tick_bar(key, true, frequency, segments);
+        let map = map_with_scale_bars(vec![bar]);
+        let result = layout_xml_with_diagnostics(map.layout.as_ref(), Some(0), &[]).unwrap();
+        let xml = result.xml.unwrap();
+        assert!(xml.contains("style=\"stepped\""));
+        assert_eq!(xml.matches("class=\"GeometryGenerator\"").count(), count);
+        let messages = result.diagnostics.join("\n");
+        if let Some(diagnostic) = diagnostic {
+            assert!(messages.contains(diagnostic), "{messages}");
+        } else {
+            assert!(!messages.contains("部分独立刻度未写出"), "{messages}");
+        }
+    }
+}
+
 /// QGIS 4.4 API 读回原生阶梯、地图绑定、固定分划与三个 RasterLine 侧车。
 #[test]
 #[ignore = "需要 /usr/bin/python3 的 QGIS API；运行 cargo test --test output stepped_scale_line -- --ignored --nocapture"]
@@ -641,6 +801,7 @@ fn qgis_api_reads_back_step_height_and_picture_line_symbols() {
     let _guard = crate::QGIS_API_LOCK.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
     write_picture_project(temp.path());
+    write_solid_tick_project(temp.path());
     let script = temp.path().join("verify_stepped_scale_line.py");
     std::fs::write(&script, VERIFY_SCRIPT).unwrap();
     let result = std::process::Command::new("/usr/bin/python3")
@@ -659,54 +820,4 @@ fn qgis_api_reads_back_step_height_and_picture_line_symbols() {
     print!("{}", String::from_utf8_lossy(&result.stdout));
 }
 
-const VERIFY_SCRIPT: &str = r##"import os
-import sys
-from pathlib import Path
-
-from qgis.core import (
-    Qgis,
-    QgsApplication,
-    QgsLayoutItemScaleBar,
-    QgsProject,
-    QgsRasterLineSymbolLayer,
-)
-
-app = QgsApplication([], False)
-app.initQgis()
-root = Path(sys.argv[1])
-project = QgsProject.instance()
-assert project.read(str(root / "stepped.qgs")), project.readError()
-layout = project.layoutManager().layouts()[0]
-bars = [item for item in layout.items() if isinstance(item, QgsLayoutItemScaleBar)]
-assert len(bars) == 1, len(bars)
-bar = bars[0]
-assert bar.style() == "stepped", bar.style()
-assert abs(bar.height() - 3.5 * 25.4 / 72.0) < 1e-6, bar.height()
-assert bar.numberOfSegmentsLeft() == 3 and bar.numberOfSegments() == 3
-assert bar.linkedMap() is not None
-assert bar.unitsPerSegment() == 500 and bar.units() == Qgis.DistanceUnit.Meters
-
-expected = [
-    ("line", bar.lineSymbol(), "picture_0.png"),
-    ("division", bar.divisionLineSymbol(), "picture_0.png"),
-    ("subdivision", bar.subdivisionLineSymbol(), "picture_1.png"),
-]
-for label, symbol, filename in expected:
-    assert symbol is not None, label
-    assert symbol.symbolLayerCount() == 1, (label, symbol.symbolLayerCount())
-    layer = symbol.symbolLayer(0)
-    assert isinstance(layer, QgsRasterLineSymbolLayer), (label, type(layer))
-    path = Path(layer.path())
-    if not path.is_absolute():
-        path = root / path
-    assert path.read_bytes() == (root / "stepped_images" / filename).read_bytes(), (
-        label,
-        path,
-    )
-    print(label, type(layer).__name__, path)
-
-print("QGIS", Qgis.QGIS_VERSION, "style", bar.style(), "height", bar.height())
-sys.stdout.flush()
-app.exitQgis()
-os._exit(0)
-"##;
+const VERIFY_SCRIPT: &str = include_str!("../fixtures/qgis/verify_stepped_scale_line.py");

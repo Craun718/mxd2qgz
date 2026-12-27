@@ -140,7 +140,6 @@ fn simple_line_slot(key: u32, packed: u32) -> Vec<u8> {
     bytes
 }
 
-/// 线符号槽：`None` 为空槽，否则为 SimpleLineSymbol 新对象。
 fn line_slot(key: u32, packed: Option<u32>) -> Vec<u8> {
     packed.map_or_else(null_slot, |packed| simple_line_slot(key, packed))
 }
@@ -451,6 +450,7 @@ fn line_scalebar_item() -> ScaleBarItem {
         style: ScaleBarStyle::LineTicks(ScaleLineTicks {
             stepped: false,
             stepped_subdivisions: None,
+            stepped_mark_frequency: None,
             position: ScaleTickPosition::Middle,
             divisions_before_zero: Some(2),
             subdivisions: Some(3),
@@ -478,6 +478,7 @@ fn line_ticks_write_segments_heights_and_symbols() {
     item.style = ScaleBarStyle::LineTicks(ScaleLineTicks {
         stepped: true,
         stepped_subdivisions: Some(4),
+        stepped_mark_frequency: None,
         position: ScaleTickPosition::Down,
         divisions_before_zero: Some(2),
         subdivisions: Some(4),
@@ -546,6 +547,7 @@ fn ticks_struct(
     ScaleLineTicks {
         stepped: false,
         stepped_subdivisions: None,
+        stepped_mark_frequency: None,
         position,
         divisions_before_zero: Some(before_zero),
         subdivisions: Some(subdivisions),
@@ -817,7 +819,6 @@ fn scale_line_tick_details_project() {
             contains: &[],
             absent: &[],
         },
-        // SteppedScaleLine 保留 BarHeight 和阶梯轮廓使用的原始细分数。
         Row {
             options: ScaleLineOptions::default().with(|o| {
                 o.stepped = true;
@@ -827,6 +828,7 @@ fn scale_line_tick_details_project() {
             style: ScaleBarStyle::LineTicks(ScaleLineTicks {
                 stepped: true,
                 stepped_subdivisions: Some(0),
+                stepped_mark_frequency: Some(5),
                 bar_height: Some(7.0),
                 ..ticks_struct(ScaleTickPosition::Middle, 0, 0)
             }),

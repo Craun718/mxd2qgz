@@ -200,6 +200,14 @@ fn replace_dyn_tag(
         });
         return None;
     };
+    if let Some(target) = frame_name
+        && frames.name(frame_index) != Some(target)
+    {
+        notes.push(LayoutNote {
+            key,
+            reason: format!("动态文本标记 {tag} 未精确匹配数据框名称，已改用唯一数据框"),
+        });
+    }
     let prop = attr(&attrs, "property").map(normalize_key);
     match prop.as_deref() {
         Some("name") => frames.name(frame_index).map(str::to_owned),
@@ -254,9 +262,9 @@ fn find_frame_index(
                 return Some(i);
             }
         }
-        // 模板如 WorldMollweide 中偶见拼写差异（如 "Woeld"），仅在唯一数据框时
-        // 不猜名字；按名称精确匹配失败则返回 None 并保留诊断。
-        return None;
+        // 10.1 名称查找失败后取 IActiveView::FocusMap（0x6f1a8842–0x6f1a8888）。
+        // 布局投影没有焦点数据框信息，只有单数据框时才可确定回退目标。
+        return (frame_count == 1 && frames.name(0).is_some()).then_some(0);
     }
     (frame_count > 0).then_some(0)
 }
@@ -572,13 +580,34 @@ Unit: <dyn type="dataFrame" name="Africa & Madagascar" property="sr" srProperty=
 
     #[test]
     fn preserves_unknown_or_missing_dyn_tags_with_notes() {
-        let mut frames = MockFrames(vec![("Map1".to_owned(), Some(ALBERS_WKT.to_owned()))]);
+        let mut frames = MockFrames(vec![
+            ("Map1".to_owned(), Some(ALBERS_WKT.to_owned())),
+            ("Map2".to_owned(), None),
+        ]);
         let mut notes = Vec::new();
         let input = r#"A=<dyn type="document" property="title"/> B=<dyn type="dataFrame" name="Missing" property="name"/> C=<dyn type="dataFrame" name="Map1" property="sr" srProperty="unknown"/>"#;
-        let out = resolve_dynamic_text(input, Some(9), 1, &mut frames, &mut notes);
+        let out = resolve_dynamic_text(input, Some(9), 2, &mut frames, &mut notes);
         assert_eq!(out, input);
         assert_eq!(notes.len(), 3);
         assert!(notes.iter().all(|n| n.key == Some(9)));
+    }
+
+    #[test]
+    fn falls_back_to_the_only_frame_for_an_unmatched_name() {
+        let mut frames = MockFrames(vec![("Map1".to_owned(), Some(ALBERS_WKT.to_owned()))]);
+        let mut notes = Vec::new();
+        let input = r#"<dyn type="dataFrame" name="Missing" property="spatialReference" srProperty=" pcs"/>"#;
+        let out = resolve_dynamic_text(input, Some(9), 1, &mut frames, &mut notes);
+        assert_eq!(out, "USA_Contiguous_Albers");
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].key, Some(9));
+        assert!(notes[0].reason.contains("已改用唯一数据框"));
+
+        notes.clear();
+        let out = resolve_dynamic_text(input, Some(9), 0, &mut MockFrames(vec![]), &mut notes);
+        assert_eq!(out, input);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].reason.contains("找不到对应的数据框"));
     }
 
     #[test]
