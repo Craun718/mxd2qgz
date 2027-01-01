@@ -89,7 +89,7 @@ pub(super) struct Builder<'a> {
     pub(super) diagnostics: Vec<Diagnostic>,
     pub(super) layers: String,
     pub(super) layer_count: usize,
-    /// 当前数据框已生成的真实图层引用（布局地图项绑定用）；每框写完后由
+    /// 当前数据框已生成的可见图层引用（布局地图项绑定用）；每框写完后由
     /// 调用方取走。
     pub(super) layer_refs: Vec<crate::output::qgis_frames::FrameLayerRef>,
     /// 整个工程共用的侧车图片登记；同一字节只登记一个文件。
