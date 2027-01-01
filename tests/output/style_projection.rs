@@ -835,6 +835,12 @@ fn unique_values_projection_resolves_alias_to_target_class() {
         ))],
         legend_item: None,
         values: vec![
+            // 别名可以排在目标之前，输出时仍跟在已投影的常规分类之后。
+            UniqueValue10_1 {
+                value: "Sea".into(),
+                raw_values: [u32::MAX, u32::MAX],
+                optional_string: Some("Lake".into()),
+            },
             UniqueValue10_1 {
                 value: "Lake".into(),
                 raw_values: [0, 0],
@@ -860,14 +866,15 @@ fn unique_values_projection_resolves_alias_to_target_class() {
     let Renderer::UniqueValues { classes, .. } = &drawing.renderer else {
         panic!("应为唯一值渲染器");
     };
-    assert_eq!(classes.len(), 2);
+    assert_eq!(classes.len(), 3);
     assert_eq!(classes[0].value, "Lake");
-    assert_eq!(classes[1].value, "Ocean");
+    assert_eq!(classes[1].value, "Sea");
+    assert_eq!(classes[2].value, "Ocean");
     assert_eq!(classes[0].label, "Lake; Ocean");
-    assert_eq!(
-        classes[1].label, "Lake; Ocean",
-        "别名值共享目标图例类的标签"
-    );
+    for alias in &classes[1..] {
+        assert_eq!(alias.label, classes[0].label);
+        assert_eq!(alias.symbol, classes[0].symbol);
+    }
 }
 
 #[test]

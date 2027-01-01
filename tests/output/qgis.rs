@@ -190,7 +190,8 @@ fn zip_has_one_safe_xml_member_and_deterministic_bytes() {
     let mut archive = zip::ZipArchive::new(fs::File::open(&first).unwrap()).unwrap();
     assert_eq!(archive.len(), 1);
     let mut member = archive.by_index(0).unwrap();
-    assert_eq!(member.name(), "project.qgs");
+    assert_eq!(member.name().unwrap(), "project.qgs");
+    assert_eq!(member.compression(), zip::CompressionMethod::Deflated);
     assert_eq!(member.enclosed_name().unwrap(), Path::new("project.qgs"));
     let mut xml = String::new();
     member.read_to_string(&mut xml).unwrap();
