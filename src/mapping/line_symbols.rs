@@ -570,7 +570,8 @@ fn project_hash_line_layers(
     let (decorations, decoration_layers) = project_line_decorations(
         body.line_decoration.as_ref(),
         "HashLineSymbol",
-        body.double_20f4,
+        // 刻线写出时会反转偏移方向，装饰层按普通 MarkerLine 直写，需在此取反。
+        -body.double_20f4,
         notes,
     );
     let mut layers = vec![project_hash_line(body, decorations, notes)];
