@@ -1514,6 +1514,23 @@ entries }`、`DiscreteColor { colors }`。`mapping/raster_style_projection.rs`
 4. 唯一值旧体的 `RasterUniqueValueColors` 与采样统计未投影；现代体无实档。
 5. Portland 样本的 MXD 版本未核对。
 
+### 栅格波段名称与索引匹配缺口
+
+`src/mapping/raster_bands.rs` 的 `band_lookups` 只接收同一条非空
+`RasterLayerName10_1` 同时提供的名称和索引。名称取 `RasterBandName`
+的 `band_lookup_name()` 或回引缓存中的波段名。索引优先取 v5–v8
+非零选择子后的单个索引，否则取波段集合或回引缓存中索引数组的首项。
+
+`src/mapping/raster_style_projection.rs` 的 `resolve_band` 用分级的
+`ClassField` 或唯一值的 `Field` 与这些名称逐字匹配，取首个命中的零基索引。
+没有匹配项时返回 `0`，写出为 QGIS 第 1 波段，并报告
+`raster-band-field-unresolved`。多波段图层可能因此使用错误的波段着色。
+
+单个 `RasterBandName` 通常只提供名称，`RasterBandCollectionName` 的
+数组只提供索引，回引缓存也分别保存这两类信息。当前缺少能把每个名称
+对应到目标数据源实际波段序号的可靠信息，尤其是集合包含多个索引或
+图层组合多个来源时。仅凭名称条目的顺序或数组首项无法确定这种对应关系。
+
 ## 旧版 CmykColor 投影模拟原生往返（2026-12-26）
 
 ### 原生依据

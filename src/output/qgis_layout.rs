@@ -83,7 +83,7 @@ pub struct LayoutXml {
 /// `selected_frame` 是主画布数据框序号；地图框指向它时跟随工程图层树
 /// （`keepLayerSet="false"`），指向其他框时按 `frame_layers` 写出该框的
 /// 图层集（`keepLayerSet="true"`）。`frame_layers` 按数据框序号给出每个框
-/// 在工程中实际生成的图层引用。
+/// 在工程中实际生成且在源图层树中可见的图层引用。
 pub fn layout_xml_with_diagnostics(
     layout: Option<&Layout>,
     selected_frame: Option<usize>,

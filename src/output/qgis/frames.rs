@@ -12,7 +12,7 @@ pub fn frame_layer_ids(frame: &DataFrame, index: usize) -> Vec<String> {
 
 /// 写出全部数据框的图层：选中框的树直接进入根图层树，未选框的树各自包进
 /// 未勾选组并产生 `frame-not-selected` 诊断。返回根图层树 XML 与每个数据框
-/// 的真实图层引用（按数据框序号；占位条目不计入，供布局地图项绑定）。
+/// 的可见图层引用（按数据框序号；占位条目不计入，供布局地图项绑定）。
 pub(super) fn write_frames(
     b: &mut Builder<'_>,
     map: &Map,
@@ -28,6 +28,8 @@ pub(super) fn write_frames(
             &crate::output::qgis_frames::frame_layer_prefix(index),
             0,
             index != selected_index,
+            // 只看源图层树，未选框的外层未勾选组仅用于主画布。
+            true,
         )?;
         let refs = std::mem::take(&mut b.layer_refs);
         if index == selected_index {

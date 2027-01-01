@@ -285,15 +285,11 @@ fn data_defined_xml() -> String {
     EMPTY_DATA_DEFINED.to_string()
 }
 
-/// 把 Unicode 码点写成 QGIS `chr` 的字面字符；非法标量或控制字符不写出。
-fn character_xml(character_index: u32, diagnostics: &mut Vec<String>) -> Option<String> {
+/// 提取 QGIS `chr` 的字面字符，交给属性写出层转义。非法标量或控制字符不写出。
+fn marker_character(character_index: u32, diagnostics: &mut Vec<String>) -> Option<String> {
     match char::from_u32(character_index) {
-        Some(c) if c.is_control() => {
-            diagnostics.push("font-marker-character-unavailable".into());
-            None
-        }
-        Some(c) => Some(xml(&c.to_string())),
-        None => {
+        Some(c) if !c.is_control() => Some(c.to_string()),
+        _ => {
             diagnostics.push("font-marker-character-unavailable".into());
             None
         }
@@ -326,7 +322,7 @@ fn font_marker_layer_xml(marker: &FontMarker, diagnostics: &mut Vec<String>) -> 
         ("size_unit", "MM".into()),
         ("vertical_anchor_point", "1".into()),
     ];
-    if let Some(character) = character_xml(marker.character_index, diagnostics) {
+    if let Some(character) = marker_character(marker.character_index, diagnostics) {
         properties.push(("chr", character));
     }
     if let Some(color) = color_xml(&marker.color, diagnostics) {
