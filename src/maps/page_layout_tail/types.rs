@@ -347,6 +347,7 @@ pub struct PageLayoutTail10_1 {
     pub grid: LayoutSlot10_1<SnapGrid10_1>,
     pub guides: [LayoutSlot10_1<SnapGuides10_1>; 2],
     pub snap_environment: GraphicSnapEnvironment10_1,
+    /// 布局 IActiveView::FocusMap 的持久化 IMap 槽。
     pub map: ObjectEntry10_1,
     pub map_body: Option<Box<(MapPrefix10_1, MapSuffix10_1)>>,
     pub raw_shorts: [u16; 4],

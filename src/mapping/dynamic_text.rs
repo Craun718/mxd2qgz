@@ -13,17 +13,23 @@
 //!   `false easting`、`false northing`、`central parallel`、`standard parallel 1`、
 //!   `standard parallel 2`、`scale factor`、`azimuth`、`units`。
 //! - `units="dms"` / `"ddm"` 与 `decimalPlaces`（默认 4，`0x6f1a77f8`）。
+//! - `type="document"`：按 `FUN_6f1a1d10` 的属性分派，只求值 `/Metadata`
+//!   已解析字段能静态确定的文档属性，实现见
+//!   [`super::dynamic_text_document`]。
 //!
 //! 未支持的 `type` / `property` / `srProperty`、找不到数据框或缺少 WKT 参数时保留原标签
 //! 并追加说明，不猜测未取证的值。
 
 use super::layout_projection::{FrameLookup, LayoutNote};
+use crate::storage::document_metadata::DocumentMetadata10_1;
 
 /// 转换单个文本元素中的 `<dyn .../>` 与 `<BOL>`/`</BOL>` 标记，返回转换后的文本。
 pub(super) fn resolve_dynamic_text(
     input: &str,
     key: Option<u32>,
     frame_count: usize,
+    focus_frame: Option<usize>,
+    document: Option<&DocumentMetadata10_1>,
     frames: &mut impl FrameLookup,
     notes: &mut Vec<LayoutNote>,
 ) -> String {
@@ -45,7 +51,9 @@ pub(super) fn resolve_dynamic_text(
             && let Some(end) = find_self_closing_end(after_lt)
         {
             let tag = &after_lt[..end];
-            if let Some(replaced) = replace_dyn_tag(tag, key, frame_count, frames, notes) {
+            if let Some(replaced) =
+                replace_dyn_tag(tag, key, frame_count, focus_frame, document, frames, notes)
+            {
                 out.push_str(&replaced);
             } else {
                 out.push_str(tag);
@@ -121,6 +129,11 @@ fn normalize_key(value: &str) -> String {
         .collect()
 }
 
+/// 仅去掉 ASCII 空格并保留大小写，供原生区分大小写的 `String::Find` 子串匹配使用。
+fn strip_ascii_spaces(value: &str) -> String {
+    value.chars().filter(|&ch| ch != ' ').collect()
+}
+
 /// 解析 `<dyn attr="val" .../>` 内的属性列表（键统一转小写去空格，值保留原样）。
 fn parse_attrs(tag: &str) -> Vec<(String, String)> {
     let inner = tag
@@ -179,11 +192,29 @@ fn replace_dyn_tag(
     tag: &str,
     key: Option<u32>,
     frame_count: usize,
+    focus_frame: Option<usize>,
+    document: Option<&DocumentMetadata10_1>,
     frames: &mut impl FrameLookup,
     notes: &mut Vec<LayoutNote>,
 ) -> Option<String> {
     let attrs = parse_attrs(tag);
     let ty = attr(&attrs, "type").map(normalize_key);
+    if ty.as_deref() == Some("document") {
+        // 原生对 hyperlink 用 String::Find 区分大小写，需保留原大小写；其余属性
+        // 仍用去空格转小写的键匹配。
+        let raw_property = attr(&attrs, "property").map(strip_ascii_spaces);
+        let property = raw_property.as_deref().map(normalize_key);
+        let empty_str = attr(&attrs, "emptystr");
+        return super::dynamic_text_document::replace_document_tag(
+            tag,
+            key,
+            property.as_deref(),
+            raw_property.as_deref(),
+            empty_str,
+            document,
+            notes,
+        );
+    }
     if ty.as_deref() != Some("dataframe") {
         notes.push(LayoutNote {
             key,
@@ -192,7 +223,7 @@ fn replace_dyn_tag(
         return None;
     }
     let frame_name = attr(&attrs, "name");
-    let frame_index = find_frame_index(frame_name, frame_count, frames);
+    let frame_index = find_frame_index(frame_name, frame_count, focus_frame, frames);
     let Some(frame_index) = frame_index else {
         notes.push(LayoutNote {
             key,
@@ -203,9 +234,14 @@ fn replace_dyn_tag(
     if let Some(target) = frame_name
         && frames.name(frame_index) != Some(target)
     {
+        let fallback = if focus_frame == Some(frame_index) {
+            "焦点数据框"
+        } else {
+            "唯一数据框"
+        };
         notes.push(LayoutNote {
             key,
-            reason: format!("动态文本标记 {tag} 未精确匹配数据框名称，已改用唯一数据框"),
+            reason: format!("动态文本标记 {tag} 未精确匹配数据框名称，已改用{fallback}"),
         });
     }
     let prop = attr(&attrs, "property").map(normalize_key);
@@ -254,6 +290,7 @@ fn replace_dyn_tag(
 fn find_frame_index(
     name: Option<&str>,
     frame_count: usize,
+    focus_frame: Option<usize>,
     frames: &impl FrameLookup,
 ) -> Option<usize> {
     if let Some(target) = name {
@@ -262,11 +299,11 @@ fn find_frame_index(
                 return Some(i);
             }
         }
-        // 10.1 名称查找失败后取 IActiveView::FocusMap（0x6f1a8842–0x6f1a8888）。
-        // 布局投影没有焦点数据框信息，只有单数据框时才可确定回退目标。
-        return (frame_count == 1 && frames.name(0).is_some()).then_some(0);
     }
-    (frame_count > 0).then_some(0)
+    // 10.1 名称查找失败后取 IActiveView::FocusMap（0x6f1a8842–0x6f1a8888）。
+    focus_frame
+        .filter(|&index| index < frame_count && frames.name(index).is_some())
+        .or_else(|| (frame_count == 1 && frames.name(0).is_some()).then_some(0))
 }
 
 /// 从 ESRI WKT 求值 `srProperty`（键已去空格转小写）。
@@ -562,7 +599,7 @@ FE: <dyn type="dataFrame" name="Africa & Madagascar" property="spatialref" srPro
 GCS: <dyn type="dataFrame" name="Africa & Madagascar" property="sr" srProperty="gcs"/>
 Datum: <dyn type="dataFrame" name="Africa & Madagascar" property="sr" srProperty="datum"/>
 Unit: <dyn type="dataFrame" name="Africa & Madagascar" property="sr" srProperty="units"/>"#;
-        let out = resolve_dynamic_text(input, Some(7), 1, &mut frames, &mut notes);
+        let out = resolve_dynamic_text(input, Some(7), 1, None, None, &mut frames, &mut notes);
         assert!(out.contains("Title: Africa & Madagascar\n"), "{out}");
         assert!(out.contains("PCS: USA_Contiguous_Albers\n"), "{out}");
         assert!(out.contains("Proj: Albers\n"), "{out}");
@@ -586,7 +623,7 @@ Unit: <dyn type="dataFrame" name="Africa & Madagascar" property="sr" srProperty=
         ]);
         let mut notes = Vec::new();
         let input = r#"A=<dyn type="document" property="title"/> B=<dyn type="dataFrame" name="Missing" property="name"/> C=<dyn type="dataFrame" name="Map1" property="sr" srProperty="unknown"/>"#;
-        let out = resolve_dynamic_text(input, Some(9), 2, &mut frames, &mut notes);
+        let out = resolve_dynamic_text(input, Some(9), 2, None, None, &mut frames, &mut notes);
         assert_eq!(out, input);
         assert_eq!(notes.len(), 3);
         assert!(notes.iter().all(|n| n.key == Some(9)));
@@ -597,17 +634,45 @@ Unit: <dyn type="dataFrame" name="Africa & Madagascar" property="sr" srProperty=
         let mut frames = MockFrames(vec![("Map1".to_owned(), Some(ALBERS_WKT.to_owned()))]);
         let mut notes = Vec::new();
         let input = r#"<dyn type="dataFrame" name="Missing" property="spatialReference" srProperty=" pcs"/>"#;
-        let out = resolve_dynamic_text(input, Some(9), 1, &mut frames, &mut notes);
+        let out = resolve_dynamic_text(input, Some(9), 1, None, None, &mut frames, &mut notes);
         assert_eq!(out, "USA_Contiguous_Albers");
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].key, Some(9));
         assert!(notes[0].reason.contains("已改用唯一数据框"));
 
         notes.clear();
-        let out = resolve_dynamic_text(input, Some(9), 0, &mut MockFrames(vec![]), &mut notes);
+        let out = resolve_dynamic_text(
+            input,
+            Some(9),
+            0,
+            None,
+            None,
+            &mut MockFrames(vec![]),
+            &mut notes,
+        );
         assert_eq!(out, input);
         assert_eq!(notes.len(), 1);
         assert!(notes[0].reason.contains("找不到对应的数据框"));
+    }
+
+    #[test]
+    fn resolves_missing_names_using_the_saved_focus_frame() {
+        let mut frames = MockFrames(vec![("主图".to_owned(), None), ("插图".to_owned(), None)]);
+        let mut notes = Vec::new();
+        let named = r#"<dyn type="dataFrame" name="主图" property="name"/>"#;
+        let stale = r#"<dyn type="dataFrame" name="旧名称" property="name"/>"#;
+        let unnamed = r#"<dyn type="dataFrame" property="name"/>"#;
+        let input = format!("{named}|{stale}|{unnamed}");
+
+        let out = resolve_dynamic_text(&input, Some(7), 2, Some(1), None, &mut frames, &mut notes);
+        assert_eq!(out, "主图|插图|插图");
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].reason.contains("已改用焦点数据框"));
+
+        notes.clear();
+        let out = resolve_dynamic_text(&input, Some(7), 2, Some(2), None, &mut frames, &mut notes);
+        assert_eq!(out, format!("主图|{stale}|{unnamed}"));
+        assert_eq!(notes.len(), 2);
     }
 
     #[test]
@@ -615,7 +680,7 @@ Unit: <dyn type="dataFrame" name="Africa & Madagascar" property="sr" srProperty=
         let mut frames = MockFrames(vec![("甲 &lt; 乙".to_owned(), None)]);
         let mut notes = Vec::new();
         let input = r#"<中文> </地名> <é图> <dyn type="dataFrame" <dyn type="dataFrame" name="甲 &amp;lt; 乙" property="name"/>"#;
-        let out = resolve_dynamic_text(input, None, 1, &mut frames, &mut notes);
+        let out = resolve_dynamic_text(input, None, 1, None, None, &mut frames, &mut notes);
         assert_eq!(
             out,
             r#"<中文> </地名> <é图> <dyn type="dataFrame" 甲 &lt; 乙"#
@@ -637,5 +702,89 @@ Unit: <dyn type="dataFrame" name="Africa & Madagascar" property="sr" srProperty=
         let tag = r#"<dyn type="dataFrame" name="a/>b" property="name"/>rest"#;
         let end = find_self_closing_end(tag).unwrap();
         assert_eq!(&tag[end..], "rest");
+    }
+
+    fn saved_document() -> DocumentMetadata10_1 {
+        DocumentMetadata10_1 {
+            version: Some(4),
+            title: "规划图".to_owned(),
+            author: "张三".to_owned(),
+            comments: String::new(),
+            subject: String::new(),
+            category: "规划".to_owned(),
+            keywords: String::new(),
+            hyperlink_base: String::new(),
+            credits: Some("制作单位".to_owned()),
+            path: Some(r"C:\maps\规划.mxd".to_owned()),
+            relative_paths: Some(false),
+            access_constraints: None,
+            unknown_strings: Vec::new(),
+            unknown_words: Vec::new(),
+            date_bits: None,
+        }
+    }
+
+    #[test]
+    fn routes_document_tags_to_saved_metadata() {
+        let document = saved_document();
+        let mut frames = MockFrames(vec![]);
+        let mut notes = Vec::new();
+        let input = r#"题名 <dyn type="document" property=" Title "/> 作者：<dyn type="document" property="author" emptyStr = " "/>"#;
+        let out = resolve_dynamic_text(
+            input,
+            Some(5),
+            0,
+            None,
+            Some(&document),
+            &mut frames,
+            &mut notes,
+        );
+        assert_eq!(out, r#"题名 规划图 作者：张三"#);
+        assert!(notes.is_empty(), "{notes:?}");
+
+        notes.clear();
+        let input = r#"题名 <dyn type="document" property="title"/>"#;
+        let out = resolve_dynamic_text(input, Some(5), 0, None, None, &mut frames, &mut notes);
+        assert_eq!(out, input);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].reason.contains("/Metadata"), "{}", notes[0].reason);
+    }
+
+    #[test]
+    fn document_hyperlink_match_keeps_native_case_sensitivity() {
+        let mut document = saved_document();
+        document.hyperlink_base = r"C:\links".to_owned();
+        let mut frames = MockFrames(vec![]);
+        let mut notes = Vec::new();
+
+        // 标签模板写作 hyperlink base，去空格后仍按原大小写包含 hyperlink，命中。
+        let matched = r#"<dyn type="document" property="hyperlink base"/>"#;
+        let out = resolve_dynamic_text(
+            matched,
+            Some(5),
+            0,
+            None,
+            Some(&document),
+            &mut frames,
+            &mut notes,
+        );
+        assert_eq!(out, r"C:\links");
+        assert!(notes.is_empty(), "{notes:?}");
+
+        // 原生 String::Find 区分大小写，HyperLink Base 不能当成 hyperlink。
+        notes.clear();
+        let unmatched = r#"<dyn type="document" property="HyperLink Base"/>"#;
+        let out = resolve_dynamic_text(
+            unmatched,
+            Some(5),
+            0,
+            None,
+            Some(&document),
+            &mut frames,
+            &mut notes,
+        );
+        assert_eq!(out, unmatched);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].reason.contains("暂不支持"), "{}", notes[0].reason);
     }
 }

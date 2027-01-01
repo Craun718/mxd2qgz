@@ -300,7 +300,7 @@ fn parse_reports_metadata_without_losing_map_output() {
         (
             "metadata-truncated.mxd",
             &valid[..valid.len() - 1],
-            "无法解析 /Metadata",
+            "无法解析 /Metadata：",
         ),
     ] {
         let path = stream_fixture(&fixture.0, name, &maps_stream_10_1());
@@ -315,6 +315,30 @@ fn parse_reports_metadata_without_losing_map_output() {
         assert!(output.contains(note), "{output}");
         assert!(output.contains("Frame count candidate: 1"), "{output}");
     }
+}
+
+#[test]
+fn metadata_open_failure_does_not_fail_parse_or_convert() {
+    let fixture = Fixture::new();
+    let path = stream_fixture(&fixture.0, "metadata-storage.mxd", &maps_stream_10_1());
+    let mut document = cfb::open_rw(&path).unwrap();
+    document.create_storage("/Metadata").unwrap();
+    drop(document);
+    let name = path.file_name().unwrap().to_str().unwrap();
+
+    let output = success(fixture.run(&["parse", name]));
+    assert!(output.contains("无法打开 /Metadata："), "{output}");
+    assert!(output.contains("Frame count candidate: 1"), "{output}");
+
+    // convert 只把同一错误转为诊断，仍应生成工程并保留动态文本标签。
+    let output = success(fixture.run(&["convert", name, "metadata-open-failure.qgs"]));
+    assert!(
+        output.contains("Wrote metadata-open-failure.qgs"),
+        "{output}"
+    );
+    assert!(output.contains("无法打开 /Metadata："), "{output}");
+    assert!(output.contains("document 动态文本保留原标签"), "{output}");
+    assert!(fixture.path("metadata-open-failure.qgs").is_file());
 }
 
 #[test]

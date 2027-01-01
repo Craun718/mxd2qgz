@@ -57,6 +57,7 @@ use crate::objects::element_body::{FontSlot10_1, GeometrySlot10_1, TextElementBo
 use crate::objects::envelope::Envelope10_1;
 use crate::objects::geometry::{GeometryBody10_1, PointBody10_1, ShapeRecord10_1};
 use crate::objects::ole_font::StdFontCodePage;
+use crate::storage::document_metadata::DocumentMetadata10_1;
 use crate::storage::object_refs::ObjectEntry10_1;
 use std::collections::HashMap;
 
@@ -96,14 +97,22 @@ pub(crate) fn project_layout(
     frames: &mut impl FrameLookup,
     map_coordinates: &mut super::crs::MapCoordinates,
     code_page: Option<StdFontCodePage>,
+    document: Option<&DocumentMetadata10_1>,
     notes: &mut Vec<LayoutNote>,
 ) -> Layout {
+    // PageLayout::Load 把尾段 IMap 交给 IActiveView::put_FocusMap。
+    let focus_frame = layout.tail.as_ref().and_then(|tail| match tail.map {
+        ObjectEntry10_1::BackReference { key, .. } => map_index_by_key.get(&key).copied(),
+        _ => None,
+    });
     let mut context = Context {
+        focus_frame,
         map_index_by_key,
         frame_count,
         frames,
         map_coordinates,
         code_page,
+        document,
     };
     let mut items = Vec::new();
     // MapFrame 对象键 → 其 IMap 槽回引的 Map 键，供装饰框的 IMapFrame 回引
@@ -132,27 +141,11 @@ pub(crate) fn project_layout(
     }
     super::layout_groups::note_root_indirect(&layout.indirect_elements, &projected_keys, notes);
     for (key, text) in &layout.text_elements {
-        project_text(
-            Some(*key),
-            text,
-            context.frame_count,
-            context.frames,
-            context.code_page,
-            &mut items,
-            notes,
-        );
+        project_text(Some(*key), text, &mut context, &mut items, notes);
     }
     for (key, paragraph) in &layout.paragraphs {
         match &paragraph.text_element {
-            Some(text) => project_text(
-                Some(*key),
-                text,
-                context.frame_count,
-                context.frames,
-                context.code_page,
-                &mut items,
-                notes,
-            ),
+            Some(text) => project_text(Some(*key), text, &mut context, &mut items, notes),
             None => super::layout_groups::note_paragraph_without_text(*key, notes),
         }
     }
@@ -239,9 +232,11 @@ fn project_page(layout: &PageLayoutElements10_1, notes: &mut Vec<LayoutNote>) ->
 pub(super) struct Context<'a, F: FrameLookup> {
     pub(super) map_index_by_key: &'a HashMap<u32, usize>,
     pub(super) frame_count: usize,
+    focus_frame: Option<usize>,
     pub(super) frames: &'a mut F,
     pub(super) code_page: Option<StdFontCodePage>,
     pub(super) map_coordinates: &'a mut super::crs::MapCoordinates,
+    document: Option<&'a DocumentMetadata10_1>,
 }
 
 impl<F: FrameLookup> Context<'_, F> {
@@ -559,9 +554,7 @@ fn describe_surround_body(body: &MapSurroundElement10_1) -> &'static str {
 pub(super) fn project_text(
     key: Option<u32>,
     text: &TextElementBody10_1,
-    frame_count: usize,
-    frames: &mut impl FrameLookup,
-    code_page: Option<StdFontCodePage>,
+    context: &mut Context<'_, impl FrameLookup>,
     items: &mut Vec<LayoutItem>,
     notes: &mut Vec<LayoutNote>,
 ) {
@@ -579,7 +572,9 @@ pub(super) fn project_text(
     let (font, color) = match text.symbol.as_ref() {
         Some(symbol) => (
             match &symbol.font {
-                FontSlot10_1::StdFont(font) => Some(font_from_std_with_code_page(font, code_page)),
+                FontSlot10_1::StdFont(font) => {
+                    Some(font_from_std_with_code_page(font, context.code_page))
+                }
                 FontSlot10_1::Null => {
                     style_notes.push("TextSymbol 字体槽为空，字体未投影".to_owned());
                     None
@@ -609,8 +604,15 @@ pub(super) fn project_text(
     for reason in style_notes {
         notes.push(LayoutNote { key, reason });
     }
-    let resolved_text =
-        super::dynamic_text::resolve_dynamic_text(&text.text, key, frame_count, frames, notes);
+    let resolved_text = super::dynamic_text::resolve_dynamic_text(
+        &text.text,
+        key,
+        context.frame_count,
+        context.focus_frame,
+        context.document,
+        context.frames,
+        notes,
+    );
     items.push(LayoutItem::Text(TextItem {
         name,
         text: resolved_text,

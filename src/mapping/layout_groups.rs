@@ -236,26 +236,12 @@ impl<F: FrameLookup> Context<'_, F> {
                 }
                 GroupChild10_1::Element(key, body) => match body.as_ref() {
                     ElementBody10_1::TextElement(text)
-                    | ElementBody10_1::PmfTitleTextElement(text) => project_text(
-                        Some(*key),
-                        text,
-                        self.frame_count,
-                        self.frames,
-                        self.code_page,
-                        items,
-                        notes,
-                    ),
+                    | ElementBody10_1::PmfTitleTextElement(text) => {
+                        project_text(Some(*key), text, self, items, notes)
+                    }
                     ElementBody10_1::ParagraphTextElement(paragraph) => {
                         match &paragraph.text_element {
-                            Some(text) => project_text(
-                                Some(*key),
-                                text,
-                                self.frame_count,
-                                self.frames,
-                                self.code_page,
-                                items,
-                                notes,
-                            ),
+                            Some(text) => project_text(Some(*key), text, self, items, notes),
                             None => note_paragraph_without_text(*key, notes),
                         }
                     }
