@@ -1039,7 +1039,8 @@
       - [x] 校验两类三维关联槽中只登记了对象键的 ILayer 回引。[原生取证](docs/arcmap-10.1-dep-tail.md#三维关联槽中只有键的回引)
       - [ ] 补齐两类 3D 容器的关联 ILayer 槽中其余未支持的类体；已接入类的共用子槽缺口见各自条目。
       - [x] 2026-12-27 接入两类三维图形容器关联槽的 GlobeLayer v1–v3（含普通对象体、同键回引与 v3 IEnvelope 槽），见[关联取证](docs/arcmap-10.1-globe-layer-association.md)。
-      - [x] 2026-12-27 接入两类三维图形容器对已登记 GlobeServerSubLayer 的 ILayer 回引，覆盖实际登记类优先与截断回滚。首次出现的对象体仍待接入。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
+      - [x] 2026-12-27 接入两类三维图形容器对已登记 GlobeServerSubLayer 的 ILayer 回引，覆盖实际登记类优先与截断回滚。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
+      - [x] 2027-01-02 接入两类三维图形容器首次出现的 GlobeServerSubLayer 对象体（含 GlobeLegendInfo、Layer.dll LegendGroups 与 LegendGroup 槽，版本边界与逐字节截断回滚）；真实宿主、MapServerLegendGroups 实现及界面验收待验证。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
       - [x] 验证两类 3D 容器关联 ILayer 中的 WMSLayer v5 与截断回滚。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#三维容器关联槽中的-wmslayer-v5)
       - [x] 完整读取 Map 普通图层列表中的 WMSLayer。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmslayer)
       - [x] 完整读取 Map 普通图层列表中的 WMSGroupLayer 及其子项。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmsgrouplayer)

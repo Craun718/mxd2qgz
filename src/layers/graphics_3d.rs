@@ -1,6 +1,9 @@
 //! ArcMap 10.1 GraphicsLayer3D 与 GlobeGraphicsLayer 对象体。
 //! 字段序与版本门见 docs/arcmap-10.1-dep-tail.md「三维图形容器的对象体」。
 
+use crate::layers::feature_layer_tail::{
+    LEGEND_GROUP_CLASS_ID, LegendGroupSlot10_1, read_legend_group_body_10_1,
+};
 pub use crate::layers::layer_extensions::LayerExtensionEntry10_1 as Graphics3dExtension10_1;
 use crate::layers::layer_extensions::{
     LayerExtensionEntry10_1, read_layer_extensions_preserving_unknown_10_1,
@@ -52,8 +55,16 @@ pub const GLOBE_LAYER_CLASS_ID: [u8; 16] = [
     0xdd, 0x11, 0x2e, 0xeb, 0x9d, 0x26, 0x07, 0x4e, 0xb6, 0x1a, 0x31, 0xc7, 0x66, 0x7f, 0x01, 0x67,
 ];
 // GlobeServerLayer.dll 的 GlobeServerSubLayer::QueryInterface (0x73020e40) 提供 ILayer。
-const GLOBE_SERVER_SUB_LAYER_CLASS_ID: [u8; 16] = [
+pub const GLOBE_SERVER_SUB_LAYER_CLASS_ID: [u8; 16] = [
     0x22, 0x2c, 0x3f, 0x7d, 0x65, 0x27, 0x65, 0x43, 0xad, 0x68, 0x41, 0xb7, 0xb1, 0xe6, 0x0e, 0x2c,
+];
+// GlobeServer.dll 的 GlobeLegendInfo::GetClassID (0x72fa62c0) 写出 5E09EE98-0FE2-4B66-9F92-A00FE376DABE。
+pub const GLOBE_LEGEND_INFO_CLASS_ID: [u8; 16] = [
+    0x98, 0xee, 0x09, 0x5e, 0xe2, 0x0f, 0x66, 0x4b, 0x9f, 0x92, 0xa0, 0x0f, 0xe3, 0x76, 0xda, 0xbe,
+];
+// Layer.dll 的 LegendGroups::GetClassID (0x7865ecc0) 写出 93942EB3-2CD2-4BFE-9937-380EC7D06E1F。
+pub const LEGEND_GROUPS_CLASS_ID: [u8; 16] = [
+    0xb3, 0x2e, 0x94, 0x93, 0xd2, 0x2c, 0xfe, 0x4b, 0x99, 0x37, 0x38, 0x0e, 0xc7, 0xd0, 0x6e, 0x1f,
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +121,8 @@ pub struct Graphics3dLayer10_1 {
     pub associated_layer_body: Option<Box<LayerBodyPrefix10_1>>,
     /// GlobeLayers.dll 的 GlobeLayer 新对象体，头部保存在 associated_layer。
     pub associated_globe_layer: Option<Box<GlobeLayer10_1>>,
+    /// GlobeServerLayer.dll 的 GlobeServerSubLayer 新对象体，头部保存在 associated_layer。
+    pub associated_globe_server_sub_layer: Option<Box<GlobeServerSubLayer10_1>>,
     pub envelope: Graphics3dObject10_1<Envelope10_1>,
     pub element_count: i32,
     pub elements: Vec<Graphics3dElement10_1>,
@@ -179,6 +192,180 @@ fn read_globe_layer(
         extensions,
         fields_v2,
         envelope_v3,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegendGroups10_1 {
+    pub version: i16,
+    pub count: i32,
+    pub groups: Vec<LegendGroupSlot10_1>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlobeLegendInfo10_1 {
+    pub version: i16,
+    pub layer_id: i32,
+    pub layer_name: String,
+    pub legend_groups: Graphics3dObject10_1<LegendGroups10_1>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlobeServerSubLayer10_1 {
+    pub version: i16,
+    pub name: String,
+    pub short_field: i16,
+    pub legend_info: Graphics3dObject10_1<GlobeLegendInfo10_1>,
+}
+
+fn read_legend_groups(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<LegendGroups10_1> {
+    // LegendGroups::Load (0x7865e430) 对版本做有符号 <= 1 检查，超出则返回 E_FAIL。
+    let version = r.read_u16_le()? as i16;
+    if version > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("LegendGroups 版本 {version} 超出 <= 1"),
+        ));
+    }
+    let (count, iterations) = read_count(r, 16)?;
+    let mut groups = Vec::with_capacity(iterations);
+    for _ in 0..iterations {
+        let entry = read_object_entry_10_1(r, refs)?;
+        let slot = match entry {
+            ObjectEntry10_1::Null => LegendGroupSlot10_1::Null,
+            ObjectEntry10_1::BackReference { class_id, key } => {
+                if refs.contains_map(key) {
+                    return Err(unsupported(
+                        &crate::maps::map_object::MAP_CLASS_ID,
+                        "LegendGroups 的 ILegendGroup 回引",
+                    ));
+                }
+                let candidate = refs.registered_class(key).unwrap_or(class_id);
+                if candidate != LEGEND_GROUP_CLASS_ID {
+                    return Err(unsupported(&candidate, "LegendGroups 的 ILegendGroup 回引"));
+                }
+                LegendGroupSlot10_1::BackReference {
+                    class_id: candidate,
+                    key,
+                }
+            }
+            ObjectEntry10_1::NewObject { class_id, key } => {
+                if class_id != LEGEND_GROUP_CLASS_ID {
+                    return Err(unsupported(&class_id, "LegendGroups 的 ILegendGroup 槽"));
+                }
+                let group = read_legend_group_body_10_1(r, max, refs, key)?;
+                if group.stop.is_some() {
+                    return Err(io::Error::new(
+                        ErrorKind::Unsupported,
+                        "LegendGroups 的 LegendGroup 体包含未支持的子对象",
+                    ));
+                }
+                LegendGroupSlot10_1::LegendGroup(Box::new(group))
+            }
+        };
+        groups.push(slot);
+    }
+    Ok(LegendGroups10_1 {
+        version,
+        count,
+        groups,
+    })
+}
+
+fn read_globe_legend_info(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<GlobeLegendInfo10_1> {
+    // GlobeLegendInfo::Load (0x72fa6580) 对版本做有符号 <= 1 检查，超出则返回 E_FAIL。
+    let version = r.read_u16_le()? as i16;
+    if version > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("GlobeLegendInfo 版本 {version} 超出 <= 1"),
+        ));
+    }
+    let layer_id = r.read_u32_le()? as i32;
+    let layer_name = read_string_10_1(r, max)?;
+    let mut legend_groups = read_object(r, refs, |cls, _, r, refs| {
+        if *cls != LEGEND_GROUPS_CLASS_ID {
+            return Err(unsupported(cls, "GlobeLegendInfo 的 ILegendGroups 槽"));
+        }
+        read_legend_groups(r, max, refs)
+    })?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut legend_groups.entry {
+        if refs.contains_map(*key) {
+            return Err(unsupported(
+                &crate::maps::map_object::MAP_CLASS_ID,
+                "GlobeLegendInfo 的 ILegendGroups 回引",
+            ));
+        }
+        let candidate = refs.registered_class(*key).unwrap_or(*class_id);
+        if candidate != LEGEND_GROUPS_CLASS_ID {
+            return Err(unsupported(
+                &candidate,
+                "GlobeLegendInfo 的 ILegendGroups 回引",
+            ));
+        }
+        *class_id = candidate;
+    }
+    Ok(GlobeLegendInfo10_1 {
+        version,
+        layer_id,
+        layer_name,
+        legend_groups,
+    })
+}
+
+fn read_globe_server_sub_layer(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<GlobeServerSubLayer10_1> {
+    // GlobeServerSubLayer::Load (0x73021390) 对版本做有符号 <= 1 检查，超出则返回 E_FAIL。
+    let version = r.read_u16_le()? as i16;
+    if version > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("GlobeServerSubLayer 版本 {version} 超出 <= 1"),
+        ));
+    }
+    let name = read_string_10_1(r, max)?;
+    let short_field = r.read_u16_le()? as i16;
+    let mut legend_info = read_object(r, refs, |cls, _, r, refs| {
+        if *cls != GLOBE_LEGEND_INFO_CLASS_ID {
+            return Err(unsupported(
+                cls,
+                "GlobeServerSubLayer 的 IGlobeLegendInfo 槽",
+            ));
+        }
+        read_globe_legend_info(r, max, refs)
+    })?;
+    if let ObjectEntry10_1::BackReference { class_id, key } = &mut legend_info.entry {
+        if refs.contains_map(*key) {
+            return Err(unsupported(
+                &crate::maps::map_object::MAP_CLASS_ID,
+                "GlobeServerSubLayer 的 IGlobeLegendInfo 回引",
+            ));
+        }
+        let candidate = refs.registered_class(*key).unwrap_or(*class_id);
+        if candidate != GLOBE_LEGEND_INFO_CLASS_ID {
+            return Err(unsupported(
+                &candidate,
+                "GlobeServerSubLayer 的 IGlobeLegendInfo 回引",
+            ));
+        }
+        *class_id = candidate;
+    }
+    Ok(GlobeServerSubLayer10_1 {
+        version,
+        name,
+        short_field,
+        legend_info,
     })
 }
 
@@ -315,12 +502,17 @@ pub fn read_graphics_3d_layer_10_1(
     let mut associated_layer = read_object_entry_10_1(&mut r, &mut refs)?;
     let mut associated_layer_body = None;
     let mut associated_globe_layer = None;
+    let mut associated_globe_server_sub_layer = None;
     if let ObjectEntry10_1::NewObject { class_id, .. } = associated_layer {
         if class_id == GLOBE_LAYER_CLASS_ID {
             associated_globe_layer =
                 Some(Box::new(refs.with_nested_graphics(|refs| {
                     read_globe_layer(&mut r, max, refs)
                 })?));
+        } else if class_id == GLOBE_SERVER_SUB_LAYER_CLASS_ID {
+            associated_globe_server_sub_layer = Some(Box::new(read_globe_server_sub_layer(
+                &mut r, max, &mut refs,
+            )?));
         } else {
             associated_layer_body = Some(Box::new(read_complete_layer_body_10_1(
                 &mut r, class_id, max, &mut refs,
@@ -466,6 +658,7 @@ pub fn read_graphics_3d_layer_10_1(
         associated_layer,
         associated_layer_body,
         associated_globe_layer,
+        associated_globe_server_sub_layer,
         envelope,
         element_count,
         elements,
@@ -476,3 +669,7 @@ pub fn read_graphics_3d_layer_10_1(
 #[cfg(test)]
 #[path = "../../tests/layers/graphics_3d_unit.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/layers/globe_server_sublayer_unit.rs"]
+mod globe_server_sublayer_tests;
