@@ -1763,6 +1763,7 @@
       - [x] 原生验证独立 Scalebar 首个字体槽前的 20 个 DWORD 原样往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-字体槽前-dword-的原生往返)
       - [x] 原生验证独立 Scalebar 字体槽间及尾部的八个 DWORD 和非空字符串往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-字体槽间字段的原生往返)
       - [ ] 定性独立 Scalebar 类的其余标量字段。[比例尺续查](docs/mxd-terra-nextpass-scale.md)
+      - [x] 补齐独立 Scalebar 全部 39 个持久化自有字段的构造初值、对象/持久化偏移、Load/Save 类型与未持久化间隙对照表，并在 Rust 结构体注释中标明初值与无消费方边界。[构造初值对照](docs/mxd-terra-nextpass-scale.md#独立-scalebar-全部自有字段的构造初值与偏移对照)
       - [x] 核对独立 Scalebar 自有标量 +0xd8..+0x1a0 在 10.1 Map.dll 中的消费方：12 个虚表的 103 个入口连同 Load、Save、构造器与 IClone 共用实现共 107 个根函数，再沿直接调用追四层到达 154 个函数，只有构造、Load、Save 与析构触及该区间；虚表中三处 `[reg+0xdc]` 是对其他对象的虚调用；全模块 24 个多偏移候选函数的布局均不符。10.1 没有绘制、属性页或接口访问器消费这些标量，业务名称需更早版本的二进制或运行取证，读取器继续原样保留。[消费方核对](docs/mxd-terra-nextpass-scale.md#独立-scalebar-自有标量的消费方核对)
       - [x] 核对独立 Scalebar 的 IClone 复制、赋值和比较路径。[虚表取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的-iclone-字段访问边界)
       - [x] 核对独立 Scalebar 主表 +0x70 的两个 double 输出来源。[指令取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的双输出槽)
