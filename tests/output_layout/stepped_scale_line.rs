@@ -12,7 +12,10 @@ use mxd2qgz::maps::mxd_maps::parse_mxd_streams_10_1;
 use mxd2qgz::maps::page_layout_prefix::PAGE_LAYOUT_CLASS_ID;
 use mxd2qgz::model::*;
 use mxd2qgz::objects::display_color::RGB_COLOR_CLASS_ID;
-use mxd2qgz::objects::display_symbol::{PICTURE_LINE_SYMBOL_CLASS_ID, SIMPLE_LINE_SYMBOL_CLASS_ID};
+use mxd2qgz::objects::display_symbol::{
+    CARTOGRAPHIC_LINE_SYMBOL_CLASS_ID, MULTI_LAYER_LINE_SYMBOL_CLASS_ID,
+    PICTURE_LINE_SYMBOL_CLASS_ID, SIMPLE_LINE_SYMBOL_CLASS_ID, TEMPLATE_CLASS_ID,
+};
 use mxd2qgz::objects::picture_fill_symbol::PICTURE_FILL_SYMBOL_CLASS_ID;
 use mxd2qgz::output::qgis::{self, WriteOptions};
 use roxmltree::{Document, Node};
@@ -22,7 +25,7 @@ const MAP_FRAME_KEY: u32 = 71_000;
 const ESRI_METERS: i32 = 9;
 
 /// 4×4 不透明红色 PNG。
-const RED_PNG: [u8; 75] = [
+pub(super) const RED_PNG: [u8; 75] = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x08, 0x06, 0x00, 0x00, 0x00, 0xa9, 0xf1, 0x9e,
     0x7e, 0x00, 0x00, 0x00, 0x12, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
@@ -31,7 +34,7 @@ const RED_PNG: [u8; 75] = [
 ];
 
 /// 8×4 PNG，左半红色、右半不透明黑色。
-const HALF_PNG: [u8; 77] = [
+pub(super) const HALF_PNG: [u8; 77] = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x04, 0x08, 0x06, 0x00, 0x00, 0x00, 0xb3, 0xcd, 0x7e,
     0xf0, 0x00, 0x00, 0x00, 0x14, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
@@ -105,7 +108,7 @@ fn scale_line_surround_with_segments(
     surround_element(key, &surround, &null_slot(), [2.0, 1.0, 10.0, 2.0])
 }
 
-fn page_stream_with_surrounds(surrounds: Vec<Vec<u8>>) -> Vec<u8> {
+pub(super) fn page_stream_with_surrounds(surrounds: Vec<Vec<u8>>) -> Vec<u8> {
     let mut page = PAGE_LAYOUT_CLASS_ID.to_vec();
     page.extend(1_u32.to_le_bytes());
     page.extend(9_u16.to_le_bytes());
@@ -118,7 +121,7 @@ fn page_stream_with_surrounds(surrounds: Vec<Vec<u8>>) -> Vec<u8> {
     page
 }
 
-fn scale_bars(layout: &Layout) -> Vec<&ScaleBarItem> {
+pub(super) fn scale_bars(layout: &Layout) -> Vec<&ScaleBarItem> {
     layout
         .items
         .iter()
@@ -180,7 +183,12 @@ fn picture_scale_surround(key: u32) -> Vec<u8> {
     stepped_surround(key, [&line, &division, &subdivision], [4, 1, 3], 6)
 }
 
-fn stepped_surround(key: u32, symbols: [&[u8]; 3], segments: [i16; 3], frequency: i32) -> Vec<u8> {
+pub(super) fn stepped_surround(
+    key: u32,
+    symbols: [&[u8]; 3],
+    segments: [i16; 3],
+    frequency: i32,
+) -> Vec<u8> {
     let mut body = scale_line_body(symbols[0], symbols[1], symbols[2], 17.0, 7.0, segments);
     let last = body.len() - 8;
     body[last..last + 4].copy_from_slice(&1_i32.to_le_bytes()); // 向下刻度
@@ -673,7 +681,7 @@ fn non_line_picture_symbol_is_not_written_or_registered() {
     );
 }
 
-fn simple_line_slot(key: u32, packed: u32, width: f64, style: i32) -> Vec<u8> {
+pub(super) fn simple_line_slot(key: u32, packed: u32, width: f64, style: i32) -> Vec<u8> {
     let mut bytes = entry(&SIMPLE_LINE_SYMBOL_CLASS_ID, key);
     bytes.extend(1_u16.to_le_bytes());
     bytes.extend(entry(&RGB_COLOR_CLASS_ID, key + 1));
@@ -706,7 +714,7 @@ fn solid_tick_bar(key: u32, has_major: bool, frequency: i32, segments: [i16; 3])
     bar
 }
 
-fn projected_tick_map(bars: Vec<ScaleBarItem>) -> Map {
+pub(super) fn projected_tick_map(bars: Vec<ScaleBarItem>) -> Map {
     let mut map = map_with_scale_bars(bars);
     let crs = CoordinateSystem {
         definition: "EPSG:3857".into(),
@@ -769,6 +777,229 @@ fn write_solid_tick_project(root: &Path) {
     assert_eq!(layers, [vec!["@@0", "@@1"], vec!["@@0"]]);
 }
 
+fn multilayer_line_slot(key: u32, layers: [&[u8]; 2]) -> Vec<u8> {
+    let mut bytes = entry(&MULTI_LAYER_LINE_SYMBOL_CLASS_ID, key);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend([0; 8]); // ROP2、MapLevel
+    bytes.extend(2_i32.to_le_bytes());
+    for layer in layers {
+        bytes.extend_from_slice(layer);
+    }
+    bytes.extend([0; 16]); // 两个每层整数数组
+    bytes
+}
+
+fn cartographic_tick_slot(key: u32) -> Vec<u8> {
+    let mut bytes = entry(&CARTOGRAPHIC_LINE_SYMBOL_CLASS_ID, key);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes()); // 平头
+    bytes.extend(0_i32.to_le_bytes()); // Join
+    bytes.extend(2.0_f64.to_le_bytes()); // Width
+    bytes.push(0); // Flip
+    bytes.extend(0.0_f64.to_le_bytes()); // Offset
+    bytes.extend(entry(&RGB_COLOR_CLASS_ID, key + 1));
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(0x00aa00_u32.to_le_bytes());
+    bytes.extend([0, 0]);
+    bytes.extend(entry(&TEMPLATE_CLASS_ID, key + 2));
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(1.0_f64.to_le_bytes()); // Interval
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(3.0_f64.to_le_bytes()); // 实段
+    bytes.extend(2.0_f64.to_le_bytes()); // 空段
+    bytes.extend(null_slot()); // ILineDecoration
+    bytes.extend(13_i32.to_le_bytes()); // ROP2
+    bytes.extend([0; 21]); // MapLevel、DecorationOnTop、LineStartOffset、MiterLimit
+    bytes
+}
+
+fn write_multilayer_tick_project(root: &Path) {
+    let main = simple_line_slot(88_010, 0x0000ff, 1.2, 0);
+    let major_base = simple_line_slot(88_021, 0xff0000, 5.0, 0);
+    let major_top = cartographic_tick_slot(88_023);
+    let major = multilayer_line_slot(88_020, [&major_base, &major_top]);
+    let minor_base = picture_line_slot(88_031, &RED_PNG, [4.0, 4.0]);
+    let minor_top = simple_line_slot(88_040, 0xff0000, 0.8, 0);
+    let minor = multilayer_line_slot(88_030, [&minor_base, &minor_top]);
+    let bar = parse_picture_scale_surround(stepped_surround(
+        88_000,
+        [&main, &major, &minor],
+        [3, 1, 3],
+        6,
+    ));
+    let diagnostics = qgis::write_project(
+        &projected_tick_map(vec![bar]),
+        &root.join("multilayer.qgs"),
+        &WriteOptions::new(root.to_str().unwrap()),
+    )
+    .unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .all(|note| !note.message.contains("部分独立刻度未写出")),
+        "{diagnostics:?}"
+    );
+    assert_eq!(
+        std::fs::read(root.join("multilayer_images/picture_0.png")).unwrap(),
+        RED_PNG
+    );
+    assert_eq!(
+        std::fs::read_dir(root.join("multilayer_images"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn stepped_ticks_write_multilayer_line_symbols() {
+    let temp = tempfile::tempdir().unwrap();
+    write_multilayer_tick_project(temp.path());
+    let xml = std::fs::read_to_string(temp.path().join("multilayer.qgs")).unwrap();
+    let document = Document::parse(&xml).unwrap();
+    let mark_layers: Vec<Vec<&str>> = document
+        .descendants()
+        .filter(|node| node.attribute("class") == Some("GeometryGenerator"))
+        .map(|layer| {
+            layer
+                .children()
+                .find(|node| node.has_tag_name("symbol"))
+                .unwrap()
+                .children()
+                .filter_map(|node| node.attribute("class"))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        mark_layers,
+        [
+            vec!["SimpleLine", "SimpleLine"],
+            vec!["RasterLine", "SimpleLine"]
+        ]
+    );
+    let custom_dash = document
+        .descendants()
+        .find(|node| node.attribute("class") == Some("GeometryGenerator"))
+        .unwrap()
+        .descendants()
+        .filter(|node| node.attribute("name") == Some("customdash"))
+        .filter_map(|node| node.attribute("value"))
+        .collect::<Vec<_>>();
+    assert_eq!(custom_dash, ["5;2", "3;2"]);
+}
+
+/// 收集一个节点内全部 SimpleLine 层的 `line_style`。
+fn simple_line_styles<'a>(node: Node<'a, '_>) -> Vec<&'a str> {
+    node.descendants()
+        .filter(|layer| layer.attribute("class") == Some("SimpleLine"))
+        .filter_map(|layer| {
+            layer
+                .descendants()
+                .find(|option| option.attribute("name") == Some("line_style"))
+                .and_then(|option| option.attribute("value"))
+        })
+        .collect()
+}
+
+/// SimpleLine 的点线、点划线和双点划线刻度应按原样式写入 QGS。
+#[test]
+fn stepped_ticks_write_dot_and_dash_dot_line_styles() {
+    let temp = tempfile::tempdir().unwrap();
+    let first_main = simple_line_slot(89_010, 0x0000ff, 1.2, 0);
+    let second_main = simple_line_slot(90_010, 0x0000ff, 1.2, 0);
+    let dot = simple_line_slot(89_020, 0xff0000, 2.0, 2);
+    let dash_dot = simple_line_slot(89_030, 0x00aa00, 1.6, 3);
+    let dash_dot_dot = simple_line_slot(90_020, 0xff0000, 2.0, 4);
+    let solid_minor = simple_line_slot(90_030, 0x00aa00, 1.6, 0);
+    let bars = vec![
+        parse_picture_scale_surround(stepped_surround(
+            89_000,
+            [&first_main, &dot, &dash_dot],
+            [3, 1, 3],
+            6,
+        )),
+        parse_picture_scale_surround(stepped_surround(
+            90_000,
+            [&second_main, &dash_dot_dot, &solid_minor],
+            [3, 1, 3],
+            6,
+        )),
+    ];
+    let destination = temp.path().join("dash-styles.qgs");
+    let diagnostics = qgis::write_project(
+        &projected_tick_map(bars),
+        &destination,
+        &WriteOptions::new(temp.path().to_str().unwrap()),
+    )
+    .unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .all(|note| !note.message.contains("含未支持的线符号层")),
+        "{diagnostics:?}"
+    );
+    let xml = std::fs::read_to_string(destination).unwrap();
+    let document = Document::parse(&xml).unwrap();
+    // 只看刻度生成层，避免把比例尺主线的 solid 一并计入。
+    let styles_by_bar: Vec<Vec<&str>> = document
+        .descendants()
+        .filter(|node| node.attribute("style") == Some("stepped"))
+        .map(|bar| {
+            bar.descendants()
+                .filter(|node| node.attribute("class") == Some("GeometryGenerator"))
+                .flat_map(simple_line_styles)
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        styles_by_bar,
+        [vec!["dot", "dash dot"], vec!["dash dot dot", "solid"],]
+    );
+}
+
+/// no 与 InsideFrame 没有刻度绘制语义，仍只报告未支持而不写出几何生成层。
+#[test]
+fn stepped_ticks_reject_no_and_inside_frame_line_styles() {
+    let temp = tempfile::tempdir().unwrap();
+    let main = simple_line_slot(91_010, 0x0000ff, 1.2, 0);
+    let no_line = simple_line_slot(91_020, 0xff0000, 2.0, 5);
+    let inside_frame = simple_line_slot(91_030, 0x00aa00, 1.6, 6);
+    let bar = parse_picture_scale_surround(stepped_surround(
+        91_000,
+        [&main, &no_line, &inside_frame],
+        [3, 1, 3],
+        6,
+    ));
+    let destination = temp.path().join("unsupported-styles.qgs");
+    let diagnostics = qgis::write_project(
+        &projected_tick_map(vec![bar]),
+        &destination,
+        &WriteOptions::new(temp.path().to_str().unwrap()),
+    )
+    .unwrap();
+    let messages: Vec<&str> = diagnostics
+        .iter()
+        .map(|note| note.message.as_str())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("分划刻度缺少可用高度或含未支持的线符号层")),
+        "{messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("细分刻度缺少可用高度或含未支持的线符号层")),
+        "{messages:?}"
+    );
+    let xml = std::fs::read_to_string(destination).unwrap();
+    assert!(xml.contains("style=\"stepped\""));
+    assert_eq!(xml.matches("class=\"GeometryGenerator\"").count(), 0);
+}
+
 #[test]
 fn stepped_mark_limits_keep_native_geometry_and_report_unsupported_inputs() {
     let cases = [
@@ -802,6 +1033,7 @@ fn qgis_api_reads_back_step_height_and_picture_line_symbols() {
     let temp = tempfile::tempdir().unwrap();
     write_picture_project(temp.path());
     write_solid_tick_project(temp.path());
+    write_multilayer_tick_project(temp.path());
     let script = temp.path().join("verify_stepped_scale_line.py");
     std::fs::write(&script, VERIFY_SCRIPT).unwrap();
     let result = std::process::Command::new("/usr/bin/python3")
@@ -820,4 +1052,5 @@ fn qgis_api_reads_back_step_height_and_picture_line_symbols() {
     print!("{}", String::from_utf8_lossy(&result.stdout));
 }
 
-const VERIFY_SCRIPT: &str = include_str!("../fixtures/qgis/verify_stepped_scale_line.py");
+pub(super) const VERIFY_SCRIPT: &str =
+    include_str!("../fixtures/qgis/verify_stepped_scale_line.py");

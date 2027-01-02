@@ -63,6 +63,7 @@ use crate::maps::maps_stream::read_root_prefix_10_1;
 use crate::maps::page_layout_prefix::{PageLayoutElements10_1, read_page_layout_elements_10_1};
 use crate::model::{CoordinateSystem, DataFrame, Extent, Map, UnknownField};
 use crate::objects::ole_font::StdFontCodePage;
+use crate::storage::document_metadata::DocumentMetadata10_1;
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::storage::object_stream::ObjectHeader;
 use crate::stream::reader::Reader;
@@ -150,7 +151,7 @@ pub fn parse_mxd_streams_10_1_with_limits(
     max_count: u32,
     max_bytes: usize,
 ) -> io::Result<MapsParseReport10_1> {
-    parse_mxd_streams(maps, page_layout, version, max_count, max_bytes, None)
+    parse_mxd_streams(maps, page_layout, version, max_count, max_bytes, None, None)
 }
 
 /// 在投影标注与布局文本时，按调用方确认的保存端代码页读取 StdFont 名称。
@@ -168,6 +169,31 @@ pub fn parse_mxd_streams_10_1_with_std_font_code_page(
         MAX_MAP_COUNT,
         MAX_FIELD_BYTES,
         code_page,
+        None,
+    )
+}
+
+/// 在代码页之外再提供 `/Metadata` 的已解析结果，供布局中的
+/// `type="document"` 动态文本求值静态文档属性。
+///
+/// 传 `None` 时与 [`parse_mxd_streams_10_1_with_std_font_code_page`] 行为一致：
+/// document 标签保留原文并记录说明。元数据由调用方负责容错读取，损坏或缺失
+/// 不应使原本可转换的工程失败。
+pub fn parse_mxd_streams_10_1_with_std_font_code_page_and_metadata(
+    maps: &[u8],
+    page_layout: Option<&[u8]>,
+    version: Option<&MxdVersionReport>,
+    code_page: Option<StdFontCodePage>,
+    metadata: Option<&DocumentMetadata10_1>,
+) -> io::Result<MapsParseReport10_1> {
+    parse_mxd_streams(
+        maps,
+        page_layout,
+        version,
+        MAX_MAP_COUNT,
+        MAX_FIELD_BYTES,
+        code_page,
+        metadata,
     )
 }
 
@@ -178,6 +204,7 @@ fn parse_mxd_streams(
     max_count: u32,
     max_bytes: usize,
     code_page: Option<StdFontCodePage>,
+    metadata: Option<&DocumentMetadata10_1>,
 ) -> io::Result<MapsParseReport10_1> {
     let mut diagnostics = Vec::new();
     let mut reader = Reader::new(maps);
@@ -580,6 +607,7 @@ fn parse_mxd_streams(
             &mut FramesLookup { frames: &frames },
             &mut map_coordinates,
             code_page,
+            metadata,
             &mut notes,
         );
         let mut counts = [0usize; 11];

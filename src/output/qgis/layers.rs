@@ -18,7 +18,7 @@ enum LayerKind {
 }
 
 impl Builder<'_> {
-    /// 写出一个数据框的图层树，并把叶图层引用追加到 `layer_refs`。
+    /// 写出完整图层树，仅把自身和所有父组均可见的叶图层追加到 `layer_refs`。
     ///
     /// `degrade` 为真（未选框）时，无法构造数据源的叶图层不中断整个工程：
     /// 回滚该图层失败前已写入的输出与诊断，改以 `source=""` 的占位条目保留
@@ -29,6 +29,7 @@ impl Builder<'_> {
         parent: &str,
         depth: usize,
         degrade: bool,
+        parent_visible: bool,
     ) -> io::Result<(String, usize)> {
         if depth > 128 {
             return Err(invalid("图层树嵌套超过 128 层"));
@@ -48,8 +49,13 @@ impl Builder<'_> {
                     )
                     .unwrap();
                     let child_degrade = degrade || group.degrade_unwritable_children;
-                    let (inner, inner_degraded) =
-                        self.nodes(&group.children, &id, depth + 1, child_degrade)?;
+                    let (inner, inner_degraded) = self.nodes(
+                        &group.children,
+                        &id,
+                        depth + 1,
+                        child_degrade,
+                        parent_visible && group.visible,
+                    )?;
                     tree.push_str(&inner);
                     degraded += inner_degraded;
                     tree.push_str("</layer-tree-group>");
@@ -85,13 +91,15 @@ impl Builder<'_> {
                         Err(error) => return Err(error),
                     };
                     write!(tree, "<layer-tree-layer id=\"{id}\" name=\"{}\" checked=\"{}\" expanded=\"1\" providerKey=\"{provider}\" source=\"{}\"/>", xml(&layer.name)?, checked(layer.visible), xml(&path)?).unwrap();
-                    self.layer_refs
-                        .push(crate::output::qgis_frames::FrameLayerRef {
-                            id: id.clone(),
-                            name: layer.name.clone(),
-                            provider,
-                            source: path.clone(),
-                        });
+                    if parent_visible && layer.visible {
+                        self.layer_refs
+                            .push(crate::output::qgis_frames::FrameLayerRef {
+                                id,
+                                name: layer.name.clone(),
+                                provider,
+                                source: path,
+                            });
+                    }
                 }
             }
         }

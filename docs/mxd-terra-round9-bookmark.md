@@ -1012,6 +1012,29 @@ ObjectStream 写出 34 字节，两个端点均为 VT_I2 的 0。
 Rust 回归保留原始 Point 类型、子对象键及第二端点回引。
 真实 MXD 宿主及 ArcMap/QGIS 人工打开尚未验证。
 
+#### 对象端点共享分派审计
+
+同版 GpObjects.dll 的 Load `0x746f7020` 在 `0x746f70fb`、
+`0x746f711e` 调 AfCore Variant Read，经 IAT `0x747a32bc`
+进入 `0x68a7b9a0`。Save `0x746f71e0` 在 `0x746f72b4`、
+`0x746f72f2` 写出两个端点。默认 GdbCore RangeDomain 的
+`0x709348e0`、`0x709349d0` 把 setter 值转成 `VT_R8`。按这条静态路径推断，
+经这些 setter 写入的对象端点在重存时会成为数值零；本轮未对该分支做原生重存
+探针，前文 PropertySet、UID、Point 探针只覆盖直接载入并保存对象端点的路径。
+
+`read_variant_object_body_10_1` 的 Rust 可读集合不是原生
+Variant 完整类清单。普通 ObjectStream 也无法完成 GPRangeDomain2、
+GPCodedValueDomain2、GPHistoricalMarker 的私有接口体往返，不能把
+残留对象头当空体。FeatureDataElements.dll 的同版 SHA-256 为
+`7cd1153712d8af23f6c2263b6444c1a77e16b818fb5fb946d0c3d9106be5f429`。
+
+新增四项构造回归，覆盖 UID、Point 新键和回引、键 19 已存在时的
+同键回引、所有逐字节截断前缀在空表和预置表下的游标及引用表回滚、
+未知类回滚、Point 正文 42 字节精确成功和 41 字节失败，以及记录
+长度 81 的 `InvalidData`。这些结果仅验证 Rust 读取边界。真实
+MXD 中的其他 Variant 类、外部 COM 和私有宿主仍需分别取证，
+ArcMap/QGIS 人工验收未执行。
+
 #### GPRangeDomain 的有符号版本门
 
 同摘要 GpObjects.dll 10.1.0.3035 在 Load 的

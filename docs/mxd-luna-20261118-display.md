@@ -18,7 +18,7 @@
 | 241 | 部分 | DisplayCore `0x6ebd0a60` 的 TextSymbol 字段序已解析；`mxd-terra-integrate-text.md` 静态对位了 VerticalAlignment、HorizontalAlignment、RightToLeft、Angle、若干间距/位置/方向字段与访问器。仍有字段、槽和 setter 行为未定，结构中保留原始组字段。 |
 | 257 | 待验证 | Percentage、Rate、LatLon、Angle 的嵌套 NumericFormat 核心已有 10.1 静态 Load/Save 证据和读取器；本项要求的运行验证及真实对象边界仍缺。见 [NumberFormat 原生分析](arcmap-10.1-number-format.md)和 [续查记录](mxd-terra-next-format.md)。 |
 | 288 | 部分 | DisplayCore 符号读取器已覆盖多个常见类；现有介质模板有 MultiLayerMarkerSymbol、CharacterMarkerSymbol 的局部体证据。未覆盖的符号实现类及其真实宿主边界仍需逐类取得实档，不能由 CLSID 命中推断完成。见 [符号/OLE 介质记录](mxd-round2-symbol-ole-20261117.md)。 |
-| 289 | 部分 | 颜色读取器覆盖上述五类，但仓库参考样本中只有 RgbColor 实例；其他颜色类未从已确认宿主路径取得完整实档体边界。见 [颜色体实现说明](../src/objects/display_color.rs)及 [第四轮记录](mxd-round4-display-20261117.md)。 |
+| 289 | 部分 | 颜色读取器覆盖上述五类，但仓库参考样本中只有 RgbColor 实例；其他颜色类未从已确认宿主路径取得完整实档体边界。见 [颜色体实现说明](../src/objects/display/display_color.rs)及 [第四轮记录](mxd-round4-display-20261117.md)。 |
 | 290 | 待验证 | Hyperlink 读取器按静态版本门接受版本 0，但 10.1 写侧恒写版本 1；尚无历史 v0 MXD 体字节。`tests/hyperlink.rs` 的 v0 用例是合成输入。 |
 | 291 | 待验证 | ObjectStream 通用空标记和回引已有实现；Hyperlink 宿主循环没有非空实档来确认空/回引形态及其具体位置。 |
 | 292 | 部分 | 九类 NumberFormat 的读取器按已知版本门处理短体；单元测试/合成输入不能证明真实历史体边界。九类真实短体仍待样本或受控旧版本写侧。 |

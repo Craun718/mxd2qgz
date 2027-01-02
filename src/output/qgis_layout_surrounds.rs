@@ -438,8 +438,15 @@ fn write_line_symbols(
                 if let Some(main) = rendered[0].as_mut()
                     && let Some(layer_start) = main.find("<layer ")
                 {
-                    let layers =
-                        stepped_tick_layers(ticks, geometry, [major, minor], images, &mut notes);
+                    let layers = stepped_tick_layers(
+                        ticks,
+                        geometry,
+                        [major, minor],
+                        images,
+                        diagnostics,
+                        index,
+                        &mut notes,
+                    );
                     main.insert_str(layer_start, &layers);
                 } else {
                     notes.push("缺少可承载独立刻度图层的显式阶梯线符号".into());
@@ -514,6 +521,8 @@ fn stepped_tick_layers(
     geometry: &SteppedGeometry,
     marks: [(Vec<u32>, u32); 2],
     images: &mut ImageRegistry,
+    diagnostics: &mut Vec<String>,
+    index: usize,
     notes: &mut Vec<String>,
 ) -> String {
     let divisions = geometry.right + u16::from(geometry.left > 0);
@@ -535,38 +544,56 @@ fn stepped_tick_layers(
         if offsets.is_empty() || height == Some(0.0) {
             continue;
         }
-        // 子符号必须用实际生成层索引编号。复用项目图片登记，重复引用沿用同一文件。
-        let child = source
-            .as_ref()
-            .filter(|symbol| match symbol.layers.as_slice() {
-                [SymbolLayer::Line(line)] => matches!(line.style, 0 | 1),
-                [SymbolLayer::PictureLine(_)] => true,
-                _ => false,
-            })
-            .and_then(|symbol| {
-                symbol_xml_with_images(symbol, &format!("@@{layer_index}"), images).ok()
-            });
         let height = height
             .map(|pt| pt * (25.4 / 72.0))
             .filter(|mm| mm.is_finite() && (0.000001..=1000.0).contains(mm));
-        if let (Some(child), Some(height)) = (child, height) {
-            let offset_list = offsets
-                .iter()
-                .map(u32::to_string)
-                .collect::<Vec<_>>()
-                .join(",");
-            write_stepped_tick_layer(
-                &mut layers,
-                &child.xml,
-                ticks.position,
-                height,
-                divisions,
-                &offset_list,
-                denominator,
-            );
-            layer_index += 1;
+        // 每类刻度共用一个生成图层，子符号保留全部已支持的图层及其顺序。
+        // 子符号编号取实际生成层索引，图片登记沿用工程中的同一文件。
+        // 简单线只接受实线、虚线、点线、点划线和双点划线；
+        // no 不绘制任何线，InsideFrame 只对面边界有意义，均不能作为刻度写出。
+        if let (Some(height), Some(symbol)) = (height, source)
+            && !symbol.layers.is_empty()
+            && symbol.layers.iter().all(|layer| match layer {
+                SymbolLayer::Line(line) => matches!(line.style, 0..=4),
+                // 线装饰已由投影层按 DecorationOnTop 转成 MarkerLine，
+                // 其嵌套点符号和图片沿用同一写出入口。
+                SymbolLayer::PictureLine(_)
+                | SymbolLayer::CartographicLine(_)
+                | SymbolLayer::MarkerLine(_) => true,
+                _ => false,
+            })
+        {
+            match symbol_xml_with_images(symbol, &format!("@@{layer_index}"), images) {
+                Ok(child) => {
+                    // 生成层沿用原生刻度槽的子符号写出诊断，避免只在原生槽
+                    // 诊断一次而遗漏实际参与绘制的生成层。
+                    for diagnostic in child.diagnostics {
+                        diagnostics.push(format!(
+                            "{diagnostic}: 比例尺 {index} 的{label}刻度子符号未完整写出"
+                        ));
+                    }
+                    let offset_list = offsets
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    write_stepped_tick_layer(
+                        &mut layers,
+                        &child.xml,
+                        ticks.position,
+                        height,
+                        divisions,
+                        &offset_list,
+                        denominator,
+                    );
+                    layer_index += 1;
+                }
+                Err(reasons) => {
+                    notes.push(format!("{label}刻度子符号未写出：{}", reasons.join("；")));
+                }
+            }
         } else {
-            notes.push(format!("{label}刻度缺少可用高度或已验证的单层线符号"));
+            notes.push(format!("{label}刻度缺少可用高度或含未支持的线符号层"));
         }
     }
     layers
@@ -586,7 +613,8 @@ fn write_stepped_tick_layer(
         ScaleTickPosition::Down => (height, 0.0),
         ScaleTickPosition::Middle => (height / 2.0, -height / 2.0),
     };
-    // QGIS 传给主线符号的是整条阶梯折线，首点为底层基准点。表达式只含
+    // QGIS 传给主线符号的是整条阶梯折线，首点为底层基准点。必须写成
+    // 多多线，几何集合中的线只会被 MarkerLine 处理第一部分。表达式只含
     // 固定语法、经验证的数值及逗号，在 XML 双引号属性内无需额外转义。
     write!(
         out,
@@ -597,9 +625,11 @@ fn write_stepped_tick_layer(
          with_variable('x0',x(start_point($geometry)),\
          with_variable('y0',y(start_point($geometry)),\
          with_variable('step',(x(end_point($geometry))-@x0)/{divisions}/{denominator},\
-         collect_geometries(array_foreach(array({offsets}),\
+         with_variable('parts',array_foreach(array({offsets}),\
          with_variable('xx',@x0+@element*@step,\
-         make_line(make_point(@xx,@y0+{a}),make_point(@xx,@y0+{b}))))))))\"/>\
+         '(' || to_string(@xx) || ' ' || to_string(@y0+({a})) || ',' || \
+         to_string(@xx) || ' ' || to_string(@y0+({b})) || ')')),\
+         geom_from_wkt(concat('MULTILINESTRING(',array_to_string(@parts,','),')'))))))\"/>\
          </Option>{child}</layer>"
     )
     .unwrap();

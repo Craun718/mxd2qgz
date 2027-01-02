@@ -1,7 +1,7 @@
 use mxd2qgz::maps::mxd_maps;
 use mxd2qgz::objects::ole_font::StdFontCodePage;
 use mxd2qgz::output::qgis::{self, WriteOptions};
-use mxd2qgz::storage::document_metadata::detect_document_metadata_10_1;
+use mxd2qgz::storage::document_metadata::{DocumentMetadata10_1, detect_document_metadata_10_1};
 use mxd2qgz::version::mxd_version;
 
 mod input;
@@ -216,12 +216,23 @@ fn run() -> io::Result<()> {
                     Err(error) => (None, Some(error)),
                 };
             let (version, _version_lines) = read_version_candidate(&mut document, &path);
-            let mut report = mxd_maps::parse_mxd_streams_10_1_with_std_font_code_page(
+            // /Metadata 只供 document 动态文本求值；缺失或损坏不阻断转换。
+            let (metadata, metadata_error) = match read_document_metadata(&mut document) {
+                Ok(metadata) => (metadata, None),
+                Err(error) => (None, Some(error)),
+            };
+            let mut report = mxd_maps::parse_mxd_streams_10_1_with_std_font_code_page_and_metadata(
                 &maps,
                 page_layout.as_deref(),
                 version.as_ref(),
                 code_page,
+                metadata.as_ref(),
             )?;
+            let metadata_note =
+                metadata_error.map(|error| format!("{error}；document 动态文本保留原标签"));
+            if let Some(note) = &metadata_note {
+                report.diagnostics.push(note.clone());
+            }
             if let Some(error) = page_layout_error {
                 report
                     .diagnostics
@@ -253,6 +264,11 @@ fn run() -> io::Result<()> {
                     "Note: [{}] {}：{}",
                     diagnostic.code, diagnostic.location, diagnostic.message
                 )?;
+            }
+            // convert 不输出完整解析报告，单独提示 /Metadata 失败，
+            // 让调用方知道 document 动态文本因何保留原标签。
+            if let Some(note) = metadata_note {
+                writeln!(output, "Note: {note}")?;
             }
             return output.flush();
         }
@@ -312,41 +328,19 @@ fn run() -> io::Result<()> {
                     .diagnostics
                     .push(format!("无法读取 /PageLayout：{error}"));
             }
-            match document.open_stream("/Metadata") {
-                Ok(stream) => {
-                    // 已知布局至多 13 个字符串，预留定长字段和长度前缀。
-                    const MAX_METADATA_BYTES: usize = 14 * mxd_maps::MAX_FIELD_BYTES;
-                    let mut bytes = Vec::new();
-                    let metadata = stream
-                        .take((MAX_METADATA_BYTES + 1) as u64)
-                        .read_to_end(&mut bytes)
-                        .and_then(|size| {
-                            if size > MAX_METADATA_BYTES {
-                                return Err(io::Error::new(
-                                    io::ErrorKind::InvalidData,
-                                    "Metadata 流超过读取限额",
-                                ));
-                            }
-                            detect_document_metadata_10_1(&bytes, mxd_maps::MAX_FIELD_BYTES)
-                        });
-                    report.diagnostics.push(match metadata {
-                        Ok(metadata) => format!(
-                            "/Metadata：{}；相对路径标志 {}",
-                            metadata.version.map_or_else(
-                                || "旧式无版本头".to_string(),
-                                |version| format!("对象版本 {version}")
-                            ),
-                            metadata.relative_paths.map_or("缺省", |value| {
-                                if value { "启用" } else { "禁用" }
-                            })
-                        ),
-                        Err(error) => format!("无法解析 /Metadata：{error}"),
-                    });
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => report
-                    .diagnostics
-                    .push(format!("无法读取 /Metadata：{error}")),
+            match read_document_metadata(&mut document) {
+                Ok(Some(metadata)) => report.diagnostics.push(format!(
+                    "/Metadata：{}；相对路径标志 {}",
+                    metadata.version.map_or_else(
+                        || "旧式无版本头".to_string(),
+                        |version| format!("对象版本 {version}")
+                    ),
+                    metadata.relative_paths.map_or("缺省", |value| {
+                        if value { "启用" } else { "禁用" }
+                    })
+                )),
+                Ok(None) => {}
+                Err(error) => report.diagnostics.push(format!("{error}")),
             }
             // /Version 识别候选并入报告与输出：复用 version 命令的识别逻辑；
             // /Version 缺失或识别失败按同样诊断输出，不使 parse 失败。
@@ -458,6 +452,41 @@ fn run() -> io::Result<()> {
         writeln!(output, "{:>10}  {}", entry.len(), entry.path().display())?;
     }
     output.flush()
+}
+
+/// 读取并识别 /Metadata，供 parse 诊断与 convert 的 document 动态文本求值。
+///
+/// 流缺失时返回 `Ok(None)`；超过限额或布局不唯一、无法匹配时返回错误，
+/// 由调用方决定是否转为诊断，不使转换本身失败。
+fn read_document_metadata<F: Read + Seek>(
+    document: &mut cfb::CompoundFile<F>,
+) -> io::Result<Option<DocumentMetadata10_1>> {
+    let stream = match document.open_stream("/Metadata") {
+        Ok(stream) => stream,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(io::Error::new(
+                error.kind(),
+                format!("无法打开 /Metadata：{error}"),
+            ));
+        }
+    };
+    // Versioned 布局至多 12 个字符串，另加定长字段和长度前缀；按 14 个字段留出余量。
+    const MAX_METADATA_BYTES: usize = 14 * mxd_maps::MAX_FIELD_BYTES;
+    let mut bytes = Vec::new();
+    stream
+        .take((MAX_METADATA_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| io::Error::new(error.kind(), format!("无法读取 /Metadata：{error}")))?;
+    if bytes.len() > MAX_METADATA_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "无法读取 /Metadata：Metadata 流超过读取限额",
+        ));
+    }
+    detect_document_metadata_10_1(&bytes, mxd_maps::MAX_FIELD_BYTES)
+        .map(Some)
+        .map_err(|error| io::Error::new(error.kind(), format!("无法解析 /Metadata：{error}")))
 }
 
 /// 读取 /Version 并按 version 命令的识别逻辑生成候选摘要行，供 parse 命令

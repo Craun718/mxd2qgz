@@ -377,11 +377,8 @@ fn project_unique_values(
     body: &crate::layers::unique_value_renderer::UniqueValueRenderer10_1,
     notes: &mut Vec<String>,
 ) -> Vec<SymbolClass> {
-    // 先解析所有非别名记录的 (group, class) → 图例类，供别名值回查。
-    let mut resolved: std::collections::HashMap<
-        String,
-        (LegendClassPrefix10_1, crate::model::Symbol),
-    > = std::collections::HashMap::new();
+    // 分类只在末尾追加，别名按下标回查即可，避免在表中复制完整图例和符号。
+    let mut resolved = std::collections::HashMap::new();
     let mut classes: Vec<SymbolClass> = Vec::new();
     // 第一遍：非别名值。
     for value in &body.values {
@@ -395,10 +392,10 @@ fn project_unique_values(
             notes.push(format!("唯一值「{}」的符号不可用，跳过该值", value.value));
             continue;
         };
-        resolved.insert(value.value.clone(), (class.clone(), symbol.clone()));
+        resolved.insert(value.value.as_str(), classes.len());
         classes.push(SymbolClass {
             value: value.value.clone(),
-            label: class.label.clone(),
+            label: class.label,
             symbol,
         });
     }
@@ -407,17 +404,18 @@ fn project_unique_values(
         let Some(alias) = &value.optional_string else {
             continue;
         };
-        let Some((class, symbol)) = resolved.get(alias) else {
+        let Some(&index) = resolved.get(alias.as_str()) else {
             notes.push(format!(
                 "唯一值「{}」的别名目标 {alias:?} 不在值表或目标自身也是别名，跳过该值",
                 value.value
             ));
             continue;
         };
+        let target = &classes[index];
         classes.push(SymbolClass {
             value: value.value.clone(),
-            label: class.label.clone(),
-            symbol: symbol.clone(),
+            label: target.label.clone(),
+            symbol: target.symbol.clone(),
         });
     }
     classes

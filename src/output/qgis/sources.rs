@@ -2,7 +2,6 @@
 //! 数据集名」组合为 QGIS 数据源 URI；工厂不识别时拒绝，不猜测。
 
 use crate::model::*;
-use crate::output::qgis::xml::xml;
 use crate::output::qgis::{Builder, invalid};
 use crate::output::source_path;
 use std::io;
@@ -90,8 +89,8 @@ impl Builder<'_> {
             );
         }
         if factory == FILE_GDB_WORKSPACE_FACTORY_CLASS_ID {
-            // FileGDB 经 OGR 打开时用 |layername= 指定要素类。
-            return Ok(format!("{}|layername={}", xml(&resolved.qgis)?, xml(name)?));
+            // 图层树、数据源和布局各自在写入 XML 时转义完整 URI。
+            return Ok(format!("{}|layername={name}", resolved.qgis));
         }
         if factory == SHAPEFILE_WORKSPACE_FACTORY_CLASS_ID {
             let main = source_path::resolve(

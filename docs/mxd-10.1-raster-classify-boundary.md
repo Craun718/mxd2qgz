@@ -36,7 +36,7 @@
 
 两模块均取自 `temp/fl-envelope/desktop/` 的提取映像，身份与
 [栅格渲染器取证](mxd-10.1-raster-renderer.md#原生取证)所用同一文件。
-`/home/gxrs/文档/source/arcmap10.1/` 没有这两模块的导出
+`~/文档/source/arcmap10.1/` 没有这两模块的导出
 （`binaries/manifest.json` 无条目），因此不走 `functions.tsv` /
 `calls.tsv`，改用 `objdump -d -M intel` 原始指令与 pyghidra 反编译交叉
 核对。本文地址均为映像 VA。

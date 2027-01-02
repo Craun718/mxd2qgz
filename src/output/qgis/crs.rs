@@ -99,7 +99,8 @@ pub(in crate::output) fn spatial_ref_sys_xml(
     // ESRI WKT（`PROJCS[` / `GEOGCS[` 开头）：QGIS 的 CRS 数据库可以直接解析
     // 该 WKT。把原文写入 <wkt>，srid/authid 用候选值（没有候选时留空），
     // 让 QGIS 自行匹配坐标系。
-    if definition.starts_with("PROJCS[") || definition.starts_with("GEOGCS[") {
+    let geographic = definition.starts_with("GEOGCS[");
+    if geographic || definition.starts_with("PROJCS[") {
         let code = fallback_authid
             .and_then(|id| id.strip_prefix("EPSG:"))
             .and_then(|id| id.parse::<u32>().ok())
@@ -112,7 +113,7 @@ pub(in crate::output) fn spatial_ref_sys_xml(
             "<spatialrefsys nativeFormat=\"Wkt\"><wkt>{escaped}</wkt>\
                  <proj4/><srsid>{}</srsid><srid>{}</srid><authid>{authid}</authid>\
                  <description/><projectionacronym/><ellipsoidacronym/>\
-                 <geographicflag>false</geographicflag></spatialrefsys>",
+                 <geographicflag>{geographic}</geographicflag></spatialrefsys>",
             srid, srid,
         )));
     }

@@ -220,7 +220,7 @@ pub(crate) fn feature_layer_source(
                 provider: None,
                 path: source.path.as_deref().map(str::to_owned),
                 connection: Some(source.name.to_string()),
-                workspace_factory: None,
+                workspace_factory: source.workspace_factory,
                 unknown_fields: Vec::new(),
             })
         }

@@ -197,7 +197,7 @@ InternetTiledLayer、AIS、NetCDF、Mosaic、Cache 登记 `name`（无路径）�
   FunctionRasterDatasetName：[mxd-10.1-raster-layer-tail.md](mxd-10.1-raster-layer-tail.md)。
 - OGCClient.dll 与 MapServerLayer.dll 的属性集键名：本文「OGC 连接名与
   瓦片读取器的 URL 键名」一节；反编译产物见
-  `/home/gxrs/文档/source/arcmap10.1/OGCClient/` 与 `MapServerLayer/`。
+  `~/文档/source/arcmap10.1/OGCClient/` 与 `MapServerLayer/`。
 - WorkspaceName 体与工厂 CLSID、FeatureClassName 的选择子分支：
   [arcmap-10.1-map-object.md](arcmap-10.1-map-object.md)、
   [arcmap-10.1-dataset-name.md](arcmap-10.1-dataset-name.md)。

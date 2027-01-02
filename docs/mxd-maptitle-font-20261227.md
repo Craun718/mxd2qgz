@@ -15,7 +15,7 @@
 | Map.dll | 10.1.0.3035 | `0x793a0000` | 同上 |
 | MapElements.dll | 10.1.0.3035 | `0x79540000` | 与[比例尺研究记录](mxd-terra-nextpass-scale.md#mapsurroundframe-调用点的参数类型)所记 SHA-256 `67a6cbb2dfd1fe2626d32a8fbb1835b38e26b9543833b52628a85e7330d98768` 一致 |
 
-前五项来自 `/home/gxrs/文档/source/arcmap10.1/binaries/`，MapElements.dll 与 `esriCarto.olb`、`esriDisplay.olb` 来自既有 `temp/fl-envelope/desktop/`。两份 OLB 的 MSFT 类型库资源均声明 `10.1`、`SYS_WIN32`。下文接口槽以该资源为准。
+前五项来自 `~/文档/source/arcmap10.1/binaries/`，MapElements.dll 与 `esriCarto.olb`、`esriDisplay.olb` 来自既有 `temp/fl-envelope/desktop/`。两份 OLB 的 MSFT 类型库资源均声明 `10.1`、`SYS_WIN32`。下文接口槽以该资源为准。
 
 ## 布局视图如何提供 HDC
 

@@ -1222,6 +1222,7 @@
       - [x] 对位 GPRangeDomain 构造、复制与保存使用的内部端点接口成员。[原生取证](docs/mxd-terra-round9-bookmark.md#端点保存的接收者)
       - [x] 原生验证 GPRangeDomain 接受 PropertySet 端点及其重存形态。[原生探针](docs/mxd-terra-round9-bookmark.md#对象端点的原生读入与重存)
       - [ ] 核对 GPRangeDomain 端点中其余可持久化的 Variant 对象类。
+      - [x] 2026-12-28 GPRangeDomain 对象端点审计：核对共享 Variant 分派与重存边界，新增 UID、Point 回引、逐字节截断和引用表回滚四项回归。真实 MXD 的其他 Variant 类、外部 COM、私有宿主和人工验收仍开放。[审计记录](docs/mxd-terra-round9-bookmark.md#对象端点共享分派审计)
       - [x] 原生验证 GPRangeDomain 的 UID 对象端点和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#uid-对象端点)
       - [x] 原生验证 GPRangeDomain 的 Point 几何端点和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#point-对象端点)
       - [x] 原生验证 GPRangeDomain 旧版本与超限版本的对象端点读取门。[原生探针](docs/mxd-terra-round9-bookmark.md#gprangedomain-的有符号版本门)
@@ -2102,6 +2103,7 @@
 - [x] 2026-12-26 栅格唯一值旧体结果：RasterRenderer.dll 10.1 旧 Load `0x7c9a3960` 把 `RasterUniqueValueColors` 读入局部变量后于 `0x7c9a3f47..0x7c9a3f4d` 直接 Release、从不存入渲染器，全部 10.1 模块按 IID 搜索只有该 LoadObject 与 RasterRendererUI.dll 自身 QI 引用，枚举色值没有消费方、字节序无从判定；采样 `(double, int32)` 对在 `0x7c9a3dd0..0x7c9a3e0f` 只按索引回填 `obj+0x20c` 的唯一值集合，不参与图例类分派。投影把旧体与现代体归一到同一 `RasterRenderer::UniqueValue`（旧体波段字段在 `strings[0]`，颜色取图例类符号），两字段只记录 `raster-unique-value-legacy` 说明（静态码已登记）。`tests/layers/raster_renderer/part03.rs` 合成流 6 项、投影与 `to_qgs` 诊断、QGIS 4.4 API 读回（旧体图层 `paletted`）；参考工程与介质 `/Maps` 流无旧体实例，现代体亦只有合成流，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-10.1-raster-renderer.md#旧体归一v1v2)
 - [x] 2026-12-27 栅格分级边界清理与类序反转：按 [分级边界取证](docs/mxd-10.1-raster-classify-boundary.md) 移除 `src/output/qgis_raster.rs` 及 `src/output/qgis/frames.rs` 中的 `raster-classify-boundary-approximate` 诊断；暂不追加 `DBL_MAX` 尾条目以避免 QGIS 图例重复末类；按 `SortClassesAscending`（`short_a != 0xffff`）在 `project_classify` 中反转类序并补单测。`qgis_raster_classify` 14 项及 2 项 `--ignored`（含本地 SDK 样本与 QGIS 4.4.1 读回）通过；未做 ArcMap 10.1 / QGIS 界面目视验收。
 - [x] 2026-12-27 栅格分级末类：以 QGIS 原生的 `inf` 作为末类上界，保留源分级范围和单一末类图例项。PyQGIS 4.4.1 验证内部断点、末断点以上有限值、GeoTIFF 像元着色及图层树图例。[边界验证](docs/qgis-raster-classify-tail.md)
+- [ ] 为栅格分级和唯一值渲染器补全波段名到零基索引的映射。同一名称条目缺少名称或索引时无法参与匹配，未命中会回退到第 1 波段并报告 `raster-band-field-unresolved`。[匹配条件与缺失信息](docs/mxd-convert-20261219.md#栅格波段名称与索引匹配缺口)
 - [ ] 栅格离散颜色渲染器：补 ArcMap 10.1 Draw 的像元值索引、越界与背景色运行取证（静态语义已由 `docs/mxd-10.1-raster-discrete-draw.md` 闭合，`d3b21b6b` 已收窄 `raster-discrete-index-approximate` 诊断文案）。[实现记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-实现记录)
 - [x] 栅格离散颜色渲染器：已闭合持久化数组字节序；梯度生成路径写 `0xAARRGGBB`，`IRasterColormap::RemappedColors` 路径写 `0xAABBGGRR`，流内无法区分，但 Draw 显示固定按前者解释，当前投影保持不变。[实现记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-实现记录)
 - [x] 2026-12-26 栅格离散颜色字节序结果：RasterRenderer.dll 10.1（10.1.0.3035）Load `0x7c967c60` / Save `0x7c967d70` 原样读写 `obj+0x1c8` 的 N×4，无来源标记与字节交换；梯度生成 `0x7c968500` 写 `0xFFRRGGBB`，`0x7c9676a0` 经 RasterCoreLib!GetRemappedColors（导出 700，`0x7bf073d0`，仅转发）到 RasterDB `get_RemappedColors 0x7c09bb80` 写 `0xAABBGGRR`；Draw 建表 `0x7c968250` 原样 memcpy、8bpp `0x7c961260` 原样 DWORD 拷入 `RGBQUAD`、32bpp `0x7c961300`、`0x7c968bf0` 的 DWORD 原样输出（`0x7c968c3a`，无 bswap）与标签 `0x7c967a70` 的 a/r/g/b 拆分共同证明显示按 `0xAARRGGBB` 解释、与来源无关。当前投影按 `0xAARRGGBB` 解码正确，无需改代码；`raster-discrete-index-approximate` 中「红蓝可能互换」的说明可收窄。回退 `get_Colors` 打包、1 字节路径调色板、Draw 运行取证未做，未在 ArcMap 10.1 / QGIS 界面目视验收。[取证记录](docs/mxd-10.1-raster-classify-boundary.md#离散颜色rasterdiscretecolorrenderer的字节序与-draw)
@@ -2181,7 +2183,12 @@
 - [x] 2026-12-27 比例尺标签与 `<numericFormat>` 结果：对照 10.1 `Map.dll`/`carto.tlb`/`sys.tlb` 核实 `esriScaleBarPos`（0..13）、`LabelPosition` 实为 `esriVertPosEnum`（0..4，而非 `esriScaleBarPos`）、`LabelGap` 单位为磅（`pt`，默认 `3.0`）、`RoundingOption` 为 `esriRoundingOptionEnum`（0/1）；新增 `ScaleBarLabels` 与 `<numericFormat id="basic">` 非自闭合 XML，覆盖 `Bar` 与 `LineTicks`。新增 `tests/output_layout/scalebar_labels.rs` 与 PyQGIS 4.4.1 读回通过；未做 ArcMap 10.1 / QGIS 界面目视验收。
 - [x] 将 SteppedScaleLine 阶梯轮廓接入 QGIS 4.4.1 的 `stepped` 比例尺样式：`ScaleLineTicks` 保留原始有符号 `Subdivisions`，有效 `Divisions`、`BarHeight` 与零点组合写出 `style="stepped"`、`numSegmentsLeft`/`numSegments`、`height` 与固定分划；零点不匹配、零高或字段缺失时回退线刻度并说明。QGIS 4.4.1 API 读回与离屏像素验证通过；未做 ArcMap 10.1 / QGIS 界面目视验收。[读回与渲染验证](docs/mxd-stepped-scale-qgis-20261227.md)
 - [x] 2026-12-27 SteppedScaleLine 独立分划与细分刻度：按源 MarkFrequency 与实时阶梯折线生成刻度，支持已验证的单层线符号与地图联动。PyQGIS 4.4.1 离屏检查布局重开及缩放后的分划位置。[取证与验证](docs/mxd-stepped-scale-qgis-20261227.md)
-- [ ] 接入 SteppedScaleLine 独立分划与细分刻度的多层线符号。[QGIS 渲染限制](docs/mxd-stepped-scale-qgis-20261227.md)
+- [x] 接入 SteppedScaleLine 独立分划与细分刻度的多层线符号（实线、虚线与图片线）。[QGIS 渲染验证](docs/mxd-stepped-scale-qgis-20261227.md#多层刻度线符号)
+- [x] 接入 SteppedScaleLine 独立刻度的制图线主层及刻线模板。[QGIS 渲染验证](docs/mxd-stepped-scale-qgis-20261227.md#制图线刻度)
+- [x] 接入 SteppedScaleLine 独立刻度的沿线装饰层，保留多层顺序、嵌套点符号和图片侧车。[QGS 读回与离屏渲染](docs/mxd-stepped-scale-qgis-20261227.md#沿线装饰刻度)
+- [x] 2026-12-28 SteppedScaleLine 沿线装饰：合成 `/PageLayout` 经真实读取器转换为 QGS，PyQGIS 4.4.1 重开并离屏核对 20 mm、10 mm 两档地图范围下的装饰位置和图片侧车。真实含装饰 MXD、布局裁剪、矢量导出及 ArcMap 10.1 / QGIS 界面目视验收仍开放。
+- [x] 2026-12-27 阶梯比例尺制图线刻度：用合成布局验证从 ArcMap 10.1 对象体到 QGIS 4.4.1 的模板读回与缩放渲染。另将 66 份 10.1 介质工程和仓库参考工程转换后重开。[验证记录](docs/mxd-stepped-scale-qgis-20261227.md#制图线刻度)
+- [x] 2026-12-27 阶梯比例尺多层刻度：分划与细分各保留自己的线子符号层顺序，图片层与原生刻度槽共用侧车。PyQGIS 4.4.1 重开合成转换工程，核对各符号层并离屏验证两档地图范围下各套刻度的像素位置。
 - [x] 确认 10.1 页面 y 方向向上（`Map.dll` `0x7944f1ae`/`0x7944f3fd` 中 `LabelPosition` Above/Top 用 `fadd`、Bottom/Below 用 `fsub`），佐证 `IScaleMarks.MarkPosition` 0/3→Up、1/4→Down 映射（未做 10.1 运行取证）。[设计方案](docs/mxd-layout-scalebar-labels-design.md#三101-静态核实结果2026-12-26-已闭合)
 - [x] 含图片线层的比例尺刻度符号：`9c1bd679` 已接入工程共享 `ImageRegistry`，三个刻度 `ILineSymbol` 槽的图片线层随 `{输出文件主干}_images/` 侧车写出为 `RasterLine`；非线符号在登记前跳过并诊断。[研究记录](docs/mxd-layout-surrounds-20261226.md#七未解决问题)
 - [x] 填充比例尺子类（Single/Double/Alternating 等）的 DivisionsBeforeZero/Subdivisions 按同一裁决接入 `Bar` 样式。
@@ -2192,6 +2199,11 @@
 - [x] 转换布局文本中的 ArcMap 动态文本标记：`DynamicText.dll` 10.1.0.3035（SHA-256 `a1c4a981…`）确认属性去空格忽略大小写规范化（`0x6f1a12e0`）、5 个 `spatialReference` 别名与 23 项 `srProperty` 表；新增 `src/mapping/dynamic_text.rs` 转换 `type="dataFrame"` 的 `name` 与 WKT 空间参考属性（含 DMS/DDM 与进位），剥离 `<BOL>` 标记并诊断；未支持/未命中数据框保留原标签。63 份 10.1 介质 MXD 中 60 份全部清除 `<dyn>/<BOL>`（另 3 份为 Esri 模板拼写或悬空引用）；未做 ArcMap 10.1 / QGIS 界面目视验收。[取证与验证](docs/mxd-dynamic-text-20261227.md)
 - [x] 2026-12-27 动态文本边界：修复尖括号后多字节字符导致的崩溃，保留未闭合标记后继续处理，基本 XML 实体只解一层。[回归验证](docs/mxd-dynamic-text-20261227.md#2026-12-27-文本边界回归)
 - [x] 2026-12-27 动态文本数据框回退：按 10.1 焦点地图查找路径，对显式名称未命中的单数据框工程使用该唯一数据框并记录诊断。介质模板覆盖单框可求值与多框仍保留悬空引用。[原生取证与模板验证](docs/mxd-dynamic-text-20261227.md)
+- [x] 2026-12-27 解析多数据框布局动态文本的焦点回退。使用 PageLayout 尾段的 IMap 回引求值，消除 `USA.mxd` 的残留标记。[原生取证与验证](docs/mxd-dynamic-text-20261227.md#接入布局保存的焦点地图)
+- [x] 2026-12-28 document 动态文本静态属性：接入 `/Metadata` 的 `title`、`author`、`category`、`tags`、`hyperlink`、`credits`、`path`，CLI 容错读取元数据。八份 10.8 ExportWebMapTemplates 仅作辅助回归，覆盖空值保留、非空值替换和缺元数据；ArcMap 10.1 / QGIS 界面目视验收未执行。[取证与验证](docs/mxd-dynamic-text-20261227.md#document-动态文本的静态文档属性)
+- [ ] 核实 `summary`、`description`、`name`、`folder` 对应的 `IDocumentInfo2` getter 槽，并接入 document 动态文本静态求值。
+- [ ] 取证 document 动态文本空值的默认占位与 `emptyStr` 替换行为后接入。
+- [ ] 为 `servicelayercredits` / `attribution` 确定 MXD 中的静态来源；无法确定时继续保留标签并诊断。
 - [x] 2026-12-27 布局图例间距与色块尺寸映射：复核 `Map.dll` 10.1.0.3035 `LegendFormat` 构造函数（`0x793dfe47..0x793dfede`）确认全部间距/色块初值单位为磅（pt：`TitleGap=8`、其余间距 `5`、`DefaultPatchWidth=24`、`DefaultPatchHeight=12`、`ShowTitle=0xFFFF`）；新增 `LegendSpacing`、`src/mapping/layout_legend.rs` 与 `src/output/qgis_layout_legend.rs`，写出 `symbolWidth`/`symbolHeight`/`columnSpace`、五个精简 `<style>` margin 及 `ShowTitle` 控制。`tests/output_layout/legend_spacing.rs` 3 项单测与 PyQGIS 4.4.1 API 读回通过；未做 ArcMap 10.1 / QGIS 界面目视验收。[取证与验证](docs/mxd-legend-spacing-20261227.md)
 - [x] 2026-12-27 MapTitle 字体来源续查：`MapTitle::Draw` `0x79442600` 在 `get_hDC` 与 `DrawTextW` 之间不选字体、不设颜色；`DisplayLib!Display::StartDrawing` `0x6ed7d980` 只存 HDC 并初始化变换与调色板；`PageLayout.dll` 不导入 `DrawTextW`/`ExtTextOut`，`SelectObject` 调用点没有字体；`ArcMap.exe` 的 `AfCore!GetI18DefaultFont` 只有 `0x481f98` 一处调用，未发现与布局视图关联。字体由宿主 HDC 决定且 MXD 不持久化，布局视图实际选入的字体仍待 10.1 运行取证，QGIS 文本项沿用默认字体。[研究记录](docs/mxd-layout-surrounds-20261226.md#2-maptitle-字体来源)
 - [x] 把组元素的几何槽与变换接入布局投影，并遍历 `GroupChild10_1::Indirect` 子元素。[研究记录](docs/mxd-layout-surrounds-20261226.md)
@@ -2211,6 +2223,10 @@
 - [x] 图片填充与图片线符号：`SymbolLayer::PictureFill(PictureFillSymbol)` / `PictureLine(PictureLineSymbol)` 承接 `PictureFillSymbol` 体（v8 位图块、StdPicture 槽、v7 附加位图块）与 `PictureLineSymbol` 外层标量；图片尺寸取 Save 写入流的两个 double，缺失时按文件头像素与 96 dpi 推算；七个几何 double 按 getter 对位（Angle、XScale、YScale、XOffset、YOffset、XSeparation、YSeparation），轮廓槽投影为紧随的线层。写出层映射为 QGIS 4.4 实测的 `RasterFill`（图块 = 图片尺寸 × 缩放，`width_unit=MM`，`angle`/`offset` 直通）与 `RasterLine`（`line_width`/`offset`），侧车图片共用 `ImageRegistry`；`PointPatternFill` 嵌 `RasterMarker` 因只有一个 `size` 且 `fixedAspectRatio` 不改变像素宽高比而弃用。图块间距、颜色槽、前景背景交换、透明度/亮度/对比度、图片线的 Rotate 与内嵌填充几何无 QGIS 对应，只诊断。顺带修正 `split_diagnostic`：符号写出层只给码的诊断不再归入 `style-diagnostic`。`tests/output/qgis_picture_fills.rs` 11 项 + QGIS API 读回（面与线均渲染出红色像素）；`cargo fmt --check`、全量 `cargo test`（1952 通过）与 `--test output -- --ignored`（12 项）通过；参考样本不含这两类符号。字段单位与间距的绘制语义未由 10.1 运行取证确认，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-convert-20261219.md#图片填充与图片线符号2026-12-21)
 
 ## 自动验证
+
+- [x] 2026-12-28 夜间转换缺口集成验证：`cargo fmt --all --check`、`git diff --check` 和 debug 构建通过；默认 `cargo test -j 1` 为 2,178 项通过、85 项忽略，提供本机 Desktop 10.8 工具箱路径后以 `--ignored --test-threads=1` 补跑，85 项全部通过，合计 2,263 项无失败。两套 CLI 转换语料经 PyQGIS 4.4.1-Auckland 重开，分别为 66 份 10.1 MXD/MXT 加参考样本的 67 个工程、67 个布局，以及 63 份 MXD 加参考样本的 64 个工程、64 个布局；模板布局残余动态标签均为 0，第一套的介质 `stepped` 项为 0。参考工程均读回 5 层，当前环境有效数据源为 0。受影响源码和测试文件行数、目录直接子项数均通过检查。以上自动化验证不代表 ArcMap 10.1 或 QGIS 界面人工目视验收。
+
+- [x] 合入 `main` 前按提交规模上限拆分数据集名称、属性集、比例尺、图层和 GP 读取模块及其测试，并按用途归组对象源文件。保留已有模块入口和测试覆盖。
 
 - [x] 2026-12-27 本轮集成验证：含默认忽略项的 Rust 测试 2,239 项通过。63 份 10.1 介质模板及仓库参考工程均通过 CLI 转换和 PyQGIS 4.4.1 读回，共 64 个布局。模板余一处多数据框悬空动态文本引用。参考工程读回五层，当前环境的数据源均未连通。ArcMap 10.1 和 QGIS 界面目视验收未执行。
 

@@ -8,3 +8,4 @@ mod scale_text_relative;
 mod scale_unknown_units;
 mod scalebar_labels;
 mod stepped_scale_line;
+mod stepped_scale_line_decorations;

@@ -21,7 +21,7 @@ LayerLib.dll.6BF03936_8AC4_4632_8FB2_A6A34A19655A 在
 
 解析方法：
 
-- 伪代码取自 `/home/gxrs/文档/source/arcmap10.1/` 的既有 Ghidra 导出，
+- 伪代码取自 `~/文档/source/arcmap10.1/` 的既有 Ghidra 导出，
   虚表槽位用 pefile 2024.8.26 直接读取 PE 的 `.rdata`。
 - 类型库经 wine 11.23 `LoadTypeLibEx` + 自写 `enumdump.c` /
   `infodump.c`（`winegcc -m32 -b i386-windows`）枚举，工具与输出在
