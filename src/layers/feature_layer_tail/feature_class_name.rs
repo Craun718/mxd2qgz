@@ -222,7 +222,10 @@ fn mark_feature_class_source(
             };
             (path, factory)
         }
-        _ => (body.workspace_back_reference_path.as_deref(), None),
+        _ => (
+            body.workspace_back_reference_path.as_deref(),
+            body.workspace_back_reference_factory,
+        ),
     };
     table.mark_dataset_source(
         class_id,

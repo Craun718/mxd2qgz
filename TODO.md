@@ -18,7 +18,7 @@
 - [ ] 闭合 10.1 完整读取规则（当前仅闭合至可记录的静态边界）。
 - [x] 使用 Ghidra 桥接工具 追踪 10.1 文档打开、Version 读写及 ObjectStream 持久化调用链，逐项复核现有 10.8 结论，记录相同点、差异和未知项；各链已闭合至可记录的静态边界，见下列子项与研究记录。
   - [x] 核对 10.1 PageLayout 的 Version 局部读取、一个静态调用者及独立构建号流；与 10.8 对照发现默认输出差异，见 [原生文件基线](docs/arcmap-10.1-native-baseline.md#101-version-局部读取和构建号2026-11-13)。
-  - [ ] 闭合 10.1 PageLayout Version 的完整调用链。
+  - [ ] 闭合 10.1 PageLayout Version 的完整调用链（`PageLayout.dll` 内已穷举至 `IMapDocument` 8 槽 + `IDocumentPreview` 1 槽；外部 COM 调用方待运行取证，见 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#2-pagelayout-version-静态调用链闭合至-com-虚表入口)）。
   - [x] 接入 /Metadata 的唯一完整布局判定和 CLI 诊断，逐份复核 66 条介质流。[实档记录](docs/mxd-luna-20261118-version.md#metadata-v4-后的预览流)
   - [x] 定性旧式 Metadata 尾部首个 4 字节成员为 RelativePaths。[静态取证](docs/mxd-luna-20261118-version.md#旧文档分类后的-documentinfo-标志)
   - [x] 对位 PageLayout Version 分类后固定写入 18 的接口槽与两类实现。[静态取证](docs/mxd-luna-20261118-version.md#pagelayout-分类后的版本属性调用)
@@ -33,9 +33,9 @@
   - [x] 闭合各 GUID 语义（类型库 `LoadTypeLibEx` 解析 + 主干行为双证据，纠正此前手工解析的 IVariantStreamIO/IPageLayout 误判）：`043731d0` 为 esriSystem coclass **ObjectStream**（主接口 IObjectStream `18a45ba7`），主干四接口为 IDocumentVersion/IPageLayout/IActiveView 与打印设置分支 IPaper/IPrinter，另证 Array 收集容器与 esriOutput Paper 类；仅闭合 IID 语义，各对象体字段布局不在其内，见 [研究记录](docs/arcmap-10.1-native-baseline.md#101-version-流对象接口-guid-语义考证2026-11-14)。
   - [x] 纠正纸张创建分支的 CLSID 误记，确认同一调用点创建 esriOutput Paper。[原始字节复核](docs/arcmap-10.1-native-baseline.md#纸张创建分支的-clsid-勘误)
   - [x] 闭合 Version 写入路径与触发链：写入器 `0x466fb0` 的唯一直接调用者为 MFC `CDocument::Serialize` 覆写 `0x47a740`，Save/SaveAs 共用同一路径，读写经同一函数按 CArchive 方向对称分发；4 字节回填取值已由后续条目闭合，见 [研究记录](docs/arcmap-10.1-native-baseline.md#101-version-写入路径与写入调用者2026-11-14)。
-  - [ ] 定位 MFC 命令层上游分发（Save/SaveAs → `CDocument::Serialize` 之上）。
+  - [ ] 定位 MFC 命令层上游分发（`ArcMap.exe` 消息映射与 `CMxDoc` 虚表已闭合至 `mfc90u.dll!4898` 边界，见 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#3-mfc-命令层上游分发闭合至-mfc90udll-边界)）。
   - [x] 静态确认 `+0x14c` 版本索引的构造初值为 Current。
-  - [ ] 定位 `+0x14c` 版本索引的运行时来源。
+  - [ ] 定位 `+0x14c` 版本索引的运行时来源（`ArcMap.exe` 静态写点已全扫，仅构造初值 5 及 `0x47cec0` 经 `CMxDoc +0x148` 派发；外部 COM 间接写入待运行取证，见 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#4-afdoc-0x14c-版本索引写点全扫与旧档加载复核)）。
   - [x] 闭合对象读取错误恢复：主读取器 `0x7b708d00` 全部失败分支汇入收尾块（逆序释放、输出参数仅成功时写），引用表不回滚、残留键由 ObjectStream 析构统一释放，任何读取失败使文档打开整体失败、无跳过坏对象分支；EH 展开为静态推断，见 [研究记录](docs/arcmap-10.1-object-body.md#101-对象读取错误恢复分支2026-11-14)。
   - [ ] 动态验证对象读取错误恢复的 EH 展开。
   - [ ] 在 ArcMap 10.1 中运行验证文档打开。
@@ -45,7 +45,7 @@
   - [x] 确认 ObjectStream 构造后虚表、局部读流转发、内存版本属性和对象头加载分支；类表映射与 Version 流实例身份已由后续条目闭合，对象体见「MXD 解析」开放项，见 [研究记录](docs/arcmap-10.1-native-baseline.md#101-objectstream-构造转发和局部对象头2026-11-13)。
   - [x] 实现显式 10.1 严格对象头读取器并测试截断、未知类和键；不接入 MXD，不模拟原生短读。
   - [x] 闭合 DllGetClassObject 类表遍历（静态工厂槽全零、运行时登记框架）、ObjectStream 虚表读转发槽位及 +0x40 对象写出器（GUID→查表→键→IPersistStream/VariantStream 分派，与读分支对称）；类描述表的运行时消费者已闭合于 SystemCore 内部（激活表 13 处访问者：查表分发、DllCanUnloadNow 探测、CRT 清理；并区分 0x800a4290 组件类别登记表与 esriDllRegisterServer 的分工），见 [研究记录](docs/arcmap-10.1-native-baseline.md#101-systemcore-类描述表运行时消费者2026-11-14)。
-  - [ ] 定位激活表工厂指针的运行时写入者。
+  - [x] 定位激活表工厂指针的运行时写入者：CRT 动态初始化器 `0x80066910`（指针 `.rdata:0x8006bd70`，析构 `0x80053240`）填充全部 104 项工厂槽 `0x800a4288..0x800a5774`，并勘误 `ObjectStream` 位于表项 19（`0x800a465c`，工厂虚表 `0x8007d7ac`，`CreateInstance` = `0x80047930`），见 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#1-systemcore-激活表工厂指针写入者已静态闭合)。
 - [x] 依据 10.1 原生证据实现相应读取规则及正常、异常输入测试；经核对再复用现有实现，保持版本范围显式。
   - [x] 复核 VariantStream：10.8 严格子集的全部规则在 10.1 逐项成立（VARTYPE 表、字符串 n*2+2、对象分支不支持）；另发现独立的 Variant::Read/Write 类方法序列化器（字符串含终止零、支持更多 VARTYPE），见 [研究记录](docs/arcmap-10.1-variant-stream.md)。
   - [x] 确认 PropertySet 值序列化器使用 `Variant::Read` 而非 VariantStream（见对象序列化条目）。
@@ -235,14 +235,14 @@
       - [x] 定性 10.1 `/Version` 写入边界。原生保存路径在 short 或条件计数处结束，遇到额外字节仍按未知数据保留。见 [写入结束位置](docs/arcmap-10.1-native-baseline.md#101-version-写入结束位置)。
       - [x] 比较两套安装介质模板中 8.1、9.2、9.3、10.0 和 10.1 的 `/Version` 头部之后的字节：134 个条目（102 份不同文档）均无剩余字节。见 [介质样本记录](docs/mxd-install-media-samples-20261117.md)。
       - [ ] 在 ArcMap 10.1 中人工验证 `/Version` 头部读写。
-    - [ ] 验证版本选择 UI→AfDoc put 的实际派发；“Save A Copy” 的子类型 12 → IApplication +0x48 → 非零版本选择已静态对位，见 [命令链复核](docs/mxd-terra-round8-version.md)。
+    - [ ] 验证版本选择 UI→AfDoc put 的实际派发；“Save A Copy” 的子类型 12 → IApplication +0x48 → 非零版本选择及 `0x465c40`/`0x47cec0` 调用点已静态对位，待运行取证，见 [命令链复核](docs/mxd-terra-round8-version.md) 与 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#4-afdoc-0x14c-版本索引写点全扫与旧档加载复核)。
     - [x] 核对 10.1 原生读取器对本地化版本文本的处理，并对照同版 10.8 简中与英文资源。见 [版本文本与读取分支](docs/arcmap-10.1-native-baseline.md#101-版本文本与读取分支)。
     - [ ] 取得 ArcMap 10.1 非英语语言包，核对其版本文本资源，尤其是索引 3 的 `0x11a`。
     - [x] 核对 ArcMap 10.1 资源 0x11a 在版本写入及错误处理中的交叉引用。[指令取证](docs/arcmap-10.1-native-baseline.md#资源-0x11a-的两处调用)
     - [x] 验证英文索引 3 资源文本在布局 v10 中保留为未知版本。[读侧回归](docs/arcmap-10.1-native-baseline.md#英文索引-3-的布局读取回归)
     - [x] 排除 `Document Info`、`Metadata`、`Templates` 的静态读写链被误归入 `/Version` 索引；见 [各流归属](docs/mxd-luna-deep-version-info-20261118.md)。
     - [x] 核对另存路径恢复原 AfDoc 保存索引的调用点。[取证](docs/mxd-terra-round9-save.md#另存临时索引与加载状态的区分)
-    - [ ] 确认旧文档打开后版本索引是否改写；已验证分类值用于 [Metadata 加载](docs/mxd-terra-round9-save.md)，尚未覆盖间接调用及其他加载路径。
+    - [ ] 确认旧文档打开后版本索引是否改写；已验证分类值用于 [Metadata 加载](docs/mxd-terra-round9-save.md)，`ArcMap.exe` 全扫未见加载路径写 `AfDoc +0x14c`（见 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#4-afdoc-0x14c-版本索引写点全扫与旧档加载复核)），仍待覆盖外部间接调用与运行取证。
     - [x] 对位 Serialize 加载尾段对 AfDoc 的直接调用及读取的标志地址。[指令取证](docs/mxd-terra-round9-save.md#serialize-加载尾段的-afdoc-调用)
     - [x] 区分 CMxDoc 持有的 AfDoc 与另一条构造路径的局部实例。[指令取证](docs/mxd-terra-round9-save.md#cmxdoc-的-afdoc-指针来源)
     - [x] 对位 AfDoc 关联 IStorage 时的直接写点。[指令取证](docs/mxd-terra-round9-save.md#afdoc-关联存储的写入范围)
@@ -339,6 +339,8 @@
       - [x] 接入无键布局扩展中的 RulerSettings 对象体。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的标尺与捕捉设置)
       - [x] 接入无键布局扩展中的 SnapGrid 对象体。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的标尺与捕捉设置)
       - [x] 接入无键布局扩展中的 SnapGuides 对象体。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的标尺与捕捉设置)
+      - [x] 接入无键布局扩展中的 GraphicSnapEnvironment 对象体并复核 PageLayout.dll/CartoConverter.dll 的持久化类清单。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的无键-graphicsnapenvironment)
+      - [x] 接入无键布局扩展中的 Paper、EmfPrinter、PsPrinter、ArcPressPrinter 与 IlluminationProps 对象体并修正 IlluminationProps 有符号版本门。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的无键打印对象与-illuminationprops)
     - [x] 接入 Hollow、Alternating、DoubleAlternating 和 SingleDivision 无键填充比例尺布局扩展。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的填充比例尺)
     - [x] 接入 ScaleLine 和 SteppedScaleLine 无键线式比例尺布局扩展。[原生入口与回归](docs/mxd-page-layout-tail-20261118.md#布局扩展中的线式比例尺)
     - [x] 按 IPersistStream 分派读取有界无键 ScaleText 布局扩展。[读侧取证](docs/mxd-page-layout-tail-20261118.md#布局扩展中的-scaletext)
@@ -1038,7 +1040,13 @@
       - [x] 校验两类三维关联槽中只登记了对象键的 ILayer 回引。[原生取证](docs/arcmap-10.1-dep-tail.md#三维关联槽中只有键的回引)
       - [ ] 补齐两类 3D 容器的关联 ILayer 槽中其余未支持的类体；已接入类的共用子槽缺口见各自条目。
       - [x] 2026-12-27 接入两类三维图形容器关联槽的 GlobeLayer v1–v3（含普通对象体、同键回引与 v3 IEnvelope 槽），见[关联取证](docs/arcmap-10.1-globe-layer-association.md)。
-      - [x] 2026-12-27 接入两类三维图形容器对已登记 GlobeServerSubLayer 的 ILayer 回引，覆盖实际登记类优先与截断回滚。首次出现的对象体仍待接入。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
+      - [x] 2026-12-27 接入两类三维图形容器对已登记 GlobeServerSubLayer 的 ILayer 回引，覆盖实际登记类优先与截断回滚。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
+      - [x] 2027-01-02 接入两类三维图形容器首次出现的 GlobeServerSubLayer 对象体（含 GlobeLegendInfo、Layer.dll LegendGroups 与 LegendGroup 槽，版本边界与逐字节截断回滚）；真实宿主、MapServerLegendGroups 实现及界面验收待验证。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
+      - [x] 2027-01-02 定位并接入 CartoXProvider.dll 的 `MapServerLegendGroups` 家族（含 `MapServerLegendGroup`、`MapServerLegendClasses`、`MapServerLegendClass`、`MapServerLegendPatch` 及 `LinePatch` / `AreaPatch` / `ISymbol` 槽，有符号版本边界与逐字节截断回滚）；真实宿主及界面验收待验证。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
+      - [x] 2027-01-02 接入两类三维图形容器关联槽的 `GlobeServerGroupLayer`（`GlobeServerLayer.dll` 10.1.0.3035，无符号版本 `== 1`）及其 `GlobeLayerInfo`（`GlobeServer.dll` 10.1.0.3035，有符号版本 `<= 8`、含聚合 `GroupLayer`、`IAGSServerObjectName`、`IEnvelope`、`IFields` 与 v4 可选 `IGlobeGraphicsLayer` 槽），并补齐登记类回引、版本边界与逐字节截断回滚测试；真实宿主及界面验收待验证。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
+      - [x] 2027-01-02 接入两类三维图形容器关联槽的 `GlobeServerLayer`（`GlobeServerLayer.dll` 10.1.0.3035，有符号版本 `<= 6`、含 `IAGSServerObjectName`、38 字节标量区、`String`/双精度字段、扩展集合、v2 `String`、v3 子 `ILayer` 循环（v3 普通 `LoadObject` / v4..=6 `ExtraSafeReadObject`）、v5 `IEnvelope`、v6 `IGlobeLayerInfo` 与 `IGlobeLegendInfo`），并补齐登记类回引、版本边界、负计数与逐字节截断回滚测试；真实宿主及界面验收待验证。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
+      - [x] 2027-01-02 接入两类三维图形容器关联槽的 `RESTImageServiceLayer`（`MapServerLayer.dll` 10.1.0.3035，有符号版本 `<= 2`、含 `IEnvelope`、`ISpatialReference` 与 v2 `IPropertySet` 槽），并记录 `MapServerBasicSublayer` 四类共用 `Load 0x79e6bf10` 的初步静态对位（待补子槽）；真实宿主及界面验收待验证。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
+      - [x] 2027-01-02 接入两类三维图形容器关联槽的 `MapServerBasicSublayer` 族四类（Basic/Find/Identify/Query，`MapServerLayer.dll` 10.1.0.3035，共用 `Load 0x79e6bf10`，有符号版本 `<= 11`，含 v2 独有短整、子 `ILayer` 循环、`ILegendGroup` 循环、`ILegendItem` 槽、`IEnvelope×2`、v6 `ILongArray` 与 v8 `LoadExtensions`），补齐四类新对象/回引、版本门、负计数与逐字节截断回滚测试；真实宿主及界面验收待验证。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
       - [x] 验证两类 3D 容器关联 ILayer 中的 WMSLayer v5 与截断回滚。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#三维容器关联槽中的-wmslayer-v5)
       - [x] 完整读取 Map 普通图层列表中的 WMSLayer。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmslayer)
       - [x] 完整读取 Map 普通图层列表中的 WMSGroupLayer 及其子项。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmsgrouplayer)
@@ -1111,7 +1119,7 @@
       - [x] 核对 10.1 介质 DLL 中 TextureFillSymbol 材质槽 IID 的显式命中与创建方。[调用取证](docs/arcmap-10.1-dep-tail.md#101-介质中的材质接口调用方)
       - [x] 核对 10.1 Desktop 类型库中 TextureFillSymbol 材质槽的实现。[取证](docs/arcmap-10.1-dep-tail.md#101-介质中的材质接口调用方)
       - [x] 核对内置材质创建助手的两个直接调用点均传入 GeometryMaterial。[调用取证](docs/arcmap-10.1-dep-tail.md#材质创建助手的两个直接调用点)
-      - [ ] 核对 TextureFillSymbol 材质槽中经外部 CLSID 提供的实现。
+      - [ ] 核对 TextureFillSymbol 材质槽中经外部 CLSID 提供的实现（10.1 Desktop 的 `_3DSymbols`/`_3DSymbolsUI` 已排除组件类别枚举机制，仅余流内第三方 COM 实例需外部宿主或真实样本取证）。[组件类别核对](docs/arcmap-10.1-dep-tail.md#材质创建助手的两个直接调用点)
       - [x] 定位三种 3D 标记符号的 ISymbol 接口、CLSID 和原生 Load 入口。[派发取证](docs/arcmap-10.1-dep-tail.md#3d-标记符号的持久化入口)
       - [x] 接入 SimpleMarker3DSymbol 对象体及其版本门。[原生取证](docs/arcmap-10.1-dep-tail.md#simplemarker3dsymbol-的对象体)
       - [x] 接入 CharacterMarker3DSymbol 对象体及其版本门。[原生取证](docs/arcmap-10.1-dep-tail.md#charactermarker3dsymbol-的对象体)
@@ -1222,6 +1230,7 @@
       - [x] 对位 GPRangeDomain 构造、复制与保存使用的内部端点接口成员。[原生取证](docs/mxd-terra-round9-bookmark.md#端点保存的接收者)
       - [x] 原生验证 GPRangeDomain 接受 PropertySet 端点及其重存形态。[原生探针](docs/mxd-terra-round9-bookmark.md#对象端点的原生读入与重存)
       - [ ] 核对 GPRangeDomain 端点中其余可持久化的 Variant 对象类。
+      - [x] 2027-01-02 GPRangeDomain 静态门复核：确认 `Load` 忽略 `IRangeDomain` setter 返回 HRESULT，`RangeDomain` 仅以 `VariantChangeType(..., VT_R8)` 为门且无 CLSID 白名单；静态无法穷举可持久化类集合，仍待真实 MXD 流或写方取证。[静态复核](docs/mxd-terra-round9-bookmark.md#端点返回值与无类白名单复核2027-01-02)
       - [x] 2026-12-28 GPRangeDomain 对象端点审计：核对共享 Variant 分派与重存边界，新增 UID、Point 回引、逐字节截断和引用表回滚四项回归。真实 MXD 的其他 Variant 类、外部 COM、私有宿主和人工验收仍开放。[审计记录](docs/mxd-terra-round9-bookmark.md#对象端点共享分派审计)
       - [x] 原生验证 GPRangeDomain 的 UID 对象端点和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#uid-对象端点)
       - [x] 原生验证 GPRangeDomain 的 Point 几何端点和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#point-对象端点)
@@ -1333,6 +1342,7 @@
       - [x] 在 DENetworkDataset 求值器配置槽覆盖非空 GlobalTurnDelay 类别集合。[原生布局与回归](docs/mxd-terra-round9-bookmark.md#globalturndelay-的类别对象值)
       - [x] 核对 Field、Script、EdgeTraffic 和 GlobalTurnDelay 的配置标量导出分支。[指令取证](docs/mxd-terra-round9-bookmark.md#配置导出的标量分支)
       - [ ] 核对网络求值器配置属性集中的非空 Variant 对象类。[取证](docs/mxd-terra-round9-bookmark.md#网络求值器记录的持久化边界)
+      - [x] 2027-01-02 全六类 `INetworkEvaluatorSetup` 导入/导出复核：核对 `GdbNetwork.dll`（20 处 IID 引用、6 类实现）、`GdbCore.dll`/`GpObjects.dll`（0 引用），确认 `Field`/`Script`/`EdgeTraffic` 仅标量、`GlobalTurnDelay` 仅已接入的 `NetworkGlobalTurnDelayCategories`/`Category`、`Constant`/`Function` 无 CLSID 门；无需改动 Rust 分派，待真实宿主取证。[复核记录](docs/mxd-terra-round9-bookmark.md#全六类导入导出与-iid-穷举复核2027-01-02)
       - [x] 闭合 IDataElement 的 47 个持久化实现清单，并保留原生 QI 排除项和紧凑 Info 补充项。[清单取证](docs/mxd-terra-round9-bookmark.md#idataelement-实现清单闭合)
       - [x] 接入 IDataElement 列表中的 DESchematicDataset 和 DESchematicFolder。[取证](docs/mxd-terra-round9-bookmark.md#deschematicdataset-与-deschematicfolder)
       - [x] 接入 IDataElement 列表中的 DESchematicDiagram。[取证](docs/mxd-terra-round9-bookmark.md#deschematicdiagram)
@@ -1539,7 +1549,7 @@
       - [x] 接入 GPContainerSchema 子列表中的 PropertySetArray 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-propertysetarray)
       - [x] 接入 GPContainerSchema 子列表中的 VarArray 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-vararray-和-varstrarray)
       - [x] 接入 GPContainerSchema 子列表中的 VarStrArray 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-vararray-和-varstrarray)
-      - [ ] 核实并接入 GPContainerSchema 子列表中的其他 IPersistStream 实现。[取证](docs/mxd-terra-round9-bookmark.md#容器模式保存边界)
+      - [ ] 核实并接入 GPContainerSchema 子列表中的其他 IPersistStream 实现。[取证](docs/mxd-terra-round9-bookmark.md#容器模式保存边界) · [10.1 全量筛查](docs/mxd-terra-round9-bookmark.md#容器模式调用方-101-全量筛查2027-01-02)
       - [x] 定位 GPContainerSchema 未支持子项并回滚模式槽的试读对象键。
       - [x] 接入 GPContainerSchema 的 NumericFormat 子项与同键回引。[原生写出与回归](docs/mxd-terra-round9-bookmark.md#容器模式写入-numericformat)
       - [x] 接入 GPContainerSchema 的 PercentageFormat 子项与同键回引。[原生写出与回归](docs/mxd-terra-round9-bookmark.md#容器模式写入-percentageformat)
@@ -1560,6 +1570,8 @@
       - [x] 在 MdVariable 正文截断时回滚名称子键和正文游标。[回归](docs/mxd-terra-round9-bookmark.md#mdvariable-的-iname-写侧与样本边界)
       - [x] 为工具箱实档的 MdVariable 非空类型名称和 UID 边界添加按需回归。[样本记录](docs/mxd-terra-round9-bookmark.md#工具箱实档中的-mdvariable-v10)
       - [x] 核对 MdVariable 名称打开无结果时继续读取后继版本字段的原生分支。[指令取证](docs/mxd-terra-round9-bookmark.md#mdvariable-对名称打开错误的处理)
+      - [x] 核实并接入 GPGACore.dll 的 GPGAValueTableTypeName。[10.1 静态取证与回归](docs/mxd-terra-round9-bookmark.md#接入-gpgacore-的-gpgavaluetabletypename2027-01-02)
+      - [x] 核实并接入 MdObjects.dll 的 MdModelName。[10.1 静态取证与回归](docs/mxd-terra-round9-bookmark.md#接入-mdobjects-的-mdmodelname2027-01-02)
       - [ ] 核实 MdVariable 的非空 IName 槽中其余名称实现。[原生取证](docs/mxd-terra-round9-bookmark.md#mdvariable-的-iname-写侧与样本边界)
       - [x] 拒绝 MdVariable 共用名称槽中缺少登记类的回引。[原生接口与回归](docs/mxd-terra-round9-bookmark.md#mdvariable-名称槽的无类回引)
       - [x] 拒绝 MdVariable 的 IGPVariable 递归槽中缺少登记类的回引。[原生接口与回归](docs/mxd-terra-round9-bookmark.md#mdvariable-的递归变量回引)
@@ -1573,7 +1585,7 @@
       - [x] 原生验证 GPMessages 负版本的旧 LONG 与流边界。[原生探针](docs/mxd-terra-round9-bookmark.md#消息列表的负版本读取)
       - [x] 核对 MdProcess 工具名称打开后的回退分支并验证名称后的参数与值边界。[指令与回归](docs/mxd-terra-round9-bookmark.md#模型进程的工具名称槽)
       - [x] 验证 MdProcess 的 IGPEnvironmentManager 回引按登记类校验及错类回滚。[接口取证与回归](docs/mxd-terra-round9-bookmark.md#环境管理器接口的-101-介质筛查)
-      - [ ] 核实 MdProcess 其余接口槽中的持久化类覆盖。[取证](docs/mxd-terra-round9-bookmark.md#mdparameter-的内联读取入口)
+      - [x] 核实 MdProcess 其余接口槽中的持久化类覆盖。[全集复核与 GPGASearchNeighborhoodDomain](docs/mxd-terra-round9-bookmark.md#mdprocess--gpparameterbase-其余接口槽的持久化类全集复核2027-01-02)
       - [x] 按登记实例类校验 MdProcess 参数列表的 IMdParameter 回引。[原生接口与回归](docs/mxd-terra-round9-bookmark.md#模型进程参数的回引登记类)
       - [x] 接入共享 IName 槽中的 GPDragDropObjectName。[取证](docs/mxd-terra-round9-bookmark.md#gpdragdropobjectname)
       - [x] 接入共享 IName 槽中的 GPServerToolName。[取证](docs/mxd-terra-round9-bookmark.md#gpservertoolname)
@@ -1762,7 +1774,9 @@
       - [x] 原生验证独立 Scalebar 首组七个非默认标量的往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-首组标量的原生往返)
       - [x] 原生验证独立 Scalebar 首个字体槽前的 20 个 DWORD 原样往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-字体槽前-dword-的原生往返)
       - [x] 原生验证独立 Scalebar 字体槽间及尾部的八个 DWORD 和非空字符串往返。[原生探针](docs/mxd-terra-nextpass-scale.md#独立-scalebar-字体槽间字段的原生往返)
-      - [ ] 定性独立 Scalebar 类的其余标量字段。[比例尺续查](docs/mxd-terra-nextpass-scale.md)
+      - [ ] 定性独立 Scalebar 类的其余标量字段（10.1 `Map.dll` 无消费方且其余 10.1 二进制无该 CLSID，需保留属性接口/UI 的更早版本二进制或运行取证）。[比例尺续查](docs/mxd-terra-nextpass-scale.md)
+      - [x] 复核独立 Scalebar `Load 0x794460b0`/`Save 0x79446550` 全部 36 次标量读写的 `AfCore.dll` IAT 重载签名对称性、订正三个 `IFont*` 槽后 12 字节未持久化区间为 4B 对齐填充+`double(0.0)`，并全目录扫描确认 `{7A3F91DB-...}` 仅存于 `Map.dll`。[IAT 与对齐复核](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的-iat-重载签名与字体槽对齐复核)
+      - [x] 补齐独立 Scalebar 全部 39 个持久化自有字段的构造初值、对象/持久化偏移、Load/Save 类型与未持久化间隙对照表，并在 Rust 结构体注释中标明初值与无消费方边界。[构造初值对照](docs/mxd-terra-nextpass-scale.md#独立-scalebar-全部自有字段的构造初值与偏移对照)
       - [x] 核对独立 Scalebar 自有标量 +0xd8..+0x1a0 在 10.1 Map.dll 中的消费方：12 个虚表的 103 个入口连同 Load、Save、构造器与 IClone 共用实现共 107 个根函数，再沿直接调用追四层到达 154 个函数，只有构造、Load、Save 与析构触及该区间；虚表中三处 `[reg+0xdc]` 是对其他对象的虚调用；全模块 24 个多偏移候选函数的布局均不符。10.1 没有绘制、属性页或接口访问器消费这些标量，业务名称需更早版本的二进制或运行取证，读取器继续原样保留。[消费方核对](docs/mxd-terra-nextpass-scale.md#独立-scalebar-自有标量的消费方核对)
       - [x] 核对独立 Scalebar 的 IClone 复制、赋值和比较路径。[虚表取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的-iclone-字段访问边界)
       - [x] 核对独立 Scalebar 主表 +0x70 的两个 double 输出来源。[指令取证](docs/mxd-terra-nextpass-scale.md#独立-scalebar-的双输出槽)
@@ -1779,7 +1793,7 @@
       - [x] 用 10.1 原生加载器验证 MarkerNorthArrow 旧 LONG 的零值和非零值边界。[原生探针](docs/arcmap-10.1-legend-family.md#两个旧-long-值的原生加载边界)
       - [x] 对照含非空标记的旧 LONG 零值和非零值在 10.1 中的重保存字节。[原生探针](docs/arcmap-10.1-legend-family.md#非空旧标记的重保存对照)
       - [x] 用 10.1 重保存对象体验证 MarkerNorthArrow v2 的标记元素与原生嵌套键。[原生回归](docs/arcmap-10.1-legend-family.md#非空旧标记的重保存对照)
-      - [ ] 确认 MarkerNorthArrow 旧版标记槽前弃读 int32 的历史写侧用途。
+      - [ ] 确认 MarkerNorthArrow 旧版标记槽前弃读 int32 的历史写侧用途（10.1 `Map.dll` 的 Load/Save/接口/构造均无消费或保留字段，需写出自身版本 < 2 的早期 `Map.dll`）。[10.1 静态复核](docs/arcmap-10.1-legend-family.md#旧标记符号的接收者)
       - [x] 交叉核对 10.8 MarkerNorthArrow 的旧 LONG 读取和保存边界。[取证](docs/arcmap-10.1-legend-family.md#108-的旧-long-兼容路径)
       - [x] 对位旧标记符号 setter 的构造期 MarkerElement 接收者。[原生取证](docs/arcmap-10.1-legend-family.md#旧标记符号的接收者)
       - [x] 按 IMarkerSymbol 校验 MarkerNorthArrow 的旧标记槽类及回引。[取证](docs/arcmap-10.1-legend-family.md#markernortharrow-版本分支复核)
@@ -1842,7 +1856,7 @@
       - [x] 核对 PCS 延迟创建关联 GCS 时四条域串的初值与辅助结构来源。[原生取证](docs/mxd-terra-integrate-sr.md#pcs-创建关联-gcs-时的域串来源)
       - [x] 确认 PCS/GCS 的 DefineEx 将字符串参数转换为 BSTR，再委派 Define 写入持久化域串。[原生委派路径](docs/mxd-terra-integrate-sr.md#defineex-的域串写入路径)
       - [x] 将 PCS/GCS 的前三条域串绑定到 Alias、Abbreviation 和 Remarks，确认空串初始化及 PCS 复制路径。[原生字段映射](docs/mxd-terra-integrate-sr.md#pcs-与-gcs-域串的属性映射)
-      - [ ] 核对早期 ArcMap 自身写出的 UnknownCoordinateSystem 第二串是否为 Alias。
+      - [ ] 核对早期 ArcMap 自身写出的 UnknownCoordinateSystem 第二串是否为 Alias（10.1 `Geometry.dll` Load/Save 均仅读写 Abbreviation 两次且不触及 Alias，需早期 `Geometry.dll` 或二/三串不同的实档）。[10.1 读写复核](docs/arcmap-10.1-pcs-geometry-slots.md#101-保存到旧文档版本)
       - [x] 核对 ArcMap 10.1 降版保存 UnknownCoordinateSystem 时第二串仍为 Abbreviation。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#101-保存到旧文档版本)
       - [x] 按有符号版本门读取 GCS 与 UnknownCoordinateSystem 的旧版体。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#gcs-与-unknowncoordinatesystem-的有符号版本门)
       - [x] 按有符号版本门读取 PCS 的旧版体。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#pcs-的有符号版本门)
@@ -1893,7 +1907,7 @@
       - [x] 运行 10.1 Legend 主体 v0/v1 Load，核对旧版 double 对、条目回引和体边界。[原生取证](docs/arcmap-10.1-mapsurround-bookmark.md#legend-主体-v0v1-原生读取)
       - [x] 在 10.1 LandscapeClassic 模板中，从 Map 根经 MarkerNorthArrow 完整消费内嵌 MarkerElement 体，见 [实样验证](docs/mxd-round2-review-20261117.md)。
       - [x] 从 10.1 介质 CentralUSA.mxd 的 /PageLayout 根顺序读取 LineElement 体，并从前一 TextElement 的实际登记解析坐标系回引，见 [第三轮页面记录](docs/mxd-round3-line-element-20261117.md)。
-      - [ ] 补齐尚未实测的 DisplayCore 符号类；两套介质已有 MultiLayerMarkerSymbol/CharacterMarkerSymbol 体读证据，见 [样本记录](docs/mxd-round2-symbol-ole-20261117.md)。
+      - [ ] 补齐尚未实测的 DisplayCore 符号类（真实样本）；2027-01-02 已核对 `DisplayCore.dll` 10.1 RTTI 全部 22 个具体 `ISymbol + IPersistStream` 类均已实现并补齐合成单测（`tests/display/display_symbol/part05.rs`），剩余 10 类符号及 `LineDecoration`/`SimpleLineDecorationElement` 在参考样本与两套介质 0 命中，三类 `ChartSymbol` 未扫，`CartographicLine`/`MultiLayerLine`/`MultiLayerFill`/`Template` 仅完成候选命中计数、尚未根连通实测，见 [样本记录](docs/mxd-round2-symbol-ole-20261117.md#displaycore-101-符号类全量覆盖矩阵2027-01-02)。
       - [x] 运行验证 DisplayCore 的 RgbColor、HsvColor、HlsColor、GrayColor 和 CmykColor 体边界。
       - [x] 2026-11-19 修正 CmykColor v0–v2 重读版本 short 导致的错位，核对五类颜色的 17 组原生 Load/Save 数据和 Rust IColor 分派。[字节取证](docs/arcmap-10.1-display-tails.md#五类颜色的原生读写与-cmyk-旧版核心)
       - [ ] 取得 Hyperlink 版本 0 实档。10.1 Load 的 v0/v1 共用同一布局，版本 0 无独立短体分支，见[原生取证](docs/arcmap-10.1-hyperlink.md)。
@@ -2103,6 +2117,9 @@
 - [x] 2026-12-26 栅格唯一值旧体结果：RasterRenderer.dll 10.1 旧 Load `0x7c9a3960` 把 `RasterUniqueValueColors` 读入局部变量后于 `0x7c9a3f47..0x7c9a3f4d` 直接 Release、从不存入渲染器，全部 10.1 模块按 IID 搜索只有该 LoadObject 与 RasterRendererUI.dll 自身 QI 引用，枚举色值没有消费方、字节序无从判定；采样 `(double, int32)` 对在 `0x7c9a3dd0..0x7c9a3e0f` 只按索引回填 `obj+0x20c` 的唯一值集合，不参与图例类分派。投影把旧体与现代体归一到同一 `RasterRenderer::UniqueValue`（旧体波段字段在 `strings[0]`，颜色取图例类符号），两字段只记录 `raster-unique-value-legacy` 说明（静态码已登记）。`tests/layers/raster_renderer/part03.rs` 合成流 6 项、投影与 `to_qgs` 诊断、QGIS 4.4 API 读回（旧体图层 `paletted`）；参考工程与介质 `/Maps` 流无旧体实例，现代体亦只有合成流，未在 ArcMap 10.1 / QGIS 界面目视验收。[实现记录](docs/mxd-10.1-raster-renderer.md#旧体归一v1v2)
 - [x] 2026-12-27 栅格分级边界清理与类序反转：按 [分级边界取证](docs/mxd-10.1-raster-classify-boundary.md) 移除 `src/output/qgis_raster.rs` 及 `src/output/qgis/frames.rs` 中的 `raster-classify-boundary-approximate` 诊断；暂不追加 `DBL_MAX` 尾条目以避免 QGIS 图例重复末类；按 `SortClassesAscending`（`short_a != 0xffff`）在 `project_classify` 中反转类序并补单测。`qgis_raster_classify` 14 项及 2 项 `--ignored`（含本地 SDK 样本与 QGIS 4.4.1 读回）通过；未做 ArcMap 10.1 / QGIS 界面目视验收。
 - [x] 2026-12-27 栅格分级末类：以 QGIS 原生的 `inf` 作为末类上界，保留源分级范围和单一末类图例项。PyQGIS 4.4.1 验证内部断点、末断点以上有限值、GeoTIFF 像元着色及图层树图例。[边界验证](docs/qgis-raster-classify-tail.md)
+- [ ] 为栅格分级和唯一值渲染器补全波段名到零基索引的映射。同一名称条目缺少名称或索引时无法参与匹配，未命中会回退到第 1 波段并报告 `raster-band-field-unresolved`。[匹配条件与缺失信息](docs/mxd-convert-20261219.md#栅格波段名称与索引匹配缺口)
+- [x] 2027-01-02 栅格波段查找 10.1 复核与收紧：`RasterCoreLib.dll` 10.1 `get_BandIndex`（`0x7bf13240`）/`get_BandByName`（`0x7bf13310`）确认区分大小写精确匹配、首个命中返回、无隐式回退；`RasterRenderer.dll` `put_ClassField`（`0x7c970ce0`）/`put_Field`（`0x7c99e510`）实际经 `IFields::FindField` 查属性表字段（`ClassField` 另对 `<VALUE>` 做 `_wcsicmp`）。`src/mapping/raster_bands.rs` 收紧 `band_lookups` 仅接收单元素索引（不再对多索引集合取 `.first()`），并补全 `RasterBandCollectionName` 包装单个 `RasterBandName` 且索引为 `[0]` 的映射与单测；其余无数据源场景保持保守回退与诊断。[说明与边界](docs/mxd-convert-20261219.md#栅格波段名称与索引匹配缺口)
+- [x] 2027-01-02 栅格波段集合回引与负索引防护：`read_name_slot`（`src/layers/raster_dataset_name.rs`）为包装 `RasterBandName` 的 `RasterBandCollectionName` 接入父源登记，`mark_band_collection_source`（`src/storage/object_refs.rs`）仅在索引数组为 `[0]` 时透传父 `band_name`，使回引路径与内联 `[0]` 规则一致；`band_lookups` 另拒绝负索引，避免向 QGIS 写出链传入非法波段号。补单测覆盖 `[0]`/`[1]`/`[0, 1]` 回引与负索引；剩余场景均须打开外部数据源才能获知波段顺序或属性表字段名。[说明与边界](docs/mxd-convert-20261219.md#栅格波段名称与索引匹配缺口)
 - [ ] 栅格离散颜色渲染器：补 ArcMap 10.1 Draw 的像元值索引、越界与背景色运行取证（静态语义已由 `docs/mxd-10.1-raster-discrete-draw.md` 闭合，`d3b21b6b` 已收窄 `raster-discrete-index-approximate` 诊断文案）。[实现记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-实现记录)
 - [x] 栅格离散颜色渲染器：已闭合持久化数组字节序；梯度生成路径写 `0xAARRGGBB`，`IRasterColormap::RemappedColors` 路径写 `0xAABBGGRR`，流内无法区分，但 Draw 显示固定按前者解释，当前投影保持不变。[实现记录](docs/mxd-10.1-raster-renderer.md#2026-12-26-实现记录)
 - [x] 2026-12-26 栅格离散颜色字节序结果：RasterRenderer.dll 10.1（10.1.0.3035）Load `0x7c967c60` / Save `0x7c967d70` 原样读写 `obj+0x1c8` 的 N×4，无来源标记与字节交换；梯度生成 `0x7c968500` 写 `0xFFRRGGBB`，`0x7c9676a0` 经 RasterCoreLib!GetRemappedColors（导出 700，`0x7bf073d0`，仅转发）到 RasterDB `get_RemappedColors 0x7c09bb80` 写 `0xAABBGGRR`；Draw 建表 `0x7c968250` 原样 memcpy、8bpp `0x7c961260` 原样 DWORD 拷入 `RGBQUAD`、32bpp `0x7c961300`、`0x7c968bf0` 的 DWORD 原样输出（`0x7c968c3a`，无 bswap）与标签 `0x7c967a70` 的 a/r/g/b 拆分共同证明显示按 `0xAARRGGBB` 解释、与来源无关。当前投影按 `0xAARRGGBB` 解码正确，无需改代码；`raster-discrete-index-approximate` 中「红蓝可能互换」的说明可收窄。回退 `get_Colors` 打包、1 字节路径调色板、Draw 运行取证未做，未在 ArcMap 10.1 / QGIS 界面目视验收。[取证记录](docs/mxd-10.1-raster-classify-boundary.md#离散颜色rasterdiscretecolorrenderer的字节序与-draw)
@@ -2200,9 +2217,9 @@
 - [x] 2026-12-27 动态文本数据框回退：按 10.1 焦点地图查找路径，对显式名称未命中的单数据框工程使用该唯一数据框并记录诊断。介质模板覆盖单框可求值与多框仍保留悬空引用。[原生取证与模板验证](docs/mxd-dynamic-text-20261227.md)
 - [x] 2026-12-27 解析多数据框布局动态文本的焦点回退。使用 PageLayout 尾段的 IMap 回引求值，消除 `USA.mxd` 的残留标记。[原生取证与验证](docs/mxd-dynamic-text-20261227.md#接入布局保存的焦点地图)
 - [x] 2026-12-28 document 动态文本静态属性：接入 `/Metadata` 的 `title`、`author`、`category`、`tags`、`hyperlink`、`credits`、`path`，CLI 容错读取元数据。八份 10.8 ExportWebMapTemplates 仅作辅助回归，覆盖空值保留、非空值替换和缺元数据；ArcMap 10.1 / QGIS 界面目视验收未执行。[取证与验证](docs/mxd-dynamic-text-20261227.md#document-动态文本的静态文档属性)
-- [ ] 核实 `summary`、`description`、`name`、`folder` 对应的 `IDocumentInfo2` getter 槽，并接入 document 动态文本静态求值。
-- [ ] 取证 document 动态文本空值的默认占位与 `emptyStr` 替换行为后接入。
-- [ ] 为 `servicelayercredits` / `attribution` 确定 MXD 中的静态来源；无法确定时继续保留标签并诊断。
+- [x] 核实 `summary`、`description`、`name`、`folder` 对应的 `IDocumentInfo2` getter 槽，并接入 document 动态文本静态求值：由 `esriCarto.tlb` 10.1（SHA-256 `8a70f409…`）+ `PageLayout.dll` `0x7b71cb24` + `AfCore.dll` `FileSystemPath`（`_wsplitpath`）确认 `summary`↔`subject`（`+0x14`）、`description`↔`comments`（`+0x2c`）、`name`↔`fname`（`+0x5c`）、`folder`↔`drive+dir`（`+0x64`）并接入 `src/mapping/dynamic_text_document.rs`。[取证与验证](docs/mxd-dynamic-text-20261227.md#2027-01-02-核实-idocumentinfo2-getter-槽与-emptystr空值占位)
+- [x] 取证 document 动态文本空值的默认占位与 `emptyStr` 替换行为后接入：`DynamicText.dll` 10.1.0.3035 `FUN_6f1a37a0`（`0x6f1a3a02`）确认单标签空值带 `emptyStr` 时直接返回其属性值、不带时返回空串；`FUN_6f1a3570` 确认整段结果为空且不含 `emptyStr` 时加载资源 `0x1af7`=`"[empty]"`。已接入并补齐单测与模板回归；未在 ArcMap 10.1 / QGIS 界面目视验收。[取证与验证](docs/mxd-dynamic-text-20261227.md#2027-01-02-核实-idocumentinfo2-getter-槽与-emptystr空值占位)
+- [x] 为 `servicelayercredits` / `attribution` 确定 MXD 中的静态来源；无法确定时继续保留标签并诊断：已由 `DynamicText.dll`（`0x6f1a2383..0x6f1a23da`）→ `MapLib.dll!GetServiceLayerCredits`（`0x79844310`）→ `LayerLib.dll!ExtensionHelper::GetCopyrightText`（`0x786c2500`）确认其为运行期按图层可见性、范围与比例尺聚合的版权文本，`/Metadata` 与 `/PageLayout` 无文档级静态字段（回退分支查图层扩展 `PropertySet["CopyrightText"]`，两套介质流均 0 命中）；继续保留标签并诊断。[取证](docs/mxd-dynamic-text-20261227.md#3-servicelayercredits--attribution-来源取证)
 - [x] 2026-12-27 布局图例间距与色块尺寸映射：复核 `Map.dll` 10.1.0.3035 `LegendFormat` 构造函数（`0x793dfe47..0x793dfede`）确认全部间距/色块初值单位为磅（pt：`TitleGap=8`、其余间距 `5`、`DefaultPatchWidth=24`、`DefaultPatchHeight=12`、`ShowTitle=0xFFFF`）；新增 `LegendSpacing`、`src/mapping/layout_legend.rs` 与 `src/output/qgis_layout_legend.rs`，写出 `symbolWidth`/`symbolHeight`/`columnSpace`、五个精简 `<style>` margin 及 `ShowTitle` 控制。`tests/output_layout/legend_spacing.rs` 3 项单测与 PyQGIS 4.4.1 API 读回通过；未做 ArcMap 10.1 / QGIS 界面目视验收。[取证与验证](docs/mxd-legend-spacing-20261227.md)
 - [x] 2026-12-27 MapTitle 字体来源续查：`MapTitle::Draw` `0x79442600` 在 `get_hDC` 与 `DrawTextW` 之间不选字体、不设颜色；`DisplayLib!Display::StartDrawing` `0x6ed7d980` 只存 HDC 并初始化变换与调色板；`PageLayout.dll` 不导入 `DrawTextW`/`ExtTextOut`，`SelectObject` 调用点没有字体；`ArcMap.exe` 的 `AfCore!GetI18DefaultFont` 只有 `0x481f98` 一处调用，未发现与布局视图关联。字体由宿主 HDC 决定且 MXD 不持久化，布局视图实际选入的字体仍待 10.1 运行取证，QGIS 文本项沿用默认字体。[研究记录](docs/mxd-layout-surrounds-20261226.md#2-maptitle-字体来源)
 - [x] 把组元素的几何槽与变换接入布局投影，并遍历 `GroupChild10_1::Indirect` 子元素。[研究记录](docs/mxd-layout-surrounds-20261226.md)

@@ -5,6 +5,10 @@ use crate::stream::native_string::{read_bstr_string_10_1, read_string_10_1};
 use crate::stream::reader::Reader;
 use std::io::{self, ErrorKind};
 
+/// PrintOut.dll 10.1.0.3035 Paper（GetClassID 0x7bcd63f0）。
+pub const PAPER_CLASS_ID: [u8; 16] = [
+    0x63, 0x4e, 0x8c, 0xe2, 0x55, 0x3f, 0xd1, 0x11, 0x88, 0x5e, 0x00, 0x00, 0xf8, 0x78, 0x08, 0xee,
+];
 pub const EMF_PRINTER_CLASS_ID: [u8; 16] = [
     0x01, 0x4d, 0x06, 0xae, 0xce, 0xd6, 0xd0, 0x11, 0x86, 0x7a, 0, 0, 0xf8, 0x75, 0x17, 0x20,
 ];
@@ -124,6 +128,27 @@ pub(super) fn read_print_settings_10_1(
         printer_body,
         end_offset: reader.position(),
     })
+}
+
+/// 无键读取 Paper 对象体（PrintOut.dll Load 0x7bcd6c00，空版本文本默认读序）。
+pub(crate) fn read_paper_body_10_1(reader: &mut Reader<'_>, limit: usize) -> io::Result<Paper10_1> {
+    read_paper(reader, limit, PrintSaveFormat10_1::Default)
+}
+
+/// 无键读取 EmfPrinter/PsPrinter 对象体（PrintOut.dll 共用 Load 0x7bcd1d20）。
+pub(crate) fn read_simple_printer_version_10_1(
+    reader: &mut Reader<'_>,
+    name: &str,
+) -> io::Result<u16> {
+    version(reader, 1, name)
+}
+
+/// 无键读取 ArcPressPrinter 对象体（ArcPressPlugin.dll Load 0x10002180）。
+pub(crate) fn read_arc_press_body_10_1(
+    reader: &mut Reader<'_>,
+    limit: usize,
+) -> io::Result<ArcPressPrinter10_1> {
+    read_arc_press(reader, limit, PrintSaveFormat10_1::Default)
 }
 
 fn read_paper(

@@ -306,7 +306,7 @@ fn graphics_3d_resolves_globe_server_sub_layer_only_as_a_reference() {
             assert_eq!(refs, before);
         }
 
-        // 新键后面需要独立对象体，不能按回引消费。
+        // 新键后若缺少 GlobeServerSubLayer 对象体，应按截断/无效数据报错并回滚。
         let mut bytes = 1_u16.to_le_bytes().to_vec();
         bytes.extend([2, 0, 0, 0, 0, 0]);
         bytes.resize(bytes.len() + short_bytes, 0);
@@ -316,7 +316,10 @@ fn graphics_3d_resolves_globe_server_sub_layer_only_as_a_reference() {
         let mut refs = RefTable10_1::new();
         let mut reader = Reader::new(&bytes);
         let error = read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert!(matches!(
+            error.kind(),
+            ErrorKind::InvalidData | ErrorKind::UnexpectedEof
+        ));
         assert_eq!(reader.position(), 0);
         assert!(refs.is_empty());
     }

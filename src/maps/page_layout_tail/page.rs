@@ -87,6 +87,19 @@ pub(super) fn read_class_ids(r: &mut Reader<'_>, max: usize) -> io::Result<Vec<[
         .collect())
 }
 
+/// PageLayout.dll 10.1.0.3035 GraphicSnapEnvironment::Load（0x7b6f9880）。
+pub(super) fn read_snap_environment(
+    r: &mut Reader<'_>,
+    max: usize,
+) -> io::Result<GraphicSnapEnvironment10_1> {
+    Ok(GraphicSnapEnvironment10_1 {
+        version: read_version(r, 1, "GraphicSnapEnvironment")?,
+        tolerance: r.read_f64_le()?,
+        agent_classes: read_class_ids(r, max)?,
+        extra_class_ids: read_class_ids(r, max)?,
+    })
+}
+
 pub(super) fn read_layout_map_body(
     r: &mut Reader<'_>,
     max: usize,

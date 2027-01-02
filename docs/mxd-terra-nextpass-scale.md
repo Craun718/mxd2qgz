@@ -719,3 +719,104 @@ Load、Save 与析构四类访问者，没有绘制、属性页或接口访问�
 结论限于 10.1 二进制。这些标量的业务名称无法从 10.1 介质确定，
 需要更早版本（存在对应属性接口与界面）的二进制或运行取证。Rust
 读取器继续按原序保留全部位模式，不做语义猜测。
+
+### 独立 Scalebar 全部自有字段的构造初值与偏移对照
+
+直接对照 `/home/gxrs/文档/source/arcmap10.1/Map/` 中 10.1.0.3035 导出
+（`79445b60.c` 构造器、`794460b0.c` Load、`79446550.c` Save、
+`79445dc0.c` 析构；持久化视图位于完整对象 `+0x1b4`，故完整对象偏移
+`= 0x1b4 + 持久化偏移 = 4 * param_1 下标`），逐项核对全部持久化自有成员：
+
+| 持久化偏移 | 对象偏移 | `param_1` 下标 | Load/Save 类型 | 构造初值 | Rust 字段 |
+| ---: | ---: | ---: | --- | ---: | --- |
+| `−0xdc` | `+0xd8` | `0x36` | `long` (4B) | `3` | `head_ints[0]` |
+| `−0xd8` | `+0xdc` | `0x37` | `long` (4B) | `4` | `head_ints[1]` |
+| `−0xd4` | `+0xe0` | `0x38` | `long` (4B) | `5` | `head_ints[2]` |
+| `−0xcc` | `+0xe8` | `0x3a..0x3b` | `double` (8B) | `100.0`（`DAT_7948ee38`） | `bar_double` |
+| `−0xc4` | `+0xf0` | `0x3c` 低 16 位 | `short` (2B) | `1` | `bar_shorts[0]` |
+| `−0xc2` | `+0xf2` | `0x3c` 高 16 位 | `short` (2B) | `1` | `bar_shorts[1]` |
+| `−0xc0` | `+0xf4` | `0x3d` 低 16 位 | `short` (2B) | `2` | `bar_shorts[2]` |
+| `−0xbc` | `+0xf8` | `0x3e` | `long` (4B) | `10` | `raw_before_tail[0]` |
+| `−0xb8` | `+0xfc` | `0x3f` | `long` (4B) | `0` | `raw_before_tail[1]` |
+| `−0xb4` | `+0x100` | `0x40` | `ulong` (4B) | `0` | `raw_before_tail[2]` |
+| `−0xb0` | `+0x104` | `0x41` | `ulong` (4B) | `0` | `raw_before_tail[3]` |
+| `−0xac` | `+0x108` | `0x42` | `long` (4B) | `1` | `raw_tail[0]` |
+| `−0xa8` | `+0x10c` | `0x43` | `ulong` (4B) | `0` | `raw_tail[1]` |
+| `−0xa4` | `+0x110` | `0x44` | `long` (4B) | `3` | `raw_tail[2]` |
+| `−0xa0` | `+0x114` | `0x45` | `ulong` (4B) | `0` | `raw_tail[3]` |
+| `−0x9c` | `+0x118` | `0x46` | `long` (4B) | `0` | `raw_tail[4]` |
+| `−0x98` | `+0x11c` | `0x47` | `long` (4B) | `0` | `raw_tail[5]` |
+| `−0x94` | `+0x120` | `0x48` | `long` (4B) | `10` | `raw_tail[6]` |
+| `−0x90` | `+0x124` | `0x49` | `long` (4B) | `0` | `raw_tail[7]` |
+| `−0x8c` | `+0x128` | `0x4a` | `ulong` (4B) | `0` | `raw_tail[8]` |
+| `−0x88` | `+0x12c` | `0x4b` | `long` (4B) | `10` | `raw_tail[9]` |
+| `−0x84` | `+0x130` | `0x4c` | `long` (4B) | `0` | `raw_tail[10]` |
+| `−0x80` | `+0x134` | `0x4d` | `ulong` (4B) | `0` | `raw_tail[11]` |
+| `−0x7c` | `+0x138` | `0x4e` | `long` (4B) | `4` | `raw_tail[12]` |
+| `−0x78` | `+0x13c` | `0x4f` | `long` (4B) | `−2`（`0xfffffffe`） | `raw_tail[13]` |
+| `−0x74` | `+0x140` | `0x50` | `long` (4B) | `4` | `raw_tail[14]` |
+| `−0x70` | `+0x144` | `0x51` | `long` (4B) | `0` | `raw_tail[15]` |
+| `−0x6c` | `+0x148` | `0x52` | `IFont*`（析构 Release） | `0` | `font_a` |
+| `−0x5c` | `+0x158` | `0x56` | `ulong` (4B) | `0` | `mid_pair[0]` |
+| `−0x58` | `+0x15c` | `0x57` | `long` (4B) | `0` | `mid_pair[1]` |
+| `−0x54` | `+0x160` | `0x58` | `IFont*`（析构 Release） | `0` | `font_b` |
+| `−0x44` | `+0x170` | `0x5c` | `ulong` (4B) | `0` | `tail_uint` |
+| `−0x40` | `+0x174` | `0x5d` | `String`（析构 `~String`） | `""` | `tail_string` |
+| `−0x3c` | `+0x178` | `0x5e` | `long` (4B) | `2` | `tail_ints[0]` |
+| `−0x38` | `+0x17c` | `0x5f` | `long` (4B) | `0` | `tail_ints[1]` |
+| `−0x34` | `+0x180` | `0x60` | `long` (4B) | `4` | `tail_ints[2]` |
+| `−0x30` | `+0x184` | `0x61` | `long` (4B) | `3` | `tail_ints[3]` |
+| `−0x2c` | `+0x188` | `0x62` | `IFont*`（析构 Release） | `0` | `font_c` |
+| `−0x1c` | `+0x198` | `0x66` | `ulong` (4B) | `0` | `last_uint` |
+
+未持久化间隙与尾随字段：
+
+- `+0xe4..+0xe7`（`0x39`）：`double` 前的 4 字节对齐填充。
+- `+0xf6..+0xf7`：`bar_shorts[2]` 后的 2 字节对齐填充。
+- `+0x14c..+0x157`（`0x53..0x55`）、`+0x164..+0x16f`（`0x59..0x5b`）、`+0x18c..+0x197`（`0x63..0x65`）：每个 `IFont*` 槽后各有 12 字节未持久化区间；构造器对后 8 字节清零，首个 DWORD 在 `79445b60.c` 中未见显式写入。
+- `+0x19c..+0x1a3`（`0x67..0x68`）：构造器清零的 8 字节未持久化尾部。
+
+以上复核与「独立 Scalebar 自有标量的消费方核对」一致：10.1 `Map.dll`
+未实现 `IScaleBar` / `IScaleBar2` / `IScaleMarks`，`Draw` 为空操作，
+`QueryBounds` 与固定尺寸访问器均不读取 `+0xd8..+0x1a0`。因此**全部
+标量字段的业务名称在 10.1 二进制中均无法闭合**，仍需更早版本（保留
+对应属性接口/UI）的二进制或运行取证。
+
+### 独立 Scalebar 的 IAT 重载签名与字体槽对齐复核
+
+沿用同摘要 `Map.dll` 10.1.0.3035（SHA-256
+`1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8`，
+ImageBase `0x793a0000`），核对三项静态细节：
+
+1. **`AfStreamRead` / `AfStreamWrite` 导入重载签名**：从 PE 导入表解码
+   `Load 0x794460b0` 与 `Save 0x79446550` 实际调用的 `AfCore.dll` IAT 槽，
+   `long*` 与 `unsigned long*` 为独立的 C++ 重载，而非反编译器猜测。
+   两者全部 36 次标量读写（首项为自身 `short` 版本，其余 35 项为自有标量）
+   的类型序列逐项对称：
+
+   | 类型 | Load IAT | Load 修饰名 | Save IAT | Save 修饰名 |
+   | --- | --- | --- | --- | --- |
+   | `long` | `0x79480030` | `?AfStreamRead@@YAJPAUIStream@@PAJKPAK@Z` | `0x79480020` | `?AfStreamWrite@@YAJPAUIStream@@PBJKPAK@Z` |
+   | `ulong` | `0x79480184` | `?AfStreamRead@@YAJPAUIStream@@PAKK1@Z` | `0x79480180` | `?AfStreamWrite@@YAJPAUIStream@@PBKKPAK@Z` |
+   | `short` | `0x79480064` | `?AfStreamRead@@YAJPAUIStream@@PAFKPAK@Z` | `0x79480060` | `?AfStreamWrite@@YAJPAUIStream@@PBFKPAK@Z` |
+   | `double` | `0x79480034` | `?AfStreamRead@@YAJPAUIStream@@PANKPAK@Z` | `0x79480024` | `?AfStreamWrite@@YAJPAUIStream@@PBNKPAK@Z` |
+
+2. **三个 `IFont*` 槽后 12 字节未持久化区间的订正**：以 `objdump` 复核
+   构造器 `0x79445ce8–0x79445d65`。`+0x148`、`+0x160`、`+0x188` 写入
+   `IFont* = 0` 后，在 `+0x150`、`+0x168`、`+0x190` 执行
+   `xorps %xmm0, %xmm0; movsd %xmm0, disp(%esi)`（各为 8 字节 `double`
+   初值 `0.0`）。因此前文所述「首个 DWORD 未见显式写入」实为 `IFont*` 后
+   4 字节的 MSVC 8 字节对齐填充（`+0x14c/+0x164/+0x18c`），每个字体槽
+   在内存中均呈 16 字节布局 `{ IFont*; /* 4B pad */; double }`。这些
+   `double` 不持久化，仍不足以反推周围标量的业务名。
+
+3. **跨二进制 CLSID 扫描**：在 `/home/gxrs/文档/source/arcmap10.1/binaries/`
+   全部二进制中检索小端字节序 `{7A3F91DB-B9E3-11D1-8756-0000F8751720}`，
+   仅 `Map.dll` 命中 1 处（文件偏移 `0xe3ec8`，VA `0x794850c8`），其引用仅
+   位于 `GetClassID`（`0x79446057`）与 `0x7947e0d3`；10.1 其余模块未见直接
+   依赖该 CLSID。
+
+综上，独立 Scalebar 全部 39 个持久化自有字段的偏移、构造初值、C++ 读写
+重载类型与 36/36 标量对称性已由 10.1 `Map.dll` 静态闭合；但业务名称在
+10.1 中仍无消费方，无法闭合，需更早版本（保留属性接口/UI）的二进制或
+运行取证。未在 ArcMap 10.1 或 QGIS 中人工打开验证。

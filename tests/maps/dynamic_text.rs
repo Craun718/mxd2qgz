@@ -155,7 +155,7 @@ fn parse_export_template(
 
 #[test]
 #[ignore = "需要本地 10.8 介质 ExportWebMapTemplates 的八份模板"]
-fn document_tags_keep_empty_saved_values() {
+fn document_tags_apply_empty_str_for_empty_saved_values() {
     for name in EXPORT_TEMPLATES {
         let metadata = export_template_metadata(name);
         assert!(metadata.author.is_empty(), "{name} author");
@@ -175,24 +175,17 @@ fn document_tags_keep_empty_saved_values() {
         let parsed = parse_export_template(name, Some(&metadata));
         let texts: Vec<&str> = layout_texts(&parsed).collect();
         let joined = texts.join("\n");
+        // 八份模板中 author/credits/title 带 emptyStr=" "，现按 FUN_6f1a37a0 替换为 " "，
+        // 仅无静态来源的 service layer credits 保留原标签。
         assert_eq!(
             joined.matches("<dyn type=\"document\"").count(),
-            4,
-            "{name} 应保留四个 document 标签：{texts:?}"
+            1,
+            "{name} 应仅保留 service layer credits 标签：{texts:?}"
         );
         for property in ["author", "credits", "title"] {
             assert!(
-                joined.contains(&format!("property=\"{property}\"")),
-                "{name} 的 {property} 标签应保留：{texts:?}"
-            );
-            assert!(
-                parsed.diagnostics.iter().any(|note| {
-                    note.contains(&format!("property=\"{property}\""))
-                        && note.contains("属性值为空")
-                        && note.contains("emptyStr")
-                }),
-                "{name} 的 {property} 应说明空值边界：{:?}",
-                parsed.diagnostics
+                !joined.contains(&format!("property=\"{property}\"")),
+                "{name} 的 {property} 标签应按 emptyStr 替换：{texts:?}"
             );
         }
         assert!(

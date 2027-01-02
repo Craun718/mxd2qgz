@@ -295,6 +295,30 @@ fn read_null_object_slot_10_1(reader: &mut Reader<'_>) -> io::Result<Option<Obje
     }))
 }
 
+/// 无键读取 10.1 IlluminationProps 对象体（DisplayCore.dll 0x6ebab040，有符号版本门 <= 1）。
+pub(crate) fn read_illumination_body_10_1(
+    reader: &mut Reader<'_>,
+) -> io::Result<IlluminationProps10_1> {
+    let version = reader.read_u16_le()?;
+    if version as i16 > 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "不支持的 IlluminationProps 版本",
+        ));
+    }
+    let point = [
+        reader.read_f64_le()?,
+        reader.read_f64_le()?,
+        reader.read_f64_le()?,
+    ];
+    let value = reader.read_f64_le()?;
+    Ok(IlluminationProps10_1 {
+        version,
+        point,
+        value,
+    })
+}
+
 fn read_illumination_slot(
     reader: &mut Reader<'_>,
     table: &mut RefTable10_1,
@@ -314,26 +338,7 @@ fn read_illumination_slot(
         ObjectEntry10_1::NewObject {
             class_id: ILLUMINATION_PROPS_CLASS_ID,
             ..
-        } => {
-            let version = trial.read_u16_le()?;
-            if version > 1 {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidData,
-                    "不支持的 IlluminationProps 版本",
-                ));
-            }
-            let point = [
-                trial.read_f64_le()?,
-                trial.read_f64_le()?,
-                trial.read_f64_le()?,
-            ];
-            let value = trial.read_f64_le()?;
-            Some(IlluminationProps10_1 {
-                version,
-                point,
-                value,
-            })
-        }
+        } => Some(read_illumination_body_10_1(&mut trial)?),
         _ => {
             return Err(io::Error::new(ErrorKind::InvalidData, "未知的照明属性对象"));
         }

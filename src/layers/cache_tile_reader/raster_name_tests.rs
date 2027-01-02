@@ -325,3 +325,55 @@ fn truncation_rolls_back_cursor_and_reference_table() {
         assert!(table.is_empty());
     }
 }
+
+#[test]
+fn band_collection_wrapping_band_name_propagates_band_name_only_for_zero_index() {
+    for (collection_key, array_key, indices, expected_band_name) in [
+        (41_u32, 42_u32, vec![0_i32], Some("Band_A")),
+        (43_u32, 44_u32, vec![1_i32], None),
+        (45_u32, 46_u32, vec![0_i32, 1], None),
+    ] {
+        let mut refs = RefTable10_1::new();
+        refs.register(40);
+        refs.mark_dataset_source(
+            RASTER_BAND_NAME_CLASS_ID,
+            40,
+            "raster",
+            Some("data.gdb"),
+            Some("Band_A"),
+            None,
+        );
+
+        let mut bytes = RASTER_BAND_COLLECTION_NAME_CLASS_ID.to_vec();
+        bytes.extend(collection_key.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(encoded_string("集合"));
+        bytes.extend(RASTER_BAND_NAME_CLASS_ID);
+        bytes.extend(40_u32.to_le_bytes());
+        bytes.extend(LONG_ARRAY_CLASS_ID);
+        bytes.extend(array_key.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend((indices.len() as i32).to_le_bytes());
+        for index in &indices {
+            bytes.extend(index.to_le_bytes());
+        }
+        bytes.extend(RASTER_BAND_COLLECTION_NAME_CLASS_ID);
+        bytes.extend(collection_key.to_le_bytes());
+
+        let mut reader = Reader::new(&bytes);
+        read_name_slot(&mut reader, 1024, &mut refs, 16).unwrap();
+        let reference = read_name_slot(&mut reader, 1024, &mut refs, 16).unwrap();
+        assert!(matches!(
+            reference.entry,
+            ObjectEntry10_1::BackReference { key, .. } if key == collection_key
+        ));
+        let source = refs
+            .dataset_source(RASTER_BAND_COLLECTION_NAME_CLASS_ID, collection_key)
+            .unwrap();
+        assert_eq!(source.name.as_ref(), "raster");
+        assert_eq!(source.path.as_deref(), Some("data.gdb"));
+        assert_eq!(source.band_name.as_deref(), expected_band_name);
+        assert_eq!(source.band_indices.as_deref(), Some(indices.as_slice()));
+        assert_eq!(reader.position(), bytes.len());
+    }
+}

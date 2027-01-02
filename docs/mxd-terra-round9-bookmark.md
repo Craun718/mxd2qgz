@@ -1035,6 +1035,30 @@ GPCodedValueDomain2、GPHistoricalMarker 的私有接口体往返，不能把
 MXD 中的其他 Variant 类、外部 COM 和私有宿主仍需分别取证，
 ArcMap/QGIS 人工验收未执行。
 
+##### 端点返回值与无类白名单复核（2027-01-02）
+
+复核 GpObjects.dll 10.1.0.3035（SHA-256
+`c9da22687b40e070d7178538846f707c04d26474d2fa835acb01ceaa46d2f896`）
+的 `GPRangeDomain::Load` `0x746f70ef–0x746f71d6` 与
+GdbCore.dll 10.1.0.3035（SHA-256
+`ba5d8f5d2a729a414bc11735a90454aca04cfda980538c96d9d69301c39ca1c4`）
+的 `RangeDomain::put_MinValue` `0x709348e0`、
+`put_MaxValue` `0x709349d0` 反汇编：
+
+- `GPRangeDomain::Load` 仅检查两次 AfCore 全局 `Variant::Read`
+  （`0x746f70fb`、`0x746f711e`）的返回值；随后在
+  `0x746f7186`、`0x746f71ab` 调用 `IRangeDomain` `+0x10` 与 `+0x18`
+  后**不检查返回 HRESULT**，直接清除脏标志（`[edi+0x14]=0`）并于
+  `0x746f71d0` 返回 `S_OK`。
+- `RangeDomain` 的两个 setter 仅以 `VariantChangeType(..., VT_R8)`
+  （`0x70934910`、`0x70934a00`）作为唯一类型门，失败时返回
+  `S_FALSE`（`1`）且不修改内部端点。
+- 两者均无 CLSID 白名单或黑名单。静态层面除已验证的 PropertySet、
+  UID、Point 外，任何可被 `ObjectStream::LoadObject` 构造且支持
+  `IPersistStream` 的 COM 类都能通过 `Load` 并静默忽略数值转换失败；
+  不存在可由静态分析穷举的有限类集合。其余实际出现的类仍需真实
+  MXD 流或可复现写方证据。未做 ArcMap/QGIS 人工验收。
+
 #### GPRangeDomain 的有符号版本门
 
 同摘要 GpObjects.dll 10.1.0.3035 在 Load 的
@@ -5373,6 +5397,33 @@ Field 与 Script 在配置版本小于 2 时跳过 Language。
 继续保留未限定的 Variant 路径，实际对象 CLSID 和真实 MXD 宿主
 仍待取证。
 
+##### 全六类导入/导出与 IID 穷举复核（2027-01-02）
+
+复核 GdbNetwork.dll 10.1.0.3035（SHA-256
+`36b1fcd7ea5951aea6c53e03855993a2fcbb2b78c3e8b068642a890c44a0995c`）
+中 `INetworkEvaluatorSetup` IID
+`BD8ECCEF-092D-43DD-80DC-04684BA60D60` 的全部引用：
+`GdbNetwork.dll` 在 `0x711945d8` 处有 20 处引用，全部归属于已知六类
+（Constant、Field、Script、GlobalTurnDelay、Function、EdgeTraffic）
+及错误报告辅助函数 `0x7101a7a8`（压入错误码 `0x80042270`）；
+同版 `GdbCore.dll` 与 `GpObjects.dll` 均无此 IID 引用。
+
+对六类的导入（`+0x10`）与导出（`+0x14`）槽位逐一反汇编复核：
+
+| 求值器 | 导入 (`+0x10`) | 导出 (`+0x14`) | 非空 `VT_UNKNOWN` / `VT_DISPATCH` |
+| --- | --- | --- | --- |
+| Field | `0x71081c30`（与 Script 共用） | `0x71081950` | 无。仅 `Version`（`VT_I2` ≤ 2）、`Language`（`VT_BSTR`，`VBScript`/`Python`）、`Expression` 与 `PreLogic`（直接传入 `+0x0c` 的 `BSTR` 槽） |
+| Script | `0x71081c30` | `0x710971a0` | 同 Field |
+| EdgeTraffic | `0x71080120` | `0x7107fea0` | 无。仅 `Version`（`VT_I2` == 1）及三个回退属性名（均在 `0x71080255`/`0x710802ef`/`0x71080361` 检查 `VT_BSTR`） |
+| GlobalTurnDelay | `0x71091aa0` | `0x710915e0` | 仅 `NetworkGlobalTurnDelayCategories`（`0x71091fbc` 检查 `VT_UNKNOWN` `0x0d`），对应集合与子项均已接入 `object_dispatch.rs` |
+| Constant | `0x71004350` | `0x71004210` | `ConstantValue` 无 `VARTYPE`/CLSID 检查，静态不可穷举 |
+| Function | `0x7108e7e0` | `0x7108e5b0` | `Arg1AttributeNameOrConstantValue`、`Arg2ParameterNameOrConstantValue` 导入无 `VARTYPE`/CLSID 检查（`Operator` 限 `VT_BSTR`）；独立 setter 限 `VARTYPE` 2–5、8 |
+
+结论：共享 Variant 分派 `read_variant_object_body_10_1` 不缺任何
+`GdbNetwork.dll` 硬编码的网络求值器配置对象类，本轮无需改动 Rust
+解析代码。`Constant` 与 `Function` 的实际非空对象实例仍待真实
+MXD 宿主或运行取证。未做 ArcMap/QGIS 人工验收。
+
 本地宿主筛查按 Windows 磁盘字节序查找 DENetworkDataset、
 SDCNetworkAttribute、SDCNetworkAttributeParameterArray、
 NetworkConstantEvaluator 和 NetworkFunctionEvaluator 的完整
@@ -7818,3 +7869,145 @@ MdObjects.dll 10.1.0.3035 在 `0x7a13c26a` 请求 IMdParameter；
 MdParameter 的主 QI `0x7a1379e0` 返回相应接口。SystemCore 同版
 按键取得实例并查询接口。参数槽回归覆盖异类磁盘头的有效回引、
 错类及仅登记键。其他持久化实现及 ArcMap/QGIS 人工验收待进行。
+
+##### MdProcess / GPParameterBase 其余接口槽的持久化类全集复核（2027-01-02）
+
+针对 `GPParameterBase::Load`（`GeoprocessingLib.dll` 10.1.0.3035，
+SHA-256 `8626273d18ff3f166f26e6aba61a4dfcdc9ad633206b9004ba05437f3352b3d6`，
+`0x71d74890`）除 `IName` 与 `IGPValue` 外的三个对象槽，枚举全部 72 份
+Desktop 10.1 OLB（10,392 个类型）、`esri.clsid.xml` 及全部 1,115 个
+Desktop 10.1 DLL 的小端 IID 字节引用，并用 `objdump` / PE RTTI 核对
+所有 `mov ecx, guid_va` 型 QI 分支。
+
+| 槽位与读取点 | 接口名与 IID | 类型库 coclass 数 | DLL 命中数与 QI 实现模块 | 覆盖结论 |
+| --- | --- | --- | --- | --- |
+| 全版本 `0x71d74a23` | `IGPDomain` (`0948F56F-9A99-4672-959E-3519F5676ADD`) | 33（`esriGeoprocessing` 29、`esriSpatialAnalyst` 4） | 40 个 DLL 命中；仅 6 个含 QI 实现：`GpObjects.dll`（22 处）、`GPSACore.dll`（4 处）、`GPCartography.dll`（`GPRepresentationLayerDomain`）、`GpCoreFunctions.dll`（`GPLayersAndTablesDomain`、`GPTablesDomain`）、`GpRasterFunctions.dll`（`GPRAFieldDomain`、`GPSAGeoDataDomain`）及 **`GPGACore.dll`（1 处）** | 33 个公开 coclass 全部已在 `src/objects/gp/domain.rs` 分派；额外检出未入类型库的 `GPGASearchNeighborhoodDomain`，本轮已逆向并接入。 |
+| v5 起 `0x71d74bd1` | `IGPChoiceList` (`1A4B7A52-E1D9-4AB8-A741-70467CBF9F5F`) | 4 | 6 个 DLL 命中：`GpObjects.dll`（`0x74691b98`）、`FileDataElements.dll`（`0x6f9c856a`，`GPArcInfoItemType` 无 `IPersistStream`）、`GdbCore.dll`（`0x709e24ea`，`FieldType` 无 `IPersistStream`）；`GeoProcessor.dll`、`GeoprocessingLib.dll`、`GpToolboxUI.dll` 均为调用方 | 2 个可持久化类（`GPArcInfoItemChoiceList`、`GPFieldChoiceList`）均已接入 `src/objects/gp/parameter.rs`。 |
+| v7 `0x71d74c1b`（常量 `0x71e46980`） | `IGPSchema` (`5E78CE61-0B9F-43E8-84E3-C3F0C9DCE34F`) | 4 | 7 个 DLL 命中：`GpObjects.dll`（`0x747abcf4` 恰好 4 处 QI：`0x746a2b78` / `0x746cd4e8` / `0x746fe258` / `0x7470f7d8`，对应 4 个公开 schema）；其余 6 个 DLL（`GPCartography`、`GPSAFunctions`、`GeoProcessor`、`GeoprocessingLib`、`GpCoreFunctions`、`GpTinFunctions`）均为调用方 | 4 个公开 coclass 全部已接入 `src/objects/gp/parameter.rs`。 |
+
+###### GPGASearchNeighborhoodDomain（未入类型库）
+
+- 模块身份：`GPGACore.dll`（PE32 x86，文件/产品版本 `10.1.0.3035`，
+  原始名 `GPGACore.DLL`，SHA-256
+  `40611a8224229dfb77529ba0954508932e8f90c142e729a33e63ebf6d15a31e1`）。
+- 注册与虚表：`esri.clsid.xml` 登记
+  `CLSID="C429CDA0-FB26-47E9-AD79-DD232AEFFBEC"`、
+  `progID="GPGASearchNeighborhoodDomain"`；72 份 OLB 均未收录。
+  构造函数 `0x7424bc1f..0x7424bc38` 将 `0x7425f780` 处该 CLSID 写入
+  完整对象 `+0x20`。主 QI `0x7424bda0` 对 `IGPDomain`
+  （`0x7425f750`）返回 `+0x10`，对 `IPersistStream`
+  （`0x7425e380`）返回 `+0x1c`（虚表 `0x7425f6fc`）。
+  `GetClassID` 跳板 `0x7425a7c1` 延迟导入
+  `GeoprocessingLib.dll!?GetClassID@GPDomain@@UAGJPAU_GUID@@@Z`。
+- `Load` `0x7424c2e0` / `Save` `0x7424c3b0` 布局：
+  1. 有符号 `short` 版本（`cmpw $0x1, 0xc(%ebp); jg 0x7424c310`，接受 `<= 1` 含负值；`Save` 写 `0x7425e5a4` 处的 `1`）。
+  2. 有符号 `LONG` 计数（`AfStreamRead/Write` 导入槽 `0x7425e088` / `0x7425e090`）。
+  3. 正计数逐项读写 `LONG`，非正计数读取零项，无尾字段。
+- 实现与边界：`src/objects/gp/class_ids.rs` 新增
+  `GP_GA_SEARCH_NEIGHBORHOOD_DOMAIN_CLASS_ID`；`src/objects/gp/domain.rs`
+  新增 `GpTopoDomain10_1::GaSearchNeighborhood` 并支持新对象与同键回引。
+  `src/objects/gp/tests/model_builder.rs` 的合成测试覆盖 v1、负版本、
+  负计数、版本 2 拒绝、同键回引及截断报错。在 405 份仓库样本与
+  10.1/10.8 介质流中扫描该 CLSID 命中 0 次。
+
+本轮静态审计闭合了 10.1 内置桌面模块中 `IGPDomain`、`IGPChoiceList`、
+`IGPSchema` 三个接口槽的持久化类清点。仍未覆盖：外部第三方扩展、
+间接 COM 表、`GPContainerSchema` 子列表及其他 `IName`/`IGPValue` 实现；
+未在 ArcMap 10.1 或 QGIS 中运行或目视验收。
+
+###### 容器模式调用方 10.1 全量筛查（2027-01-02）
+
+对本地提取的 ArcMap 10.1 全部 1,205 份文件复核
+`IGPContainerSchema` IID `20E9E803-8FB6-426C-B5A9-798897AD3D06` 与
+`GPContainerSchema` CLSID `313EE06A-E26B-4F72-AD95-9EC065A7C905`。
+
+- `IGPContainerSchema` IID 仅在 `GpObjects.dll`（`0x746a2baa` QI、
+  `0x746a3e41` 克隆辅助、`0x746a4041` 复制辅助）及各 `.olb` /
+  `ESRI.ArcGIS.Geoprocessing.dll` 类型库中出现。
+- `GPContainerSchema` CLSID 除 `GpObjects.dll` 外，仅在
+  `GPCartography.dll` `0x7317b17a` 出现；该处通过辅助函数
+  `0x73162b20` 查询 `IGPSchema` 后调用虚表 `+0x10` 并传入
+  `VARIANT_TRUE`（`-1`），并未查询 `IGPContainerSchema` 或调用
+  `put_AdditionalChildren`。
+- `GpObjects.dll` 内 `put_AdditionalChildren`（`0x746a3120`）无直接
+  调用者，且 `Save`（`0x746a3750`）仍对任意 `IPersistStream` 调用
+  `AfCore!SaveObject`。
+
+结论：随附的 10.1 二进制未规定更多 `AdditionalChildren` 具体类，
+无法通过静态分析继续闭合，剩余边界仍取决于第三方调用方、运行取证
+或真实 MXD 样本。ArcMap/QGIS 人工验收未执行。
+
+##### 接入 GPGACore 的 GPGAValueTableTypeName（2027-01-02）
+
+对 ArcMap 10.1 全部 1,205 份文件筛查 `IGPDataTypeName` IID
+`DF228952-8E0A-408E-9873-CE8341EF7D57`，共命中 9 份非 `.olb` DLL：
+`FeatureDataElements.dll`（`GPDataTypeName`）、`GPSACore.dll`
+（`GPSATopoFeaturesTypeName`）、`GpObjects.dll`
+（`GPCompositeDataTypeName`、`GPGraphDataTableTypeName`、
+`GPMultiValueTypeName`、`GPValueTableTypeName`）、
+`GpRasterFunctions.dll`（`GPSAGeoDataTypeName`）、
+`GeoprocessingLib.dll`（仅基类 `GPDataTableTypeNameBase`）、
+`GeoProcessor.dll` / `MdObjects.dll` / `ModelBuilder.dll`（无新增
+`*TypeName` 具体类），以及此前遗漏的 `GPGACore.dll`
+（sha256 `40611a8224229dfb77529ba0954508932e8f90c142e729a33e63ebf6d15a31e1`）
+中的 **`GPGAValueTableTypeName`**。
+
+`GPGACore.dll` 静态证据：
+
+- `GetClassID` `0x74254ce0` 返回 `580FB2D2-6FD7-4C25-8266-204623CC2522`。
+- `QueryInterface` `0x742545c0` 同时暴露 `IName`（`0x742545c8` ->
+  `4BA33331-D55F-11D1-8882-0000F877762D`）与 `IGPDataTypeName`
+  （`0x7425462c` -> `DF228952-8E0A-408E-9873-CE8341EF7D57`）。
+- `Load` `0x74254d40` / `Save` `0x74254f00` 布局：版本 `short`
+  （`Save` 写 `0x7425e56c` = `1`，`Load` 上限 `1`）、列计数 `LONG`，
+  正数逐列读写 `IGPDataTypeName`、`AfCore` 字符串、`LONG` 与 `IUID`
+  （`1714D59B-FB22-11D1-94A2-080009EEBECB`）。
+
+Rust 已在共享 `IName` 分派、`is_gp_data_type_name` 与
+`GPMultiValueTypeName` 元素约束中接入 `GPGAValueTableTypeName`，并新增
+构造回归覆盖正常读写、同键回引登记类保留、版本超限与截断回滚。
+其余运行期/第三方 `IName` 实现与 ArcMap/QGIS 人工验收仍待验证。
+
+##### 接入 MdObjects 的 MdModelName（2027-01-02）
+
+在 ArcMap 10.1 的 `esri.clsid.xml` 中复核全部 GP/MD/SA/GA 模块的
+`*Name*` 类（`MdObjects.dll`、`ModelBuilder.dll`、`GpObjects.dll`、
+`GeoprocessingLib.dll`、`GPGACore.dll`、`GPSACore.dll`、
+`GpRasterFunctions.dll`、`GpCoreFunctions.dll`、`GpToolbox.dll`、
+`FeatureDataElements.dll`、`GPCartography.dll`、`GpTinFunctions.dll`、
+`GPGAFunctions.dll`、`GPNAFunctions.dll`、`GPCadastralFunctions.dll`），
+并在 1,205 份 Desktop 文件中复扫 `IGPDataTypeName`（仍仅命中前述
+9 份 DLL）、`IGPContainerSchema`（仅 `GpObjects.dll`）与
+`GPContainerSchema`（仅 `GpObjects.dll`、`GPCartography.dll` 与探针）。
+除已接入类外，检出尚未接入的 `IName` + `IPersistStream` 类
+**`MdModelName`**（仅见于 `MdObjects.dll` 与 `ModelBuilder.dll`）。
+
+`MdObjects.dll`（10.1.0.3035，SHA-256
+`4184aa3908adf816e82c33b76d5835516c84c0393c01a8e06b1cfe3b9dce3099`）
+静态证据：
+
+- `GetClassID` `0x7a1368e0` 返回 `007295CD-5AFD-4A53-B402-B0748613A0A1`。
+- 主 `QueryInterface` `0x7a1364e0` 暴露 `IName`（`4BA33331-…`，`+0x10`）、
+  `7E6E2861-2C8A-4576-9A66-57078496E101`（`+0x14`）及 `IPersistStream`
+  （`+0x18`，虚表 `0x7a15bd14`）。
+- `Load` `0x7a136940` / `Save` `0x7a136ba0` 布局：
+  1. 经 `0x7a133cb0` 创建独立 `ObjectStream`（`043731D0-…`）并绑定外层流。
+  2. 有符号 `short` 版本（`cmpw $0x3; jle`，接受 `<= 3` 含负值）。
+     `Save` 经 `0x7a15a8f4` 处的 6 项版本表映射，映射结果为 `0xffff`
+     时不写字节并返回 `S_OK`。
+  3. 有符号 `LONG` 元素计数；正数逐项在内层 `ObjectStream` 上调用
+     `AfCore!LoadObject`（请求 `BF5ADCDD-A477-4CD5-936A-62C939C6D46A`，
+     由 `MdElement` QI `0x7a127de0` 暴露）。
+  4. 版本 `>= 2` 起，在外层流连续读取两组与正计数等长的 `LONG` 数组。
+  5. 版本 `>= 3` 起，在外层流调用 `AfCore!LoadObject` 读取
+     `IStringArray`（`206216C9-7253-4A4D-92DD-60329FD9D792`）。
+
+Rust 已在 `src/objects/gp/model_builder.rs` 新增 `MD_MODEL_NAME_CLASS_ID`、
+`MdModelName10_1` 与 `read_md_model_name_body_10_1`，在共享 `IName` 分派
+接入 `BookmarkNameEntry10_1::MdModelName`。内层元素槽使用独立
+`RefTable10_1`，外层 `IStringArray` 槽共享调用方引用表；构造回归覆盖
+v3/v2/v1/负版本、负计数、同键回引保留登记类、版本 4 拒绝及逐字节截断回滚。
+未解决边界：内层 `BF5ADCDD-…` 元素槽除已接入 `MdVariable`/`MdProcess`
+外仍按未知对象停止；第三方/运行期 `IName` 与 `IGPDataType::get_Name`
+实现、`GPContainerSchema` 第三方 `AdditionalChildren` 及真实 MXD /
+ArcMap / QGIS 人工验收仍待验证。

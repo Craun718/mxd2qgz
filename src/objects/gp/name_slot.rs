@@ -155,8 +155,14 @@ pub enum BookmarkNameEntry10_1 {
         raw_column_count: i32,
         columns: Vec<GpValueTableColumnType10_1>,
     },
+    GpGaValueTableTypeName {
+        version: i16,
+        raw_column_count: i32,
+        columns: Vec<GpGaValueTableColumnType10_1>,
+    },
     GpEnvironment(Box<GpEnvironment10_1>),
     MdProcess(Box<MdProcess10_1>),
+    MdModelName(Box<MdModelName10_1>),
     GpDragDropObjectName {
         version: i16,
         source: Box<BookmarkNameEntry10_1>,
@@ -754,6 +760,10 @@ pub(crate) fn read_bookmark_name_slot_10_1(
             ..
         } => read_gp_value_table_type_name_body_10_1(reader, max_bytes, table, name_depth)?,
         ObjectEntry10_1::NewObject {
+            class_id: GP_GA_VALUE_TABLE_TYPE_NAME_CLASS_ID,
+            ..
+        } => read_gp_ga_value_table_type_name_body_10_1(reader, max_bytes, table, name_depth)?,
+        ObjectEntry10_1::NewObject {
             class_id: GP_MULTI_VALUE_TYPE_NAME_CLASS_ID,
             ..
         } => read_gp_multi_value_type_name_body_10_1(reader, max_bytes, table, name_depth)?,
@@ -961,6 +971,12 @@ pub(crate) fn read_bookmark_name_slot_10_1(
                 BookmarkNameEntry10_1::SchematicDatasetName(Box::new(body))
             }
         }
+        ObjectEntry10_1::NewObject {
+            class_id: MD_MODEL_NAME_CLASS_ID,
+            ..
+        } => BookmarkNameEntry10_1::MdModelName(Box::new(read_md_model_name_body_10_1(
+            reader, max_bytes, table, name_depth,
+        )?)),
         ObjectEntry10_1::NewObject { class_id, key } => {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,

@@ -33,6 +33,19 @@ pub struct GpFunctionName10_1 {
     pub v4_value: Option<i32>,
 }
 
+/// ArcMap 10.1 GPGACore.dll `GPGAValueTableTypeName`（CLSID `{580FB2D2-6FD7-4C25-8266-204623CC2522}`）。
+pub const GP_GA_VALUE_TABLE_TYPE_NAME_CLASS_ID: [u8; 16] = [
+    0xd2, 0xb2, 0x0f, 0x58, 0xd7, 0x6f, 0x25, 0x4c, 0x82, 0x66, 0x20, 0x46, 0x23, 0xcc, 0x25, 0x22,
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpGaValueTableColumnType10_1 {
+    pub data_type: BookmarkNameEntry10_1,
+    pub name: String,
+    pub raw_long: i32,
+    pub uid: RuleSlot10_1<UidBody10_1>,
+}
+
 pub const GP_MULTI_VALUE_TYPE_NAME_CLASS_ID: [u8; 16] = [
     0x70, 0x33, 0xde, 0x35, 0x8e, 0x67, 0xfb, 0x40, 0x9b, 0x7e, 0xff, 0xaf, 0x08, 0x22, 0x4b, 0x99,
 ];
@@ -314,6 +327,51 @@ pub(crate) fn read_gp_value_table_type_name_body_10_1(
     })
 }
 
+pub(crate) fn read_gp_ga_value_table_type_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    table: &mut RefTable10_1,
+    name_depth: usize,
+) -> io::Result<BookmarkNameEntry10_1> {
+    // GPGACore.dll 10.1 Load 0x74254d40 / Save 0x74254f00：版本 short（上限 1）、
+    // 列计数 LONG，正数逐列读 IGPDataTypeName、AfCore 字符串、LONG 和 IUID。
+    let version = read_gp_name_version(reader, 1, "GPGAValueTableTypeName")?;
+    let raw_column_count = reader.read_u32_le()? as i32;
+    let count = raw_column_count.max(0) as usize;
+    if count > reader.remaining().min(max_bytes) / 36
+        || (count > 0 && name_depth >= MAX_BOOKMARK_NAME_NESTING)
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "GPGAValueTableTypeName 列数或嵌套层数超限",
+        ));
+    }
+    let mut columns = Vec::new();
+    for _ in 0..count {
+        let data_type = read_bookmark_name_slot_10_1(reader, max_bytes, table, name_depth + 1)?;
+        if !is_gp_data_type_name(&data_type) {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                "GPGAValueTableTypeName 的列类型名称类未支持",
+            ));
+        }
+        let name = read_string_10_1(reader, max_bytes)?;
+        let raw_long = reader.read_u32_le()? as i32;
+        let uid = read_gp_uid_slot(reader, table)?;
+        columns.push(GpGaValueTableColumnType10_1 {
+            data_type,
+            name,
+            raw_long,
+            uid,
+        });
+    }
+    Ok(BookmarkNameEntry10_1::GpGaValueTableTypeName {
+        version,
+        raw_column_count,
+        columns,
+    })
+}
+
 pub(crate) fn read_gp_multi_value_type_name_body_10_1(
     reader: &mut Reader<'_>,
     max_bytes: usize,
@@ -345,6 +403,7 @@ pub(crate) fn read_gp_multi_value_type_name_body_10_1(
             | BookmarkNameEntry10_1::GpGraphDataTableTypeName { .. }
             | BookmarkNameEntry10_1::GpSaGeoDataTypeName { .. }
             | BookmarkNameEntry10_1::GpValueTableTypeName { .. }
+            | BookmarkNameEntry10_1::GpGaValueTableTypeName { .. }
             | BookmarkNameEntry10_1::BackReference {
                 class_id: GP_DATA_TYPE_NAME_CLASS_ID
                     | GP_MULTI_VALUE_TYPE_NAME_CLASS_ID
@@ -352,6 +411,7 @@ pub(crate) fn read_gp_multi_value_type_name_body_10_1(
                     | GP_GRAPH_DATA_TABLE_TYPE_NAME_CLASS_ID
                     | GP_SA_GEO_DATA_TYPE_NAME_CLASS_ID
                     | GP_VALUE_TABLE_TYPE_NAME_CLASS_ID
+                    | GP_GA_VALUE_TABLE_TYPE_NAME_CLASS_ID
                     | GP_FUNCTION_NAME_CLASS_ID
                     | GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID,
                 ..

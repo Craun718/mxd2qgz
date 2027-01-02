@@ -1514,6 +1514,51 @@ entries }`、`DiscreteColor { colors }`。`mapping/raster_style_projection.rs`
 4. 唯一值旧体的 `RasterUniqueValueColors` 与采样统计未投影；现代体无实档。
 5. Portland 样本的 MXD 版本未核对。
 
+### 栅格波段名称与索引匹配缺口
+
+`src/mapping/raster_bands.rs` 的 `band_lookups` 只接收同一条非空
+`RasterLayerName10_1` 同时提供的名称和单个非负索引（`[index]`，`index >= 0`）。
+名称取 `RasterBandName` 的 `band_lookup_name()` 或回引缓存中的波段名；若
+`RasterBandCollectionName` 直接包装单个 `RasterBandName` 且索引数组
+为 `[0]`，则按原生 `Open` 路径的唯一 `Item(0)` 取内含波段名。索引优先
+取 v5–v8 非零选择子后的单个索引，否则取波段集合或回引缓存中的单元素
+数组。多索引集合（`len != 1`）不再取首项，避免把集合首项误绑到单一
+波段名。回引缓存注册（`read_name_slot` + `mark_band_collection_source`）
+同样支持 `RasterBandCollectionName` 包装 `RasterBandName` 的情形，并仅在
+索引数组为 `[0]` 时透传父 `band_name`，使内联 `NewObject` 与 `BackReference`
+两种路径一致。
+
+`src/mapping/raster_style_projection.rs` 的 `resolve_band` 用分级的
+`ClassField` 或唯一值的 `Field` 与这些名称逐字匹配，取首个命中的零基索引。
+没有匹配项时返回 `0`，写出为 QGIS 第 1 波段，并报告
+`raster-band-field-unresolved`。多波段图层可能因此使用错误的波段着色。
+
+ArcMap 10.1 原生语义复核（10.1.0.3035）：
+
+- `RasterCoreLib.dll`（SHA-256 `6d89601832b78817…`）：
+  `RasterBandCollection::get_BandIndex`（`0x7bf13240`）按 `0..count`
+  顺序调用波段虚表 `+0x50`（`get_Bandname`），以内联逐 UTF-16 码元循环
+  （`0x7bf13293..0x7bf132be`，**区分大小写**）比较，返回首个匹配的零基
+  索引；未命中返回 `-1` 与 `E_FAIL`（`0x80004005`），无隐式回退。
+  `get_BandByName`（`0x7bf13310`）直接转调 `get_BandIndex`（虚表 `+0x1c`）。
+- `RasterRenderer.dll`（SHA-256 `cc56825cdf91d4b5…`）：
+  `RasterClassifyRenderer::put_ClassField`（`0x7c970ce0`）先用
+  `MSVCR90.dll!_wcsicmp`（`0x7c9b02e8`，不区分大小写）比较字符串资源
+  `0x24dc`（`"<VALUE>"`）；其余情况以及
+  `RasterUniqueValueRenderer::put_Field`（`0x7c99e510`）经 `0x7c98e6b0` →
+  `0x7c98ffb0` 调用属性表 `IFields::FindField`（`+0x14`）。即在渲染器
+  自身接口上，`ClassField`/`Field` 指向栅格属性表字段（或 `<VALUE>`），
+  并不直接调用 `BandByName`。
+- `RasterLayer.dll` `FUN_7c73b380`：v5–v8 的 `legacy` 选择子非零时调用
+  `IRasterBandCollection::Item(index)`（`+0x28`）；v9+ 的 `suffix` 读取后
+  立即清空为 `L""`，不是波段名来源。
+
+静态不可闭合边界：单个 `RasterBandName`（无 v5–v8 `legacy`）通常只提供
+名称，`RasterBandCollectionName` 包装多波段数据集时只提供索引数组，回引
+缓存也分别保存这两类信息。在没有打开目标数据源的情况下，无法把每个名称
+可靠映射到实际波段序号（尤其是多索引集合、组合多个来源或属性表字段名
+场景）；仅凭名称条目的顺序或数组首项无法确定对应关系。
+
 ## 旧版 CmykColor 投影模拟原生往返（2026-12-26）
 
 ### 原生依据

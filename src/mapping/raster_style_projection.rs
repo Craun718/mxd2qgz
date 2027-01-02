@@ -6,10 +6,10 @@
 //! - **色表**：原生 Load `0x7c962350` 把 ILegendGroup 数组读入渲染器 `+0x4c`，
 //!   把色值 LONG 数组读入 `+0x194`（Save `0x7c962500` 对称写出）。ArcObjects
 //!   的 IRasterColormapRenderer 以等长的 Values/Colors/Labels 暴露色表，投影
-//!   因此按同一序号把色值与展平后的图例类配对：`entries[i] = (values[i],
-//!   class[i].symbol 颜色, class[i].label)`。参考样本的 256 个色值与 256 个
-//!   图例类按序一一对应（标签与色值一致）作为辅助观察；该配对未由运行取证
-//!   确认，未命中或颜色不可用的条目跳过并记录说明。
+//!   因此按图例类原始槽位取同序号的色值，空类或回引类仍占一个槽位。
+//!   参考样本的 256 个色值与 256 个图例类按序一一对应（标签与色值一致），
+//!   仅作辅助观察。该配对未由运行取证确认，未命中或颜色不可用的条目跳过
+//!   并记录说明。整组回引的类数未知时停止后续配对。
 //! - **RGB**：tag 1/2/3 为红、绿、蓝的零基波段索引；旧版（v1–v3）体中的
 //!   三个 int32 同为波段索引，一并投影。
 //! - **拉伸**：tag 1 为波段索引（对象成员 `+0x2c`）、tag 3 为
@@ -75,7 +75,7 @@ use crate::layers::raster_renderer::{
 use crate::layers::raster_unique_value::{
     RasterUniqueValueLayout10_1, RasterUniqueValueRenderer10_1,
 };
-use crate::mapping::style_projection::{flatten_legend_classes, project_color, project_symbol};
+use crate::mapping::style_projection::{project_color, project_symbol};
 use crate::model::{
     ArrowMarkerSymbol, CartographicLineSymbol, Color, FillSymbol, FontMarker, HashLineStroke,
     HashLineSymbol, LineSymbol, MarkerSymbol, RasterClassEntry, RasterColorEntry,
@@ -150,7 +150,10 @@ fn legend_class_color(class: &LegendClassPrefix10_1, notes: &mut Vec<String>) ->
 }
 
 /// 渲染器持久化的波段字段是波段名（ClassField/Field），图层侧以 `BandByName`
-/// 查找。与图层已保存的波段名完全一致时返回其零基索引；否则按第 1 波段投影并诊断。
+/// 查找。10.1 `RasterCoreLib.dll` 的 `RasterBandCollection::get_BandIndex`
+/// （`0x7bf13240`）与 `get_BandByName`（`0x7bf13310`）逐项比较 UTF-16 码元
+/// （区分大小写、首个命中即返回、未命中返回 `-1` / `E_FAIL`，不回退第 1 波段）。
+/// 此处与图层已保存的波段名完全一致时返回其零基索引；否则按第 1 波段投影并诊断。
 fn resolve_band(
     field: &str,
     bands: &[RasterBandLookup<'_>],
@@ -183,45 +186,68 @@ fn legend_class_at(
     }
 }
 
-/// 色表渲染器：色值数组与展平图例类按序号配对。
+/// 色表渲染器：跨组累加原始槽位，缺失的图例类不能让后续色值前移。
 fn project_colormap(
     legend_groups: &[LegendGroupSlot10_1],
     palette_values: &[i32],
     notes: &mut Vec<String>,
 ) -> Option<RasterRenderer> {
-    let classes = flatten_legend_classes(legend_groups);
     if palette_values.is_empty() {
         notes.push("色表渲染器没有色值，未投影".to_string());
         return None;
     }
-    if classes.len() != palette_values.len() {
-        notes.push(format!(
-            "色表渲染器的色值 {} 个与图例类 {} 个数量不一致，按较小数量配对",
-            palette_values.len(),
-            classes.len()
-        ));
-    }
     let mut entries = Vec::new();
-    for (index, value) in palette_values.iter().enumerate() {
-        let Some(class) = classes.get(index) else {
-            notes.push(format!(
-                "色表色值 {value}（序号 {index}）没有对应的图例类，跳过该条"
-            ));
-            continue;
+    let mut group_sizes = std::collections::HashMap::new();
+    let mut slots = 0usize;
+    let mut count_known = true;
+    for group in legend_groups {
+        let group = match group {
+            LegendGroupSlot10_1::Null => continue,
+            LegendGroupSlot10_1::LegendGroup(group) => group,
+            LegendGroupSlot10_1::BackReference { key, .. } => {
+                // 回引本身不带类数，只能从本色表中已出现的同键组恢复。
+                let Some(&count) = group_sizes.get(key) else {
+                    notes.push(format!(
+                        "色表图例组回引键 {key} 的类数未知，从序号 {slots} 起停止配对"
+                    ));
+                    count_known = false;
+                    break;
+                };
+                notes.push(format!("色表图例组回引键 {key}，跳过对应的 {count} 个槽位"));
+                slots = slots.saturating_add(count);
+                continue;
+            }
         };
-        let mut color_notes = Vec::new();
-        let Some(color) = legend_class_color(class, &mut color_notes) else {
-            notes.push(format!(
-                "色表色值 {value} 的图例类没有可用颜色（{}），跳过该条",
-                notes_or_default(&color_notes)
-            ));
-            continue;
-        };
-        entries.push(RasterColorEntry {
-            value: *value,
-            color,
-            label: class.label.clone(),
-        });
+        group_sizes.insert(group.key, group.classes.len());
+        for (index, class) in (slots..palette_values.len()).zip(&group.classes) {
+            let value = palette_values[index];
+            let LegendClassEntry10_1::NewObject(class) = class else {
+                notes.push(format!(
+                    "色表色值 {value}（序号 {index}）的图例类为空或回引，跳过该条"
+                ));
+                continue;
+            };
+            let mut color_notes = Vec::new();
+            let Some(color) = legend_class_color(class, &mut color_notes) else {
+                notes.push(format!(
+                    "色表色值 {value} 的图例类没有可用颜色（{}），跳过该条",
+                    notes_or_default(&color_notes)
+                ));
+                continue;
+            };
+            entries.push(RasterColorEntry {
+                value,
+                color,
+                label: class.label.clone(),
+            });
+        }
+        slots = slots.saturating_add(group.classes.len());
+    }
+    if count_known && slots != palette_values.len() {
+        notes.push(format!(
+            "色表渲染器的色值 {} 个与图例类槽位 {slots} 个数量不一致，按较小数量配对",
+            palette_values.len()
+        ));
     }
     if entries.is_empty() {
         notes.push("色表渲染器没有可投影的色表条目".to_string());

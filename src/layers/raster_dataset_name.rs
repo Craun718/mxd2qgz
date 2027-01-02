@@ -760,6 +760,7 @@ pub(super) fn read_name_slot(
                             | ACCESS_RASTER_DATASET_NAME_CLASS_ID
                             | SDE_RASTER_DATASET_NAME_CLASS_ID
                             | NETCDF_RASTER_DATASET_NAME_CLASS_ID
+                            | RASTER_BAND_NAME_CLASS_ID
                     ) =>
                 {
                     table.dataset_source(class_id, key).cloned()

@@ -30,6 +30,10 @@ pub(super) const GRID: [u8; 16] = [
 pub(super) const GUIDES: [u8; 16] = [
     0xae, 0x81, 0xe0, 0x31, 0x02, 0xcb, 0xd1, 0x11, 0x87, 0x6c, 0, 0, 0xf8, 0x75, 0x17, 0x20,
 ];
+/// PageLayout.dll 10.1.0.3035 GraphicSnapEnvironment（GetClassID 0x7b6f9850）。
+pub(super) const SNAP_ENVIRONMENT: [u8; 16] = [
+    0xf7, 0x87, 0xfd, 0x56, 0xce, 0xdd, 0xd1, 0x11, 0x87, 0x78, 0, 0, 0xf8, 0x75, 0x17, 0x20,
+];
 pub(super) const OPTIMIZATION_EXTENSION: [u8; 16] = [
     0x9f, 0xd8, 0x29, 0x6c, 0xba, 0xb7, 0xb0, 0x4f, 0xa8, 0x8d, 0xfe, 0xa7, 0x7a, 0x03, 0xba, 0x0e,
 ];
@@ -200,6 +204,7 @@ pub enum LayoutSnapSettings10_1 {
     Ruler(RulerSettings10_1),
     Grid(SnapGrid10_1),
     Guides(SnapGuides10_1),
+    Environment(GraphicSnapEnvironment10_1),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -286,6 +291,24 @@ pub struct LayoutUnknownCoordinateSystemExtension10_1 {
     /// 在原扩展序列中的零基索引。
     pub index: usize,
     pub body: UnknownCoordinateSystem10_1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutPaperExtension10_1 {
+    pub index: usize,
+    pub body: crate::maps::print_settings::Paper10_1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutPrinterExtension10_1 {
+    pub index: usize,
+    pub body: crate::maps::print_settings::PrinterBody10_1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayoutIlluminationExtension10_1 {
+    pub index: usize,
+    pub body: crate::maps::map_object::IlluminationProps10_1,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,6 +409,9 @@ pub struct PageLayoutTail10_1 {
     pub geometry_extensions: Vec<LayoutGeometryExtension10_1>,
     pub coordinate_system_extensions: Vec<LayoutCoordinateSystemExtension10_1>,
     pub unknown_coordinate_system_extensions: Vec<LayoutUnknownCoordinateSystemExtension10_1>,
+    pub paper_extensions: Vec<LayoutPaperExtension10_1>,
+    pub printer_extensions: Vec<LayoutPrinterExtension10_1>,
+    pub illumination_extensions: Vec<LayoutIlluminationExtension10_1>,
     pub opaque_extensions: Vec<OpaqueLayoutExtension10_1>,
     pub version_11_slot: Option<ObjectEntry10_1>,
     pub page_index: Option<Box<PageIndex10_1>>,

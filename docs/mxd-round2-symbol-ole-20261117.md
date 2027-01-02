@@ -26,3 +26,43 @@
 | 264 | 部分：上述两个多层标记含 RGB，之前局部解析与真实边界已记录；颜色族未全覆盖。 | STATIC：继续搜索并解析现有介质候选；SAMPLE：对未覆盖的 HSV/HLS/Gray/CMYK 分别用 10.1 创建受控颜色工程；ARC：检查实际显示。 |
 | 270 | 部分：真实 BMP 局部对象及边界、截断测试成立；仅有第二字为 0 的单例。2.40.4275 读头 `0x653a0191`、写头 `0x653a1071` 及分派见 `arcmap-10.1-ole-stdfont.md`，未定第二字语义。 | STATIC：追踪完整读头循环、各魔数分支及调用者；SAMPLE：准备含 JPEG/GIF/图元文件的持久化对象，可用 ArcMap 10.1 或对应 Windows OLE API 受控保存；ARC：验证实际加载分派和显示。 |
 | 271 | 部分：既有参考样本及介质 2.40 字段一致，不构成跨版本保证。 | SAMPLE：取得目标 Windows 版本的真实 oleaut32；STATIC：核对身份并比较 Load/Save；ARC：在各目标 Windows 运行库上用相同字体属性保存与互读，ArcMap 端检查显示。 |
+
+## DisplayCore 10.1 符号类全量覆盖矩阵（2027-01-02）
+
+目标件核对：`DisplayCore.dll` 10.1.0.3035（SHA-256 `9b3e61f9ca553f14a442338dfc1c24ac51c1eea6dd9a4509282466a6a926e4d2`，与 `docs/arcmap-10.1-display-symbols-round2.md` 一致）。对 RTTI 名匹配 `.?AV*Symbol*@@` 的全部 32 个类核对继承链：
+
+- **非 `ISymbol + IPersistStream` 或抽象基类（10 个）**：抽象基类 `Symbol`、`MultiLayerSymbol`、`ChartSymbol`；无 `IPersistStream` 的 `ABSymbolConverter`、`SymbologyEnvironment`、`SymbolIdentifier`、`XMLBinarySymbolBase`、`XMLBinarySymbol`、`XMLBinaryFillSymbol`；以及非 `ISymbol` 的 `SymbolCollection`（已另行实现于 `src/objects/display/symbol_collection.rs`）。
+- **全部 22 个具体 `ISymbol + IPersistStream` coclass 均已在 Rust 实现并接入 `SymbolSlotFull10_1` / `TextSymbol` 分派**；下表补充本轮 GUID 扫描命中数（仅作候选计数，不代表从根对象连通或版本全覆盖）及合成单元测试覆盖（本轮在 `tests/display/display_symbol/part05.rs` 补齐第二轮 11 类的版本门拒绝、负/超限计数、未知槽停止与逐字节截断回退）。
+
+| DisplayCore 符号类 | Rust 读取器 | 合成测试 | 参考样本命中 | 10.1 介质流命中 | 10.8 介质流命中 |
+| --- | --- | --- | ---: | ---: | ---: |
+| SimpleMarkerSymbol | `display_symbol/marker.rs` | `part01` | 26 | 22 | 44 |
+| CharacterMarkerSymbol | `display_symbol/marker.rs` | `part02`/`part03`/`part05` | 20 | 58 | 130 |
+| ArrowMarkerSymbol | `display_symbol/marker.rs` | `part02`/`part05` | 0 | 0 | 0 |
+| SimpleLineSymbol | `display_symbol/line.rs` | `part01` | 575 | 528 | 2382 |
+| MarkerLineSymbol | `display_symbol/line.rs` | `part01`/`part03` | 0 | 0 | 0 |
+| CartographicLineSymbol | `display_symbol/line.rs` | `part01` | 2 | 350 | 688 |
+| HashLineSymbol | `display_symbol/line.rs` | `part01` | 0 | 0 | 0 |
+| SimpleFillSymbol | `display_symbol/fill.rs` | `part01` | 610 | 488 | 2273 |
+| LineFillSymbol | `display_symbol/fill.rs` | `part02`/`part05` | 0 | 0 | 0 |
+| MarkerFillSymbol | `display_symbol/fill.rs` | `part02`/`part05` | 0 | 0 | 0 |
+| GradientFillSymbol | `display_symbol/fill.rs` | `part02`/`part05` | 0 | 0 | 0 |
+| DotDensityFillSymbol | `display_symbol/fill.rs` | `part02`/`part05` | 0 | 0 | 0 |
+| MultiLayerLineSymbol | `display_symbol/multilayer.rs` | `part02`/`part05` | 2 | 239 | 486 |
+| MultiLayerMarkerSymbol | `display_symbol/multilayer.rs` | `part02`/`part05` | 36 | 44 | 104 |
+| MultiLayerFillSymbol | `display_symbol/multilayer.rs` | `part02`/`part05` | 0 | 234 | 443 |
+| PictureMarkerSymbol | `display_symbol/picture.rs` | `part02`/`part03`/`part05` | 0 | 0 | 0 |
+| PictureLineSymbol | `display_symbol/picture.rs` | `part02`/`part05` | 0 | 0 | 0 |
+| PictureFillSymbol | `display/picture_fill_symbol.rs` | `part02`（槽及体） | 0 | 0 | 0 |
+| BarChartSymbol | `display_symbol/chart.rs` | `part03` | 未扫 | 未扫 | 未扫 |
+| PieChartSymbol | `display_symbol/chart.rs` | `part03` | 未扫 | 未扫 | 未扫 |
+| StackedChartSymbol | `display_symbol/chart.rs` | `part03` | 未扫 | 未扫 | 未扫 |
+| TextSymbol | `objects/element_body.rs` | `element_body`/`legend_format` | 70 | 1047 | 2296 |
+
+装饰 coclass 扫描命中：`Template`（参考样本 0 / 10.1 介质 66 / 10.8 介质 132）、`LineDecoration`（0 / 0 / 0）、`SimpleLineDecorationElement`（0 / 0 / 0）。
+
+### 结论与最小余项
+
+- **静态实现与合成测试**：`DisplayCore.dll` 全部 22 个具体 `ISymbol + IPersistStream` 类均已实现并具备合成单测覆盖（版本门、异常路径、逐字节截断回退、未知槽停止）；未在 `DisplayCore.dll` 发现其他遗漏的 `ISymbol + IPersistStream` 符号类。
+- **仍缺真实样本（SAMPLE）**：`ArrowMarker`/`MarkerLine`/`HashLine`/`LineFill`/`MarkerFill`/`GradientFill`/`DotDensityFill`/`PictureMarker`/`PictureLine`/`PictureFill` 与 `LineDecoration`/`SimpleLineDecorationElement` 在参考样本及两套安装介质中均 0 命中；三类 `ChartSymbol` 本轮未纳入 GUID 扫描；`CartographicLine`/`MultiLayerLine`/`MultiLayerFill`/`Template` 虽有介质命中，尚未从根对象连通或固化为回归测试。
+- **未在 ArcMap 10.1 或 QGIS 中人工验收。**
