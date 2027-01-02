@@ -922,6 +922,7 @@ pub(super) fn is_gp_data_type_name(name: &BookmarkNameEntry10_1) -> bool {
             | BookmarkNameEntry10_1::GpGraphDataTableTypeName { .. }
             | BookmarkNameEntry10_1::GpSaGeoDataTypeName { .. }
             | BookmarkNameEntry10_1::GpValueTableTypeName { .. }
+            | BookmarkNameEntry10_1::GpGaValueTableTypeName { .. }
             | BookmarkNameEntry10_1::GpSaTopoFeaturesTypeName(_)
             | BookmarkNameEntry10_1::BackReference {
                 class_id: GP_DATA_TYPE_NAME_CLASS_ID
@@ -930,6 +931,7 @@ pub(super) fn is_gp_data_type_name(name: &BookmarkNameEntry10_1) -> bool {
                     | GP_GRAPH_DATA_TABLE_TYPE_NAME_CLASS_ID
                     | GP_SA_GEO_DATA_TYPE_NAME_CLASS_ID
                     | GP_VALUE_TABLE_TYPE_NAME_CLASS_ID
+                    | GP_GA_VALUE_TABLE_TYPE_NAME_CLASS_ID
                     | GP_SA_TOPO_FEATURES_TYPE_NAME_CLASS_ID,
                 ..
             }

@@ -7914,3 +7914,56 @@ Desktop 10.1 DLL 的小端 IID 字节引用，并用 `objdump` / PE RTTI 核对
 `IGPSchema` 三个接口槽的持久化类清点。仍未覆盖：外部第三方扩展、
 间接 COM 表、`GPContainerSchema` 子列表及其他 `IName`/`IGPValue` 实现；
 未在 ArcMap 10.1 或 QGIS 中运行或目视验收。
+
+###### 容器模式调用方 10.1 全量筛查（2027-01-02）
+
+对本地提取的 ArcMap 10.1 全部 1,205 份文件复核
+`IGPContainerSchema` IID `20E9E803-8FB6-426C-B5A9-798897AD3D06` 与
+`GPContainerSchema` CLSID `313EE06A-E26B-4F72-AD95-9EC065A7C905`。
+
+- `IGPContainerSchema` IID 仅在 `GpObjects.dll`（`0x746a2baa` QI、
+  `0x746a3e41` 克隆辅助、`0x746a4041` 复制辅助）及各 `.olb` /
+  `ESRI.ArcGIS.Geoprocessing.dll` 类型库中出现。
+- `GPContainerSchema` CLSID 除 `GpObjects.dll` 外，仅在
+  `GPCartography.dll` `0x7317b17a` 出现；该处通过辅助函数
+  `0x73162b20` 查询 `IGPSchema` 后调用虚表 `+0x10` 并传入
+  `VARIANT_TRUE`（`-1`），并未查询 `IGPContainerSchema` 或调用
+  `put_AdditionalChildren`。
+- `GpObjects.dll` 内 `put_AdditionalChildren`（`0x746a3120`）无直接
+  调用者，且 `Save`（`0x746a3750`）仍对任意 `IPersistStream` 调用
+  `AfCore!SaveObject`。
+
+结论：随附的 10.1 二进制未规定更多 `AdditionalChildren` 具体类，
+无法通过静态分析继续闭合，剩余边界仍取决于第三方调用方、运行取证
+或真实 MXD 样本。ArcMap/QGIS 人工验收未执行。
+
+##### 接入 GPGACore 的 GPGAValueTableTypeName（2027-01-02）
+
+对 ArcMap 10.1 全部 1,205 份文件筛查 `IGPDataTypeName` IID
+`DF228952-8E0A-408E-9873-CE8341EF7D57`，共命中 9 份非 `.olb` DLL：
+`FeatureDataElements.dll`（`GPDataTypeName`）、`GPSACore.dll`
+（`GPSATopoFeaturesTypeName`）、`GpObjects.dll`
+（`GPCompositeDataTypeName`、`GPGraphDataTableTypeName`、
+`GPMultiValueTypeName`、`GPValueTableTypeName`）、
+`GpRasterFunctions.dll`（`GPSAGeoDataTypeName`）、
+`GeoprocessingLib.dll`（仅基类 `GPDataTableTypeNameBase`）、
+`GeoProcessor.dll` / `MdObjects.dll` / `ModelBuilder.dll`（无新增
+`*TypeName` 具体类），以及此前遗漏的 `GPGACore.dll`
+（sha256 `40611a8224229dfb77529ba0954508932e8f90c142e729a33e63ebf6d15a31e1`）
+中的 **`GPGAValueTableTypeName`**。
+
+`GPGACore.dll` 静态证据：
+
+- `GetClassID` `0x74254ce0` 返回 `580FB2D2-6FD7-4C25-8266-204623CC2522`。
+- `QueryInterface` `0x742545c0` 同时暴露 `IName`（`0x742545c8` ->
+  `4BA33331-D55F-11D1-8882-0000F877762D`）与 `IGPDataTypeName`
+  （`0x7425462c` -> `DF228952-8E0A-408E-9873-CE8341EF7D57`）。
+- `Load` `0x74254d40` / `Save` `0x74254f00` 布局：版本 `short`
+  （`Save` 写 `0x7425e56c` = `1`，`Load` 上限 `1`）、列计数 `LONG`，
+  正数逐列读写 `IGPDataTypeName`、`AfCore` 字符串、`LONG` 与 `IUID`
+  （`1714D59B-FB22-11D1-94A2-080009EEBECB`）。
+
+Rust 已在共享 `IName` 分派、`is_gp_data_type_name` 与
+`GPMultiValueTypeName` 元素约束中接入 `GPGAValueTableTypeName`，并新增
+构造回归覆盖正常读写、同键回引登记类保留、版本超限与截断回滚。
+其余运行期/第三方 `IName` 实现与 ArcMap/QGIS 人工验收仍待验证。

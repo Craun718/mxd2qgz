@@ -470,3 +470,84 @@ fn gp_ga_search_neighborhood_domain_reads_signed_version_list_and_backref() {
         );
     }
 }
+
+#[test]
+fn md_variable_reads_ga_value_table_type_name_and_reference() {
+    // 构造 MdVariable v2 名称槽携带 GPGACore.dll 的 GPGAValueTableTypeName v1。
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend([0; 4 + 4 + 6 + 2 + 16]);
+    let name_start = bytes.len();
+    bytes.extend(GP_GA_VALUE_TABLE_TYPE_NAME_CLASS_ID);
+    bytes.extend(5_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes()); // version
+    bytes.extend(1_i32.to_le_bytes()); // column count
+    bytes.extend([0; 16]); // IGPDataTypeName 空槽
+    let col_name: Vec<u8> = "val\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    bytes.extend((col_name.len() as u32).to_le_bytes());
+    bytes.extend(col_name);
+    bytes.extend(42_i32.to_le_bytes()); // column raw_long
+    bytes.extend([0; 16]); // IUID 空槽
+    bytes.extend(9_i16.to_le_bytes()); // MdVariable v2_short
+    let end = bytes.len();
+    bytes.push(0x5a);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let body = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+    let GpCodedValue10_1::MdVariable(variable) = body.value else {
+        panic!("应读取 MdVariable");
+    };
+    let BookmarkNameEntry10_1::GpGaValueTableTypeName {
+        version,
+        raw_column_count,
+        columns,
+    } = variable.value_name
+    else {
+        panic!("应读取 GPGAValueTableTypeName");
+    };
+    assert_eq!((version, raw_column_count, columns.len()), (1, 1, 1));
+    assert_eq!(columns[0].data_type, BookmarkNameEntry10_1::Null);
+    assert_eq!(columns[0].name, "val");
+    assert_eq!(columns[0].raw_long, 42);
+    assert_eq!(columns[0].uid.entry, ObjectEntry10_1::Null);
+    assert_eq!(variable.v2_short, Some(9));
+    assert_eq!(reader.position(), end);
+    assert_eq!(reader.read_bytes(1).unwrap(), &[0x5a]);
+
+    // 同键回引应保留首次登记的 GPGAValueTableTypeName 类标识。
+    let mut reference = bytes[..name_start + 20].to_vec();
+    reference[name_start..name_start + 16].copy_from_slice(&MD_VARIABLE_CLASS_ID);
+    reference.extend(11_i16.to_le_bytes());
+    let mut reader = Reader::new(&reference);
+    let body = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+    let GpCodedValue10_1::MdVariable(variable) = body.value else {
+        panic!("应读取 MdVariable");
+    };
+    assert!(matches!(
+        variable.value_name,
+        BookmarkNameEntry10_1::BackReference {
+            class_id: GP_GA_VALUE_TABLE_TYPE_NAME_CLASS_ID,
+            key: 5
+        }
+    ));
+    assert_eq!(variable.v2_short, Some(11));
+
+    // 版本超限应报错并回滚游标与引用表。
+    let mut bad_version = bytes.clone();
+    bad_version[name_start + 20..name_start + 22].copy_from_slice(&2_u16.to_le_bytes());
+    let mut fresh = RefTable10_1::new();
+    let before = fresh.clone();
+    let mut reader = Reader::new(&bad_version);
+    assert!(read_md_variable_10_1(&mut reader, 1024, &mut fresh, 0).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(fresh, before);
+
+    // 截断应回滚游标与已登记的新键。
+    let mut fresh = RefTable10_1::new();
+    let before = fresh.clone();
+    let mut reader = Reader::new(&bytes[..end - 1]);
+    assert!(read_md_variable_10_1(&mut reader, 1024, &mut fresh, 0).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(fresh, before);
+}

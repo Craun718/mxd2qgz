@@ -1543,7 +1543,7 @@
       - [x] 接入 GPContainerSchema 子列表中的 PropertySetArray 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-propertysetarray)
       - [x] 接入 GPContainerSchema 子列表中的 VarArray 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-vararray-和-varstrarray)
       - [x] 接入 GPContainerSchema 子列表中的 VarStrArray 和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#容器模式写入-vararray-和-varstrarray)
-      - [ ] 核实并接入 GPContainerSchema 子列表中的其他 IPersistStream 实现。[取证](docs/mxd-terra-round9-bookmark.md#容器模式保存边界)
+      - [ ] 核实并接入 GPContainerSchema 子列表中的其他 IPersistStream 实现。[取证](docs/mxd-terra-round9-bookmark.md#容器模式保存边界) · [10.1 全量筛查](docs/mxd-terra-round9-bookmark.md#容器模式调用方-101-全量筛查2027-01-02)
       - [x] 定位 GPContainerSchema 未支持子项并回滚模式槽的试读对象键。
       - [x] 接入 GPContainerSchema 的 NumericFormat 子项与同键回引。[原生写出与回归](docs/mxd-terra-round9-bookmark.md#容器模式写入-numericformat)
       - [x] 接入 GPContainerSchema 的 PercentageFormat 子项与同键回引。[原生写出与回归](docs/mxd-terra-round9-bookmark.md#容器模式写入-percentageformat)
@@ -1564,6 +1564,7 @@
       - [x] 在 MdVariable 正文截断时回滚名称子键和正文游标。[回归](docs/mxd-terra-round9-bookmark.md#mdvariable-的-iname-写侧与样本边界)
       - [x] 为工具箱实档的 MdVariable 非空类型名称和 UID 边界添加按需回归。[样本记录](docs/mxd-terra-round9-bookmark.md#工具箱实档中的-mdvariable-v10)
       - [x] 核对 MdVariable 名称打开无结果时继续读取后继版本字段的原生分支。[指令取证](docs/mxd-terra-round9-bookmark.md#mdvariable-对名称打开错误的处理)
+      - [x] 核实并接入 GPGACore.dll 的 GPGAValueTableTypeName。[10.1 静态取证与回归](docs/mxd-terra-round9-bookmark.md#接入-gpgacore-的-gpgavaluetabletypename2027-01-02)
       - [ ] 核实 MdVariable 的非空 IName 槽中其余名称实现。[原生取证](docs/mxd-terra-round9-bookmark.md#mdvariable-的-iname-写侧与样本边界)
       - [x] 拒绝 MdVariable 共用名称槽中缺少登记类的回引。[原生接口与回归](docs/mxd-terra-round9-bookmark.md#mdvariable-名称槽的无类回引)
       - [x] 拒绝 MdVariable 的 IGPVariable 递归槽中缺少登记类的回引。[原生接口与回归](docs/mxd-terra-round9-bookmark.md#mdvariable-的递归变量回引)
