@@ -197,16 +197,53 @@ Rust 实现位于 `src/layers/globe_layer_properties.rs`（复用 `read_ags_serv
 Rust 实现位于 `src/layers/cache_tile_reader/rest_image_service.rs`，并在
 `src/layers/graphics_3d.rs` 接入两类 3D 容器的首次出现对象体与登记类回引校验。
 
-### MapServerBasicSublayer 族初查（待补子槽）
+### MapServerBasicSublayer 族（MapServerLayer.dll 10.1.0.3035）
 
-同一 `MapServerLayer.dll` 中四类子图层（Basic `2FEA41B6-D3EF-41AC-B037-622DF3C1388D`、
-Identify `4289879C-9CE3-43A4-9F13-5CE7FBA5CEB7`、Find
-`F252D55C-D9F0-4DD7-A760-7470C66BD484`、Query
-`FC69B23B-9959-4DC8-AE26-3BA6F6386498`）共用 `Load 0x79e6bf10` /
-`Save 0x79e6c4a0`（有符号 `i16 <= 11`），含 `ILayer` 循环
-（`34C20002-…`）、`ILegendGroup` 循环（`167C5E9F-…`）、
-`52AA5BC0-CB21-11D0-87F9-080009EC732A` 槽、`IEnvelope×2` 及 v6 私有帮助器
-`0x79e71970` / v8 `0x79ebb450`，本轮尚未接入。
+同一 `MapServerLayer.dll`（ImageBase `0x79e20000`，SHA-256
+`59957732405d0ada878e85d002cc465f271b1b25fe56fdcef97faced0f8a6d03`）中四类子图层
+共用 `IPersistStream::Load 0x79e6bf10` 与 `Save 0x79e6c4a0`（另有基类虚表
+`0x79ec32a0`，`GetClassID 0x79eaccbc`）：
+
+| 类名 | CLSID | 虚表 | `GetClassID` |
+| --- | --- | --- | --- |
+| `MapServerBasicSublayer` | `2FEA41B6-D3EF-41AC-B037-622DF3C1388D` | `0x79ebf130` | `0x79e39bb0`（`0x79ebdd54`） |
+| `MapServerFindSublayer` | `F252D55C-D9F0-4DD7-A760-7470C66BD484` | `0x79ebf638` | `0x79e3a560`（`0x79ebdd74`） |
+| `MapServerIdentifySublayer` | `4289879C-9CE3-43A4-9F13-5CE7FBA5CEB7` | `0x79ebfb1c` | `0x79e3b110`（`0x79ebdd64`） |
+| `MapServerQuerySublayer` | `FC69B23B-9959-4DC8-AE26-3BA6F6386498` | `0x79ec1150` | `0x79e4f290`（`0x79ebdd84`） |
+
+`Load 0x79e6bf10` 字段序（版本门 `0x79e6bf5c–0x79e6bf61` 为有符号 `i16 <= 11`，
+超出返回 `E_FAIL`；`Save` 版本表 `0x79ebbce0` 为 `(-1, 4, 8, 8, 11)`）：
+
+- `i16` 版本、`i32`（`+0x60`）、`String`（`+0x64`）、`i16`（`+0x68`）、
+  `8B×2`（`+0x70/+0x78`）、`i16×4`（`+0x80..+0x86`）；
+- `i32` 子图层计数（`<= 0` 跳过），循环普通 `LoadObject` 请求 `ILayer`
+  （`0x79ebe8c8` = `34C20002-4D3C-11D0-92D8-00805F7C28B0`）；
+- `i32` 图例组计数（`<= 0` 跳过），循环普通 `LoadObject` 请求 `ILegendGroup`
+  （`0x79ec366c` = `167C5E9F-AF20-11D1-8817-080009EC732A`）；
+- 普通 `LoadObject` 请求 `ILegendItem`
+  （`0x79ec367c` = `52AA5BC0-CB21-11D0-87F9-080009EC732A`）；
+- 两个普通 `LoadObject` 请求 `IEnvelope`
+  （`0x79ebc320` = `1B077914-38C5-11D0-92D2-00805F7C28B0`）；
+- `i16`（`+0xb4`）；
+- `version >= 2`：`String`（`+0xec`）；且仅 `version == 2` 时
+  （`0x79e6c264–0x79e6c282`）再读取一个 `i16` 并丢弃；
+- `version >= 3`：`8B×2`（`+0xf8/+0x100`）；
+- `version >= 4`：`String×2`（`+0xf0/+0xf4`）；
+- `version >= 5`：`String`（`+0x110`）；
+- `version >= 6`：私有帮助器 `0x79e71970`（`i32` 计数，`<= 0` 跳过，循环读 `i32`
+  写入 `ILongArray`）；
+- `version >= 7`：`i16`（`+0x114`）；
+- `version >= 8`：IAT `0x79ebb450` =
+  `LayerLib.dll!?LoadExtensions@ExtensionHelper@@YAJPAV?$BaseArray@PAUIUnknown@@@@PAUIStream@@@Z`；
+- `version >= 9`：`i16×2`（`+0x134/+0x136`）；
+- `version >= 10`：`i16`（`+0xe8`）；
+- `version >= 11`：`8B`（`+0x138`）、`i32`（`+0x140`）。
+
+Rust 实现位于 `src/layers/cache_tile_reader/map_server_sublayer.rs`，并在
+`src/layers/graphics_3d.rs` 接入两类 3D 容器的首次出现对象体与登记类回引校验；
+嵌套子图层支持递归（带最大深度保护）与已有 `ILayer` 读取器，`ILegendGroup` 与
+`ILegendItem` 分别复用 `LegendGroup` 及四类 `LegendItem` 读取器；未支持类或未闭合
+子槽均报错并回滚游标与引用表。
 
 ### 其余仍未支持的 3D 容器关联 ILayer 候选
 

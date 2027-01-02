@@ -15,6 +15,7 @@ use crate::stream::{native_string::read_string_10_1, reader::Reader};
 use std::io;
 
 mod ags_name;
+mod map_server_sublayer;
 mod provider;
 mod rest_image_service;
 pub use ags_name::{
@@ -22,6 +23,13 @@ pub use ags_name::{
     AgsServerObjectName10_1,
 };
 pub(crate) use ags_name::{read_ags_server_connection_name_body, read_ags_server_object_name_body};
+pub(crate) use map_server_sublayer::read_map_server_basic_sublayer_10_1;
+pub use map_server_sublayer::{
+    MAP_SERVER_BASIC_SUBLAYER_CLASS_ID, MAP_SERVER_FIND_SUBLAYER_CLASS_ID,
+    MAP_SERVER_IDENTIFY_SUBLAYER_CLASS_ID, MAP_SERVER_QUERY_SUBLAYER_CLASS_ID,
+    MapServerBasicSublayer10_1, MapServerSublayerChildBody10_1,
+    MapServerSublayerLegendItemBody10_1, MapServerSublayerObject10_1, is_map_server_basic_sublayer,
+};
 pub use provider::{
     CacheInfo10_1, INTERNET_TILED_LAYER_CLASS_ID, ImsProvider10_1, InternetTileProvider10_1,
     InternetTiledLayer10_1, InternetTiledLayerV2Fields10_1, TiledLayer10_1, WMTS_LAYER_CLASS_ID,
