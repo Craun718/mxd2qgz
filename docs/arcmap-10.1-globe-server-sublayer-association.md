@@ -173,6 +173,40 @@ Rust 实现位于 `src/layers/globe_layer_properties.rs`（并从该文件迁入
 - `Save`（`0x73016d20`）：版本表 `0x730263c8` 为 `(-1, -1, 6, 6, 6)`，同序写出（v4..=6 子图层循环经 `0x73026070` 写出）。
 
 Rust 实现位于 `src/layers/globe_layer_properties.rs`（复用 `read_ags_server_object_name_body`、`read_layer_extensions_preserving_unknown_10_1`、`read_height_layer`、`read_envelope_10_1`、`read_globe_layer_info_10_1` 与 `read_globe_legend_info`），在 `src/layers/graphics_3d.rs` 接入两类 3D 容器的首次出现对象体与登记类回引校验。
+### RESTImageServiceLayer（MapServerLayer.dll 10.1.0.3035）
+
+`MapServerLayer.dll` 10.1.0.3035（PE32 x86，SHA-256
+`59957732405d0ada878e85d002cc465f271b1b25fe56fdcef97faced0f8a6d03`）中的
+`RESTImageServiceLayer`：
+
+- `GetClassID`（`0x79e7ec00`）：从 `0x79ebde64` 复制
+  `7BE192EF-8889-43B5-BFAC-499523C9C41D`；
+- `IPersistStream` 虚表 `0x79ec4dc4`（`Load 0x79e7eea0`、`Save 0x79e7ec60`，
+  `QI` thunk `0x79e7f410` 减 `0x38` 后经 `0x79e24670` 委派至外层对象）；
+- `Load` 字段序：有符号 `i16` 版本门（`0x79e7eed3–0x79e7eed8`，`<= 2`，
+  超出返回 `E_FAIL`）、`String`（`+0x08`）、`String`（`+0xec`）、`i16`（`+0x0c`）、
+  `8B×2`（`+0x18/+0x20`）、`i16×4`（`+0x44..+0x4a`）、`8B×2`（`+0x50/+0x58`）、
+  `i32`（`+0xf8`）、`i16`（`+0xb8`）、普通 `IEnvelope` 槽
+  （`0x79ebc320` = `1B077914-38C5-11D0-92D2-00805F7C28B0`）、普通
+  `ISpatialReference` 槽（`0x79ec0b78` = `4434D680-F4DA-11D1-BCA6-0000F875BCCE`）、
+  `String`（`+0xf0`）；有符号 `version >= 2` 时接普通 `IPropertySet` 槽
+  （`0x79ec0b18` = `F0BA6ABC-8E9F-11D0-B4AB-0000F8037368`，传给 `[ebx-0x20]+0x10`）；
+- `Save` 差异：版本表 `0x79ebbca4` 为 `[-1, -1, -1, -1, -1, 1]`，但 `0x79e7ee3e`
+  无条件写出 `IPropertySet` 槽；读取器严格以 `Load` 分支为准。
+
+Rust 实现位于 `src/layers/cache_tile_reader/rest_image_service.rs`，并在
+`src/layers/graphics_3d.rs` 接入两类 3D 容器的首次出现对象体与登记类回引校验。
+
+### MapServerBasicSublayer 族初查（待补子槽）
+
+同一 `MapServerLayer.dll` 中四类子图层（Basic `2FEA41B6-D3EF-41AC-B037-622DF3C1388D`、
+Identify `4289879C-9CE3-43A4-9F13-5CE7FBA5CEB7`、Find
+`F252D55C-D9F0-4DD7-A760-7470C66BD484`、Query
+`FC69B23B-9959-4DC8-AE26-3BA6F6386498`）共用 `Load 0x79e6bf10` /
+`Save 0x79e6c4a0`（有符号 `i16 <= 11`），含 `ILayer` 循环
+（`34C20002-…`）、`ILegendGroup` 循环（`167C5E9F-…`）、
+`52AA5BC0-CB21-11D0-87F9-080009EC732A` 槽、`IEnvelope×2` 及 v6 私有帮助器
+`0x79e71970` / v8 `0x79ebb450`，本轮尚未接入。
 
 ### 其余仍未支持的 3D 容器关联 ILayer 候选
 

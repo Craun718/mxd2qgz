@@ -16,6 +16,7 @@ use std::io;
 
 mod ags_name;
 mod provider;
+mod rest_image_service;
 pub use ags_name::{
     AGS_SERVER_CONNECTION_NAME, AGS_SERVER_OBJECT_NAME, AgsServerConnectionName10_1,
     AgsServerObjectName10_1,
@@ -27,6 +28,11 @@ pub use provider::{
     WebTileProvider10_1, WmsProvider10_1, WmtsLayer10_1, WmtsProvider10_1,
 };
 pub(crate) use provider::{is_tiled_layer, read_tiled_layer_10_1};
+pub(crate) use rest_image_service::read_rest_image_service_layer_10_1;
+pub use rest_image_service::{
+    REST_IMAGE_SERVICE_LAYER_CLASS_ID, RESTImageServiceLayer10_1, RestImageEnvelopeSlot10_1,
+    RestImagePropertySetSlot10_1,
+};
 
 /// MapServerREST 内联体属性集中的连接 URL 键名。
 ///

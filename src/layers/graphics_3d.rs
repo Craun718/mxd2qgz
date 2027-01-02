@@ -1,6 +1,10 @@
 //! ArcMap 10.1 GraphicsLayer3D 与 GlobeGraphicsLayer 对象体。
 //! 字段序与版本门见 docs/arcmap-10.1-dep-tail.md「三维图形容器的对象体」。
 
+use crate::layers::cache_tile_reader::read_rest_image_service_layer_10_1;
+pub use crate::layers::cache_tile_reader::{
+    REST_IMAGE_SERVICE_LAYER_CLASS_ID, RESTImageServiceLayer10_1,
+};
 use crate::layers::feature_layer_tail::{
     LEGEND_GROUP_CLASS_ID, LegendGroupSlot10_1, read_legend_group_body_10_1,
 };
@@ -160,6 +164,8 @@ pub struct Graphics3dLayer10_1 {
     pub associated_globe_server_group_layer: Option<Box<GlobeServerGroupLayer10_1>>,
     /// GlobeServerLayer.dll 的 GlobeServerLayer 新对象体，头部保存在 associated_layer。
     pub associated_globe_server_layer: Option<Box<GlobeServerLayer10_1>>,
+    /// MapServerLayer.dll 的 RESTImageServiceLayer 新对象体，头部保存在 associated_layer。
+    pub associated_rest_image_service_layer: Option<Box<RESTImageServiceLayer10_1>>,
     pub envelope: Graphics3dObject10_1<Envelope10_1>,
     pub element_count: i32,
     pub elements: Vec<Graphics3dElement10_1>,
@@ -767,6 +773,7 @@ pub fn read_graphics_3d_layer_10_1(
     let mut associated_globe_server_sub_layer = None;
     let mut associated_globe_server_group_layer = None;
     let mut associated_globe_server_layer = None;
+    let mut associated_rest_image_service_layer = None;
     if let ObjectEntry10_1::NewObject { class_id, .. } = associated_layer {
         if class_id == GLOBE_LAYER_CLASS_ID {
             associated_globe_layer =
@@ -787,6 +794,10 @@ pub fn read_graphics_3d_layer_10_1(
                 Some(Box::new(refs.with_nested_graphics(|refs| {
                     read_globe_server_layer_10_1(&mut r, max, refs)
                 })?));
+        } else if class_id == REST_IMAGE_SERVICE_LAYER_CLASS_ID {
+            associated_rest_image_service_layer = Some(Box::new(
+                read_rest_image_service_layer_10_1(&mut r, max, &mut refs)?,
+            ));
         } else {
             associated_layer_body = Some(Box::new(read_complete_layer_body_10_1(
                 &mut r, class_id, max, &mut refs,
@@ -808,6 +819,7 @@ pub fn read_graphics_3d_layer_10_1(
                 | GLOBE_SERVER_SUB_LAYER_CLASS_ID
                 | GLOBE_SERVER_GROUP_LAYER_CLASS_ID
                 | GLOBE_SERVER_LAYER_CLASS_ID
+                | REST_IMAGE_SERVICE_LAYER_CLASS_ID
         ) && known_layer_masking_support_10_1(&candidate) == LayerMaskingSupport10_1::Unresolved
         {
             return Err(unsupported(&candidate, "三维图形容器的 ILayer 回引"));
@@ -938,6 +950,7 @@ pub fn read_graphics_3d_layer_10_1(
         associated_globe_server_sub_layer,
         associated_globe_server_group_layer,
         associated_globe_server_layer,
+        associated_rest_image_service_layer,
         envelope,
         element_count,
         elements,
@@ -952,3 +965,7 @@ mod tests;
 #[cfg(test)]
 #[path = "../../tests/layers/globe_server_sublayer_unit.rs"]
 mod globe_server_sublayer_tests;
+
+#[cfg(test)]
+#[path = "../../tests/layers/rest_image_service_layer_unit.rs"]
+mod rest_image_service_layer_tests;
