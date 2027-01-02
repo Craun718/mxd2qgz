@@ -223,3 +223,28 @@ A3_Landscape 成功，输出 QGS 中 4 个 document 标签以 XML 转义形式�
 在存在已求值的 `document` 标签且全文拼接为空、不含 `emptyStr` 时输出 `"[empty]"`。
 `/Metadata` 布局本身缺失 `credits`/`path` 字段时仍保守保留标签并诊断。
 `preStr`/`postStr`/`newLine` 暂未接入。未在 ArcMap 10.1 或 QGIS 界面目视验收。
+
+### 3. `servicelayercredits` / `attribution` 来源取证
+
+证据来源：`temp/fl-envelope/desktop/` 中经 SHA-256 与 PE 版本资源核实的 ArcMap
+`10.1.0.3035` 原生 DLL：
+
+- `DynamicText.dll`（SHA-256 `a1c4a981…`，`ImageBase = 0x6f1a0000`）：
+  `0x6f1a2383..0x6f1a23da`（switch case `0x11`）识别 `"servicelayercredits"`
+  （`0x6f1b0694`）和 `"attribution"`（`0x6f1b06bc`），读取 `layerNameSeparator`、
+  `showLayerNames`、`separator`，经 `0x6f1a2730` 在 `0x6f1a281a` 调用
+  `MapLib.dll!GetServiceLayerCredits`。
+- `MapLib.dll`（SHA-256 `c5f2e3dc…`，`ImageBase = 0x797f0000`）：
+  `0x79844310` 枚举布局内所有 `IMap`，按图层可见性、当前范围 `IEnvelope*` 与比例尺
+  `double` 逐层调用 `LayerLib.dll!ExtensionHelper::GetCopyrightText`。
+- `LayerLib.dll`（SHA-256 `55514f05…`，`ImageBase = 0x78690000`）：
+  `0x786c2500` 主分支查询接口 `{79018d65-52be-4831-8245-460b1af9a169}` 的虚表
+  `+0xc` 获取运行期动态版权文本；回退分支查询接口
+  `{bb6a78ca-9c28-4f75-899f-dff65174082c}` 遍历图层扩展的 `IPropertySet` 查找
+  `"CopyrightText"`（`0x78720fec`、`VT_BSTR`）。
+
+结论：MXD `/Metadata` 与 `/PageLayout` 中无 `servicelayercredits` / `attribution`
+的文档级静态字段（与 `/Metadata` 的 `credits` 无关）。扫描
+`temp/arcmap101-media-streams/` 与 `temp/arcmap108-media-streams/` 均未命中 UTF-16LE
+`"CopyrightText"`（0 命中）。继续保留原标签并输出诊断。未解决项：上述两个 IID 在
+10.1 `*.olb` 中尚未查到接口名；尚未做 ArcMap 10.1 运行时取证。
