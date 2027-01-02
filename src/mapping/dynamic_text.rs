@@ -39,6 +39,7 @@ pub(super) fn resolve_dynamic_text(
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
     let mut stripped_bol = false;
+    let mut saw_resolved_document_tag = false;
     while let Some(lt) = rest.find('<') {
         out.push_str(&rest[..lt]);
         let after_lt = &rest[lt..];
@@ -54,6 +55,9 @@ pub(super) fn resolve_dynamic_text(
             if let Some(replaced) =
                 replace_dyn_tag(tag, key, frame_count, focus_frame, document, frames, notes)
             {
+                if tag_is_document(tag) {
+                    saw_resolved_document_tag = true;
+                }
                 out.push_str(&replaced);
             } else {
                 out.push_str(tag);
@@ -71,7 +75,20 @@ pub(super) fn resolve_dynamic_text(
             reason: "已剥离 ArcMap <BOL> 格式标记，未转换局部加粗".to_owned(),
         });
     }
+    // FUN_6f1a3570：全文拼接为空且不含 emptyStr（FUN_6f1a2c90 不区分大小写）时，
+    // 返回 DynamicText.dll 资源 0x1af7（"[empty]"）。
+    if saw_resolved_document_tag
+        && out.is_empty()
+        && !input.to_ascii_lowercase().contains("emptystr")
+    {
+        return super::dynamic_text_document::EMPTY_DOCUMENT_TEXT_PLACEHOLDER.to_owned();
+    }
     out
+}
+
+fn tag_is_document(tag: &str) -> bool {
+    let attrs = parse_attrs(tag);
+    attr(&attrs, "type").map(normalize_key).as_deref() == Some("document")
 }
 
 /// 匹配 `<BOL>` 或 `</BOL>`（ASCII 不区分大小写），返回字节长度。
@@ -786,5 +803,73 @@ Unit: <dyn type="dataFrame" name="Africa & Madagascar" property="sr" srProperty=
         assert_eq!(out, unmatched);
         assert_eq!(notes.len(), 1);
         assert!(notes[0].reason.contains("暂不支持"), "{}", notes[0].reason);
+    }
+
+    #[test]
+    fn document_empty_value_applies_empty_str_or_default_placeholder() {
+        let mut document = saved_document();
+        document.author.clear();
+        let mut frames = MockFrames(vec![]);
+        let mut notes = Vec::new();
+
+        // 无 emptyStr 且整段结果为空 → "[empty]"（DynamicText.dll 资源 0x1af7）。
+        let bare = r#"<dyn type="document" property="author"/>"#;
+        assert_eq!(
+            resolve_dynamic_text(
+                bare,
+                Some(5),
+                0,
+                None,
+                Some(&document),
+                &mut frames,
+                &mut notes
+            ),
+            "[empty]"
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+
+        // 带 emptyStr → 直接使用其属性值（含空格或空串），不填入 "[empty]"。
+        let with_space = r#"<dyn type="document" property="author" emptyStr=" "/>"#;
+        assert_eq!(
+            resolve_dynamic_text(
+                with_space,
+                Some(5),
+                0,
+                None,
+                Some(&document),
+                &mut frames,
+                &mut notes
+            ),
+            " "
+        );
+        let with_empty = r#"<dyn type="document" property="author" emptyStr=""/>"#;
+        assert_eq!(
+            resolve_dynamic_text(
+                with_empty,
+                Some(5),
+                0,
+                None,
+                Some(&document),
+                &mut frames,
+                &mut notes
+            ),
+            ""
+        );
+
+        // 与非空静态文本拼接时，单标签返回空串，不触发 "[empty]"。
+        let mixed = r#"作者：<dyn type="document" property="author"/>"#;
+        assert_eq!(
+            resolve_dynamic_text(
+                mixed,
+                Some(5),
+                0,
+                None,
+                Some(&document),
+                &mut frames,
+                &mut notes
+            ),
+            "作者："
+        );
+        assert!(notes.is_empty(), "{notes:?}");
     }
 }

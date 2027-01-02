@@ -167,3 +167,59 @@ A3_Landscape 成功，输出 QGS 中 4 个 document 标签以 XML 转义形式�
 成功并输出 `Note: 无法读取 /Metadata：…；document 动态文本保留原标签`，QGS 中同样
 保留 4 个标签。`cargo test -j 1 --test cli cli` 10 项通过、1 项默认忽略。
 未在 ArcMap 10.1 或 QGIS 中目视验收转换结果。
+
+## 2027-01-02 核实 IDocumentInfo2 getter 槽与 emptyStr/空值占位
+
+### 1. `IDocumentInfo2` getter 槽（`summary`、`description`、`name`、`folder`）
+
+证据来源：
+
+- `temp/raster-renderer-101/esriCarto.tlb`（MSFT，库版本 `10.1`=`0x1000a`，SHA-256
+  `8a70f4094c85b966ce0b0129ad7fa3d9562269c73f87e4f70cbc78c75775b578`）：
+  `IDocumentInfo`（`{d3e5c54e-2a84-11d4-9ff2-00c04f6bc78e}`）、
+  `IDocumentInfo2`（`{d3e5c54f-2a84-11d4-9ff2-00c04f6bc78e}`）、
+  `IDocumentInfo3`（`{8bcb734e-6d92-4c17-beb3-9b0e7cf3724e}`）。
+- `PageLayout.dll` `10.1.0.3035`：`DocumentInfo` 构造函数 `FUN_7b691060` 写入
+  `IDocumentInfo3`（继承 `IDocumentInfo2`）虚表 `0x7b71cb24`。
+- `AfCore.dll` `10.1.0.3035`：`FileSystemPath::GetBaseName`（`0x68a816c0`）、
+  `GetDirectory`（`0x68a815a0`）、`GetDrive`（`0x68a81540`），均调用
+  `MSVCR90.dll!_wsplitpath`（IAT `0x68c417cc`）。
+- `DynamicText.dll` `10.1.0.3035`：`FUN_6f1a1d10` 跳转表 `0x6f1a24b0`。
+
+| 槽偏移 | `IDocumentInfo2` 方法 | `PageLayout.dll` 实现 | 对应 `/Metadata` 或派生规则 | `DynamicText.dll` 分派 / 标签属性 |
+| --- | --- | --- | --- | --- |
+| `+0x0c` | `get_DocumentTitle` | `FUN_7b693670`→`FUN_7b692340`（`+0x10`） | `title` | 0 (`0x6f1a2073`) / `title` |
+| `+0x14` | `get_Subject` | `FUN_7b693730`→`FUN_7b692390`（`+0x1c`） | `subject` | 1 (`0x6f1a2093`) / `summary` |
+| `+0x1c` | `get_Author` | `FUN_7b693700`→`FUN_7b6923e0`（`+0x14`） | `author` | 2 (`0x6f1a20b3`) / `author` |
+| `+0x24` | `get_Category` | `FUN_7b693630`→`FUN_7b692430`（`+0x20`） | `category` | 3 (`0x6f1a20d3`) / `category` |
+| `+0x2c` | `get_Comments` | `FUN_7b6936b0`→`FUN_7b692480`（`+0x18`） | `comments` | 4 (`0x6f1a20f3`) / `description` |
+| `+0x34` | `get_Keywords` | `FUN_7b693720`→`FUN_7b6924d0`（`+0x24`） | `keywords` | 5 (`0x6f1a2113`) / `tags` |
+| `+0x3c` | `get_HyperlinkBase` | `FUN_7b693640`→`FUN_7b692520`（`+0x2c`） | `hyperlink_base` | 6 (`0x6f1a2133`) / `hyperlink` |
+| `+0x4c` | `get_Credits` | `FUN_7b6925c0`（`+0x30`） | `credits` | 7 (`0x6f1a2153`) / `credits` |
+| `+0x5c` | `get_Name` | `FUN_7b692660`（`+0x38`） | `path` 为空返回空；否则 `_wsplitpath` 的 `fname`（无扩展名） | 8 (`0x6f1a2173`) / `name` |
+| `+0x60` | `get_Path` | `FUN_7b6926e0`（`+0x38`） | `path` | 9 (`0x6f1a2193`) / `path` |
+| `+0x64` | `get_Folder` | `FUN_7b692730`（`+0x38`） | `path` 为空返回空；否则 `_wsplitpath` 的 `drive + dir` | 10 (`0x6f1a21b3`) / `folder` |
+
+### 2. 空值默认占位与 `emptyStr` 替换行为
+
+证据来源：`DynamicText.dll` `10.1.0.3035` 原始机器码反汇编与 PE 资源表。
+
+- 单标签 `FUN_6f1a37a0`（`0x6f1a38b2..0x6f1a3a50`）：
+  - 调用 provider 的 `get_Text`（`vtable[+0x18]`），用 `OLEAUT32!SysStringLen`
+    （IAT `0x6f1b023c`）判断返回串非空。
+  - 非空时按 `newLine`（`"\r\n"`）、`preStr`、返回值、`postStr` 拼接。
+  - 为空或 `NULL` 时跳转至 `0x6f1a3a02`，调用 `FUN_6f1a2c90(tag, L"emptyStr")`
+    （不区分大小写子串查找）：
+    - 存在 `emptyStr`：直接调用 `FUN_6f1a1370(tag, out, L"emptyStr", 0)` 返回其属性值
+      （不附加 `newLine`/`preStr`/`postStr`）。
+    - 不存在 `emptyStr`：用 `AfCore!String::String(const wchar_t*, ulong)`
+      （IAT `0x6f1b00f0`）传入 `0x6f1b04dc`（`0x00000000`），返回空串 `""`。
+- 整段文本 `FUN_6f1a3570`（`0x6f1a3600..0x6f1a36bc`）：
+  - 拼接结果为空且全文不含 `emptyStr`（且 `get_EditMode` `vtable[+0x30]` 不返回 `2`）时，
+    加载 `DynamicText.dll` 字符串资源 `0x1af7`（lang `1033`）：`"[empty]"`。
+
+实现更新：`src/mapping/dynamic_text_document.rs` 接入 `summary`、`description`、
+`name`、`folder` 与单标签 `emptyStr`/空串规则；`src/mapping/dynamic_text.rs`
+在存在已求值的 `document` 标签且全文拼接为空、不含 `emptyStr` 时输出 `"[empty]"`。
+`/Metadata` 布局本身缺失 `credits`/`path` 字段时仍保守保留标签并诊断。
+`preStr`/`postStr`/`newLine` 暂未接入。未在 ArcMap 10.1 或 QGIS 界面目视验收。
