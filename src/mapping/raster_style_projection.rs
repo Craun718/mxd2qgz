@@ -150,7 +150,10 @@ fn legend_class_color(class: &LegendClassPrefix10_1, notes: &mut Vec<String>) ->
 }
 
 /// 渲染器持久化的波段字段是波段名（ClassField/Field），图层侧以 `BandByName`
-/// 查找。与图层已保存的波段名完全一致时返回其零基索引；否则按第 1 波段投影并诊断。
+/// 查找。10.1 `RasterCoreLib.dll` 的 `RasterBandCollection::get_BandIndex`
+/// （`0x7bf13240`）与 `get_BandByName`（`0x7bf13310`）逐项比较 UTF-16 码元
+/// （区分大小写、首个命中即返回、未命中返回 `-1` / `E_FAIL`，不回退第 1 波段）。
+/// 此处与图层已保存的波段名完全一致时返回其零基索引；否则按第 1 波段投影并诊断。
 fn resolve_band(
     field: &str,
     bands: &[RasterBandLookup<'_>],
