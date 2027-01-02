@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::layers::image_server_rules::RuleSlot10_1;
+use crate::objects::string_array::{StringArraySlot10_1, read_string_array_slot_10_1};
 use crate::storage::object_refs::{ObjectEntry10_1, RefTable10_1, read_object_entry_10_1};
 use crate::stream::native_string::read_bstr_string_10_1;
 use crate::stream::native_string::read_string_10_1;
@@ -422,5 +423,92 @@ pub(super) fn read_md_process_body_10_1(
         environment,
         raw_value_count,
         values,
+    })
+}
+
+/// MdObjects.dll 10.1.0.3035 的 MdModelName 类标识。
+///
+/// 主 QI `0x7a1364e0` 暴露 IName（`+0x10`）与 IMdModelName（`+0x14`）；
+/// Load `0x7a136940` / Save `0x7a136ba0` 位于 `+0x18` 的 IPersistStream 视图。
+pub const MD_MODEL_NAME_CLASS_ID: [u8; 16] = [
+    0xcd, 0x95, 0x72, 0x00, 0xfd, 0x5a, 0x53, 0x4a, 0xb4, 0x02, 0xb0, 0x74, 0x86, 0x13, 0xa0, 0xa1,
+];
+
+/// MdModelName 版本化对象体（有符号 short 版本上限 3，含负值）。
+///
+/// 原生 Load 在 `0x7a133cb0` 创建独立 ObjectStream（`043731D0-…`）读取
+/// 版本、元素计数及 `BF5ADCDD-…` 元素槽；v2 起从外层流读取两组等长
+/// LONG 数组；v3 起从外层流读取 IStringArray。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MdModelName10_1 {
+    pub version: i16,
+    pub raw_element_count: i32,
+    pub elements: Vec<RuleSlot10_1<GpCodedValueBody10_1>>,
+    pub first_longs: Vec<i32>,
+    pub second_longs: Vec<i32>,
+    pub names: Option<StringArraySlot10_1>,
+}
+
+pub(super) fn read_md_model_name_body_10_1(
+    reader: &mut Reader<'_>,
+    max_bytes: usize,
+    outer_table: &mut RefTable10_1,
+    depth: usize,
+) -> io::Result<MdModelName10_1> {
+    if depth >= MAX_BOOKMARK_NAME_NESTING {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "MdModelName 嵌套层数超限",
+        ));
+    }
+    let version = read_gp_name_version(reader, 3, "MdModelName")?;
+    let raw_element_count = reader.read_u32_le()? as i32;
+    let positive_count = if raw_element_count > 0 {
+        raw_element_count as usize
+    } else {
+        0
+    };
+    let min_bytes_per_element = if version >= 2 { 24 } else { 16 };
+    if positive_count > reader.remaining().min(max_bytes) / min_bytes_per_element {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "MdModelName 元素数量超限",
+        ));
+    }
+    // Load 0x7a136965 经 0x7a133cb0 新建独立 ObjectStream 读取元素槽，
+    // 不与外层流共享对象键表。
+    let mut inner_table = RefTable10_1::new();
+    let mut elements = Vec::with_capacity(positive_count);
+    for _ in 0..positive_count {
+        elements.push(read_gp_coded_value_slot(
+            reader,
+            max_bytes,
+            &mut inner_table,
+            depth + 1,
+        )?);
+    }
+    let (first_longs, second_longs) = if version >= 2 {
+        let mut first = Vec::with_capacity(positive_count);
+        for _ in 0..positive_count {
+            first.push(reader.read_u32_le()? as i32);
+        }
+        let mut second = Vec::with_capacity(positive_count);
+        for _ in 0..positive_count {
+            second.push(reader.read_u32_le()? as i32);
+        }
+        (first, second)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let names = (version >= 3)
+        .then(|| read_string_array_slot_10_1(reader, max_bytes, outer_table))
+        .transpose()?;
+    Ok(MdModelName10_1 {
+        version,
+        raw_element_count,
+        elements,
+        first_longs,
+        second_longs,
+        names,
     })
 }

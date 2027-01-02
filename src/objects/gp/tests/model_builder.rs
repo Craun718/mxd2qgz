@@ -551,3 +551,117 @@ fn md_variable_reads_ga_value_table_type_name_and_reference() {
     assert_eq!(reader.position(), 0);
     assert_eq!(fresh, before);
 }
+
+#[test]
+fn md_variable_reads_md_model_name_versions_and_rollback() {
+    // 构造 MdVariable v2 名称槽携带 MdObjects.dll 的 MdModelName v3。
+    // 元素计数为 1（空元素槽），v2 两组 LONG 各 1 项，v3 尾槽为空 IStringArray。
+    let mut bytes = 2_u16.to_le_bytes().to_vec();
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend([0; 4 + 4 + 6 + 2 + 16]);
+    let name_start = bytes.len();
+    bytes.extend(MD_MODEL_NAME_CLASS_ID);
+    bytes.extend(7_u32.to_le_bytes());
+    bytes.extend(3_u16.to_le_bytes()); // MdModelName v3
+    bytes.extend(1_i32.to_le_bytes()); // raw_element_count
+    bytes.extend([0; 16]); // BF5ADCDD 元素空槽（独立内层 ObjectStream）
+    bytes.extend(101_i32.to_le_bytes()); // first_longs[0]
+    bytes.extend((-202_i32).to_le_bytes()); // second_longs[0]
+    bytes.extend([0; 16]); // IStringArray 空槽（外层 ObjectStream）
+    bytes.extend(13_i16.to_le_bytes()); // MdVariable v2_short
+    let end = bytes.len();
+    bytes.push(0x6b);
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let body = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+    let GpCodedValue10_1::MdVariable(variable) = body.value else {
+        panic!("应读取 MdVariable");
+    };
+    let BookmarkNameEntry10_1::MdModelName(model_name) = variable.value_name else {
+        panic!("应读取 MdModelName");
+    };
+    assert_eq!(model_name.version, 3);
+    assert_eq!(model_name.raw_element_count, 1);
+    assert_eq!(model_name.elements.len(), 1);
+    assert_eq!(model_name.elements[0].entry, ObjectEntry10_1::Null);
+    assert_eq!(model_name.first_longs, vec![101]);
+    assert_eq!(model_name.second_longs, vec![-202]);
+    assert_eq!(
+        model_name.names.as_ref().unwrap().entry,
+        ObjectEntry10_1::Null
+    );
+    assert_eq!(variable.v2_short, Some(13));
+    assert_eq!(reader.position(), end);
+    assert_eq!(reader.read_bytes(1).unwrap(), &[0x6b]);
+
+    // 同键回引应保留首次登记的 MdModelName 类标识。
+    let mut reference = bytes[..name_start + 20].to_vec();
+    reference[name_start..name_start + 16].copy_from_slice(&MD_VARIABLE_CLASS_ID);
+    reference.extend(15_i16.to_le_bytes());
+    let mut reader = Reader::new(&reference);
+    let body = read_md_variable_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+    let GpCodedValue10_1::MdVariable(variable) = body.value else {
+        panic!("应读取 MdVariable");
+    };
+    assert!(matches!(
+        variable.value_name,
+        BookmarkNameEntry10_1::BackReference {
+            class_id: MD_MODEL_NAME_CLASS_ID,
+            key: 7
+        }
+    ));
+    assert_eq!(variable.v2_short, Some(15));
+
+    // v2 不读 IStringArray，负版本和负计数直接通过且无元素与数组。
+    for (ver, raw_count) in [(2_i16, 0_i32), (1_i16, 0_i32), (-1_i16, -3_i32)] {
+        let mut v_bytes = 2_u16.to_le_bytes().to_vec();
+        v_bytes.extend(1_u16.to_le_bytes());
+        v_bytes.extend([0; 4 + 4 + 6 + 2 + 16]);
+        v_bytes.extend(MD_MODEL_NAME_CLASS_ID);
+        v_bytes.extend(9_u32.to_le_bytes());
+        v_bytes.extend(ver.to_le_bytes());
+        v_bytes.extend(raw_count.to_le_bytes());
+        v_bytes.extend(21_i16.to_le_bytes());
+        let mut reader = Reader::new(&v_bytes);
+        let mut fresh = RefTable10_1::new();
+        let body = read_md_variable_10_1(&mut reader, 1024, &mut fresh, 0).unwrap();
+        let GpCodedValue10_1::MdVariable(variable) = body.value else {
+            panic!("应读取 MdVariable");
+        };
+        let BookmarkNameEntry10_1::MdModelName(model_name) = variable.value_name else {
+            panic!("应读取 MdModelName");
+        };
+        assert_eq!(
+            (
+                model_name.version,
+                model_name.raw_element_count,
+                model_name.names.is_some()
+            ),
+            (ver, raw_count, false)
+        );
+        assert_eq!(reader.position(), v_bytes.len());
+    }
+
+    // 版本 4 超限及逐字节截断均应报错并回滚游标与引用表。
+    let mut bad_version = bytes.clone();
+    bad_version[name_start + 20..name_start + 22].copy_from_slice(&4_u16.to_le_bytes());
+    let mut fresh = RefTable10_1::new();
+    let before = fresh.clone();
+    let mut reader = Reader::new(&bad_version);
+    assert!(read_md_variable_10_1(&mut reader, 1024, &mut fresh, 0).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(fresh, before);
+
+    for truncate_at in 0..end {
+        let mut fresh = RefTable10_1::new();
+        let before = fresh.clone();
+        let mut reader = Reader::new(&bytes[..truncate_at]);
+        assert!(
+            read_md_variable_10_1(&mut reader, 1024, &mut fresh, 0).is_err(),
+            "截断长度 {truncate_at} 应报错"
+        );
+        assert_eq!(reader.position(), 0, "截断长度 {truncate_at} 应回滚游标");
+        assert_eq!(fresh, before, "截断长度 {truncate_at} 应回滚引用表");
+    }
+}

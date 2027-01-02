@@ -1567,6 +1567,7 @@
       - [x] 为工具箱实档的 MdVariable 非空类型名称和 UID 边界添加按需回归。[样本记录](docs/mxd-terra-round9-bookmark.md#工具箱实档中的-mdvariable-v10)
       - [x] 核对 MdVariable 名称打开无结果时继续读取后继版本字段的原生分支。[指令取证](docs/mxd-terra-round9-bookmark.md#mdvariable-对名称打开错误的处理)
       - [x] 核实并接入 GPGACore.dll 的 GPGAValueTableTypeName。[10.1 静态取证与回归](docs/mxd-terra-round9-bookmark.md#接入-gpgacore-的-gpgavaluetabletypename2027-01-02)
+      - [x] 核实并接入 MdObjects.dll 的 MdModelName。[10.1 静态取证与回归](docs/mxd-terra-round9-bookmark.md#接入-mdobjects-的-mdmodelname2027-01-02)
       - [ ] 核实 MdVariable 的非空 IName 槽中其余名称实现。[原生取证](docs/mxd-terra-round9-bookmark.md#mdvariable-的-iname-写侧与样本边界)
       - [x] 拒绝 MdVariable 共用名称槽中缺少登记类的回引。[原生接口与回归](docs/mxd-terra-round9-bookmark.md#mdvariable-名称槽的无类回引)
       - [x] 拒绝 MdVariable 的 IGPVariable 递归槽中缺少登记类的回引。[原生接口与回归](docs/mxd-terra-round9-bookmark.md#mdvariable-的递归变量回引)

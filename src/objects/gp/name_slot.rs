@@ -162,6 +162,7 @@ pub enum BookmarkNameEntry10_1 {
     },
     GpEnvironment(Box<GpEnvironment10_1>),
     MdProcess(Box<MdProcess10_1>),
+    MdModelName(Box<MdModelName10_1>),
     GpDragDropObjectName {
         version: i16,
         source: Box<BookmarkNameEntry10_1>,
@@ -970,6 +971,12 @@ pub(crate) fn read_bookmark_name_slot_10_1(
                 BookmarkNameEntry10_1::SchematicDatasetName(Box::new(body))
             }
         }
+        ObjectEntry10_1::NewObject {
+            class_id: MD_MODEL_NAME_CLASS_ID,
+            ..
+        } => BookmarkNameEntry10_1::MdModelName(Box::new(read_md_model_name_body_10_1(
+            reader, max_bytes, table, name_depth,
+        )?)),
         ObjectEntry10_1::NewObject { class_id, key } => {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,

@@ -7967,3 +7967,47 @@ Rust 已在共享 `IName` 分派、`is_gp_data_type_name` 与
 `GPMultiValueTypeName` 元素约束中接入 `GPGAValueTableTypeName`，并新增
 构造回归覆盖正常读写、同键回引登记类保留、版本超限与截断回滚。
 其余运行期/第三方 `IName` 实现与 ArcMap/QGIS 人工验收仍待验证。
+
+##### 接入 MdObjects 的 MdModelName（2027-01-02）
+
+在 ArcMap 10.1 的 `esri.clsid.xml` 中复核全部 GP/MD/SA/GA 模块的
+`*Name*` 类（`MdObjects.dll`、`ModelBuilder.dll`、`GpObjects.dll`、
+`GeoprocessingLib.dll`、`GPGACore.dll`、`GPSACore.dll`、
+`GpRasterFunctions.dll`、`GpCoreFunctions.dll`、`GpToolbox.dll`、
+`FeatureDataElements.dll`、`GPCartography.dll`、`GpTinFunctions.dll`、
+`GPGAFunctions.dll`、`GPNAFunctions.dll`、`GPCadastralFunctions.dll`），
+并在 1,205 份 Desktop 文件中复扫 `IGPDataTypeName`（仍仅命中前述
+9 份 DLL）、`IGPContainerSchema`（仅 `GpObjects.dll`）与
+`GPContainerSchema`（仅 `GpObjects.dll`、`GPCartography.dll` 与探针）。
+除已接入类外，检出尚未接入的 `IName` + `IPersistStream` 类
+**`MdModelName`**（仅见于 `MdObjects.dll` 与 `ModelBuilder.dll`）。
+
+`MdObjects.dll`（10.1.0.3035，SHA-256
+`4184aa3908adf816e82c33b76d5835516c84c0393c01a8e06b1cfe3b9dce3099`）
+静态证据：
+
+- `GetClassID` `0x7a1368e0` 返回 `007295CD-5AFD-4A53-B402-B0748613A0A1`。
+- 主 `QueryInterface` `0x7a1364e0` 暴露 `IName`（`4BA33331-…`，`+0x10`）、
+  `7E6E2861-2C8A-4576-9A66-57078496E101`（`+0x14`）及 `IPersistStream`
+  （`+0x18`，虚表 `0x7a15bd14`）。
+- `Load` `0x7a136940` / `Save` `0x7a136ba0` 布局：
+  1. 经 `0x7a133cb0` 创建独立 `ObjectStream`（`043731D0-…`）并绑定外层流。
+  2. 有符号 `short` 版本（`cmpw $0x3; jle`，接受 `<= 3` 含负值）。
+     `Save` 经 `0x7a15a8f4` 处的 6 项版本表映射，映射结果为 `0xffff`
+     时不写字节并返回 `S_OK`。
+  3. 有符号 `LONG` 元素计数；正数逐项在内层 `ObjectStream` 上调用
+     `AfCore!LoadObject`（请求 `BF5ADCDD-A477-4CD5-936A-62C939C6D46A`，
+     由 `MdElement` QI `0x7a127de0` 暴露）。
+  4. 版本 `>= 2` 起，在外层流连续读取两组与正计数等长的 `LONG` 数组。
+  5. 版本 `>= 3` 起，在外层流调用 `AfCore!LoadObject` 读取
+     `IStringArray`（`206216C9-7253-4A4D-92DD-60329FD9D792`）。
+
+Rust 已在 `src/objects/gp/model_builder.rs` 新增 `MD_MODEL_NAME_CLASS_ID`、
+`MdModelName10_1` 与 `read_md_model_name_body_10_1`，在共享 `IName` 分派
+接入 `BookmarkNameEntry10_1::MdModelName`。内层元素槽使用独立
+`RefTable10_1`，外层 `IStringArray` 槽共享调用方引用表；构造回归覆盖
+v3/v2/v1/负版本、负计数、同键回引保留登记类、版本 4 拒绝及逐字节截断回滚。
+未解决边界：内层 `BF5ADCDD-…` 元素槽除已接入 `MdVariable`/`MdProcess`
+外仍按未知对象停止；第三方/运行期 `IName` 与 `IGPDataType::get_Name`
+实现、`GPContainerSchema` 第三方 `AdditionalChildren` 及真实 MXD /
+ArcMap / QGIS 人工验收仍待验证。
