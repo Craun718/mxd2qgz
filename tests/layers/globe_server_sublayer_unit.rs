@@ -253,3 +253,266 @@ fn rolls_back_on_truncation_and_unsupported_nested_classes() {
         assert_eq!(refs, before);
     }
 }
+
+fn write_empty_patch(out: &mut Vec<u8>, class_id: [u8; 16], key: u32, name: &str) {
+    out.extend(class_id);
+    out.extend(key.to_le_bytes());
+    out.extend(3_u16.to_le_bytes()); // Patch v3
+    out.extend([0; 16]); // Null geometry
+    write_utf16_string(out, name);
+    out.extend(1_u16.to_le_bytes()); // PreserveAspectRatio
+}
+
+/// 构造包含完整 MapServerLegendGroups -> MapServerLegendGroup -> MapServerLegendClasses ->
+/// MapServerLegendClass -> MapServerLegendPatch (LinePatch + AreaPatch) 的容器字节。
+fn full_map_server_legend_fixture(
+    class: [u8; 16],
+    groups_ver: i16,
+    group_ver: i16,
+    classes_ver: i16,
+    class_ver: i16,
+    patch_ver: i16,
+    count: i32,
+) -> (Vec<u8>, usize, Vec<usize>) {
+    let globe = class == GLOBE_GRAPHICS_LAYER_CLASS_ID;
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    write_utf16_string(&mut bytes, "");
+    bytes.resize(bytes.len() + if globe { 4 } else { 8 }, 0);
+
+    bytes.extend(GLOBE_SERVER_SUB_LAYER_CLASS_ID);
+    bytes.extend(401_u32.to_le_bytes());
+    let sub_ver_off = bytes.len();
+    bytes.extend(1_i16.to_le_bytes());
+    write_utf16_string(&mut bytes, "SubMS");
+    bytes.extend(3_i16.to_le_bytes());
+
+    bytes.extend(GLOBE_LEGEND_INFO_CLASS_ID);
+    bytes.extend(402_u32.to_le_bytes());
+    bytes.extend(1_i16.to_le_bytes());
+    bytes.extend(99_i32.to_le_bytes());
+    write_utf16_string(&mut bytes, "LayerMS");
+
+    let mut ver_offsets = Vec::new();
+    bytes.extend(MAP_SERVER_LEGEND_GROUPS_CLASS_ID);
+    bytes.extend(403_u32.to_le_bytes());
+    ver_offsets.push(bytes.len());
+    bytes.extend(groups_ver.to_le_bytes());
+    bytes.extend(count.to_le_bytes());
+
+    for i in 0..count.max(0) as u32 {
+        let base = 500 + i * 10;
+        bytes.extend(MAP_SERVER_LEGEND_GROUP_CLASS_ID);
+        bytes.extend(base.to_le_bytes());
+        ver_offsets.push(bytes.len());
+        bytes.extend(group_ver.to_le_bytes());
+        write_utf16_string(&mut bytes, "GroupMS");
+
+        bytes.extend(MAP_SERVER_LEGEND_CLASSES_CLASS_ID);
+        bytes.extend((base + 1).to_le_bytes());
+        ver_offsets.push(bytes.len());
+        bytes.extend(classes_ver.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes());
+
+        bytes.extend(MAP_SERVER_LEGEND_CLASS_CLASS_ID);
+        bytes.extend((base + 2).to_le_bytes());
+        ver_offsets.push(bytes.len());
+        bytes.extend(class_ver.to_le_bytes());
+        write_utf16_string(&mut bytes, "Lbl");
+        write_utf16_string(&mut bytes, "Desc");
+
+        bytes.extend(MAP_SERVER_LEGEND_PATCH_CLASS_ID);
+        bytes.extend((base + 3).to_le_bytes());
+        ver_offsets.push(bytes.len());
+        bytes.extend(patch_ver.to_le_bytes());
+        bytes.extend(1.5_f64.to_le_bytes());
+        bytes.extend(2.5_f64.to_le_bytes());
+        bytes.extend(3.5_f64.to_le_bytes());
+        write_empty_patch(&mut bytes, LINE_PATCH_CLASS_ID, base + 4, "LP");
+        write_empty_patch(&mut bytes, AREA_PATCH_CLASS_ID, base + 5, "AP");
+
+        bytes.extend([0; 16]); // Null ISymbol
+    }
+
+    bytes.extend([0; 16]); // 空包络
+    bytes.extend(0_i32.to_le_bytes()); // 0 元素
+    if globe {
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend([0; 4]);
+    }
+    (bytes, sub_ver_off, ver_offsets)
+}
+
+#[test]
+fn reads_map_server_legend_groups_full_chain() {
+    for class in [GRAPHICS_LAYER_3D_CLASS_ID, GLOBE_GRAPHICS_LAYER_CLASS_ID] {
+        let (mut bytes, _, _) = full_map_server_legend_fixture(class, 1, 1, 1, 1, 1, 1);
+        let end = bytes.len();
+        bytes.push(0x7e);
+        let mut refs = RefTable10_1::new();
+        let mut reader = Reader::new(&bytes);
+        let layer = read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).unwrap();
+
+        let info = layer
+            .associated_globe_server_sub_layer
+            .unwrap()
+            .legend_info
+            .body
+            .unwrap();
+        assert!(info.legend_groups.body.is_none());
+        let ms_groups = info.map_server_legend_groups.unwrap();
+        assert_eq!(ms_groups.version, 1);
+        assert_eq!(ms_groups.count, 1);
+        let grp = ms_groups.groups[0].body.as_ref().unwrap();
+        assert_eq!(grp.heading, "GroupMS");
+        let classes = grp.legend_classes.body.as_ref().unwrap();
+        assert_eq!(classes.classes.len(), 1);
+        let cls = classes.classes[0].body.as_ref().unwrap();
+        assert_eq!(cls.label, "Lbl");
+        assert_eq!(cls.description, "Desc");
+        assert_eq!(cls.symbol, SymbolSlotFull10_1::Null);
+        let patch = cls.legend_patch.body.as_ref().unwrap();
+        assert_eq!(patch.values, [1.5, 2.5, 3.5]);
+        assert_eq!(patch.line_patch.body.as_ref().unwrap().name, "LP");
+        assert_eq!(patch.area_patch.body.as_ref().unwrap().name, "AP");
+
+        assert_eq!(
+            refs.registered_class(403),
+            Some(MAP_SERVER_LEGEND_GROUPS_CLASS_ID)
+        );
+        assert_eq!(
+            refs.registered_class(500),
+            Some(MAP_SERVER_LEGEND_GROUP_CLASS_ID)
+        );
+        assert_eq!(
+            refs.registered_class(501),
+            Some(MAP_SERVER_LEGEND_CLASSES_CLASS_ID)
+        );
+        assert_eq!(
+            refs.registered_class(502),
+            Some(MAP_SERVER_LEGEND_CLASS_CLASS_ID)
+        );
+        assert_eq!(
+            refs.registered_class(503),
+            Some(MAP_SERVER_LEGEND_PATCH_CLASS_ID)
+        );
+        assert_eq!(reader.position(), end);
+        assert_eq!(reader.read_bytes(1).unwrap(), &[0x7e]);
+    }
+}
+
+#[test]
+fn map_server_legend_version_bounds_and_rollback() {
+    for class in [GRAPHICS_LAYER_3D_CLASS_ID, GLOBE_GRAPHICS_LAYER_CLASS_ID] {
+        // 负计数跳过循环，有符号版本 -1/0/1 全部通过。
+        for ver in [-1_i16, 0, 1] {
+            let (bytes, _, _) = full_map_server_legend_fixture(class, ver, ver, ver, ver, ver, -2);
+            let mut refs = RefTable10_1::new();
+            let mut reader = Reader::new(&bytes);
+            let layer = read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).unwrap();
+            let ms = layer
+                .associated_globe_server_sub_layer
+                .unwrap()
+                .legend_info
+                .body
+                .unwrap()
+                .map_server_legend_groups
+                .unwrap();
+            assert_eq!(ms.version, ver);
+            assert_eq!(ms.count, -2);
+            assert!(ms.groups.is_empty());
+            assert_eq!(reader.remaining(), 0);
+        }
+
+        // 任一层版本 = 2 均拒绝并回滚。
+        let (base, sub_v, ver_offsets) = full_map_server_legend_fixture(class, 1, 1, 1, 1, 1, 1);
+        for off in ver_offsets {
+            let mut bytes = base.clone();
+            bytes[off..off + 2].copy_from_slice(&2_i16.to_le_bytes());
+            let mut refs = RefTable10_1::new();
+            refs.register(12);
+            let before = refs.clone();
+            let mut reader = Reader::new(&bytes);
+            let err =
+                read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidData);
+            assert_eq!(reader.position(), 0);
+            assert_eq!(refs, before);
+        }
+
+        // 逐字节截断回滚。
+        let mut refs = RefTable10_1::new();
+        refs.register(12);
+        let before = refs.clone();
+        for end in sub_v..base.len() {
+            let mut reader = Reader::new(&base[..end]);
+            assert!(read_graphics_3d_layer_10_1(&class, &mut reader, 4096, &mut refs).is_err());
+            assert_eq!(reader.position(), 0, "截断位置 {end}");
+            assert_eq!(refs, before);
+        }
+    }
+}
+
+#[test]
+fn map_server_legend_handles_backref_and_rejects_unsupported_symbol() {
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    write_utf16_string(&mut bytes, "");
+    bytes.resize(bytes.len() + 8, 0); // Scene
+    bytes.extend(GLOBE_SERVER_SUB_LAYER_CLASS_ID);
+    bytes.extend(601_u32.to_le_bytes());
+    bytes.extend(1_i16.to_le_bytes());
+    write_utf16_string(&mut bytes, "S");
+    bytes.extend(0_i16.to_le_bytes());
+    bytes.extend(GLOBE_LEGEND_INFO_CLASS_ID);
+    bytes.extend(602_u32.to_le_bytes());
+    bytes.extend(1_i16.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    write_utf16_string(&mut bytes, "L");
+    // 头部类伪装，实际登记为 MapServerLegendGroups
+    bytes.extend(MAP_CLASS_ID);
+    bytes.extend(77_u32.to_le_bytes());
+    bytes.extend([0; 16]); // 空包络
+    bytes.extend(0_i32.to_le_bytes()); // 0 元素
+
+    let mut refs = RefTable10_1::new();
+    refs.register_new_class(77, MAP_SERVER_LEGEND_GROUPS_CLASS_ID);
+    let mut reader = Reader::new(&bytes);
+    let layer =
+        read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+            .unwrap();
+    let entry = layer
+        .associated_globe_server_sub_layer
+        .unwrap()
+        .legend_info
+        .body
+        .unwrap()
+        .legend_groups
+        .entry;
+    assert_eq!(
+        entry,
+        ObjectEntry10_1::BackReference {
+            class_id: MAP_SERVER_LEGEND_GROUPS_CLASS_ID,
+            key: 77
+        }
+    );
+    assert_eq!(reader.remaining(), 0);
+
+    // MapServerLegendClass 的 ISymbol 槽遇到未支持类时必须报错并回滚。
+    let (mut bad, _, _) =
+        full_map_server_legend_fixture(GRAPHICS_LAYER_3D_CLASS_ID, 1, 1, 1, 1, 1, 1);
+    // 替换尾部空包络前最后一个 Null ISymbol (16B) 为新对象头 (MAP_CLASS_ID + key=999)
+    let sym_off = bad.len() - 16 - 4 - 16;
+    bad.splice(
+        sym_off..sym_off + 16,
+        MAP_CLASS_ID.into_iter().chain(999_u32.to_le_bytes()),
+    );
+    let mut refs = RefTable10_1::new();
+    refs.register(5);
+    let before = refs.clone();
+    let mut reader = Reader::new(&bad);
+    let err =
+        read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+            .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs, before);
+}

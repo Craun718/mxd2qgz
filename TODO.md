@@ -1041,6 +1041,7 @@
       - [x] 2026-12-27 接入两类三维图形容器关联槽的 GlobeLayer v1–v3（含普通对象体、同键回引与 v3 IEnvelope 槽），见[关联取证](docs/arcmap-10.1-globe-layer-association.md)。
       - [x] 2026-12-27 接入两类三维图形容器对已登记 GlobeServerSubLayer 的 ILayer 回引，覆盖实际登记类优先与截断回滚。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
       - [x] 2027-01-02 接入两类三维图形容器首次出现的 GlobeServerSubLayer 对象体（含 GlobeLegendInfo、Layer.dll LegendGroups 与 LegendGroup 槽，版本边界与逐字节截断回滚）；真实宿主、MapServerLegendGroups 实现及界面验收待验证。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
+      - [x] 2027-01-02 定位并接入 CartoXProvider.dll 的 `MapServerLegendGroups` 家族（含 `MapServerLegendGroup`、`MapServerLegendClasses`、`MapServerLegendClass`、`MapServerLegendPatch` 及 `LinePatch` / `AreaPatch` / `ISymbol` 槽，有符号版本边界与逐字节截断回滚）；真实宿主及界面验收待验证。[关联取证](docs/arcmap-10.1-globe-server-sublayer-association.md)
       - [x] 验证两类 3D 容器关联 ILayer 中的 WMSLayer v5 与截断回滚。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#三维容器关联槽中的-wmslayer-v5)
       - [x] 完整读取 Map 普通图层列表中的 WMSLayer。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmslayer)
       - [x] 完整读取 Map 普通图层列表中的 WMSGroupLayer 及其子项。[原生布局与回归](docs/arcmap-10.1-dep-tail.md#map-普通图层列表中的-wmsgrouplayer)

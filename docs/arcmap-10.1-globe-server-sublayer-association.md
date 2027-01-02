@@ -10,6 +10,7 @@
 | GlobeServerLayer.dll | `1db569657621da08d5eb31c5c1f08de5eda6ce0f81d56620a423e9daa241a15f` |
 | GlobeServer.dll | `2990dad4d97a982cb1235d4cbd55d9b2a11dd6eba8206f177934104c715627f0` |
 | Layer.dll | `fe52bd9988b66f9d6f906b014e5684f28fc20e9b97b53c90909fa3d44e9efed8` |
+| CartoXProvider.dll | `1c4a6d3681e7527ca21e1b9afeb3b5a83922ad12f6c8a0e5c19dec33dd6f3cf5` |
 
 ## ILayer 回引分派
 
@@ -62,7 +63,7 @@ Save `0x72fa6650` 写同序字段，版本表 `0x72fd0570` 为
 - `LegendGroups`（`93942EB3-2CD2-4BFE-9937-380EC7D06E1F`），位于
   `Layer.dll` 10.1.0.3035（且 `GlobeServer.dll` 也引用该 CLSID）；
 - `MapServerLegendGroups`（`6E28CE07-EA2E-41D4-9161-0622708D62AD`），
-  本轮在 `MapServer.dll` 中未检出 RTTI，暂不接入，遇到时按未支持类报错并回滚。
+  实实现位于 `CartoXProvider.dll` 10.1.0.3035（ImageBase `0x6ce00000`）。
 
 `Layer.dll` 中 `LegendGroups` 的 RTTI TypeDescriptor 位于
 `0x78679f98`，`IPersistStream` 虚表位于 `0x7866e4f0`（对象 `+0x10`）。
@@ -78,18 +79,41 @@ GetClassID `0x7865ecc0` 复制 `0x7866f0c0` 的
 Save `0x7865ed20` 依次写出 `short(1)`、`int32(count)` 及各元素的普通
 `SaveObject`。
 
+### MapServerLegendGroups 家族（CartoXProvider.dll）
+
+`CartoXProvider.dll` 10.1.0.3035 包含完整 `MapServerLegend*` 实现族
+（主 QI 接受 `IPersistStream` `00000109-…` 与 `IPersist` `0000010C-…`）：
+
+| 类名 | CLSID | GetClassID | Load | Save | 字段序（所有版本门均为有符号 `<= 1`，Save 均写 `short(1)`） |
+| --- | --- | --- | --- | --- | --- |
+| `MapServerLegendGroups` | `6E28CE07-EA2E-41D4-9161-0622708D62AD` | `0x6ce8f810` | `0x6ce8d700`（`+0x10`） | `0x6ce8d080` | `short` 版本，`int32` 计数（`<=0` 跳过），循环元素槽（`0x6ce8f600`：`LoadObject(IUnknown)` 后 QI `57A9D75C-5EE5-4701-BC4C-57A71B0B4C97`） |
+| `MapServerLegendGroup` | `2C4C91E5-FA4E-4D04-8E30-E5BE24749700` | `0x6ce474d0` | `0x6ce47510`（`+0x1c`） | `0x6ce475c0` | `short` 版本，`String`（heading），普通槽 IID `1707D0E5-60C5-494C-A283-9B7DE5D9E6EC`（`MapServerLegendClasses`） |
+| `MapServerLegendClasses` | `C331EF53-0B91-4249-98DE-7927AB200BC2` | `0x6ce8f250` | `0x6ce8d700`（共用） | `0x6ce8d080`（共用） | `short` 版本，`int32` 计数（`<=0` 跳过），循环元素槽（`0x6ce8f0b0`：`LoadObject(IUnknown)` 后 QI `0AB95E54-7EBF-4DE8-81EB-F383F21CC9B0`） |
+| `MapServerLegendClass` | `3651FC5F-0EC0-4380-9291-8A0E5CE3EAA6` | `0x6ce46620` | `0x6ce46660`（`+0x18`） | `0x6ce46780` | `short` 版本，`String`（label），`String`（description），普通槽 IID `BE47D208-D27A-4048-A118-C9167662DB74`（`MapServerLegendPatch`），普通槽 IID `20CD40B0-8F3D-11D0-8590-0800091A2A72`（`ISymbol`） |
+| `MapServerLegendPatch` | `5CDB8B58-B82B-4364-975A-6767F99859E1` | `0x6ce4a530` | `0x6ce4a570`（`+0x14`） | `0x6ce4a640` | `short` 版本，`double×3`，普通槽 IID `BEB4EDB6-E3B4-11D2-B868-00600802E603`（`ILinePatch`），普通槽 IID `BEB4EDB7-E3B4-11D2-B868-00600802E603`（`IAreaPatch`） |
+
+`MapServerLegendGroups`、`MapServerLegendGroup`、`MapServerLegendClasses`、
+`MapServerLegendClass`、`MapServerLegendPatch` 的 Save 版本常量分别位于
+内联 `1`、`0x6ced7ff0`、`1`、`0x6ced7ff4`、`0x6ced7fe8`（均为 `short(1)`）。
+
 Rust 读取器已在 `src/layers/graphics_3d.rs` 接入两类 3D 容器关联槽的
-`GlobeServerSubLayer` -> `GlobeLegendInfo` -> `LegendGroups` ->
-`LegendGroup` 首次出现对象体链路；任何版本越界、未支持子类、
-`LegendGroup` 子停止或截断均回滚游标与引用表。
+`GlobeServerSubLayer` -> `GlobeLegendInfo` -> `LegendGroups`（`LegendGroup`）
+及 `MapServerLegendGroups`（`MapServerLegendGroup` -> `MapServerLegendClasses`
+-> `MapServerLegendClass` -> `MapServerLegendPatch` / `LinePatch` / `AreaPatch` /
+`ISymbol`）首次出现对象体链路；任何版本越界、未支持子类、子停止或截断均回滚游标
+与引用表。
 
 ## 验证范围
 
 - `tests/layers/graphics_3d_unit.rs` 覆盖 Scene、Globe 宿主中已登记类
   与头部类不一致的同键回引、只登记键的回引、非 ILayer 登记类、无体新键报错
   回滚及父容器截断。
-- `tests/layers/globe_server_sublayer_unit.rs` 覆盖首次出现完整链路
-  （含 `LegendGroup`）、有符号版本边界（`-1/0/1` 通过、`2` 拒绝并回滚）、
-  负计数跳过循环、空槽与嵌套回引、逐字节截断回滚及未支持子类回滚。
-- 真实宿主、运行期接口查询、`MapServerLegendGroups` 实现以及 ArcMap、
-  ArcScene、ArcGlobe 和 QGIS 界面验收待验证。
+- `tests/layers/globe_server_sublayer_unit.rs` 覆盖 `LegendGroups` 与
+  `MapServerLegendGroups` 完整首次出现链路（含 `LegendGroup`、
+  `MapServerLegendGroup`、`MapServerLegendClasses`、`MapServerLegendClass`、
+  `MapServerLegendPatch`、`LinePatch` / `AreaPatch`、`ISymbol`）、
+  有符号版本边界（`-1/0/1` 通过、`2` 拒绝并回滚）、负计数跳过循环、
+  空槽与嵌套回引（含头部类伪装由登记类覆盖）、逐字节截断回滚及未支持
+  子类/符号回滚。
+- 真实宿主、运行期接口查询以及 ArcMap、ArcScene、ArcGlobe 和 QGIS
+  界面验收待验证。
