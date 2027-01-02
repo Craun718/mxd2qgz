@@ -1900,7 +1900,7 @@
       - [x] 运行 10.1 Legend 主体 v0/v1 Load，核对旧版 double 对、条目回引和体边界。[原生取证](docs/arcmap-10.1-mapsurround-bookmark.md#legend-主体-v0v1-原生读取)
       - [x] 在 10.1 LandscapeClassic 模板中，从 Map 根经 MarkerNorthArrow 完整消费内嵌 MarkerElement 体，见 [实样验证](docs/mxd-round2-review-20261117.md)。
       - [x] 从 10.1 介质 CentralUSA.mxd 的 /PageLayout 根顺序读取 LineElement 体，并从前一 TextElement 的实际登记解析坐标系回引，见 [第三轮页面记录](docs/mxd-round3-line-element-20261117.md)。
-      - [ ] 补齐尚未实测的 DisplayCore 符号类；两套介质已有 MultiLayerMarkerSymbol/CharacterMarkerSymbol 体读证据，见 [样本记录](docs/mxd-round2-symbol-ole-20261117.md)。
+      - [ ] 补齐尚未实测的 DisplayCore 符号类（真实样本）；2027-01-02 已核对 `DisplayCore.dll` 10.1 RTTI 全部 22 个具体 `ISymbol + IPersistStream` 类均已实现并补齐合成单测（`tests/display/display_symbol/part05.rs`），剩余 10 类符号及 `LineDecoration`/`SimpleLineDecorationElement` 在参考样本与两套介质 0 命中，三类 `ChartSymbol` 未扫，`CartographicLine`/`MultiLayerLine`/`MultiLayerFill`/`Template` 仅完成候选命中计数、尚未根连通实测，见 [样本记录](docs/mxd-round2-symbol-ole-20261117.md#displaycore-101-符号类全量覆盖矩阵2027-01-02)。
       - [x] 运行验证 DisplayCore 的 RgbColor、HsvColor、HlsColor、GrayColor 和 CmykColor 体边界。
       - [x] 2026-11-19 修正 CmykColor v0–v2 重读版本 short 导致的错位，核对五类颜色的 17 组原生 Load/Save 数据和 Rust IColor 分派。[字节取证](docs/arcmap-10.1-display-tails.md#五类颜色的原生读写与-cmyk-旧版核心)
       - [ ] 取得 Hyperlink 版本 0 实档。10.1 Load 的 v0/v1 共用同一布局，版本 0 无独立短体分支，见[原生取证](docs/arcmap-10.1-hyperlink.md)。
