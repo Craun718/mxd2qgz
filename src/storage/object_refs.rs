@@ -350,17 +350,30 @@ impl RefTable10_1 {
         indices: Option<&[i32]>,
     ) {
         if self.contains(key) {
-            let (name, path, workspace_factory) = parent
-                .map(|source| (source.name, source.path, source.workspace_factory))
-                .map(|(name, path, factory)| (Some(name), path, factory))
-                .unwrap_or((None, None, None));
+            let (name, path, workspace_factory, band_name) = parent
+                .map(|source| {
+                    // 仅在索引数组唯一指向第 1 项（[0]）时透传父波段名，
+                    // 避免把单波段名误绑到多索引集合或非零索引。
+                    let band_name = if indices == Some(&[0]) {
+                        source.band_name
+                    } else {
+                        None
+                    };
+                    (
+                        source.name,
+                        source.path,
+                        source.workspace_factory,
+                        band_name,
+                    )
+                })
+                .unwrap_or((Arc::from(""), None, None, None));
             self.dataset_sources.insert(
                 (class_id, key),
                 DatasetSource10_1 {
-                    name: name.unwrap_or_default(),
+                    name,
                     path,
                     workspace_factory,
-                    band_name: None,
+                    band_name,
                     band_indices: indices.map(Arc::from),
                 },
             );

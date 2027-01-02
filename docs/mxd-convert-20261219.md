@@ -1517,13 +1517,16 @@ entries }`、`DiscreteColor { colors }`。`mapping/raster_style_projection.rs`
 ### 栅格波段名称与索引匹配缺口
 
 `src/mapping/raster_bands.rs` 的 `band_lookups` 只接收同一条非空
-`RasterLayerName10_1` 同时提供的名称和单个索引（`[index]`）。名称取
-`RasterBandName` 的 `band_lookup_name()` 或回引缓存中的波段名；若
+`RasterLayerName10_1` 同时提供的名称和单个非负索引（`[index]`，`index >= 0`）。
+名称取 `RasterBandName` 的 `band_lookup_name()` 或回引缓存中的波段名；若
 `RasterBandCollectionName` 直接包装单个 `RasterBandName` 且索引数组
 为 `[0]`，则按原生 `Open` 路径的唯一 `Item(0)` 取内含波段名。索引优先
 取 v5–v8 非零选择子后的单个索引，否则取波段集合或回引缓存中的单元素
 数组。多索引集合（`len != 1`）不再取首项，避免把集合首项误绑到单一
-波段名。
+波段名。回引缓存注册（`read_name_slot` + `mark_band_collection_source`）
+同样支持 `RasterBandCollectionName` 包装 `RasterBandName` 的情形，并仅在
+索引数组为 `[0]` 时透传父 `band_name`，使内联 `NewObject` 与 `BackReference`
+两种路径一致。
 
 `src/mapping/raster_style_projection.rs` 的 `resolve_band` 用分级的
 `ClassField` 或唯一值的 `Field` 与这些名称逐字匹配，取首个命中的零基索引。

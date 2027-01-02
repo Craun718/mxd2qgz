@@ -39,7 +39,7 @@ pub(crate) fn raster_band_parts(name: &RasterLayerName10_1) -> (Option<&str>, Op
     (band_name, band_indices)
 }
 
-/// 渲染器波段字段定位用的 `(BandByName 名称, 零基索引)`；只在名称与单个索引
+/// 渲染器波段字段定位用的 `(BandByName 名称, 零基索引)`；只在名称与单个非负索引
 /// 同时已知时给出，供分级与唯一值渲染器按名称匹配。
 ///
 /// 多索引波段集合（`band_indices.len() != 1`）不取首项，避免把集合首项误绑到
@@ -57,6 +57,9 @@ pub(crate) fn band_lookups(prefix: &RasterLayerPrefix10_1) -> Vec<RasterBandLook
             let [index] = band_indices? else {
                 return None;
             };
+            if *index < 0 {
+                return None;
+            }
             let band_name = band_name.or_else(|| match name.body.as_ref() {
                 Some(Entry::BandCollection(collection)) if *index == 0 => {
                     match collection.name.body.as_ref() {
@@ -268,5 +271,21 @@ mod tests {
             wrapped_multi,
         ]);
         assert_eq!(band_lookups(&prefix), vec![("Band_3", 2), ("Band_A", 0)]);
+    }
+
+    #[test]
+    fn rejects_negative_single_indices() {
+        let legacy_negative = make_band_entry("Band_Neg", Some((1, Some(-1))));
+        let back_ref_negative = RasterLayerName10_1 {
+            entry: ObjectEntry10_1::BackReference {
+                class_id: RASTER_BAND_COLLECTION_NAME_CLASS_ID,
+                key: 14,
+            },
+            body: None,
+            source_reference: Some(source_ref(Some("Band_Neg2"), Some(&[-2]))),
+            suffix: None,
+            legacy: None,
+        };
+        assert!(band_lookups(&make_prefix(vec![legacy_negative, back_ref_negative])).is_empty());
     }
 }
