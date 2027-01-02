@@ -1224,6 +1224,7 @@
       - [x] 对位 GPRangeDomain 构造、复制与保存使用的内部端点接口成员。[原生取证](docs/mxd-terra-round9-bookmark.md#端点保存的接收者)
       - [x] 原生验证 GPRangeDomain 接受 PropertySet 端点及其重存形态。[原生探针](docs/mxd-terra-round9-bookmark.md#对象端点的原生读入与重存)
       - [ ] 核对 GPRangeDomain 端点中其余可持久化的 Variant 对象类。
+      - [x] 2027-01-02 GPRangeDomain 静态门复核：确认 `Load` 忽略 `IRangeDomain` setter 返回 HRESULT，`RangeDomain` 仅以 `VariantChangeType(..., VT_R8)` 为门且无 CLSID 白名单；静态无法穷举可持久化类集合，仍待真实 MXD 流或写方取证。[静态复核](docs/mxd-terra-round9-bookmark.md#端点返回值与无类白名单复核2027-01-02)
       - [x] 2026-12-28 GPRangeDomain 对象端点审计：核对共享 Variant 分派与重存边界，新增 UID、Point 回引、逐字节截断和引用表回滚四项回归。真实 MXD 的其他 Variant 类、外部 COM、私有宿主和人工验收仍开放。[审计记录](docs/mxd-terra-round9-bookmark.md#对象端点共享分派审计)
       - [x] 原生验证 GPRangeDomain 的 UID 对象端点和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#uid-对象端点)
       - [x] 原生验证 GPRangeDomain 的 Point 几何端点和同键回引。[原生探针](docs/mxd-terra-round9-bookmark.md#point-对象端点)
@@ -1335,6 +1336,7 @@
       - [x] 在 DENetworkDataset 求值器配置槽覆盖非空 GlobalTurnDelay 类别集合。[原生布局与回归](docs/mxd-terra-round9-bookmark.md#globalturndelay-的类别对象值)
       - [x] 核对 Field、Script、EdgeTraffic 和 GlobalTurnDelay 的配置标量导出分支。[指令取证](docs/mxd-terra-round9-bookmark.md#配置导出的标量分支)
       - [ ] 核对网络求值器配置属性集中的非空 Variant 对象类。[取证](docs/mxd-terra-round9-bookmark.md#网络求值器记录的持久化边界)
+      - [x] 2027-01-02 全六类 `INetworkEvaluatorSetup` 导入/导出复核：核对 `GdbNetwork.dll`（20 处 IID 引用、6 类实现）、`GdbCore.dll`/`GpObjects.dll`（0 引用），确认 `Field`/`Script`/`EdgeTraffic` 仅标量、`GlobalTurnDelay` 仅已接入的 `NetworkGlobalTurnDelayCategories`/`Category`、`Constant`/`Function` 无 CLSID 门；无需改动 Rust 分派，待真实宿主取证。[复核记录](docs/mxd-terra-round9-bookmark.md#全六类导入导出与-iid-穷举复核2027-01-02)
       - [x] 闭合 IDataElement 的 47 个持久化实现清单，并保留原生 QI 排除项和紧凑 Info 补充项。[清单取证](docs/mxd-terra-round9-bookmark.md#idataelement-实现清单闭合)
       - [x] 接入 IDataElement 列表中的 DESchematicDataset 和 DESchematicFolder。[取证](docs/mxd-terra-round9-bookmark.md#deschematicdataset-与-deschematicfolder)
       - [x] 接入 IDataElement 列表中的 DESchematicDiagram。[取证](docs/mxd-terra-round9-bookmark.md#deschematicdiagram)

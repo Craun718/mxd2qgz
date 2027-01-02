@@ -1035,6 +1035,30 @@ GPCodedValueDomain2、GPHistoricalMarker 的私有接口体往返，不能把
 MXD 中的其他 Variant 类、外部 COM 和私有宿主仍需分别取证，
 ArcMap/QGIS 人工验收未执行。
 
+##### 端点返回值与无类白名单复核（2027-01-02）
+
+复核 GpObjects.dll 10.1.0.3035（SHA-256
+`c9da22687b40e070d7178538846f707c04d26474d2fa835acb01ceaa46d2f896`）
+的 `GPRangeDomain::Load` `0x746f70ef–0x746f71d6` 与
+GdbCore.dll 10.1.0.3035（SHA-256
+`ba5d8f5d2a729a414bc11735a90454aca04cfda980538c96d9d69301c39ca1c4`）
+的 `RangeDomain::put_MinValue` `0x709348e0`、
+`put_MaxValue` `0x709349d0` 反汇编：
+
+- `GPRangeDomain::Load` 仅检查两次 AfCore 全局 `Variant::Read`
+  （`0x746f70fb`、`0x746f711e`）的返回值；随后在
+  `0x746f7186`、`0x746f71ab` 调用 `IRangeDomain` `+0x10` 与 `+0x18`
+  后**不检查返回 HRESULT**，直接清除脏标志（`[edi+0x14]=0`）并于
+  `0x746f71d0` 返回 `S_OK`。
+- `RangeDomain` 的两个 setter 仅以 `VariantChangeType(..., VT_R8)`
+  （`0x70934910`、`0x70934a00`）作为唯一类型门，失败时返回
+  `S_FALSE`（`1`）且不修改内部端点。
+- 两者均无 CLSID 白名单或黑名单。静态层面除已验证的 PropertySet、
+  UID、Point 外，任何可被 `ObjectStream::LoadObject` 构造且支持
+  `IPersistStream` 的 COM 类都能通过 `Load` 并静默忽略数值转换失败；
+  不存在可由静态分析穷举的有限类集合。其余实际出现的类仍需真实
+  MXD 流或可复现写方证据。未做 ArcMap/QGIS 人工验收。
+
 #### GPRangeDomain 的有符号版本门
 
 同摘要 GpObjects.dll 10.1.0.3035 在 Load 的
@@ -5372,6 +5396,33 @@ Field 与 Script 在配置版本小于 2 时跳过 Language。
 非空对象构造已由上节的类别集合路径覆盖。Constant 与 Function
 继续保留未限定的 Variant 路径，实际对象 CLSID 和真实 MXD 宿主
 仍待取证。
+
+##### 全六类导入/导出与 IID 穷举复核（2027-01-02）
+
+复核 GdbNetwork.dll 10.1.0.3035（SHA-256
+`36b1fcd7ea5951aea6c53e03855993a2fcbb2b78c3e8b068642a890c44a0995c`）
+中 `INetworkEvaluatorSetup` IID
+`BD8ECCEF-092D-43DD-80DC-04684BA60D60` 的全部引用：
+`GdbNetwork.dll` 在 `0x711945d8` 处有 20 处引用，全部归属于已知六类
+（Constant、Field、Script、GlobalTurnDelay、Function、EdgeTraffic）
+及错误报告辅助函数 `0x7101a7a8`（压入错误码 `0x80042270`）；
+同版 `GdbCore.dll` 与 `GpObjects.dll` 均无此 IID 引用。
+
+对六类的导入（`+0x10`）与导出（`+0x14`）槽位逐一反汇编复核：
+
+| 求值器 | 导入 (`+0x10`) | 导出 (`+0x14`) | 非空 `VT_UNKNOWN` / `VT_DISPATCH` |
+| --- | --- | --- | --- |
+| Field | `0x71081c30`（与 Script 共用） | `0x71081950` | 无。仅 `Version`（`VT_I2` ≤ 2）、`Language`（`VT_BSTR`，`VBScript`/`Python`）、`Expression` 与 `PreLogic`（直接传入 `+0x0c` 的 `BSTR` 槽） |
+| Script | `0x71081c30` | `0x710971a0` | 同 Field |
+| EdgeTraffic | `0x71080120` | `0x7107fea0` | 无。仅 `Version`（`VT_I2` == 1）及三个回退属性名（均在 `0x71080255`/`0x710802ef`/`0x71080361` 检查 `VT_BSTR`） |
+| GlobalTurnDelay | `0x71091aa0` | `0x710915e0` | 仅 `NetworkGlobalTurnDelayCategories`（`0x71091fbc` 检查 `VT_UNKNOWN` `0x0d`），对应集合与子项均已接入 `object_dispatch.rs` |
+| Constant | `0x71004350` | `0x71004210` | `ConstantValue` 无 `VARTYPE`/CLSID 检查，静态不可穷举 |
+| Function | `0x7108e7e0` | `0x7108e5b0` | `Arg1AttributeNameOrConstantValue`、`Arg2ParameterNameOrConstantValue` 导入无 `VARTYPE`/CLSID 检查（`Operator` 限 `VT_BSTR`）；独立 setter 限 `VARTYPE` 2–5、8 |
+
+结论：共享 Variant 分派 `read_variant_object_body_10_1` 不缺任何
+`GdbNetwork.dll` 硬编码的网络求值器配置对象类，本轮无需改动 Rust
+解析代码。`Constant` 与 `Function` 的实际非空对象实例仍待真实
+MXD 宿主或运行取证。未做 ArcMap/QGIS 人工验收。
 
 本地宿主筛查按 Windows 磁盘字节序查找 DENetworkDataset、
 SDCNetworkAttribute、SDCNetworkAttributeParameterArray、
