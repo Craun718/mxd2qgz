@@ -781,3 +781,42 @@ Load、Save 与析构四类访问者，没有绘制、属性页或接口访问�
 `QueryBounds` 与固定尺寸访问器均不读取 `+0xd8..+0x1a0`。因此**全部
 标量字段的业务名称在 10.1 二进制中均无法闭合**，仍需更早版本（保留
 对应属性接口/UI）的二进制或运行取证。
+
+### 独立 Scalebar 的 IAT 重载签名与字体槽对齐复核
+
+沿用同摘要 `Map.dll` 10.1.0.3035（SHA-256
+`1c0675cc3a99692686a2e9dd8aaa92a68a94b48e9419d8477e33bb57634b1bb8`，
+ImageBase `0x793a0000`），核对三项静态细节：
+
+1. **`AfStreamRead` / `AfStreamWrite` 导入重载签名**：从 PE 导入表解码
+   `Load 0x794460b0` 与 `Save 0x79446550` 实际调用的 `AfCore.dll` IAT 槽，
+   `long*` 与 `unsigned long*` 为独立的 C++ 重载，而非反编译器猜测。
+   两者全部 36 次标量读写（首项为自身 `short` 版本，其余 35 项为自有标量）
+   的类型序列逐项对称：
+
+   | 类型 | Load IAT | Load 修饰名 | Save IAT | Save 修饰名 |
+   | --- | --- | --- | --- | --- |
+   | `long` | `0x79480030` | `?AfStreamRead@@YAJPAUIStream@@PAJKPAK@Z` | `0x79480020` | `?AfStreamWrite@@YAJPAUIStream@@PBJKPAK@Z` |
+   | `ulong` | `0x79480184` | `?AfStreamRead@@YAJPAUIStream@@PAKK1@Z` | `0x79480180` | `?AfStreamWrite@@YAJPAUIStream@@PBKKPAK@Z` |
+   | `short` | `0x79480064` | `?AfStreamRead@@YAJPAUIStream@@PAFKPAK@Z` | `0x79480060` | `?AfStreamWrite@@YAJPAUIStream@@PBFKPAK@Z` |
+   | `double` | `0x79480034` | `?AfStreamRead@@YAJPAUIStream@@PANKPAK@Z` | `0x79480024` | `?AfStreamWrite@@YAJPAUIStream@@PBNKPAK@Z` |
+
+2. **三个 `IFont*` 槽后 12 字节未持久化区间的订正**：以 `objdump` 复核
+   构造器 `0x79445ce8–0x79445d65`。`+0x148`、`+0x160`、`+0x188` 写入
+   `IFont* = 0` 后，在 `+0x150`、`+0x168`、`+0x190` 执行
+   `xorps %xmm0, %xmm0; movsd %xmm0, disp(%esi)`（各为 8 字节 `double`
+   初值 `0.0`）。因此前文所述「首个 DWORD 未见显式写入」实为 `IFont*` 后
+   4 字节的 MSVC 8 字节对齐填充（`+0x14c/+0x164/+0x18c`），每个字体槽
+   在内存中均呈 16 字节布局 `{ IFont*; /* 4B pad */; double }`。这些
+   `double` 不持久化，仍不足以反推周围标量的业务名。
+
+3. **跨二进制 CLSID 扫描**：在 `/home/gxrs/文档/source/arcmap10.1/binaries/`
+   全部二进制中检索小端字节序 `{7A3F91DB-B9E3-11D1-8756-0000F8751720}`，
+   仅 `Map.dll` 命中 1 处（文件偏移 `0xe3ec8`，VA `0x794850c8`），其引用仅
+   位于 `GetClassID`（`0x79446057`）与 `0x7947e0d3`；10.1 其余模块未见直接
+   依赖该 CLSID。
+
+综上，独立 Scalebar 全部 39 个持久化自有字段的偏移、构造初值、C++ 读写
+重载类型与 36/36 标量对称性已由 10.1 `Map.dll` 静态闭合；但业务名称在
+10.1 中仍无消费方，无法闭合，需更早版本（保留属性接口/UI）的二进制或
+运行取证。未在 ArcMap 10.1 或 QGIS 中人工打开验证。
