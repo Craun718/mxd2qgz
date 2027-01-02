@@ -18,7 +18,7 @@
 - [ ] 闭合 10.1 完整读取规则（当前仅闭合至可记录的静态边界）。
 - [x] 使用 Ghidra 桥接工具 追踪 10.1 文档打开、Version 读写及 ObjectStream 持久化调用链，逐项复核现有 10.8 结论，记录相同点、差异和未知项；各链已闭合至可记录的静态边界，见下列子项与研究记录。
   - [x] 核对 10.1 PageLayout 的 Version 局部读取、一个静态调用者及独立构建号流；与 10.8 对照发现默认输出差异，见 [原生文件基线](docs/arcmap-10.1-native-baseline.md#101-version-局部读取和构建号2026-11-13)。
-  - [ ] 闭合 10.1 PageLayout Version 的完整调用链。
+  - [ ] 闭合 10.1 PageLayout Version 的完整调用链（`PageLayout.dll` 内已穷举至 `IMapDocument` 8 槽 + `IDocumentPreview` 1 槽；外部 COM 调用方待运行取证，见 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#2-pagelayout-version-静态调用链闭合至-com-虚表入口)）。
   - [x] 接入 /Metadata 的唯一完整布局判定和 CLI 诊断，逐份复核 66 条介质流。[实档记录](docs/mxd-luna-20261118-version.md#metadata-v4-后的预览流)
   - [x] 定性旧式 Metadata 尾部首个 4 字节成员为 RelativePaths。[静态取证](docs/mxd-luna-20261118-version.md#旧文档分类后的-documentinfo-标志)
   - [x] 对位 PageLayout Version 分类后固定写入 18 的接口槽与两类实现。[静态取证](docs/mxd-luna-20261118-version.md#pagelayout-分类后的版本属性调用)
@@ -33,9 +33,9 @@
   - [x] 闭合各 GUID 语义（类型库 `LoadTypeLibEx` 解析 + 主干行为双证据，纠正此前手工解析的 IVariantStreamIO/IPageLayout 误判）：`043731d0` 为 esriSystem coclass **ObjectStream**（主接口 IObjectStream `18a45ba7`），主干四接口为 IDocumentVersion/IPageLayout/IActiveView 与打印设置分支 IPaper/IPrinter，另证 Array 收集容器与 esriOutput Paper 类；仅闭合 IID 语义，各对象体字段布局不在其内，见 [研究记录](docs/arcmap-10.1-native-baseline.md#101-version-流对象接口-guid-语义考证2026-11-14)。
   - [x] 纠正纸张创建分支的 CLSID 误记，确认同一调用点创建 esriOutput Paper。[原始字节复核](docs/arcmap-10.1-native-baseline.md#纸张创建分支的-clsid-勘误)
   - [x] 闭合 Version 写入路径与触发链：写入器 `0x466fb0` 的唯一直接调用者为 MFC `CDocument::Serialize` 覆写 `0x47a740`，Save/SaveAs 共用同一路径，读写经同一函数按 CArchive 方向对称分发；4 字节回填取值已由后续条目闭合，见 [研究记录](docs/arcmap-10.1-native-baseline.md#101-version-写入路径与写入调用者2026-11-14)。
-  - [ ] 定位 MFC 命令层上游分发（Save/SaveAs → `CDocument::Serialize` 之上）。
+  - [ ] 定位 MFC 命令层上游分发（`ArcMap.exe` 消息映射与 `CMxDoc` 虚表已闭合至 `mfc90u.dll!4898` 边界，见 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#3-mfc-命令层上游分发闭合至-mfc90udll-边界)）。
   - [x] 静态确认 `+0x14c` 版本索引的构造初值为 Current。
-  - [ ] 定位 `+0x14c` 版本索引的运行时来源。
+  - [ ] 定位 `+0x14c` 版本索引的运行时来源（`ArcMap.exe` 静态写点已全扫，仅构造初值 5 及 `0x47cec0` 经 `CMxDoc +0x148` 派发；外部 COM 间接写入待运行取证，见 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#4-afdoc-0x14c-版本索引写点全扫与旧档加载复核)）。
   - [x] 闭合对象读取错误恢复：主读取器 `0x7b708d00` 全部失败分支汇入收尾块（逆序释放、输出参数仅成功时写），引用表不回滚、残留键由 ObjectStream 析构统一释放，任何读取失败使文档打开整体失败、无跳过坏对象分支；EH 展开为静态推断，见 [研究记录](docs/arcmap-10.1-object-body.md#101-对象读取错误恢复分支2026-11-14)。
   - [ ] 动态验证对象读取错误恢复的 EH 展开。
   - [ ] 在 ArcMap 10.1 中运行验证文档打开。
@@ -45,7 +45,7 @@
   - [x] 确认 ObjectStream 构造后虚表、局部读流转发、内存版本属性和对象头加载分支；类表映射与 Version 流实例身份已由后续条目闭合，对象体见「MXD 解析」开放项，见 [研究记录](docs/arcmap-10.1-native-baseline.md#101-objectstream-构造转发和局部对象头2026-11-13)。
   - [x] 实现显式 10.1 严格对象头读取器并测试截断、未知类和键；不接入 MXD，不模拟原生短读。
   - [x] 闭合 DllGetClassObject 类表遍历（静态工厂槽全零、运行时登记框架）、ObjectStream 虚表读转发槽位及 +0x40 对象写出器（GUID→查表→键→IPersistStream/VariantStream 分派，与读分支对称）；类描述表的运行时消费者已闭合于 SystemCore 内部（激活表 13 处访问者：查表分发、DllCanUnloadNow 探测、CRT 清理；并区分 0x800a4290 组件类别登记表与 esriDllRegisterServer 的分工），见 [研究记录](docs/arcmap-10.1-native-baseline.md#101-systemcore-类描述表运行时消费者2026-11-14)。
-  - [ ] 定位激活表工厂指针的运行时写入者。
+  - [x] 定位激活表工厂指针的运行时写入者：CRT 动态初始化器 `0x80066910`（指针 `.rdata:0x8006bd70`，析构 `0x80053240`）填充全部 104 项工厂槽 `0x800a4288..0x800a5774`，并勘误 `ObjectStream` 位于表项 19（`0x800a465c`，工厂虚表 `0x8007d7ac`，`CreateInstance` = `0x80047930`），见 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#1-systemcore-激活表工厂指针写入者已静态闭合)。
 - [x] 依据 10.1 原生证据实现相应读取规则及正常、异常输入测试；经核对再复用现有实现，保持版本范围显式。
   - [x] 复核 VariantStream：10.8 严格子集的全部规则在 10.1 逐项成立（VARTYPE 表、字符串 n*2+2、对象分支不支持）；另发现独立的 Variant::Read/Write 类方法序列化器（字符串含终止零、支持更多 VARTYPE），见 [研究记录](docs/arcmap-10.1-variant-stream.md)。
   - [x] 确认 PropertySet 值序列化器使用 `Variant::Read` 而非 VariantStream（见对象序列化条目）。
@@ -235,14 +235,14 @@
       - [x] 定性 10.1 `/Version` 写入边界。原生保存路径在 short 或条件计数处结束，遇到额外字节仍按未知数据保留。见 [写入结束位置](docs/arcmap-10.1-native-baseline.md#101-version-写入结束位置)。
       - [x] 比较两套安装介质模板中 8.1、9.2、9.3、10.0 和 10.1 的 `/Version` 头部之后的字节：134 个条目（102 份不同文档）均无剩余字节。见 [介质样本记录](docs/mxd-install-media-samples-20261117.md)。
       - [ ] 在 ArcMap 10.1 中人工验证 `/Version` 头部读写。
-    - [ ] 验证版本选择 UI→AfDoc put 的实际派发；“Save A Copy” 的子类型 12 → IApplication +0x48 → 非零版本选择已静态对位，见 [命令链复核](docs/mxd-terra-round8-version.md)。
+    - [ ] 验证版本选择 UI→AfDoc put 的实际派发；“Save A Copy” 的子类型 12 → IApplication +0x48 → 非零版本选择及 `0x465c40`/`0x47cec0` 调用点已静态对位，待运行取证，见 [命令链复核](docs/mxd-terra-round8-version.md) 与 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#4-afdoc-0x14c-版本索引写点全扫与旧档加载复核)。
     - [x] 核对 10.1 原生读取器对本地化版本文本的处理，并对照同版 10.8 简中与英文资源。见 [版本文本与读取分支](docs/arcmap-10.1-native-baseline.md#101-版本文本与读取分支)。
     - [ ] 取得 ArcMap 10.1 非英语语言包，核对其版本文本资源，尤其是索引 3 的 `0x11a`。
     - [x] 核对 ArcMap 10.1 资源 0x11a 在版本写入及错误处理中的交叉引用。[指令取证](docs/arcmap-10.1-native-baseline.md#资源-0x11a-的两处调用)
     - [x] 验证英文索引 3 资源文本在布局 v10 中保留为未知版本。[读侧回归](docs/arcmap-10.1-native-baseline.md#英文索引-3-的布局读取回归)
     - [x] 排除 `Document Info`、`Metadata`、`Templates` 的静态读写链被误归入 `/Version` 索引；见 [各流归属](docs/mxd-luna-deep-version-info-20261118.md)。
     - [x] 核对另存路径恢复原 AfDoc 保存索引的调用点。[取证](docs/mxd-terra-round9-save.md#另存临时索引与加载状态的区分)
-    - [ ] 确认旧文档打开后版本索引是否改写；已验证分类值用于 [Metadata 加载](docs/mxd-terra-round9-save.md)，尚未覆盖间接调用及其他加载路径。
+    - [ ] 确认旧文档打开后版本索引是否改写；已验证分类值用于 [Metadata 加载](docs/mxd-terra-round9-save.md)，`ArcMap.exe` 全扫未见加载路径写 `AfDoc +0x14c`（见 [静态审计](docs/arcmap-10.1-callchain-audit-20270102.md#4-afdoc-0x14c-版本索引写点全扫与旧档加载复核)），仍待覆盖外部间接调用与运行取证。
     - [x] 对位 Serialize 加载尾段对 AfDoc 的直接调用及读取的标志地址。[指令取证](docs/mxd-terra-round9-save.md#serialize-加载尾段的-afdoc-调用)
     - [x] 区分 CMxDoc 持有的 AfDoc 与另一条构造路径的局部实例。[指令取证](docs/mxd-terra-round9-save.md#cmxdoc-的-afdoc-指针来源)
     - [x] 对位 AfDoc 关联 IStorage 时的直接写点。[指令取证](docs/mxd-terra-round9-save.md#afdoc-关联存储的写入范围)
