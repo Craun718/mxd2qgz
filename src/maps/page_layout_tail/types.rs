@@ -294,6 +294,24 @@ pub struct LayoutUnknownCoordinateSystemExtension10_1 {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutPaperExtension10_1 {
+    pub index: usize,
+    pub body: crate::maps::print_settings::Paper10_1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutPrinterExtension10_1 {
+    pub index: usize,
+    pub body: crate::maps::print_settings::PrinterBody10_1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayoutIlluminationExtension10_1 {
+    pub index: usize,
+    pub body: crate::maps::map_object::IlluminationProps10_1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpaqueLayoutExtension10_1 {
     /// 在原扩展序列中的零基索引。
     pub index: usize,
@@ -391,6 +409,9 @@ pub struct PageLayoutTail10_1 {
     pub geometry_extensions: Vec<LayoutGeometryExtension10_1>,
     pub coordinate_system_extensions: Vec<LayoutCoordinateSystemExtension10_1>,
     pub unknown_coordinate_system_extensions: Vec<LayoutUnknownCoordinateSystemExtension10_1>,
+    pub paper_extensions: Vec<LayoutPaperExtension10_1>,
+    pub printer_extensions: Vec<LayoutPrinterExtension10_1>,
+    pub illumination_extensions: Vec<LayoutIlluminationExtension10_1>,
     pub opaque_extensions: Vec<OpaqueLayoutExtension10_1>,
     pub version_11_slot: Option<ObjectEntry10_1>,
     pub page_index: Option<Box<PageIndex10_1>>,

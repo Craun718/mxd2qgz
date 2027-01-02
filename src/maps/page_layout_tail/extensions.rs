@@ -447,6 +447,9 @@ pub(super) struct LayoutExtensions10_1 {
     pub(super) geometries: Vec<LayoutGeometryExtension10_1>,
     pub(super) coordinate_systems: Vec<LayoutCoordinateSystemExtension10_1>,
     pub(super) unknown_coordinate_systems: Vec<LayoutUnknownCoordinateSystemExtension10_1>,
+    pub(super) papers: Vec<LayoutPaperExtension10_1>,
+    pub(super) printers: Vec<LayoutPrinterExtension10_1>,
+    pub(super) illuminations: Vec<LayoutIlluminationExtension10_1>,
     pub(super) opaque: Vec<OpaqueLayoutExtension10_1>,
 }
 
@@ -918,6 +921,50 @@ pub(super) fn read_extensions(
                 index,
                 body: read_unkeyed_uid_body_10_1(&mut body)?,
             }),
+            (crate::maps::print_settings::PAPER_CLASS_ID, 1..) => {
+                extensions.papers.push(LayoutPaperExtension10_1 {
+                    index,
+                    body: crate::maps::print_settings::read_paper_body_10_1(&mut body, max)?,
+                });
+            }
+            (crate::maps::print_settings::EMF_PRINTER_CLASS_ID, 1..) => {
+                extensions.printers.push(LayoutPrinterExtension10_1 {
+                    index,
+                    body: crate::maps::print_settings::PrinterBody10_1::Emf {
+                        version: crate::maps::print_settings::read_simple_printer_version_10_1(
+                            &mut body,
+                            "EmfPrinter",
+                        )?,
+                    },
+                });
+            }
+            (crate::maps::print_settings::PS_PRINTER_CLASS_ID, 1..) => {
+                extensions.printers.push(LayoutPrinterExtension10_1 {
+                    index,
+                    body: crate::maps::print_settings::PrinterBody10_1::PostScript {
+                        version: crate::maps::print_settings::read_simple_printer_version_10_1(
+                            &mut body,
+                            "PsPrinter",
+                        )?,
+                    },
+                });
+            }
+            (crate::maps::print_settings::ARC_PRESS_PRINTER_CLASS_ID, 1..) => {
+                extensions.printers.push(LayoutPrinterExtension10_1 {
+                    index,
+                    body: crate::maps::print_settings::PrinterBody10_1::ArcPress(
+                        crate::maps::print_settings::read_arc_press_body_10_1(&mut body, max)?,
+                    ),
+                });
+            }
+            (crate::maps::map_object::ILLUMINATION_PROPS_CLASS_ID, 1..) => {
+                extensions
+                    .illuminations
+                    .push(LayoutIlluminationExtension10_1 {
+                        index,
+                        body: crate::maps::map_object::read_illumination_body_10_1(&mut body)?,
+                    });
+            }
             _ => {
                 // LayerLib 在类不可实例化时按长度跳过，零长度也不调用 Load。
                 extensions.opaque.push(OpaqueLayoutExtension10_1 {

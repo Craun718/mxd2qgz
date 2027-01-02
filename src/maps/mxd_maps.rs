@@ -537,6 +537,9 @@ fn parse_mxd_streams(
                                 "UnknownCoordinateSystem",
                                 tail.unknown_coordinate_system_extensions.len(),
                             ),
+                            ("Paper", tail.paper_extensions.len()),
+                            ("Printer", tail.printer_extensions.len()),
+                            ("IlluminationProps", tail.illumination_extensions.len()),
                         ] {
                             if count != 0 {
                                 diagnostics

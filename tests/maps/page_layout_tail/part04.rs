@@ -910,3 +910,132 @@ fn layout_reads_unkeyed_snap_environment_and_rejects_bad_version_or_truncation()
     assert_eq!(reader.position(), 0);
     assert_eq!(refs.len(), 0);
 }
+
+#[test]
+fn layout_reads_unkeyed_print_and_illumination_extensions_with_rollback() {
+    use mxd2qgz::maps::map_object::ILLUMINATION_PROPS_CLASS_ID;
+    use mxd2qgz::maps::print_settings::{
+        ARC_PRESS_PRINTER_CLASS_ID, EMF_PRINTER_CLASS_ID, PAPER_CLASS_ID, PS_PRINTER_CLASS_ID,
+        PrinterBody10_1,
+    };
+
+    let wrap = |entries: &[([u8; 16], Vec<u8>)]| {
+        let baseline = layout_tail(11, 0);
+        let offset = baseline.len() - 12;
+        let mut bytes = baseline[..offset].to_vec();
+        bytes.extend((entries.len() as u32).to_le_bytes());
+        for (class_id, body) in entries {
+            bytes.extend((body.len() as u64).to_le_bytes());
+            bytes.extend(class_id);
+            bytes.extend(body);
+        }
+        bytes.extend(&baseline[offset + 4..]);
+        bytes
+    };
+
+    // Paper v0（空 DEVNAMES 和 DEVMODE）。
+    let paper_body = vec![0; 10];
+    // EmfPrinter v1 / PsPrinter v0。
+    let emf_body = 1_u16.to_le_bytes().to_vec();
+    let ps_body = 0_u16.to_le_bytes().to_vec();
+    // ArcPressPrinter v1（空 AfCore 字符串与空驱动类 BSTR，5 个 LONG，1 字节尾标记）。
+    let mut arc_press_body = 1_u16.to_le_bytes().to_vec();
+    arc_press_body.extend(2_u32.to_le_bytes()); // name 长度 2（含 UTF-16 终止零）
+    arc_press_body.extend(0_u16.to_le_bytes());
+    arc_press_body.extend(7_u16.to_le_bytes()); // short
+    arc_press_body.push(1); // first_flag
+    arc_press_body.extend(0_u32.to_le_bytes()); // driver_class BSTR 字节长 0
+    for value in [1_i32, 2, 3, 4, 5] {
+        arc_press_body.extend(value.to_le_bytes());
+    }
+    arc_press_body.push(0x99); // last_flag
+    // IlluminationProps v0xffff（原生 cmpw $1; jg 为有符号比较，允许负值）。
+    let mut illum_body = 0xffff_u16.to_le_bytes().to_vec();
+    for v in [1.0_f64, 2.0, 3.0, 4.5] {
+        illum_body.extend(v.to_le_bytes());
+    }
+
+    let bytes = wrap(&[
+        (PAPER_CLASS_ID, paper_body.clone()),
+        (EMF_PRINTER_CLASS_ID, emf_body.clone()),
+        (PS_PRINTER_CLASS_ID, ps_body.clone()),
+        (ARC_PRESS_PRINTER_CLASS_ID, arc_press_body.clone()),
+        (ILLUMINATION_PROPS_CLASS_ID, illum_body.clone()),
+    ]);
+    let baseline = layout_tail(11, 0);
+    let mut base_reader = Reader::new(&baseline);
+    let mut base_refs = RefTable10_1::new();
+    read_page_layout_tail_10_1(&mut base_reader, &mut base_refs, 11, 0, 8192, |_| false).unwrap();
+
+    let mut reader = Reader::new(&bytes);
+    let mut refs = RefTable10_1::new();
+    let tail = read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+    assert_eq!(tail.paper_extensions.len(), 1);
+    assert_eq!(tail.paper_extensions[0].index, 0);
+    assert_eq!(tail.paper_extensions[0].body.version, 0);
+    assert_eq!(tail.printer_extensions.len(), 3);
+    assert_eq!(
+        tail.printer_extensions[0].body,
+        PrinterBody10_1::Emf { version: 1 }
+    );
+    assert_eq!(
+        tail.printer_extensions[1].body,
+        PrinterBody10_1::PostScript { version: 0 }
+    );
+    match &tail.printer_extensions[2].body {
+        PrinterBody10_1::ArcPress(ap) => {
+            assert_eq!(ap.version, 1);
+            assert_eq!(ap.short, 7);
+            assert_eq!(ap.longs, [1, 2, 3, 4, 5]);
+            assert_eq!(ap.last_flag, 0x99);
+            assert!(ap.driver_data.is_none());
+        }
+        other => panic!("应读取 ArcPressPrinter：{other:?}"),
+    }
+    assert_eq!(tail.illumination_extensions.len(), 1);
+    assert_eq!(tail.illumination_extensions[0].body.version, 0xffff);
+    assert_eq!(tail.illumination_extensions[0].body.point, [1.0, 2.0, 3.0]);
+    assert_eq!(tail.illumination_extensions[0].body.value, 4.5);
+    assert!(tail.opaque_extensions.is_empty());
+    // 五类无键扩展不会向引用表登记额外对象键。
+    assert_eq!(refs.len(), base_refs.len());
+    assert_eq!(reader.position(), bytes.len());
+
+    // 逐字节截断回滚。
+    for len in 0..bytes.len() {
+        let mut r = Reader::new(&bytes[..len]);
+        let mut t = RefTable10_1::new();
+        assert!(read_page_layout_tail_10_1(&mut r, &mut t, 11, 0, 8192, |_| false).is_err());
+        assert_eq!(r.position(), 0);
+        assert!(t.is_empty());
+    }
+
+    // 超界版本及尾部多余字节均报错并回滚。
+    let mut bad_paper = paper_body.clone();
+    bad_paper[..2].copy_from_slice(&4_u16.to_le_bytes());
+    let mut bad_emf = emf_body.clone();
+    bad_emf[..2].copy_from_slice(&2_u16.to_le_bytes());
+    let mut bad_ps = ps_body.clone();
+    bad_ps[..2].copy_from_slice(&2_u16.to_le_bytes());
+    let mut bad_ap = arc_press_body.clone();
+    bad_ap[..2].copy_from_slice(&3_u16.to_le_bytes());
+    let mut bad_illum = illum_body.clone();
+    bad_illum[..2].copy_from_slice(&2_u16.to_le_bytes());
+    let mut trailing_illum = illum_body.clone();
+    trailing_illum.push(0xaa);
+    for (class_id, body) in [
+        (PAPER_CLASS_ID, bad_paper),
+        (EMF_PRINTER_CLASS_ID, bad_emf),
+        (PS_PRINTER_CLASS_ID, bad_ps),
+        (ARC_PRESS_PRINTER_CLASS_ID, bad_ap),
+        (ILLUMINATION_PROPS_CLASS_ID, bad_illum),
+        (ILLUMINATION_PROPS_CLASS_ID, trailing_illum),
+    ] {
+        let bad = wrap(&[(class_id, body)]);
+        let mut r = Reader::new(&bad);
+        let mut t = RefTable10_1::new();
+        assert!(read_page_layout_tail_10_1(&mut r, &mut t, 11, 0, 8192, |_| false).is_err());
+        assert_eq!(r.position(), 0);
+        assert!(t.is_empty());
+    }
+}
