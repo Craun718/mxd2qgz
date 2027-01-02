@@ -447,8 +447,20 @@ Geometry.dll 10.1.0.3035 的 Save `0x719ed310` 在 `0x719ed320`
 this+0x4c，即完整对象 +0x7c 的 Abbreviation。首次按文档版本显式分支
 发生在第四串之后的 `0x719ed40b`，该分支选择精度与容差布局。
 
-因此即使 10.1 将对象写成 v1，第二串仍为 Abbreviation。原生早期版本
-自身的写方仍需用早期二进制或可区分 Alias 与 Abbreviation 的实档验证。
+因此即使 10.1 将对象写成 v1，第二串仍为 Abbreviation。
+
+复核 `UnknownCoordinateSystem::Load`（`0x719ecd80`，`IPersistStream`
+子对象位于完整对象 `+0x30`）确认读写对称：
+- 串 1（`0x719ece06`）写入 `this+0x54`（完整对象 `+0x84`，`Name`）；
+- 串 2（`0x719ece39`）写入 `this+0x4c`（完整对象 `+0x7c`，`Abbreviation`）；
+- 串 3（`0x719ece57`）再次写入 `this+0x4c`（覆盖串 2）；
+- 串 4 写入 `this+0x50`（完整对象 `+0x80`，`Remarks`）。
+
+`Load` 与 `Save` 均未访问 `this+0x48`（完整对象 `+0x78`，`Alias`），
+且 `Save` 在全部四串写完后的 `0x719ed40b` 才首次按文档版本（`>= 2`）
+分支。本机不存在 10.1 之前的 `Geometry.dll` 二进制，因此无法从 10.1
+静态反汇编判断早期 ArcMap 自身写方是否在第二串写出 `Alias`；该缺口
+仍需更早期 `Geometry.dll` 二进制或第二、第三串可区分的实档验证。
 本轮为静态取证，未在 ArcMap 或 QGIS 中人工验证。
 
 ### 早期文档的第二串证据

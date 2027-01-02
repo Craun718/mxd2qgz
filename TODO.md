@@ -1112,7 +1112,7 @@
       - [x] 核对 10.1 介质 DLL 中 TextureFillSymbol 材质槽 IID 的显式命中与创建方。[调用取证](docs/arcmap-10.1-dep-tail.md#101-介质中的材质接口调用方)
       - [x] 核对 10.1 Desktop 类型库中 TextureFillSymbol 材质槽的实现。[取证](docs/arcmap-10.1-dep-tail.md#101-介质中的材质接口调用方)
       - [x] 核对内置材质创建助手的两个直接调用点均传入 GeometryMaterial。[调用取证](docs/arcmap-10.1-dep-tail.md#材质创建助手的两个直接调用点)
-      - [ ] 核对 TextureFillSymbol 材质槽中经外部 CLSID 提供的实现。
+      - [ ] 核对 TextureFillSymbol 材质槽中经外部 CLSID 提供的实现（10.1 Desktop 的 `_3DSymbols`/`_3DSymbolsUI` 已排除组件类别枚举机制，仅余流内第三方 COM 实例需外部宿主或真实样本取证）。[组件类别核对](docs/arcmap-10.1-dep-tail.md#材质创建助手的两个直接调用点)
       - [x] 定位三种 3D 标记符号的 ISymbol 接口、CLSID 和原生 Load 入口。[派发取证](docs/arcmap-10.1-dep-tail.md#3d-标记符号的持久化入口)
       - [x] 接入 SimpleMarker3DSymbol 对象体及其版本门。[原生取证](docs/arcmap-10.1-dep-tail.md#simplemarker3dsymbol-的对象体)
       - [x] 接入 CharacterMarker3DSymbol 对象体及其版本门。[原生取证](docs/arcmap-10.1-dep-tail.md#charactermarker3dsymbol-的对象体)
@@ -1781,7 +1781,7 @@
       - [x] 用 10.1 原生加载器验证 MarkerNorthArrow 旧 LONG 的零值和非零值边界。[原生探针](docs/arcmap-10.1-legend-family.md#两个旧-long-值的原生加载边界)
       - [x] 对照含非空标记的旧 LONG 零值和非零值在 10.1 中的重保存字节。[原生探针](docs/arcmap-10.1-legend-family.md#非空旧标记的重保存对照)
       - [x] 用 10.1 重保存对象体验证 MarkerNorthArrow v2 的标记元素与原生嵌套键。[原生回归](docs/arcmap-10.1-legend-family.md#非空旧标记的重保存对照)
-      - [ ] 确认 MarkerNorthArrow 旧版标记槽前弃读 int32 的历史写侧用途。
+      - [ ] 确认 MarkerNorthArrow 旧版标记槽前弃读 int32 的历史写侧用途（10.1 `Map.dll` 的 Load/Save/接口/构造均无消费或保留字段，需写出自身版本 < 2 的早期 `Map.dll`）。[10.1 静态复核](docs/arcmap-10.1-legend-family.md#旧标记符号的接收者)
       - [x] 交叉核对 10.8 MarkerNorthArrow 的旧 LONG 读取和保存边界。[取证](docs/arcmap-10.1-legend-family.md#108-的旧-long-兼容路径)
       - [x] 对位旧标记符号 setter 的构造期 MarkerElement 接收者。[原生取证](docs/arcmap-10.1-legend-family.md#旧标记符号的接收者)
       - [x] 按 IMarkerSymbol 校验 MarkerNorthArrow 的旧标记槽类及回引。[取证](docs/arcmap-10.1-legend-family.md#markernortharrow-版本分支复核)
@@ -1844,7 +1844,7 @@
       - [x] 核对 PCS 延迟创建关联 GCS 时四条域串的初值与辅助结构来源。[原生取证](docs/mxd-terra-integrate-sr.md#pcs-创建关联-gcs-时的域串来源)
       - [x] 确认 PCS/GCS 的 DefineEx 将字符串参数转换为 BSTR，再委派 Define 写入持久化域串。[原生委派路径](docs/mxd-terra-integrate-sr.md#defineex-的域串写入路径)
       - [x] 将 PCS/GCS 的前三条域串绑定到 Alias、Abbreviation 和 Remarks，确认空串初始化及 PCS 复制路径。[原生字段映射](docs/mxd-terra-integrate-sr.md#pcs-与-gcs-域串的属性映射)
-      - [ ] 核对早期 ArcMap 自身写出的 UnknownCoordinateSystem 第二串是否为 Alias。
+      - [ ] 核对早期 ArcMap 自身写出的 UnknownCoordinateSystem 第二串是否为 Alias（10.1 `Geometry.dll` Load/Save 均仅读写 Abbreviation 两次且不触及 Alias，需早期 `Geometry.dll` 或二/三串不同的实档）。[10.1 读写复核](docs/arcmap-10.1-pcs-geometry-slots.md#101-保存到旧文档版本)
       - [x] 核对 ArcMap 10.1 降版保存 UnknownCoordinateSystem 时第二串仍为 Abbreviation。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#101-保存到旧文档版本)
       - [x] 按有符号版本门读取 GCS 与 UnknownCoordinateSystem 的旧版体。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#gcs-与-unknowncoordinatesystem-的有符号版本门)
       - [x] 按有符号版本门读取 PCS 的旧版体。[取证](docs/arcmap-10.1-pcs-geometry-slots.md#pcs-的有符号版本门)

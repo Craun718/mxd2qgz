@@ -1200,8 +1200,24 @@ GeometryMaterial，CLSID `0E6F4B27-2BD0-11D6-A4CC-444553547777`。
 
 TextureFillSymbol 的 Load 则在 `0x68050753` 传入材质 IID，
 于 `0x6805075f` 调普通 LoadObject。它从流中的对象头取得
-实例类，仍可能接收具备该接口的外部类。当前没有这类对象的
-宿主字节，尚未执行 ArcMap/QGIS 人工验收。
+实例类，仍可能接收具备该接口的外部类。
+
+进一步核对 `_3DSymbols.dll` 与 `_3DSymbolsUI.dll` 的 `CategoryMgr`
+调用点，排除组件类别枚举机制：两者的 `CategoryMgr::CategoryMgr(GUID)`
+全部调用（`_3DSymbols.dll`：`0x68029689`、`0x68029c18`、`0x6802a057`、
+`0x6802a2b4`、`0x6802a3d3`；`_3DSymbolsUI.dll`：`0x1001065f`）均传入
+CATID `{980BC11D-BE90-4837-8123-18BCEC4D2096}`，并在 `CreateNext` 中
+请求 IID `{95E48B87-336E-4062-9B68-EB8EC9177AB8}`。在 10.1 Desktop
+提取目录中该 IID 出现于 `DaeFile`、`Marker3DFile`、`OpenFlightFile`、
+`SketchUpFile`、`VRML3DFile`、`GpTinFunctions`、`_3DEditorUI`、
+`_3DSymbols` 与 `_3DSymbolsUI` 等 3D 模型导入相关模块，并非
+`IGeometryMaterial`。同时 `_3DSymbols.dll` 的 RTTI 仅含
+`AVGeometryMaterial` / `AUIGeometryMaterial`（及对应列表类），
+未见其他材质实现类。结论：10.1 Desktop 本身不存在针对
+`IGeometryMaterial` 的组件类别/注册表枚举入口；外部 CLSID 仅可能以
+流内记录的第三方 COM 对象形态出现，无法仅靠 10.1 Desktop 静态分析
+发现，仍需外部宿主二进制或真实 MXD 样本取证，尚未执行 ArcMap/QGIS
+人工验收。
 
 ### 3D 标记符号的持久化入口
 
