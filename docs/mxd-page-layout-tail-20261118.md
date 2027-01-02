@@ -1491,3 +1491,25 @@ PageLayout.dll 的 RulerSettings（`0x7b6f7530`）、SnapGrid
 
 `parse` 分别报告三类设置扩展的成功读取数量。合成复合文档的 CLI
 回归同时核对三类计数及未知扩展诊断。
+
+### 布局扩展中的无键 GraphicSnapEnvironment
+
+复核本页已核对摘要的 PageLayout.dll x86 `10.1.0.3035` 中全部 `GetClassID`
+入口：除已接入的 Page、RulerSettings、SnapGrid、SnapGuides、PageIndex
+和宿主自身 PageLayout 外，四个 `fc27fab0..fab3` 类（`0x7b6952a0`、
+`0x7b697340`、`0x7b6a88f0`、`0x7b6f76d0`）均未挂载 IPersistStream 的
+Load/Save 虚表；仅 `GraphicSnapEnvironment`
+（CLSID `{56FD87F7-DDCE-11D1-8778-0000F8751720}`，GetClassID `0x7b6f9850`
+读取 `0x7b71d948`）拥有完整持久化虚表（Load `0x7b6f9880`，Save `0x7b6f9b90`）。
+
+`objdump` 复核 `0x7b6f9880` 确认顺序为：无符号 short 版本（`movzwl` 后
+`cmp $1; jle`，上限 1）、double 容差、有符号计数的 16 字节 `agent_classes`
+GUID 列表，以及有符号计数的 16 字节 `extra_class_ids` GUID 列表。Save
+`0x7b6f9b90` 按相同顺序写回。同版 CartoConverter.dll 的 RTTI 中也只有
+`CMapOptimizationLayoutExtension` 一个布局扩展类。
+
+Rust 抽出共用的 `read_snap_environment`，供 `PageLayout` 尾段直读与
+`read_extensions` 无键扩展分派复用，纳入 `LayoutSnapSettings10_1::Environment`
+并在 `parse` 报告计数。构造回归覆盖 v0/v1 正常读取（含非空 GUID 列表）、
+v2 越界版本、声明体尾部多余字节及截断长度的事务回滚。真实 MXD 宿主中的
+该扩展与 ArcMap/QGIS 人工验收仍待验证。

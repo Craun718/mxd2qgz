@@ -8,8 +8,8 @@ use crate::objects::envelope::{ENVELOPE_CLASS_ID, read_envelope_10_1};
 pub(crate) use extensions::read_converter_option;
 use extensions::{LayoutExtensions10_1, read_extensions};
 use page::{
-    read_class_ids, read_guides, read_layout_map_body, read_page, read_ruler, read_snap_grid,
-    read_version_11_slot,
+    read_guides, read_layout_map_body, read_page, read_ruler, read_snap_environment,
+    read_snap_grid, read_version_11_slot,
 };
 pub use types::*;
 #[cfg(test)]
@@ -103,12 +103,7 @@ pub fn read_page_layout_tail_10_1(
         })?,
     ];
     // GraphicSnapEnvironment 的虚表 Load 直接委派，流中没有对象头。
-    let snap_environment = GraphicSnapEnvironment10_1 {
-        version: read_version(&mut r, 1, "GraphicSnapEnvironment")?,
-        tolerance: r.read_f64_le()?,
-        agent_classes: read_class_ids(&mut r, max)?,
-        extra_class_ids: read_class_ids(&mut r, max)?,
-    };
+    let snap_environment = read_snap_environment(&mut r, max)?;
     let map = read_object_entry_10_1(&mut r, &mut t)?;
     let map_body = match map {
         ObjectEntry10_1::Null => None,

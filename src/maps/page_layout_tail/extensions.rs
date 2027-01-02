@@ -1,6 +1,7 @@
 //! PageLayout 扩展列表与优化/转换选项读取器。
 use super::page::{
-    read_guides, read_layout_map_body, read_page, read_page_index, read_ruler, read_snap_grid,
+    read_guides, read_layout_map_body, read_page, read_page_index, read_ruler,
+    read_snap_environment, read_snap_grid,
 };
 use super::types::*;
 use super::{invalid, read_slot, unsupported};
@@ -492,11 +493,14 @@ pub(super) fn read_extensions(
                     }),
                 }
             }
-            (RULER | GRID | GUIDES, 1..) => {
+            (RULER | GRID | GUIDES | SNAP_ENVIRONMENT, 1..) => {
                 let settings = match class_id {
                     RULER => LayoutSnapSettings10_1::Ruler(read_ruler(&mut body)?),
                     GRID => LayoutSnapSettings10_1::Grid(read_snap_grid(&mut body)?),
-                    _ => LayoutSnapSettings10_1::Guides(read_guides(&mut body, max)?),
+                    GUIDES => LayoutSnapSettings10_1::Guides(read_guides(&mut body, max)?),
+                    _ => {
+                        LayoutSnapSettings10_1::Environment(read_snap_environment(&mut body, max)?)
+                    }
                 };
                 extensions.snap_settings.push((index, settings));
             }

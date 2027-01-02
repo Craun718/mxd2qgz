@@ -830,3 +830,83 @@ fn layout_reads_unkeyed_ruler_grid_and_guides() {
     assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
     assert_eq!(reader.position(), bytes.len());
 }
+
+#[test]
+fn layout_reads_unkeyed_snap_environment_and_rejects_bad_version_or_truncation() {
+    use mxd2qgz::maps::page_layout_tail::LayoutSnapSettings10_1;
+
+    const SNAP_ENV_CLASS_ID: [u8; 16] = [
+        0xf7, 0x87, 0xfd, 0x56, 0xce, 0xdd, 0xd1, 0x11, 0x87, 0x78, 0, 0, 0xf8, 0x75, 0x17, 0x20,
+    ];
+    let agent = [0x11; 16];
+    let extra = [0x22; 16];
+    let build = |version: u16, extra_bytes: &[u8]| {
+        let mut body = version.to_le_bytes().to_vec();
+        body.extend(1.25_f64.to_le_bytes());
+        body.extend(1_u32.to_le_bytes());
+        body.extend(agent);
+        body.extend(1_u32.to_le_bytes());
+        body.extend(extra);
+        body.extend(extra_bytes);
+        let baseline = layout_tail(11, 0);
+        let offset = baseline.len() - 12;
+        let mut bytes = baseline[..offset].to_vec();
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend((body.len() as u64).to_le_bytes());
+        bytes.extend(SNAP_ENV_CLASS_ID);
+        bytes.extend(&body);
+        bytes.extend(&baseline[offset + 4..]);
+        bytes
+    };
+
+    for version in [0_u16, 1_u16] {
+        let bytes = build(version, &[]);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let tail =
+            read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).unwrap();
+        let [(0, LayoutSnapSettings10_1::Environment(env))] =
+            tail.snap_settings_extensions.as_slice()
+        else {
+            panic!("应读取 GraphicSnapEnvironment 扩展");
+        };
+        assert_eq!(env.version, version);
+        assert_eq!(env.tolerance, 1.25);
+        assert_eq!(env.agent_classes, vec![agent]);
+        assert_eq!(env.extra_class_ids, vec![extra]);
+        assert_eq!(tail.version_11_slot, Some(ObjectEntry10_1::Null));
+        assert_eq!(reader.position(), bytes.len());
+    }
+
+    // 版本 2 超出原生上限（cmp 1; jle），应报错并回滚。
+    let bad_version = build(2, &[]);
+    let mut reader = Reader::new(&bad_version);
+    let mut refs = RefTable10_1::new();
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), 0);
+
+    // 声明体尾部存在未消费字节时报错并回滚。
+    let trailing = build(1, &[0xaa]);
+    let mut reader = Reader::new(&trailing);
+    let mut refs = RefTable10_1::new();
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), 0);
+
+    // 声明体长短于实际内容时报错并回滚。
+    let baseline = layout_tail(11, 0);
+    let offset = baseline.len() - 12;
+    let mut truncated = baseline[..offset].to_vec();
+    truncated.extend(1_u32.to_le_bytes());
+    truncated.extend(10_u64.to_le_bytes());
+    truncated.extend(SNAP_ENV_CLASS_ID);
+    truncated.extend(1_u16.to_le_bytes());
+    truncated.extend(1.25_f64.to_le_bytes());
+    truncated.extend(&baseline[offset + 4..]);
+    let mut reader = Reader::new(&truncated);
+    let mut refs = RefTable10_1::new();
+    assert!(read_page_layout_tail_10_1(&mut reader, &mut refs, 11, 0, 8192, |_| false).is_err());
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs.len(), 0);
+}
