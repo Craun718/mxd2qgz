@@ -44,22 +44,6 @@ pub struct GpRaFieldDomain10_1 {
     pub string_lists: [(i32, Vec<String>); 2],
 }
 
-pub const GP_SA_NEIGHBORHOOD_DOMAIN_CLASS_ID: [u8; 16] = [
-    0xfc, 0x70, 0x4c, 0x25, 0xf5, 0xf9, 0xaf, 0x4b, 0xa0, 0x39, 0x0c, 0x5c, 0xd3, 0x73, 0x38, 0x05,
-];
-
-pub const GP_SA_REMAP_DOMAIN_CLASS_ID: [u8; 16] = [
-    0x6d, 0x51, 0xa8, 0xac, 0xd9, 0x30, 0x02, 0x40, 0x87, 0x44, 0x62, 0x41, 0x35, 0x0e, 0x6f, 0x73,
-];
-
-pub const GP_SA_NAME_DOMAIN_CLASS_ID: [u8; 16] = [
-    0x4e, 0x8f, 0xa7, 0xc6, 0xf5, 0xa1, 0x1a, 0x42, 0xad, 0x8c, 0xc4, 0xc9, 0xec, 0x85, 0x4a, 0x40,
-];
-
-pub const GP_SA_TEXT_TABLE_NAME_DOMAIN_CLASS_ID: [u8; 16] = [
-    0x5a, 0x92, 0x1b, 0xa5, 0x1e, 0x78, 0x3b, 0x4a, 0x99, 0x20, 0xb7, 0x6f, 0xc2, 0xc4, 0x32, 0xda,
-];
-
 pub const GP_SA_GEO_DATA_DOMAIN_CLASS_ID: [u8; 16] = [
     0x5f, 0x90, 0x6f, 0x61, 0x6d, 0x75, 0xc1, 0x46, 0xa5, 0xe9, 0xa7, 0x70, 0x76, 0xc8, 0xc7, 0x40,
 ];
@@ -268,6 +252,11 @@ pub enum GpTopoDomain10_1 {
         raw_count: i32,
         values: Vec<i32>,
     },
+    GaSearchNeighborhood {
+        version: i16,
+        raw_count: i32,
+        values: Vec<i32>,
+    },
     Range {
         version: i16,
         flags: u32,
@@ -400,6 +389,7 @@ pub(super) fn read_gp_topo_domain_slot_10_1(
                     | GP_FILE_DOMAIN_CLASS_ID
                     | GP_RANGE_DOMAIN_CLASS_ID
                     | GP_WORKSPACE_DOMAIN_CLASS_ID
+                    | GP_GA_SEARCH_NEIGHBORHOOD_DOMAIN_CLASS_ID
                     | GP_DATASET_DOMAIN_CLASS_ID
                     | GP_FEATURE_CLASS_DOMAIN_CLASS_ID
                     | GP_ARC_INFO_ITEM_DOMAIN_CLASS_ID
@@ -840,6 +830,19 @@ pub(super) fn read_gp_topo_domain_slot_10_1(
             let version = read_gp_name_version(reader, 1, "GPWorkspaceDomain")?;
             let (raw_count, values) = read_gp_domain_longs(reader, max_bytes, "GPWorkspaceDomain")?;
             Some(Box::new(GpTopoDomain10_1::Workspace {
+                version,
+                raw_count,
+                values,
+            }))
+        }
+        ObjectEntry10_1::NewObject {
+            class_id: GP_GA_SEARCH_NEIGHBORHOOD_DOMAIN_CLASS_ID,
+            ..
+        } => {
+            let version = read_gp_name_version(reader, 1, "GPGASearchNeighborhoodDomain")?;
+            let (raw_count, values) =
+                read_gp_domain_longs(reader, max_bytes, "GPGASearchNeighborhoodDomain")?;
+            Some(Box::new(GpTopoDomain10_1::GaSearchNeighborhood {
                 version,
                 raw_count,
                 values,

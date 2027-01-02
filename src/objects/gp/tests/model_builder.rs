@@ -393,3 +393,80 @@ fn md_variable_reads_composite_type_name_and_same_key_reference() {
     assert_eq!(reader.position(), 0);
     assert_eq!(refs, before);
 }
+
+#[test]
+fn gp_ga_search_neighborhood_domain_reads_signed_version_list_and_backref() {
+    let mut bytes = GP_GA_SEARCH_NEIGHBORHOOD_DOMAIN_CLASS_ID.to_vec();
+    bytes.extend(11_u32.to_le_bytes());
+    bytes.extend(1_i16.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(10_i32.to_le_bytes());
+    bytes.extend((-3_i32).to_le_bytes());
+    let end = bytes.len();
+    bytes.push(0x5a);
+
+    let mut refs = RefTable10_1::new();
+    let mut reader = Reader::new(&bytes);
+    let slot = read_gp_topo_domain_slot_10_1(&mut reader, 1024, &mut refs, 0).unwrap();
+    assert!(matches!(
+        slot.body.as_deref(),
+        Some(GpTopoDomain10_1::GaSearchNeighborhood {
+            version: 1,
+            raw_count: 2,
+            values,
+        }) if values == &[10, -3]
+    ));
+    assert_eq!(reader.position(), end);
+    assert_eq!(reader.read_bytes(1).unwrap(), &[0x5a]);
+
+    // 负版本通过原生 cmpw $1; jg 版本门，负计数读取零项。
+    let mut neg = GP_GA_SEARCH_NEIGHBORHOOD_DOMAIN_CLASS_ID.to_vec();
+    neg.extend(12_u32.to_le_bytes());
+    neg.extend((-1_i16).to_le_bytes());
+    neg.extend((-2_i32).to_le_bytes());
+    let mut neg_reader = Reader::new(&neg);
+    let neg_slot = read_gp_topo_domain_slot_10_1(&mut neg_reader, 1024, &mut refs, 0).unwrap();
+    assert!(matches!(
+        neg_slot.body.as_deref(),
+        Some(GpTopoDomain10_1::GaSearchNeighborhood {
+            version: -1,
+            raw_count: -2,
+            values,
+        }) if values.is_empty()
+    ));
+    assert_eq!(neg_reader.position(), neg.len());
+
+    // 版本 2 被拒绝。
+    let mut bad_ver = GP_GA_SEARCH_NEIGHBORHOOD_DOMAIN_CLASS_ID.to_vec();
+    bad_ver.extend(13_u32.to_le_bytes());
+    bad_ver.extend(2_i16.to_le_bytes());
+    bad_ver.extend(0_i32.to_le_bytes());
+    assert!(read_gp_topo_domain_slot_10_1(&mut Reader::new(&bad_ver), 1024, &mut refs, 0).is_err());
+
+    // 同键回引。
+    let mut backref = GP_GA_SEARCH_NEIGHBORHOOD_DOMAIN_CLASS_ID.to_vec();
+    backref.extend(11_u32.to_le_bytes());
+    let mut backref_reader = Reader::new(&backref);
+    let backref_slot =
+        read_gp_topo_domain_slot_10_1(&mut backref_reader, 1024, &mut refs, 0).unwrap();
+    assert!(matches!(
+        backref_slot.entry,
+        ObjectEntry10_1::BackReference { key: 11, .. }
+    ));
+    assert!(backref_slot.body.is_none());
+    assert_eq!(backref_reader.position(), backref.len());
+
+    // 截断报错。
+    for len in [18, 22, 26] {
+        let mut trunc_refs = RefTable10_1::new();
+        assert!(
+            read_gp_topo_domain_slot_10_1(
+                &mut Reader::new(&bytes[..len]),
+                1024,
+                &mut trunc_refs,
+                0
+            )
+            .is_err()
+        );
+    }
+}

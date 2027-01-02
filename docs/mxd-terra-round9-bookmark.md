@@ -7869,3 +7869,48 @@ MdObjects.dll 10.1.0.3035 在 `0x7a13c26a` 请求 IMdParameter；
 MdParameter 的主 QI `0x7a1379e0` 返回相应接口。SystemCore 同版
 按键取得实例并查询接口。参数槽回归覆盖异类磁盘头的有效回引、
 错类及仅登记键。其他持久化实现及 ArcMap/QGIS 人工验收待进行。
+
+##### MdProcess / GPParameterBase 其余接口槽的持久化类全集复核（2027-01-02）
+
+针对 `GPParameterBase::Load`（`GeoprocessingLib.dll` 10.1.0.3035，
+SHA-256 `8626273d18ff3f166f26e6aba61a4dfcdc9ad633206b9004ba05437f3352b3d6`，
+`0x71d74890`）除 `IName` 与 `IGPValue` 外的三个对象槽，枚举全部 72 份
+Desktop 10.1 OLB（10,392 个类型）、`esri.clsid.xml` 及全部 1,115 个
+Desktop 10.1 DLL 的小端 IID 字节引用，并用 `objdump` / PE RTTI 核对
+所有 `mov ecx, guid_va` 型 QI 分支。
+
+| 槽位与读取点 | 接口名与 IID | 类型库 coclass 数 | DLL 命中数与 QI 实现模块 | 覆盖结论 |
+| --- | --- | --- | --- | --- |
+| 全版本 `0x71d74a23` | `IGPDomain` (`0948F56F-9A99-4672-959E-3519F5676ADD`) | 33（`esriGeoprocessing` 29、`esriSpatialAnalyst` 4） | 40 个 DLL 命中；仅 6 个含 QI 实现：`GpObjects.dll`（22 处）、`GPSACore.dll`（4 处）、`GPCartography.dll`（`GPRepresentationLayerDomain`）、`GpCoreFunctions.dll`（`GPLayersAndTablesDomain`、`GPTablesDomain`）、`GpRasterFunctions.dll`（`GPRAFieldDomain`、`GPSAGeoDataDomain`）及 **`GPGACore.dll`（1 处）** | 33 个公开 coclass 全部已在 `src/objects/gp/domain.rs` 分派；额外检出未入类型库的 `GPGASearchNeighborhoodDomain`，本轮已逆向并接入。 |
+| v5 起 `0x71d74bd1` | `IGPChoiceList` (`1A4B7A52-E1D9-4AB8-A741-70467CBF9F5F`) | 4 | 6 个 DLL 命中：`GpObjects.dll`（`0x74691b98`）、`FileDataElements.dll`（`0x6f9c856a`，`GPArcInfoItemType` 无 `IPersistStream`）、`GdbCore.dll`（`0x709e24ea`，`FieldType` 无 `IPersistStream`）；`GeoProcessor.dll`、`GeoprocessingLib.dll`、`GpToolboxUI.dll` 均为调用方 | 2 个可持久化类（`GPArcInfoItemChoiceList`、`GPFieldChoiceList`）均已接入 `src/objects/gp/parameter.rs`。 |
+| v7 `0x71d74c1b`（常量 `0x71e46980`） | `IGPSchema` (`5E78CE61-0B9F-43E8-84E3-C3F0C9DCE34F`) | 4 | 7 个 DLL 命中：`GpObjects.dll`（`0x747abcf4` 恰好 4 处 QI：`0x746a2b78` / `0x746cd4e8` / `0x746fe258` / `0x7470f7d8`，对应 4 个公开 schema）；其余 6 个 DLL（`GPCartography`、`GPSAFunctions`、`GeoProcessor`、`GeoprocessingLib`、`GpCoreFunctions`、`GpTinFunctions`）均为调用方 | 4 个公开 coclass 全部已接入 `src/objects/gp/parameter.rs`。 |
+
+###### GPGASearchNeighborhoodDomain（未入类型库）
+
+- 模块身份：`GPGACore.dll`（PE32 x86，文件/产品版本 `10.1.0.3035`，
+  原始名 `GPGACore.DLL`，SHA-256
+  `40611a8224229dfb77529ba0954508932e8f90c142e729a33e63ebf6d15a31e1`）。
+- 注册与虚表：`esri.clsid.xml` 登记
+  `CLSID="C429CDA0-FB26-47E9-AD79-DD232AEFFBEC"`、
+  `progID="GPGASearchNeighborhoodDomain"`；72 份 OLB 均未收录。
+  构造函数 `0x7424bc1f..0x7424bc38` 将 `0x7425f780` 处该 CLSID 写入
+  完整对象 `+0x20`。主 QI `0x7424bda0` 对 `IGPDomain`
+  （`0x7425f750`）返回 `+0x10`，对 `IPersistStream`
+  （`0x7425e380`）返回 `+0x1c`（虚表 `0x7425f6fc`）。
+  `GetClassID` 跳板 `0x7425a7c1` 延迟导入
+  `GeoprocessingLib.dll!?GetClassID@GPDomain@@UAGJPAU_GUID@@@Z`。
+- `Load` `0x7424c2e0` / `Save` `0x7424c3b0` 布局：
+  1. 有符号 `short` 版本（`cmpw $0x1, 0xc(%ebp); jg 0x7424c310`，接受 `<= 1` 含负值；`Save` 写 `0x7425e5a4` 处的 `1`）。
+  2. 有符号 `LONG` 计数（`AfStreamRead/Write` 导入槽 `0x7425e088` / `0x7425e090`）。
+  3. 正计数逐项读写 `LONG`，非正计数读取零项，无尾字段。
+- 实现与边界：`src/objects/gp/class_ids.rs` 新增
+  `GP_GA_SEARCH_NEIGHBORHOOD_DOMAIN_CLASS_ID`；`src/objects/gp/domain.rs`
+  新增 `GpTopoDomain10_1::GaSearchNeighborhood` 并支持新对象与同键回引。
+  `src/objects/gp/tests/model_builder.rs` 的合成测试覆盖 v1、负版本、
+  负计数、版本 2 拒绝、同键回引及截断报错。在 405 份仓库样本与
+  10.1/10.8 介质流中扫描该 CLSID 命中 0 次。
+
+本轮静态审计闭合了 10.1 内置桌面模块中 `IGPDomain`、`IGPChoiceList`、
+`IGPSchema` 三个接口槽的持久化类清点。仍未覆盖：外部第三方扩展、
+间接 COM 表、`GPContainerSchema` 子列表及其他 `IName`/`IGPValue` 实现；
+未在 ArcMap 10.1 或 QGIS 中运行或目视验收。
