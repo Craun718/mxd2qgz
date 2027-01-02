@@ -4,6 +4,11 @@
 use crate::layers::feature_layer_tail::{
     LEGEND_GROUP_CLASS_ID, LegendGroupSlot10_1, read_legend_group_body_10_1,
 };
+pub use crate::layers::globe_layer_properties::{
+    GLOBE_LAYER_INFO_CLASS_ID, GLOBE_SERVER_GROUP_LAYER_CLASS_ID, GlobeLayer10_1,
+    GlobeLayerInfo10_1, GlobeServerGroupLayer10_1,
+};
+use crate::layers::globe_layer_properties::{read_globe_layer, read_globe_server_group_layer_10_1};
 pub use crate::layers::layer_extensions::LayerExtensionEntry10_1 as Graphics3dExtension10_1;
 use crate::layers::layer_extensions::{
     LayerExtensionEntry10_1, read_layer_extensions_preserving_unknown_10_1,
@@ -149,76 +154,12 @@ pub struct Graphics3dLayer10_1 {
     pub associated_globe_layer: Option<Box<GlobeLayer10_1>>,
     /// GlobeServerLayer.dll 的 GlobeServerSubLayer 新对象体，头部保存在 associated_layer。
     pub associated_globe_server_sub_layer: Option<Box<GlobeServerSubLayer10_1>>,
+    /// GlobeServerLayer.dll 的 GlobeServerGroupLayer 新对象体，头部保存在 associated_layer。
+    pub associated_globe_server_group_layer: Option<Box<GlobeServerGroupLayer10_1>>,
     pub envelope: Graphics3dObject10_1<Envelope10_1>,
     pub element_count: i32,
     pub elements: Vec<Graphics3dElement10_1>,
     pub tail: Graphics3dTail10_1,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct GlobeLayer10_1 {
-    pub version: u16,
-    pub name: String,
-    pub shorts: [i16; 3],
-    pub doubles: [f64; 2],
-    pub extensions: Vec<Graphics3dExtension10_1>,
-    pub fields_v2: Option<(String, [f64; 2])>,
-    pub envelope_v3: Option<Graphics3dObject10_1<Envelope10_1>>,
-}
-
-fn read_globe_layer(
-    r: &mut Reader<'_>,
-    max: usize,
-    refs: &mut RefTable10_1,
-) -> io::Result<GlobeLayer10_1> {
-    // GlobeLayer::Load (0x72f3d0c0) 仅接受 1..=3。
-    let version = r.read_u16_le()?;
-    if !(1..=3).contains(&version) {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            format!("GlobeLayer 版本 {version} 超出 1..=3"),
-        ));
-    }
-    let name = read_string_10_1(r, max)?;
-    let first_short = r.read_u16_le()? as i16;
-    let doubles = [r.read_f64_le()?, r.read_f64_le()?];
-    let shorts = [
-        first_short,
-        r.read_u16_le()? as i16,
-        r.read_u16_le()? as i16,
-    ];
-    let extensions = read_layer_extensions_preserving_unknown_10_1(r, max, refs)?;
-    let fields_v2 = (version >= 2)
-        .then(|| {
-            Ok::<_, io::Error>((
-                read_string_10_1(r, max)?,
-                [r.read_f64_le()?, r.read_f64_le()?],
-            ))
-        })
-        .transpose()?;
-    let envelope_v3 = (version >= 3)
-        .then(|| read_envelope(r, max, refs))
-        .transpose()?;
-    if let Some(Graphics3dObject10_1 {
-        entry: ObjectEntry10_1::BackReference { class_id, key },
-        ..
-    }) = &envelope_v3
-        && (*class_id != ENVELOPE_CLASS_ID || refs.contains_map(*key))
-    {
-        return Err(io::Error::new(
-            ErrorKind::Unsupported,
-            "GlobeLayer 的 IEnvelope 回引没有匹配的包络类",
-        ));
-    }
-    Ok(GlobeLayer10_1 {
-        version,
-        name,
-        shorts,
-        doubles,
-        extensions,
-        fields_v2,
-        envelope_v3,
-    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -708,7 +649,7 @@ fn read_object<T>(
     Ok(Graphics3dObject10_1 { entry, body })
 }
 
-fn read_envelope(
+pub(super) fn read_envelope(
     r: &mut Reader<'_>,
     max: usize,
     refs: &mut RefTable10_1,
@@ -820,6 +761,7 @@ pub fn read_graphics_3d_layer_10_1(
     let mut associated_layer_body = None;
     let mut associated_globe_layer = None;
     let mut associated_globe_server_sub_layer = None;
+    let mut associated_globe_server_group_layer = None;
     if let ObjectEntry10_1::NewObject { class_id, .. } = associated_layer {
         if class_id == GLOBE_LAYER_CLASS_ID {
             associated_globe_layer =
@@ -830,6 +772,11 @@ pub fn read_graphics_3d_layer_10_1(
             associated_globe_server_sub_layer = Some(Box::new(read_globe_server_sub_layer(
                 &mut r, max, &mut refs,
             )?));
+        } else if class_id == GLOBE_SERVER_GROUP_LAYER_CLASS_ID {
+            associated_globe_server_group_layer =
+                Some(Box::new(refs.with_nested_graphics(|refs| {
+                    read_globe_server_group_layer_10_1(&mut r, max, refs)
+                })?));
         } else {
             associated_layer_body = Some(Box::new(read_complete_layer_body_10_1(
                 &mut r, class_id, max, &mut refs,
@@ -847,7 +794,9 @@ pub fn read_graphics_3d_layer_10_1(
         let candidate = refs.registered_class(*key).unwrap_or(*class_id);
         if !matches!(
             candidate,
-            GLOBE_LAYER_CLASS_ID | GLOBE_SERVER_SUB_LAYER_CLASS_ID
+            GLOBE_LAYER_CLASS_ID
+                | GLOBE_SERVER_SUB_LAYER_CLASS_ID
+                | GLOBE_SERVER_GROUP_LAYER_CLASS_ID
         ) && known_layer_masking_support_10_1(&candidate) == LayerMaskingSupport10_1::Unresolved
         {
             return Err(unsupported(&candidate, "三维图形容器的 ILayer 回引"));
@@ -976,6 +925,7 @@ pub fn read_graphics_3d_layer_10_1(
         associated_layer_body,
         associated_globe_layer,
         associated_globe_server_sub_layer,
+        associated_globe_server_group_layer,
         envelope,
         element_count,
         elements,

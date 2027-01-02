@@ -516,3 +516,260 @@ fn map_server_legend_handles_backref_and_rejects_unsupported_symbol() {
     assert_eq!(reader.position(), 0);
     assert_eq!(refs, before);
 }
+
+fn write_empty_string(out: &mut Vec<u8>) {
+    out.extend([2, 0, 0, 0, 0, 0]);
+}
+
+fn write_empty_group_layer_v11(out: &mut Vec<u8>) {
+    out.extend(11_u16.to_le_bytes());
+    write_empty_string(out);
+    out.extend([0; 6 + 16]);
+    out.extend(0_u32.to_le_bytes()); // 0 子图层
+    out.extend([0; 2 + 16 + 8 + 4]);
+    write_empty_string(out);
+    out.extend([0; 2 + 16 + 2 + 6]);
+}
+
+fn write_minimal_ags_server_object_name(out: &mut Vec<u8>, key: u32, conn_key: u32, ps_key: u32) {
+    let bstr = [1, 0, 0, 0, b'x', 0, 0, 0];
+    out.extend(crate::layers::cache_tile_reader::AGS_SERVER_OBJECT_NAME);
+    out.extend(key.to_le_bytes());
+    out.extend(3_i16.to_le_bytes());
+    out.extend(bstr.repeat(3));
+    out.extend(crate::layers::cache_tile_reader::AGS_SERVER_CONNECTION_NAME);
+    out.extend(conn_key.to_le_bytes());
+    out.extend(2_i16.to_le_bytes());
+    out.extend(crate::objects::property_set::PROPERTY_SET_CLASS_ID);
+    out.extend(ps_key.to_le_bytes());
+    out.extend(1_u16.to_le_bytes());
+    out.extend(0_u32.to_le_bytes());
+    write_empty_string(out);
+    out.extend(bstr.repeat(3));
+}
+
+fn write_minimal_globe_layer_info(
+    out: &mut Vec<u8>,
+    key: u32,
+    version: i16,
+    nested_globe_graphics: Option<u32>,
+) {
+    out.extend(GLOBE_LAYER_INFO_CLASS_ID);
+    out.extend(key.to_le_bytes());
+    out.extend(version.to_le_bytes());
+    out.extend(42_i32.to_le_bytes()); // layer_id
+    write_utf16_string(out, "a");
+    write_utf16_string(out, "b");
+    write_utf16_string(out, "c");
+    out.extend(1_i16.to_le_bytes()); // flag_28
+    out.extend([0; 16]); // Null IEnvelope
+    out.extend([0; 16]); // Null IFields
+    write_utf16_string(out, "n34");
+    out.extend([0; 102]); // scalars_a（含重复 +0x78 double）
+    write_utf16_string(out, "a8");
+    out.extend([0; 24]); // scalars_b
+    write_utf16_string(out, "c8");
+    if version > 1 {
+        out.extend([1, 0, 2, 0, 3, 0, 0, 0]);
+    }
+    if version > 2 {
+        out.extend(4_i16.to_le_bytes());
+    }
+    if version > 3 {
+        if let Some(gl_key) = nested_globe_graphics {
+            out.extend(1_i16.to_le_bytes());
+            out.extend(GLOBE_GRAPHICS_LAYER_CLASS_ID);
+            out.extend(gl_key.to_le_bytes());
+            // 最小 GlobeGraphicsLayer v1
+            out.extend(1_u16.to_le_bytes());
+            write_utf16_string(out, "nested");
+            out.extend([0; 4]); // short×2
+            out.extend([0; 16]); // Null ILayer
+            out.extend([0; 16]); // Null IEnvelope
+            out.extend(0_i32.to_le_bytes()); // 0 元素
+            out.extend(0_u32.to_le_bytes()); // 0 扩展
+            out.extend([0; 4]); // 尾 short×2
+        } else {
+            out.extend(0_i16.to_le_bytes());
+        }
+    }
+    if version > 4 {
+        write_utf16_string(out, "v5");
+    }
+    if version > 5 {
+        out.extend([5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0]);
+    }
+    if version > 6 {
+        out.extend(1.5_f64.to_le_bytes());
+        out.extend(9_u32.to_le_bytes());
+    }
+    if version > 7 {
+        out.extend(10_u32.to_le_bytes());
+    }
+}
+
+fn full_globe_server_group_fixture(
+    host_class: [u8; 16],
+    group_ver: u16,
+    info_ver: i16,
+    nested_globe_graphics: Option<u32>,
+) -> (Vec<u8>, usize, usize) {
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    write_utf16_string(&mut bytes, "Host");
+    if host_class == GRAPHICS_LAYER_3D_CLASS_ID {
+        bytes.resize(bytes.len() + 8, 0);
+    } else {
+        bytes.resize(bytes.len() + 4, 0);
+    }
+    bytes.extend(GLOBE_SERVER_GROUP_LAYER_CLASS_ID);
+    bytes.extend(801_u32.to_le_bytes());
+    let group_ver_off = bytes.len();
+    bytes.extend(group_ver.to_le_bytes());
+    write_empty_group_layer_v11(&mut bytes);
+    write_minimal_ags_server_object_name(&mut bytes, 802, 803, 804);
+    let info_ver_off = bytes.len() + 20;
+    write_minimal_globe_layer_info(&mut bytes, 805, info_ver, nested_globe_graphics);
+    bytes.extend(11_i16.to_le_bytes());
+    bytes.extend((-12_i16).to_le_bytes());
+    // 父容器尾部
+    bytes.extend([0; 16]); // Null IEnvelope
+    bytes.extend(0_i32.to_le_bytes()); // 0 元素
+    if host_class == GLOBE_GRAPHICS_LAYER_CLASS_ID {
+        bytes.extend(0_u32.to_le_bytes()); // 0 扩展
+        bytes.extend([0; 4]); // 尾 short×2
+    }
+    (bytes, group_ver_off, info_ver_off)
+}
+
+#[test]
+fn reads_first_occurrence_globe_server_group_layer_in_both_hosts() {
+    for host in [GRAPHICS_LAYER_3D_CLASS_ID, GLOBE_GRAPHICS_LAYER_CLASS_ID] {
+        let (bytes, _, _) = full_globe_server_group_fixture(host, 1, 8, Some(806));
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let layer = read_graphics_3d_layer_10_1(&host, &mut reader, 4096, &mut refs).unwrap();
+        let grp = layer.associated_globe_server_group_layer.unwrap();
+        assert_eq!(grp.version, 1);
+        assert_eq!(grp.shorts, [11, -12]);
+        assert!(grp.server_object_name.body.is_some());
+        let info = grp.layer_info.body.unwrap();
+        assert_eq!(info.version, 8);
+        assert_eq!(info.layer_id, 42);
+        assert_eq!(info.strings, ["a", "b", "c"]);
+        assert_eq!(info.name_34, "n34");
+        assert_eq!(info.string_a8, "a8");
+        assert_eq!(info.string_c8, "c8");
+        assert_eq!(info.v2_fields, Some((1, 2, 3)));
+        assert_eq!(info.v3_short, Some(4));
+        assert!(info.v4_graphics_layer.unwrap().body.is_some());
+        assert_eq!(info.v5_string.as_deref(), Some("v5"));
+        assert_eq!(info.v6_words, Some([5, 6, 7, 8]));
+        assert_eq!(info.v7_fields, Some((1.5, 9)));
+        assert_eq!(info.v8_word, Some(10));
+        for k in 801..=806 {
+            assert!(refs.contains(k), "对象键 {k} 应已登记");
+        }
+        assert_eq!(reader.remaining(), 0);
+    }
+}
+
+#[test]
+fn globe_server_group_layer_version_gates_and_truncation_rollback() {
+    // 无符号版本门：仅接受 1，0/2/0xFFFF 均拒绝并回滚。
+    for bad_ver in [0_u16, 2, 0xFFFF] {
+        let (bytes, _, _) =
+            full_globe_server_group_fixture(GRAPHICS_LAYER_3D_CLASS_ID, bad_ver, 1, None);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        refs.register(7);
+        let before = refs.clone();
+        let err =
+            read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+                .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidData);
+        assert_eq!(reader.position(), 0);
+        assert_eq!(refs, before);
+    }
+
+    // GlobeLayerInfo 有符号版本门：-1/0/1/4(present=0) 通过，9 拒绝并回滚。
+    for good_ver in [-1_i16, 0, 1, 4] {
+        let (bytes, _, _) =
+            full_globe_server_group_fixture(GRAPHICS_LAYER_3D_CLASS_ID, 1, good_ver, None);
+        let mut reader = Reader::new(&bytes);
+        let mut refs = RefTable10_1::new();
+        let layer =
+            read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+                .unwrap();
+        let info = layer
+            .associated_globe_server_group_layer
+            .unwrap()
+            .layer_info
+            .body
+            .unwrap();
+        assert_eq!(info.version, good_ver);
+        assert!(info.v4_graphics_layer.is_none());
+        assert_eq!(reader.remaining(), 0);
+    }
+    let (bad_info, _, _) = full_globe_server_group_fixture(GRAPHICS_LAYER_3D_CLASS_ID, 1, 9, None);
+    let mut reader = Reader::new(&bad_info);
+    let mut refs = RefTable10_1::new();
+    refs.register(7);
+    let before = refs.clone();
+    assert_eq!(
+        read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidData
+    );
+    assert_eq!(reader.position(), 0);
+    assert_eq!(refs, before);
+
+    // 逐字节截断回滚。
+    let (base, group_ver_off, _) =
+        full_globe_server_group_fixture(GLOBE_GRAPHICS_LAYER_CLASS_ID, 1, 8, Some(806));
+    let mut refs = RefTable10_1::new();
+    refs.register(9);
+    let before = refs.clone();
+    for end in group_ver_off..base.len() {
+        let mut reader = Reader::new(&base[..end]);
+        assert!(
+            read_graphics_3d_layer_10_1(
+                &GLOBE_GRAPHICS_LAYER_CLASS_ID,
+                &mut reader,
+                4096,
+                &mut refs
+            )
+            .is_err(),
+            "截断位置 {end} 应失败"
+        );
+        assert_eq!(reader.position(), 0, "截断位置 {end}");
+        assert_eq!(refs, before);
+    }
+}
+
+#[test]
+fn globe_server_group_layer_backref_and_unsupported_rollback() {
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    write_utf16_string(&mut bytes, "");
+    bytes.resize(bytes.len() + 8, 0); // Scene
+    // 头部类伪装，实际登记为 GlobeServerGroupLayer
+    bytes.extend(MAP_CLASS_ID);
+    bytes.extend(88_u32.to_le_bytes());
+    bytes.extend([0; 16]); // 空包络
+    bytes.extend(0_i32.to_le_bytes()); // 0 元素
+
+    let mut refs = RefTable10_1::new();
+    refs.register_new_class(88, GLOBE_SERVER_GROUP_LAYER_CLASS_ID);
+    let mut reader = Reader::new(&bytes);
+    let layer =
+        read_graphics_3d_layer_10_1(&GRAPHICS_LAYER_3D_CLASS_ID, &mut reader, 4096, &mut refs)
+            .unwrap();
+    assert_eq!(
+        layer.associated_layer,
+        ObjectEntry10_1::BackReference {
+            class_id: GLOBE_SERVER_GROUP_LAYER_CLASS_ID,
+            key: 88
+        }
+    );
+    assert_eq!(reader.remaining(), 0);
+}

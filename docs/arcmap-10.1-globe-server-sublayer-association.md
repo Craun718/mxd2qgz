@@ -103,17 +103,69 @@ Rust 读取器已在 `src/layers/graphics_3d.rs` 接入两类 3D 容器关联槽
 `ISymbol`）首次出现对象体链路；任何版本越界、未支持子类、子停止或截断均回滚游标
 与引用表。
 
+## GlobeServerGroupLayer 与 GlobeLayerInfo（10.1.0.3035）
+
+同一 `GlobeServerLayer.dll`（ImageBase `0x73010000`）的 `GlobeServerGroupLayer`
+（RTTI `0x7302d0c0`）在构造器 `0x730110c9` 聚合 `CLSID_GroupLayer`
+（`EDAD6647-1810-11D1-86AE-0000F8751720`），其主 QI `0x730111f0` 对 `IID_IUnknown`
+（`0x730262cc`）及未知接口通过 `0x73022240` 委派至聚合内层，从而提供 `ILayer`。
+`this+0x18` 的 `IPersistStream` 虚表（`0x7302651c`）：
+
+- `GetClassID`（`0x73011600`）：复制 `0x730265b4` 的
+  `94C51115-42F6-4C50-BD88-B24D5531BB42`；
+- `Load`（`0x73011650`）：无符号 `u16` 版本门（`0x730116ae–0x730116b5`：
+  `dec eax; test ax, ax; ja E_FAIL`，仅接受 `1`）、内层聚合 `GroupLayer`
+  `IPersistStream::Load`、普通 `LoadObject` 槽 `IAGSServerObjectName`
+  （`436BD37C-FE61-4A2E-9D74-1AE6FC8D654D`）、普通 `LoadObject` 槽
+  `IGlobeLayerInfo`（`6A04B829-32CA-4BC0-BF6D-DD655FD80306`）、两个 `i16`
+  （`+0x1a`、`+0x18`）；
+- `Save`（`0x730117a0`）：版本表 `0x730263d4` 为 `(-1, -1, 1, 1, 1)`，同序写出。
+
+同一 `GlobeServer.dll`（ImageBase `0x72fa0000`）的 `GlobeLayerInfo`
+（`this+0x18` `IPersistStream` 虚表 `0x72fd0848`）：
+
+- `GetClassID`（`0x72fa1010`）：复制 `0x72fd09b4` 的
+  `FFF647EA-61F9-460B-B65A-293AF8C35D21`；
+- `Load`（`0x72fa1f00`）：有符号 `i16` 版本门（`0x72fa1f2f–0x72fa1f34`：`<= 8`，
+  超出返回 `E_FAIL`）、`i32`（`+0x18`）、3 个 `String`（`+0x1c/+0x20/+0x24`）、
+  `i16`（`+0x28`）、`IEnvelope` 槽（`+0x2c`）、`IFields` 槽（`+0x30`）、
+  `String`（`+0x34`）、102 字节固定标量区（含重复读写的 `+0x78` double）、
+  `String`（`+0xa8`）、24 字节固定标量区、`String`（`+0xc8`）；
+  - `version > 1`：`i16×2`、`u32`；
+  - `version > 2`：`i16`；
+  - `version > 3`：`i16` 标志，非零时接普通 `IGlobeGraphicsLayer` 槽
+    （`5AE75603-DD33-4D19-8116-4E6169B2EB9F`）；
+  - `version > 4`：`String`；
+  - `version > 5`：`u32×4`；
+  - `version > 6`：`f64`、`u32`；
+  - `version > 7`：`u32`；
+- `Save`（`0x72fa2520`）：版本表 `0x72fd057c` 为 `(-1, -1, 5, 8, 8)`，同序写出
+  （含两次写出 `edi+0x78` double：`0x72fa27b7` 与 `0x72fa28ad`）。
+
+Rust 实现位于 `src/layers/globe_layer_properties.rs`（并从该文件迁入同属
+`GlobeLayers.dll` 的 `GlobeLayer10_1` 以控制 `graphics_3d.rs` 行数），
+在 `src/layers/graphics_3d.rs` 接入两类 3D 容器的首次出现对象体与登记类回引校验。
+
+### 其余仍未支持的 3D 容器关联 ILayer 候选
+
+10.1 Desktop DLL 扫描中，除已接入类与已证实无独立持久化入口/不可独立激活类
+（`DummyLayer`、`DummyGraduatedMarkerLayer`、`GraphicsSubLayer`、
+`FDOGraphicsSublayer`）外，仍待核对并接入的 `ILayer` + `IPersistStream` 模块包括：
+`GlobeServerLayer.dll` 的 `GlobeServerLayer`、`GlobeLayers.dll` 的 `GeoVideoLayer`、
+`ParameterLayer.dll` 的 `FeatureParameterLayer`、`KmlLayer.dll` 系列、
+`MapServerLayer.dll`（`MapServerLayer`/`MapServerRESTLayer`/`WMTSLayer` 等）、
+`LasDatasetLayer.dll`、`CadastralFabricLayer.dll`、`IMSLayer.dll`、
+`SFLLayer.dll`、`TrackingLayer.dll`（及 `GALayer.dll`）。
+
 ## 验证范围
 
 - `tests/layers/graphics_3d_unit.rs` 覆盖 Scene、Globe 宿主中已登记类
   与头部类不一致的同键回引、只登记键的回引、非 ILayer 登记类、无体新键报错
   回滚及父容器截断。
 - `tests/layers/globe_server_sublayer_unit.rs` 覆盖 `LegendGroups` 与
-  `MapServerLegendGroups` 完整首次出现链路（含 `LegendGroup`、
-  `MapServerLegendGroup`、`MapServerLegendClasses`、`MapServerLegendClass`、
-  `MapServerLegendPatch`、`LinePatch` / `AreaPatch`、`ISymbol`）、
-  有符号版本边界（`-1/0/1` 通过、`2` 拒绝并回滚）、负计数跳过循环、
-  空槽与嵌套回引（含头部类伪装由登记类覆盖）、逐字节截断回滚及未支持
-  子类/符号回滚。
+  `MapServerLegendGroups` 完整首次出现链路、`GlobeServerGroupLayer` +
+  `GlobeLayerInfo`（含聚合 `GroupLayer`、`AGSServerObjectName`、嵌套
+  `GlobeGraphicsLayer`）、有符号/无符号版本边界、负计数跳过循环、空槽与嵌套
+  回引（含头部类伪装由登记类覆盖）、逐字节截断回滚及未支持子类/符号回滚。
 - 真实宿主、运行期接口查询以及 ArcMap、ArcScene、ArcGlobe 和 QGIS
   界面验收待验证。

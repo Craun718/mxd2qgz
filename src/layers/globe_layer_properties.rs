@@ -274,6 +274,331 @@ fn finish_body(r: &Reader<'_>, name: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// GlobeLayers.dll 10.1 的 GlobeLayer 对象体（Load 0x72f3d0c0 / Save 0x72f3cf60）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlobeLayer10_1 {
+    pub version: u16,
+    pub name: String,
+    pub shorts: [i16; 3],
+    pub doubles: [f64; 2],
+    pub extensions: Vec<super::layer_extensions::LayerExtensionEntry10_1>,
+    pub fields_v2: Option<(String, [f64; 2])>,
+    pub envelope_v3:
+        Option<super::graphics_3d::Graphics3dObject10_1<crate::objects::envelope::Envelope10_1>>,
+}
+
+pub(super) fn read_globe_layer(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<GlobeLayer10_1> {
+    // GlobeLayer::Load (0x72f3d0c0) 仅接受 1..=3。
+    let version = r.read_u16_le()?;
+    if !(1..=3).contains(&version) {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("GlobeLayer 版本 {version} 超出 1..=3"),
+        ));
+    }
+    let name = read_string_10_1(r, max)?;
+    let first_short = r.read_u16_le()? as i16;
+    let doubles = [r.read_f64_le()?, r.read_f64_le()?];
+    let shorts = [
+        first_short,
+        r.read_u16_le()? as i16,
+        r.read_u16_le()? as i16,
+    ];
+    let extensions =
+        super::layer_extensions::read_layer_extensions_preserving_unknown_10_1(r, max, refs)?;
+    let fields_v2 = (version >= 2)
+        .then(|| {
+            Ok::<_, io::Error>((
+                read_string_10_1(r, max)?,
+                [r.read_f64_le()?, r.read_f64_le()?],
+            ))
+        })
+        .transpose()?;
+    let envelope_v3 = (version >= 3)
+        .then(|| super::graphics_3d::read_envelope(r, max, refs))
+        .transpose()?;
+    if let Some(super::graphics_3d::Graphics3dObject10_1 {
+        entry: ObjectEntry10_1::BackReference { class_id, key },
+        ..
+    }) = &envelope_v3
+        && (*class_id != crate::objects::envelope::ENVELOPE_CLASS_ID || refs.contains_map(*key))
+    {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "GlobeLayer 的 IEnvelope 回引没有匹配的包络类",
+        ));
+    }
+    Ok(GlobeLayer10_1 {
+        version,
+        name,
+        shorts,
+        doubles,
+        extensions,
+        fields_v2,
+        envelope_v3,
+    })
+}
+
+// GlobeServerLayer.dll 10.1.0.3035 的 GlobeServerGroupLayer::GetClassID (0x73011600)。
+pub const GLOBE_SERVER_GROUP_LAYER_CLASS_ID: [u8; 16] = [
+    0x15, 0x11, 0xc5, 0x94, 0xf6, 0x42, 0x50, 0x4c, 0xbd, 0x88, 0xb2, 0x4d, 0x55, 0x31, 0xbb, 0x42,
+];
+// GlobeServer.dll 10.1.0.3035 的 GlobeLayerInfo::GetClassID (0x72fa1010)。
+pub const GLOBE_LAYER_INFO_CLASS_ID: [u8; 16] = [
+    0xea, 0x47, 0xf6, 0xff, 0xf9, 0x61, 0x0b, 0x46, 0xb6, 0x5a, 0x29, 0x3a, 0xf8, 0xc3, 0x5d, 0x21,
+];
+
+/// GlobeServer.dll 10.1 的 GlobeLayerInfo 对象体。
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlobeLayerInfo10_1 {
+    pub version: i16,
+    pub layer_id: i32,
+    pub strings: [String; 3],
+    pub flag_28: i16,
+    pub envelope: RuleSlot10_1<crate::objects::envelope::Envelope10_1>,
+    pub fields: RuleSlot10_1<crate::objects::fields::FieldsBody10_1>,
+    pub name_34: String,
+    /// +0x38..+0x78（含重复写入的 +0x78 前一次）与 +0x80..+0xa4 之间的固定标量原始字节。
+    pub scalars_a: Vec<u8>,
+    pub string_a8: String,
+    /// +0xb0..+0xc4 之间的固定标量原始字节（2×f64 + 2×i16 + u32）。
+    pub scalars_b: [u8; 24],
+    pub string_c8: String,
+    pub v2_fields: Option<(i16, i16, u32)>,
+    pub v3_short: Option<i16>,
+    pub v4_graphics_layer: Option<RuleSlot10_1<crate::layers::graphics_3d::Graphics3dLayer10_1>>,
+    pub v5_string: Option<String>,
+    pub v6_words: Option<[u32; 4]>,
+    pub v7_fields: Option<(f64, u32)>,
+    pub v8_word: Option<u32>,
+}
+
+/// GlobeServerLayer.dll 10.1 的 GlobeServerGroupLayer 对象体。
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlobeServerGroupLayer10_1 {
+    pub version: u16,
+    pub inner_group: Box<super::group_layer::GroupLayerPrefix10_1>,
+    pub server_object_name: RuleSlot10_1<super::cache_tile_reader::AgsServerObjectName10_1>,
+    pub layer_info: RuleSlot10_1<GlobeLayerInfo10_1>,
+    pub shorts: [i16; 2],
+}
+
+fn validate_back_ref_exact(
+    slot_ref: &ObjectEntry10_1,
+    refs: &RefTable10_1,
+    expected: [u8; 16],
+    what: &str,
+) -> io::Result<()> {
+    if let ObjectEntry10_1::BackReference { class_id, key } = *slot_ref {
+        if refs.contains_map(key) {
+            return Err(unsupported_class(
+                what,
+                &crate::maps::map_object::MAP_CLASS_ID,
+            ));
+        }
+        let candidate = refs.registered_class(key).unwrap_or(class_id);
+        if candidate != expected {
+            return Err(unsupported_class(what, &candidate));
+        }
+    }
+    Ok(())
+}
+
+/// 读取 GlobeServer.dll 10.1 的 GlobeLayerInfo 对象体（Load 0x72fa1f00 / Save 0x72fa2520）。
+pub(crate) fn read_globe_layer_info_10_1(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<GlobeLayerInfo10_1> {
+    // Load 0x72fa1f2f–0x72fa1f34 对版本做有符号 <= 8 检查，超出返回 E_FAIL。
+    let version = r.read_u16_le()? as i16;
+    if version > 8 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("GlobeLayerInfo 版本 {version} 超出 <= 8"),
+        ));
+    }
+    let layer_id = r.read_u32_le()? as i32;
+    let strings = [
+        read_string_10_1(r, max)?,
+        read_string_10_1(r, max)?,
+        read_string_10_1(r, max)?,
+    ];
+    let flag_28 = r.read_u16_le()? as i16;
+    let envelope = slot(r, refs, |r, refs, class, _| {
+        if class != crate::objects::envelope::ENVELOPE_CLASS_ID {
+            return Err(unsupported_class("GlobeLayerInfo 的 IEnvelope 槽", &class));
+        }
+        crate::objects::envelope::read_envelope_10_1(r, max, refs)
+    })?;
+    validate_back_ref_exact(
+        &envelope.entry,
+        refs,
+        crate::objects::envelope::ENVELOPE_CLASS_ID,
+        "GlobeLayerInfo 的 IEnvelope 回引",
+    )?;
+    let fields = slot(r, refs, |r, refs, class, _| {
+        if class != crate::objects::fields::FIELDS_CLASS_ID {
+            return Err(unsupported_class("GlobeLayerInfo 的 IFields 槽", &class));
+        }
+        crate::objects::fields::read_fields_body_10_1(r, max, refs)
+    })?;
+    validate_back_ref_exact(
+        &fields.entry,
+        refs,
+        crate::objects::fields::FIELDS_CLASS_ID,
+        "GlobeLayerInfo 的 IFields 回引",
+    )?;
+    let name_34 = read_string_10_1(r, max)?;
+    // 固定标量区：+0x38(2) +0x3c(4) +0x40(4) +0x44(4) +0x50(8) +0x48(8)
+    // +0x58..+0x64(14) +0x68..+0x70(12) +0x78(8) +0x80(2) +0x88(8) +0x90(2)
+    // +0x94(4) +0x98(2) +0x9c(4) +0xa0(4) +0xa4(4) +0x78 重复(8) = 102 字节。
+    let scalars_a = r.read_bytes(102)?.to_vec();
+    let string_a8 = read_string_10_1(r, max)?;
+    // +0xb0(8) +0xb8(8) +0xc0(2) +0xc2(2) +0xc4(4) = 24 字节。
+    let scalars_b: [u8; 24] = r.read_bytes(24)?.try_into().unwrap();
+    let string_c8 = read_string_10_1(r, max)?;
+    let v2_fields = (version > 1)
+        .then(|| {
+            Ok::<_, io::Error>((
+                r.read_u16_le()? as i16,
+                r.read_u16_le()? as i16,
+                r.read_u32_le()?,
+            ))
+        })
+        .transpose()?;
+    let v3_short = (version > 2)
+        .then(|| Ok::<_, io::Error>(r.read_u16_le()? as i16))
+        .transpose()?;
+    let v4_graphics_layer = if version > 3 {
+        let present = r.read_u16_le()? as i16;
+        if present != 0 {
+            let gl = slot(r, refs, |r, refs, class, _| {
+                if class != crate::layers::graphics_3d::GLOBE_GRAPHICS_LAYER_CLASS_ID {
+                    return Err(unsupported_class(
+                        "GlobeLayerInfo 的 IGlobeGraphicsLayer 槽",
+                        &class,
+                    ));
+                }
+                crate::layers::graphics_3d::read_graphics_3d_layer_10_1(&class, r, max, refs)
+            })?;
+            validate_back_ref_exact(
+                &gl.entry,
+                refs,
+                crate::layers::graphics_3d::GLOBE_GRAPHICS_LAYER_CLASS_ID,
+                "GlobeLayerInfo 的 IGlobeGraphicsLayer 回引",
+            )?;
+            Some(gl)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let v5_string = (version > 4)
+        .then(|| read_string_10_1(r, max))
+        .transpose()?;
+    let v6_words = (version > 5)
+        .then(|| {
+            Ok::<_, io::Error>([
+                r.read_u32_le()?,
+                r.read_u32_le()?,
+                r.read_u32_le()?,
+                r.read_u32_le()?,
+            ])
+        })
+        .transpose()?;
+    let v7_fields = (version > 6)
+        .then(|| Ok::<_, io::Error>((r.read_f64_le()?, r.read_u32_le()?)))
+        .transpose()?;
+    let v8_word = (version > 7).then(|| r.read_u32_le()).transpose()?;
+    Ok(GlobeLayerInfo10_1 {
+        version,
+        layer_id,
+        strings,
+        flag_28,
+        envelope,
+        fields,
+        name_34,
+        scalars_a,
+        string_a8,
+        scalars_b,
+        string_c8,
+        v2_fields,
+        v3_short,
+        v4_graphics_layer,
+        v5_string,
+        v6_words,
+        v7_fields,
+        v8_word,
+    })
+}
+
+/// 读取 GlobeServerLayer.dll 10.1 的 GlobeServerGroupLayer 对象体（Load 0x73011650 / Save 0x730117a0）。
+pub(crate) fn read_globe_server_group_layer_10_1(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<GlobeServerGroupLayer10_1> {
+    // Load 0x730116ae–0x730116b5: dec eax; test ax, ax; ja E_FAIL（无符号仅接受 1）。
+    let version = r.read_u16_le()?;
+    if version != 1 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("GlobeServerGroupLayer 版本 {version} 必须为 1"),
+        ));
+    }
+    let inner_group = super::group_layer::read_group_layer_body_10_1(r, max, refs)?;
+    if inner_group.stop != super::group_layer::GroupLayerStop10_1::Complete {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "GlobeServerGroupLayer 聚合 GroupLayer 未完整读取",
+        ));
+    }
+    let server_object_name = slot(r, refs, |r, refs, class, _| {
+        if class != super::cache_tile_reader::AGS_SERVER_OBJECT_NAME {
+            return Err(unsupported_class(
+                "GlobeServerGroupLayer 的 IAGSServerObjectName 槽",
+                &class,
+            ));
+        }
+        super::cache_tile_reader::read_ags_server_object_name_body(r, max, refs)
+    })?;
+    validate_back_ref_exact(
+        &server_object_name.entry,
+        refs,
+        super::cache_tile_reader::AGS_SERVER_OBJECT_NAME,
+        "GlobeServerGroupLayer 的 IAGSServerObjectName 回引",
+    )?;
+    let layer_info = slot(r, refs, |r, refs, class, _| {
+        if class != GLOBE_LAYER_INFO_CLASS_ID {
+            return Err(unsupported_class(
+                "GlobeServerGroupLayer 的 IGlobeLayerInfo 槽",
+                &class,
+            ));
+        }
+        read_globe_layer_info_10_1(r, max, refs)
+    })?;
+    validate_back_ref_exact(
+        &layer_info.entry,
+        refs,
+        GLOBE_LAYER_INFO_CLASS_ID,
+        "GlobeServerGroupLayer 的 IGlobeLayerInfo 回引",
+    )?;
+    let shorts = [r.read_u16_le()? as i16, r.read_u16_le()? as i16];
+    Ok(GlobeServerGroupLayer10_1 {
+        version,
+        inner_group: Box::new(inner_group),
+        server_object_name,
+        layer_info,
+        shorts,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
