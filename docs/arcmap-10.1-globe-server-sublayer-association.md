@@ -146,12 +146,40 @@ Rust 实现位于 `src/layers/globe_layer_properties.rs`（并从该文件迁入
 `GlobeLayers.dll` 的 `GlobeLayer10_1` 以控制 `graphics_3d.rs` 行数），
 在 `src/layers/graphics_3d.rs` 接入两类 3D 容器的首次出现对象体与登记类回引校验。
 
+## GlobeServerLayer（10.1.0.3035）
+
+同一 `GlobeServerLayer.dll`（ImageBase `0x73010000`，SHA-256
+`1db569657621da08d5eb31c5c1f08de5eda6ce0f81d56620a423e9daa241a15f`）的
+`GlobeServerLayer`（RTTI `0x7302d29c`）：
+
+- 主虚表 `0x73026e70`，`QueryInterface`（`0x73015350`）：
+  - `0x730272a8` 为 `ILayer`（`34C20002-4D3C-11D0-92D8-00805F7C28B0`），返回 `this+0x10`；
+  - `0x730262fc`（`IPersistStream`）与 `0x730262ec`（`IPersist`）跳至 `0x73015893`，返回 `this+0x28`（虚表 `0x73026fb0`）。
+- `GetClassID`（`0x73016cc0`）：复制 `0x730273f8` 的
+  `9E981B62-B007-41C1-B187-782618361655`。
+- `Load`（`0x73017020`）：
+  - 有符号 `i16` 版本门（`0x7301707f–0x73017084`：`cmp word ptr [ebp+0xc], 6; jg E_FAIL`，接受 `<= 6`）；
+  - `String`（`+0x70`）、`String`（`+0x58`）、`i32`（`+0x54`）；
+  - 普通 `LoadObject` 槽 `IAGSServerObjectName`（`0x73026564`，`436BD37C-FE61-4A2E-9D74-1AE6FC8D654D`）；
+  - 38 字节固定标量区：`+0x74/+0x78/+0x7a`（`u16×3`）、`+0x80/+0x88/+0x98`（`f64×3`）、`+0xa8/+0xac/+0xaa/+0xae`（`u16×4`，注意 `+0xac` 在 `+0xaa` 前）；
+  - `String`（`+0xb0`）、`f64×2`（`+0xb8/+0xc0`）；
+  - 扩展集合（`0x73017261` -> `0x73019410`，`i32` 计数 + `u64` 长度 + 16 字节 CLSID + 体）；
+  - `version > 1`：`String`（`+0xf8`）；
+  - `version > 2`：`i16`（`+0xdc`）、`i32` 计数（`<= 0` 跳过），循环读取子 `ILayer`（`0x730272a8`）：
+    - `version <= 3`：普通 `LoadObject`（`0x730260e0`）；
+    - `version > 3`（v4..=6）：`ExtraSafeReadObject`（`0x73026080`，8 字节 `[A][B]` 前缀）；
+  - `version >= 5`：普通 `LoadObject` 槽 `IEnvelope`（`0x73027268`，`1B077914-38C5-11D0-92D2-00805F7C28B0`）；
+  - `version >= 6`：普通 `LoadObject` 槽 `IGlobeLayerInfo`（`0x73026584`，`6A04B829-32CA-4BC0-BF6D-DD655FD80306`）与普通 `LoadObject` 槽 `IGlobeLegendInfo`（`0x730273c8`，`3EBD0D70-7821-4770-8EEF-DBEDA194AB88`）。
+- `Save`（`0x73016d20`）：版本表 `0x730263c8` 为 `(-1, -1, 6, 6, 6)`，同序写出（v4..=6 子图层循环经 `0x73026070` 写出）。
+
+Rust 实现位于 `src/layers/globe_layer_properties.rs`（复用 `read_ags_server_object_name_body`、`read_layer_extensions_preserving_unknown_10_1`、`read_height_layer`、`read_envelope_10_1`、`read_globe_layer_info_10_1` 与 `read_globe_legend_info`），在 `src/layers/graphics_3d.rs` 接入两类 3D 容器的首次出现对象体与登记类回引校验。
+
 ### 其余仍未支持的 3D 容器关联 ILayer 候选
 
 10.1 Desktop DLL 扫描中，除已接入类与已证实无独立持久化入口/不可独立激活类
 （`DummyLayer`、`DummyGraduatedMarkerLayer`、`GraphicsSubLayer`、
 `FDOGraphicsSublayer`）外，仍待核对并接入的 `ILayer` + `IPersistStream` 模块包括：
-`GlobeServerLayer.dll` 的 `GlobeServerLayer`、`GlobeLayers.dll` 的 `GeoVideoLayer`、
+`GlobeLayers.dll` 的 `GeoVideoLayer`、
 `ParameterLayer.dll` 的 `FeatureParameterLayer`、`KmlLayer.dll` 系列、
 `MapServerLayer.dll`（`MapServerLayer`/`MapServerRESTLayer`/`WMTSLayer` 等）、
 `LasDatasetLayer.dll`、`CadastralFabricLayer.dll`、`IMSLayer.dll`、

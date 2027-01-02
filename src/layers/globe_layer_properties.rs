@@ -347,6 +347,10 @@ pub(super) fn read_globe_layer(
 pub const GLOBE_SERVER_GROUP_LAYER_CLASS_ID: [u8; 16] = [
     0x15, 0x11, 0xc5, 0x94, 0xf6, 0x42, 0x50, 0x4c, 0xbd, 0x88, 0xb2, 0x4d, 0x55, 0x31, 0xbb, 0x42,
 ];
+// GlobeServerLayer.dll 10.1.0.3035 的 GlobeServerLayer::GetClassID (0x73016cc0)。
+pub const GLOBE_SERVER_LAYER_CLASS_ID: [u8; 16] = [
+    0x62, 0x1b, 0x98, 0x9e, 0x07, 0xb0, 0xc1, 0x41, 0xb1, 0x87, 0x78, 0x26, 0x18, 0x36, 0x16, 0x55,
+];
 // GlobeServer.dll 10.1.0.3035 的 GlobeLayerInfo::GetClassID (0x72fa1010)。
 pub const GLOBE_LAYER_INFO_CLASS_ID: [u8; 16] = [
     0xea, 0x47, 0xf6, 0xff, 0xf9, 0x61, 0x0b, 0x46, 0xb6, 0x5a, 0x29, 0x3a, 0xf8, 0xc3, 0x5d, 0x21,
@@ -408,6 +412,23 @@ fn validate_back_ref_exact(
     Ok(())
 }
 
+fn read_exact_slot<T>(
+    r: &mut Reader<'_>,
+    refs: &mut RefTable10_1,
+    expected: [u8; 16],
+    what: &str,
+    read_body: impl FnOnce(&mut Reader<'_>, &mut RefTable10_1) -> io::Result<T>,
+) -> io::Result<RuleSlot10_1<T>> {
+    let s = slot(r, refs, |r, refs, class, _| {
+        if class != expected {
+            return Err(unsupported_class(what, &class));
+        }
+        read_body(r, refs)
+    })?;
+    validate_back_ref_exact(&s.entry, refs, expected, what)?;
+    Ok(s)
+}
+
 /// 读取 GlobeServer.dll 10.1 的 GlobeLayerInfo 对象体（Load 0x72fa1f00 / Save 0x72fa2520）。
 pub(crate) fn read_globe_layer_info_10_1(
     r: &mut Reader<'_>,
@@ -429,29 +450,19 @@ pub(crate) fn read_globe_layer_info_10_1(
         read_string_10_1(r, max)?,
     ];
     let flag_28 = r.read_u16_le()? as i16;
-    let envelope = slot(r, refs, |r, refs, class, _| {
-        if class != crate::objects::envelope::ENVELOPE_CLASS_ID {
-            return Err(unsupported_class("GlobeLayerInfo 的 IEnvelope 槽", &class));
-        }
-        crate::objects::envelope::read_envelope_10_1(r, max, refs)
-    })?;
-    validate_back_ref_exact(
-        &envelope.entry,
+    let envelope = read_exact_slot(
+        r,
         refs,
         crate::objects::envelope::ENVELOPE_CLASS_ID,
-        "GlobeLayerInfo 的 IEnvelope 回引",
+        "GlobeLayerInfo 的 IEnvelope 槽",
+        |r, refs| crate::objects::envelope::read_envelope_10_1(r, max, refs),
     )?;
-    let fields = slot(r, refs, |r, refs, class, _| {
-        if class != crate::objects::fields::FIELDS_CLASS_ID {
-            return Err(unsupported_class("GlobeLayerInfo 的 IFields 槽", &class));
-        }
-        crate::objects::fields::read_fields_body_10_1(r, max, refs)
-    })?;
-    validate_back_ref_exact(
-        &fields.entry,
+    let fields = read_exact_slot(
+        r,
         refs,
         crate::objects::fields::FIELDS_CLASS_ID,
-        "GlobeLayerInfo 的 IFields 回引",
+        "GlobeLayerInfo 的 IFields 槽",
+        |r, refs| crate::objects::fields::read_fields_body_10_1(r, max, refs),
     )?;
     let name_34 = read_string_10_1(r, max)?;
     // 固定标量区：+0x38(2) +0x3c(4) +0x40(4) +0x44(4) +0x50(8) +0x48(8)
@@ -474,28 +485,17 @@ pub(crate) fn read_globe_layer_info_10_1(
     let v3_short = (version > 2)
         .then(|| Ok::<_, io::Error>(r.read_u16_le()? as i16))
         .transpose()?;
-    let v4_graphics_layer = if version > 3 {
-        let present = r.read_u16_le()? as i16;
-        if present != 0 {
-            let gl = slot(r, refs, |r, refs, class, _| {
-                if class != crate::layers::graphics_3d::GLOBE_GRAPHICS_LAYER_CLASS_ID {
-                    return Err(unsupported_class(
-                        "GlobeLayerInfo 的 IGlobeGraphicsLayer 槽",
-                        &class,
-                    ));
-                }
-                crate::layers::graphics_3d::read_graphics_3d_layer_10_1(&class, r, max, refs)
-            })?;
-            validate_back_ref_exact(
-                &gl.entry,
-                refs,
-                crate::layers::graphics_3d::GLOBE_GRAPHICS_LAYER_CLASS_ID,
-                "GlobeLayerInfo 的 IGlobeGraphicsLayer 回引",
-            )?;
-            Some(gl)
-        } else {
-            None
-        }
+    let v4_graphics_layer = if version > 3 && r.read_u16_le()? as i16 != 0 {
+        let gl_cls = crate::layers::graphics_3d::GLOBE_GRAPHICS_LAYER_CLASS_ID;
+        Some(read_exact_slot(
+            r,
+            refs,
+            gl_cls,
+            "GlobeLayerInfo 的 IGlobeGraphicsLayer 槽",
+            |r, refs| {
+                crate::layers::graphics_3d::read_graphics_3d_layer_10_1(&gl_cls, r, max, refs)
+            },
+        )?)
     } else {
         None
     };
@@ -559,35 +559,19 @@ pub(crate) fn read_globe_server_group_layer_10_1(
             "GlobeServerGroupLayer 聚合 GroupLayer 未完整读取",
         ));
     }
-    let server_object_name = slot(r, refs, |r, refs, class, _| {
-        if class != super::cache_tile_reader::AGS_SERVER_OBJECT_NAME {
-            return Err(unsupported_class(
-                "GlobeServerGroupLayer 的 IAGSServerObjectName 槽",
-                &class,
-            ));
-        }
-        super::cache_tile_reader::read_ags_server_object_name_body(r, max, refs)
-    })?;
-    validate_back_ref_exact(
-        &server_object_name.entry,
+    let server_object_name = read_exact_slot(
+        r,
         refs,
         super::cache_tile_reader::AGS_SERVER_OBJECT_NAME,
-        "GlobeServerGroupLayer 的 IAGSServerObjectName 回引",
+        "GlobeServerGroupLayer 的 IAGSServerObjectName 槽",
+        |r, refs| super::cache_tile_reader::read_ags_server_object_name_body(r, max, refs),
     )?;
-    let layer_info = slot(r, refs, |r, refs, class, _| {
-        if class != GLOBE_LAYER_INFO_CLASS_ID {
-            return Err(unsupported_class(
-                "GlobeServerGroupLayer 的 IGlobeLayerInfo 槽",
-                &class,
-            ));
-        }
-        read_globe_layer_info_10_1(r, max, refs)
-    })?;
-    validate_back_ref_exact(
-        &layer_info.entry,
+    let layer_info = read_exact_slot(
+        r,
         refs,
         GLOBE_LAYER_INFO_CLASS_ID,
-        "GlobeServerGroupLayer 的 IGlobeLayerInfo 回引",
+        "GlobeServerGroupLayer 的 IGlobeLayerInfo 槽",
+        |r, refs| read_globe_layer_info_10_1(r, max, refs),
     )?;
     let shorts = [r.read_u16_le()? as i16, r.read_u16_le()? as i16];
     Ok(GlobeServerGroupLayer10_1 {
@@ -596,6 +580,170 @@ pub(crate) fn read_globe_server_group_layer_10_1(
         server_object_name,
         layer_info,
         shorts,
+    })
+}
+
+/// GlobeServerLayer.dll 10.1 的 GlobeServerLayer 对象体。
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlobeServerLayer10_1 {
+    pub version: i16,
+    pub name: String,
+    pub string_58: String,
+    pub long_54: i32,
+    pub server_object_name: RuleSlot10_1<super::cache_tile_reader::AgsServerObjectName10_1>,
+    /// +0x74/+0x78/+0x7a(i16) +0x80/+0x88/+0x98(f64) +0xa8/+0xac/+0xaa/+0xae(i16)，共 38 字节。
+    pub scalars_a: [u8; 38],
+    pub string_b0: String,
+    pub doubles_b8_c0: [f64; 2],
+    pub extensions: Vec<super::layer_extensions::LayerExtensionEntry10_1>,
+    pub v2_string: Option<String>,
+    pub v3_short: Option<i16>,
+    pub v3_layer_count: Option<i32>,
+    pub v3_layers: Vec<RuleSlot10_1<LayerBodyPrefix10_1>>,
+    pub v5_envelope: Option<RuleSlot10_1<crate::objects::envelope::Envelope10_1>>,
+    pub v6_layer_info: Option<RuleSlot10_1<GlobeLayerInfo10_1>>,
+    pub v6_legend_info: Option<RuleSlot10_1<super::graphics_3d::GlobeLegendInfo10_1>>,
+}
+
+fn validate_back_ref_ilayer(
+    slot_ref: &ObjectEntry10_1,
+    refs: &RefTable10_1,
+    what: &str,
+) -> io::Result<()> {
+    if let ObjectEntry10_1::BackReference { class_id, key } = *slot_ref {
+        if refs.contains_map(key) {
+            return Err(unsupported_class(
+                what,
+                &crate::maps::map_object::MAP_CLASS_ID,
+            ));
+        }
+        let candidate = refs.registered_class(key).unwrap_or(class_id);
+        if !matches!(
+            candidate,
+            super::graphics_3d::GLOBE_LAYER_CLASS_ID
+                | super::graphics_3d::GLOBE_SERVER_SUB_LAYER_CLASS_ID
+                | GLOBE_SERVER_GROUP_LAYER_CLASS_ID
+                | GLOBE_SERVER_LAYER_CLASS_ID
+        ) && crate::maps::layer_masking::known_layer_masking_support_10_1(&candidate)
+            == crate::maps::layer_masking::LayerMaskingSupport10_1::Unresolved
+        {
+            return Err(unsupported_class(what, &candidate));
+        }
+    }
+    Ok(())
+}
+
+/// 读取 GlobeServerLayer.dll 10.1 的 GlobeServerLayer 对象体（Load 0x73017020 / Save 0x73016d20）。
+pub(crate) fn read_globe_server_layer_10_1(
+    r: &mut Reader<'_>,
+    max: usize,
+    refs: &mut RefTable10_1,
+) -> io::Result<GlobeServerLayer10_1> {
+    // Load 0x7301707f–0x73017084 对版本做有符号 <= 6 检查，超出返回 E_FAIL。
+    let version = r.read_u16_le()? as i16;
+    if version > 6 {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("GlobeServerLayer 版本 {version} 超出 <= 6"),
+        ));
+    }
+    let name = read_string_10_1(r, max)?;
+    let string_58 = read_string_10_1(r, max)?;
+    let long_54 = r.read_u32_le()? as i32;
+    let server_object_name = read_exact_slot(
+        r,
+        refs,
+        super::cache_tile_reader::AGS_SERVER_OBJECT_NAME,
+        "GlobeServerLayer 的 IAGSServerObjectName 槽",
+        |r, refs| super::cache_tile_reader::read_ags_server_object_name_body(r, max, refs),
+    )?;
+    let scalars_a: [u8; 38] = r.read_bytes(38)?.try_into().unwrap();
+    let string_b0 = read_string_10_1(r, max)?;
+    let doubles_b8_c0 = [r.read_f64_le()?, r.read_f64_le()?];
+    let extensions =
+        super::layer_extensions::read_layer_extensions_preserving_unknown_10_1(r, max, refs)?;
+    let v2_string = (version > 1)
+        .then(|| read_string_10_1(r, max))
+        .transpose()?;
+    let (v3_short, v3_layer_count, mut v3_layers) = if version > 2 {
+        let short = r.read_u16_le()? as i16;
+        let count = r.read_u32_le()? as i32;
+        let min_bytes = if version <= 3 { 16 } else { 8 };
+        let iterations = count.max(0) as usize;
+        if iterations > r.remaining() / min_bytes {
+            return Err(io::Error::new(
+                ErrorKind::UnexpectedEof,
+                format!("GlobeServerLayer 子图层计数 {count} 超出剩余字节"),
+            ));
+        }
+        (Some(short), Some(count), Vec::with_capacity(iterations))
+    } else {
+        (None, None, Vec::new())
+    };
+    if let Some(count) = v3_layer_count {
+        for _ in 0..count.max(0) as usize {
+            let child = if version <= 3 {
+                slot(r, refs, |r, refs, class, _| {
+                    super::layer_list::read_complete_layer_body_10_1(r, class, max, refs)
+                })?
+            } else {
+                // v4..=6 使用 ExtraSafeReadObject (0x73026080)。
+                read_height_layer(r, max, refs)?
+            };
+            validate_back_ref_ilayer(&child.entry, refs, "GlobeServerLayer 的子 ILayer 回引")?;
+            v3_layers.push(child);
+        }
+    }
+    let v5_envelope = (version >= 5)
+        .then(|| {
+            read_exact_slot(
+                r,
+                refs,
+                crate::objects::envelope::ENVELOPE_CLASS_ID,
+                "GlobeServerLayer 的 IEnvelope 槽",
+                |r, refs| crate::objects::envelope::read_envelope_10_1(r, max, refs),
+            )
+        })
+        .transpose()?;
+    let v6_layer_info = (version >= 6)
+        .then(|| {
+            read_exact_slot(
+                r,
+                refs,
+                GLOBE_LAYER_INFO_CLASS_ID,
+                "GlobeServerLayer 的 IGlobeLayerInfo 槽",
+                |r, refs| read_globe_layer_info_10_1(r, max, refs),
+            )
+        })
+        .transpose()?;
+    let v6_legend_info = (version >= 6)
+        .then(|| {
+            read_exact_slot(
+                r,
+                refs,
+                super::graphics_3d::GLOBE_LEGEND_INFO_CLASS_ID,
+                "GlobeServerLayer 的 IGlobeLegendInfo 槽",
+                |r, refs| super::graphics_3d::read_globe_legend_info(r, max, refs),
+            )
+        })
+        .transpose()?;
+    Ok(GlobeServerLayer10_1 {
+        version,
+        name,
+        string_58,
+        long_54,
+        server_object_name,
+        scalars_a,
+        string_b0,
+        doubles_b8_c0,
+        extensions,
+        v2_string,
+        v3_short,
+        v3_layer_count,
+        v3_layers,
+        v5_envelope,
+        v6_layer_info,
+        v6_legend_info,
     })
 }
 

@@ -5,10 +5,12 @@ use crate::layers::feature_layer_tail::{
     LEGEND_GROUP_CLASS_ID, LegendGroupSlot10_1, read_legend_group_body_10_1,
 };
 pub use crate::layers::globe_layer_properties::{
-    GLOBE_LAYER_INFO_CLASS_ID, GLOBE_SERVER_GROUP_LAYER_CLASS_ID, GlobeLayer10_1,
-    GlobeLayerInfo10_1, GlobeServerGroupLayer10_1,
+    GLOBE_LAYER_INFO_CLASS_ID, GLOBE_SERVER_GROUP_LAYER_CLASS_ID, GLOBE_SERVER_LAYER_CLASS_ID,
+    GlobeLayer10_1, GlobeLayerInfo10_1, GlobeServerGroupLayer10_1, GlobeServerLayer10_1,
 };
-use crate::layers::globe_layer_properties::{read_globe_layer, read_globe_server_group_layer_10_1};
+use crate::layers::globe_layer_properties::{
+    read_globe_layer, read_globe_server_group_layer_10_1, read_globe_server_layer_10_1,
+};
 pub use crate::layers::layer_extensions::LayerExtensionEntry10_1 as Graphics3dExtension10_1;
 use crate::layers::layer_extensions::{
     LayerExtensionEntry10_1, read_layer_extensions_preserving_unknown_10_1,
@@ -156,6 +158,8 @@ pub struct Graphics3dLayer10_1 {
     pub associated_globe_server_sub_layer: Option<Box<GlobeServerSubLayer10_1>>,
     /// GlobeServerLayer.dll 的 GlobeServerGroupLayer 新对象体，头部保存在 associated_layer。
     pub associated_globe_server_group_layer: Option<Box<GlobeServerGroupLayer10_1>>,
+    /// GlobeServerLayer.dll 的 GlobeServerLayer 新对象体，头部保存在 associated_layer。
+    pub associated_globe_server_layer: Option<Box<GlobeServerLayer10_1>>,
     pub envelope: Graphics3dObject10_1<Envelope10_1>,
     pub element_count: i32,
     pub elements: Vec<Graphics3dElement10_1>,
@@ -521,7 +525,7 @@ fn read_legend_groups(
     })
 }
 
-fn read_globe_legend_info(
+pub(super) fn read_globe_legend_info(
     r: &mut Reader<'_>,
     max: usize,
     refs: &mut RefTable10_1,
@@ -762,6 +766,7 @@ pub fn read_graphics_3d_layer_10_1(
     let mut associated_globe_layer = None;
     let mut associated_globe_server_sub_layer = None;
     let mut associated_globe_server_group_layer = None;
+    let mut associated_globe_server_layer = None;
     if let ObjectEntry10_1::NewObject { class_id, .. } = associated_layer {
         if class_id == GLOBE_LAYER_CLASS_ID {
             associated_globe_layer =
@@ -776,6 +781,11 @@ pub fn read_graphics_3d_layer_10_1(
             associated_globe_server_group_layer =
                 Some(Box::new(refs.with_nested_graphics(|refs| {
                     read_globe_server_group_layer_10_1(&mut r, max, refs)
+                })?));
+        } else if class_id == GLOBE_SERVER_LAYER_CLASS_ID {
+            associated_globe_server_layer =
+                Some(Box::new(refs.with_nested_graphics(|refs| {
+                    read_globe_server_layer_10_1(&mut r, max, refs)
                 })?));
         } else {
             associated_layer_body = Some(Box::new(read_complete_layer_body_10_1(
@@ -797,6 +807,7 @@ pub fn read_graphics_3d_layer_10_1(
             GLOBE_LAYER_CLASS_ID
                 | GLOBE_SERVER_SUB_LAYER_CLASS_ID
                 | GLOBE_SERVER_GROUP_LAYER_CLASS_ID
+                | GLOBE_SERVER_LAYER_CLASS_ID
         ) && known_layer_masking_support_10_1(&candidate) == LayerMaskingSupport10_1::Unresolved
         {
             return Err(unsupported(&candidate, "三维图形容器的 ILayer 回引"));
@@ -926,6 +937,7 @@ pub fn read_graphics_3d_layer_10_1(
         associated_globe_layer,
         associated_globe_server_sub_layer,
         associated_globe_server_group_layer,
+        associated_globe_server_layer,
         envelope,
         element_count,
         elements,
